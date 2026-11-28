@@ -1,0 +1,158 @@
+{
+  "format_version": 1,
+  "created_at": "2026-11-28T17:34:36.283690+00:00",
+  "scope": "current material runtime baseline; no API secrets or novel projects",
+  "protected_core_sha256": "1852843d4f36cf2a78a104b8884e4823d06fe821bc3cb0be7152c8449624548a",
+  "originals": [
+    {
+      "path": "02_原版资料/原始资料/动态网络.txt",
+      "bytes": 19196814,
+      "sha256": "d6093b82fe6e072bdff7300fadcf175112b988d319c6b836f5d5b881b5282cc6"
+    },
+    {
+      "path": "02_原版资料/原始资料/类型系统.txt",
+      "bytes": 18050349,
+      "sha256": "aa0ac0359d8fb51d35a95f76cc29a652bab7dbfdbdf283a3fcf7acedefb4e582"
+    },
+    {
+      "path": "02_原版资料/原始资料/类型连接.txt",
+      "bytes": 65826203,
+      "sha256": "e7b7f8f2d1bb7f1af3007ed24da1d3531f767a08c14db94e79346264eafed7b0"
+    },
+    {
+      "path": "02_原版资料/原始资料/资料库.txt",
+      "bytes": 10140562,
+      "sha256": "1e4c7720fbc745ab952cd749c6faad03cff26c9a8e3f9bce5c4c5a6da91a36ed"
+    },
+    {
+      "path": "02_原版资料/原始资料/锚点网络.txt",
+      "bytes": 10383833,
+      "sha256": "9b7ea71e53613a453fe71fa0a862411f65f22328a38ee7b97db7fd5bab7be759"
+    },
+    {
+      "path": "02_原版资料/原始资料/静态网络.txt",
+      "bytes": 19830111,
+      "sha256": "0a415d8d38642b352521abc15650f93e1fda10f1c3b4225f2c17cab70c89d197"
+    }
+  ],
+  "entries": [
+    {
+      "path": "materials/active_source_set.json",
+      "bytes": 1899,
+      "sha256": "989a77f8f09ca3e0de057f1862e588da8a11907243304baa45da6cabd9dc303d"
+    },
+    {
+      "path": "materials/adjudication.db",
+      "bytes": 619479040,
+      "sha256": "c30b0bf5e24cc7fd3cb1314de808fb7cf5e699e5c11a0c7d8bd500079a1a54a2"
+    },
+    {
+      "path": "materials/catalog.db",
+      "bytes": 745041920,
+      "sha256": "35f61c88e9da5e71fb88e6f1cb2ca60f8864c1059f878a026fb46d03d8b677aa"
+    },
+    {
+      "path": "materials/F1_结构对账.json",
+      "bytes": 1277730,
+      "sha256": "bd2541df56ccc3233804803898553e3230310b7f83604481f6088923e9be86b5"
+    },
+    {
+      "path": "materials/F1_统一问题台账.jsonl",
+      "bytes": 126584,
+      "sha256": "b955b97019dc76f3d13345d31696200e87df3ae4b2175c0557a98471fe052f2f"
+    },
+    {
+      "path": "materials/F2_triage_batch34.json",
+      "bytes": 126,
+      "sha256": "b02bf1a233e400b2bae379f6a61e2821b5c6eafade3e699916579ceb62cfe90f"
+    },
+    {
+      "path": "materials/F2_triage_can_close_programmatically.jsonl",
+      "bytes": 14043,
+      "sha256": "dde3f75f2336158651aca7c27c9e481de48085c2af5261d836a65b439bc6f7c0"
+    },
+    {
+      "path": "materials/F2_triage_needs_author_input.jsonl",
+      "bytes": 176799,
+      "sha256": "6d9ad91a8a43f1c8095ab27d9de3730307a8ce04abfaf34f1c3a421b57e24b30"
+    },
+    {
+      "path": "materials/F2_triage_needs_literary_model.jsonl",
+      "bytes": 2258511,
+      "sha256": "0a0d1bef049df3785f162dcc68b562a408f3ed9cf8aa049dd9c01bbb6acd47bf"
+    },
+    {
+      "path": "materials/F2_作者待确认清单_batch34.md",
+      "bytes": 27915,
+      "sha256": "34994297718536757bab36504ec1da9c26a835c35bb3943424812ee85baf0254"
+    },
+    {
+      "path": "materials/F2_权威核定结项报告_batch38.md",
+      "bytes": 1811,
+      "sha256": "4137c57e879936e2bee6e4b2fa93576426f98fcce8ea39ff49109346f7a30a4e"
+    },
+    {
+      "path": "materials/F2_用途对账.json",
+      "bytes": 41270,
+      "sha256": "ce9d09a593fbcf97b0575a2b460edf809172fd8b94de7e8d3d3f0ac2c92752fe"
+    },
+    {
+      "path": "materials/F2_统一问题台账.jsonl",
+      "bytes": 5569655,
+      "sha256": "096922801bb7725e734970136c98295f68368d940180ca0ba9910bfa4fa03e26"
+    },
+    {
+      "path": "materials/F2_网络身份对账.json",
+      "bytes": 6554637,
+      "sha256": "b542383df59a2609c18e821f3e7f74b8a195fdd05a487f02951c540c225110a1"
+    },
+    {
+      "path": "materials/资料来源与版本登记_F0.json",
+      "bytes": 1766432,
+      "sha256": "8b0d1023709dff9111fc574ff6ca181427c714959323512dff8a4f157e670faf"
+    },
+    {
+      "path": "materials/资料来源补充_F2.json",
+      "bytes": 75470,
+      "sha256": "84674dc8c4ee978d22c206b9bbc1c1f3a6204aafac8de629b2c9f53c3198b31e"
+    },
+    {
+      "path": "materials/首轮结构索引报告.json",
+      "bytes": 11173,
+      "sha256": "612e0b1c7838064e041538ee7380f98b2db91bcd03a8527b0f399e9b98513340"
+    }
+  ],
+  "archive": {
+    "path": "materials.zip",
+    "bytes": 281276325,
+    "sha256": "2689b56128b63eb4d66732f6c59ece8999cc2bfa4055ba5444f21ab1b7a67adb"
+  },
+  "parts": [
+    {
+      "path": "materials.zip.part001",
+      "bytes": 67108864,
+      "sha256": "7fe40a92a19a142be3a2045b21272550951c93d13815df0a51d001da1c608039"
+    },
+    {
+      "path": "materials.zip.part002",
+      "bytes": 67108864,
+      "sha256": "362c41e4d41629b0c041e1bb80553a6c41cca5c118bd2109085f0b54ec14cbe0"
+    },
+    {
+      "path": "materials.zip.part003",
+      "bytes": 67108864,
+      "sha256": "82a7062be40ade532acbf3ee85bca8d24f40c52e63606e5ac16a970b74d57380"
+    },
+    {
+      "path": "materials.zip.part004",
+      "bytes": 67108864,
+      "sha256": "1d8e16295915be85d6d3548bf6a7ea17450646f0eef43d61e2790cf08b33a568"
+    },
+    {
+      "path": "materials.zip.part005",
+      "bytes": 12840869,
+      "sha256": "15a6951ae0fac06c9b57199c263ccd49f3f09006e5edd24ab40c9f54fcc87b06"
+    }
+  ],
+  "excluded_caches": []
+}
