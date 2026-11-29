@@ -29,7 +29,10 @@ MANIFEST_NAME = '步骤读取清单.json'
 RECONCILIATION_NAME = '分类对账单.json'
 
 _UNENABLED_STATES = frozenset({'quarantined', 'missing', 'suspended', 'blocked'})
-_NO_CROSS_STEP_KW_PROFILES = frozenset({'type_combination', 'type_link', 'opening'})
+DEFAULT_BLOCKED_PROFILES = frozenset({
+    'material_selection', 'material_conversion', 'usage_process',
+    'metadata', 'upgrade_review', 'legacy', 'example',
+})
 _STORY_CARDS_BLOCKED_KEYS = ('黄金三章', '123.4_', '终章', '112.5_', '112.7_', '112.8_', '112.9_', '112.10_')
 _CHAR_RELATION_HINTS = (
     '人物', '主角', '配角', '反派', '角色', '关系', '信任', '不对称', '权力',
@@ -39,6 +42,15 @@ _CHAR_RELATION_HINTS = (
 _META_STRUCTURE_RELATION_EXCLUDES = (
     '完读率', '黄金三章', '收尾设计', '终章', '三幕结构', '开篇吸引力', '合上书体验', '闭环结构',
 )
+_CHAPTER_CHAR_DIST_HINTS = ('配角', '出场', '角色分布', '登场', '121.', '144')
+_STRUCTURE_TYPE_EXPR_PREFIXES = ('STRUCTURE_', 'NARRATIVE_STRUCTURE_')
+
+
+def blocked_profiles_from_rules(rules: dict[str, Any]) -> frozenset[str]:
+    cfg = (rules.get('legacy_process_profiles') or {}).get('profiles')
+    if isinstance(cfg, list) and cfg:
+        return frozenset(str(p).strip() for p in cfg if str(p).strip())
+    return DEFAULT_BLOCKED_PROFILES
 
 
 def load_rules(rules_path: Path | None = None) -> dict[str, Any]:
@@ -90,6 +102,10 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
         manual = overrides['by_id'][ident]
         return [(str(pair[0]), str(pair[1]), 'manual_override') for pair in manual], 'assigned'
 
+    blocked = blocked_profiles_from_rules(rules)
+    if profile in blocked:
+        return [], 'general_pool'
+
     assignments: list[tuple[str, str, str]] = []
     seen_targets: set[tuple[str, str]] = set()
 
@@ -101,11 +117,20 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
             target = (dir_name, fname)
             if target in seen_targets:
                 continue
-            prof_match = profile in set(fspec.get('profiles') or ())
+            allowed_profiles = set(fspec.get('profiles') or ())
+            if profile not in allowed_profiles:
+                continue
             kw_hits = [kw for kw in (fspec.get('keywords') or ()) if kw.casefold() in searchable]
 
-            # Prevent opening/ending & genre-combination profiles from leaking into unrelated steps.
+            # Scoped precision rules within allowed profiles:
             if step_id == 'story_cards' and any(tok in key for tok in _STORY_CARDS_BLOCKED_KEYS):
+                continue
+            if (
+                step_id == 'book_outline'
+                and fname == '主线结构与开篇承诺.jsonl'
+                and profile == 'type_expression'
+                and not any(key.startswith(pfx) for pfx in _STRUCTURE_TYPE_EXPR_PREFIXES)
+            ):
                 continue
             if (
                 step_id == 'story_cards'
@@ -116,16 +141,18 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
                     continue
                 if not any(h in searchable for h in _CHAR_RELATION_HINTS):
                     continue
+            if (
+                step_id == 'chapter_card'
+                and fname == '章节推进与转折.jsonl'
+                and profile == 'character'
+                and not any(h in searchable for h in _CHAPTER_CHAR_DIST_HINTS)
+            ):
+                continue
 
-            # High-precision rule:
-            # - Strong profile match AND (at least 1 keyword hit OR the profile is exclusive to this bucket)
-            # - OR >= 2 keyword hits even if profile is broader/unclassified (blocked for strict profiles)
-            if prof_match and (kw_hits or len(fspec.get('profiles') or ()) <= 2):
+            # Strict whitelist match: profile MUST be declared for this functional file.
+            if kw_hits or len(allowed_profiles) <= 2 or (step_id == 'book_outline' and profile == 'type_expression'):
                 basis = f'profile:{profile}' + (f'+kw:{",".join(kw_hits[:2])}' if kw_hits else '')
                 assignments.append((dir_name, fname, basis))
-                seen_targets.add(target)
-            elif len(kw_hits) >= 2 and profile not in _NO_CROSS_STEP_KW_PROFILES:
-                assignments.append((dir_name, fname, f'kw:{",".join(kw_hits[:3])}'))
                 seen_targets.add(target)
 
     if assignments:
@@ -304,6 +331,7 @@ def organize_workspace_materials(
         encoding='utf-8',
     )
 
+    purity = audit_step_materials(out_root, rules)
     accounted = len(assigned_unique_ids) + len(general_pool) + len(unenabled_pool)
     report = {
         'schema_version': 1,
@@ -315,6 +343,7 @@ def organize_workspace_materials(
         'general_pool_rows': len(general_pool),
         'unenabled_rows': len(unenabled_pool),
         'zero_loss_verified': accounted == len(rows),
+        'purity_audit': purity,
         'profile_distribution': dict(profile_counts.most_common()),
         'steps': step_reports,
     }
@@ -323,3 +352,53 @@ def organize_workspace_materials(
         encoding='utf-8',
     )
     return report
+
+
+def audit_step_materials(out_root: Path, rules: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Verify every step file against its declared profile whitelist and phase boundaries."""
+    cfg = rules or load_rules()
+    blocked = blocked_profiles_from_rules(cfg)
+    stray_profile_count = 0
+    legacy_meta_leak_count = 0
+    phase_leak_count = 0
+    issues: list[str] = []
+
+    for step in cfg.get('steps') or []:
+        sid = str(step.get('step_id') or '')
+        sdir = out_root / step['dir_name']
+        for fspec in step.get('functional_files') or []:
+            fname = fspec['filename']
+            allowed = set(fspec.get('profiles') or ())
+            fpath = sdir / fname
+            if not fpath.is_file():
+                continue
+            for line in fpath.read_text(encoding='utf-8').splitlines():
+                if not line.strip():
+                    continue
+                d = json.loads(line)
+                pr = str(d.get('profile') or '')
+                key = str(d.get('key') or '')
+                if pr in blocked:
+                    legacy_meta_leak_count += 1
+                    if len(issues) < 10:
+                        issues.append(f'legacy_meta_leak:{sid}/{fname}:{pr}:{key[:32]}')
+                if pr not in allowed:
+                    stray_profile_count += 1
+                    if len(issues) < 10:
+                        issues.append(f'stray_profile:{sid}/{fname}:{pr}:{key[:32]}')
+                if sid == 'story_cards' and (pr == 'opening' or any(tok in key for tok in _STORY_CARDS_BLOCKED_KEYS)):
+                    phase_leak_count += 1
+                    if len(issues) < 10:
+                        issues.append(f'phase_leak:{sid}/{fname}:{key[:32]}')
+                if sid == 'review_and_update' and pr == 'opening':
+                    phase_leak_count += 1
+                    if len(issues) < 10:
+                        issues.append(f'phase_leak:{sid}/{fname}:{key[:32]}')
+
+    return {
+        'stray_profile_count': stray_profile_count,
+        'legacy_meta_leak_count': legacy_meta_leak_count,
+        'phase_leak_count': phase_leak_count,
+        'all_passed': (stray_profile_count == 0 and legacy_meta_leak_count == 0 and phase_leak_count == 0),
+        'sample_issues': issues,
+    }

@@ -481,9 +481,24 @@ class SixStepWorkflowTests(unittest.TestCase):
             'single_volume': False,
         }, ensure_ascii=False)
         cards_json = json.dumps({
-            'world_cards': [{'id': 'w1', 'title': '门派规矩', 'rule': '内门禁私斗', 'limits': '违者废功'}],
+            'world_cards': [{
+                'id': 'w1',
+                'title': '门派规矩',
+                'rule': '内门禁私斗',
+                'limits': '违者废功',
+                'factions_and_hierarchy': '内门长老掌卷宗，外门弟子不得夜入藏书阁',
+                'time_and_terminology': '子时巡山换班，称内门执事为掌院',
+            }],
             'character_cards': [
-                {'id': 'c1', 'name': '林沉', 'role': '主角', 'want': '查明师兄死因'},
+                {
+                    'id': 'c1',
+                    'name': '林沉',
+                    'role': '主角',
+                    'want': '查明师兄死因',
+                    'decision_and_bias': '凡事先留后手，宁可多疑也不轻信口供',
+                    'moral_stance': '不伤无辜，但为查真相可破门规',
+                    'physical_state': '左肩旧伤未愈，夜寒时发僵',
+                },
                 {'id': 'c2', 'name': '沈青', 'role': '重要配角', 'want': '守住卷宗秘密'},
             ],
         }, ensure_ascii=False)
@@ -517,6 +532,8 @@ class SixStepWorkflowTests(unittest.TestCase):
         }, ensure_ascii=False)
         ch1_json = json.dumps({
             'title': '夜探残页',
+            'time_and_span': '深秋子时（刚过巡山换班）',
+            'location': '内门藏书阁三层偏窗与暗架',
             'pov': 'c1',
             'characters': ['c1'],
             'core_event': '林沉夜探藏书阁发现旧案残页',
@@ -691,6 +708,22 @@ class SixStepWorkflowTests(unittest.TestCase):
                 'sha256': 'mr',
                 'meaning': '完读率与收尾设计的结构性绑定关系。',
             },
+            {
+                'id': 'm_legacy_meta',
+                'key': '127.5_各板块设计应用对应表',
+                'profile': 'material_conversion',
+                'state': 'approved',
+                'sha256': 'lm',
+                'meaning': '旧流程设计应用对应表，含规则、代价、冲突与伏笔关键词。',
+            },
+            {
+                'id': 'm_struct',
+                'key': 'STRUCTURE_FLASHBACK',
+                'profile': 'type_expression',
+                'state': 'approved',
+                'sha256': 'st',
+                'meaning': '倒叙结构：先抛结果悬念再回溯因果。',
+            },
         ]
 
         class _DummyJournal:
@@ -701,20 +734,30 @@ class SixStepWorkflowTests(unittest.TestCase):
             ws = pathlib.Path(tmp)
             rep = organize_workspace_materials(ws, rows_override=sample_rows)
             self.assertTrue(rep['zero_loss_verified'])
+            self.assertTrue(rep['purity_audit']['all_passed'], rep['purity_audit'])
+            self.assertEqual(rep['purity_audit']['stray_profile_count'], 0)
+            self.assertEqual(rep['purity_audit']['legacy_meta_leak_count'], 0)
+            self.assertEqual(rep['purity_audit']['phase_leak_count'], 0)
 
             # Anti-leakage verification:
-            # 1. type_combination & 123.4 / 112.5 must NOT leak into step 2 story_cards
+            # 1. type_combination, 123.4, 112.5, and legacy material_conversion must NOT leak into step files
+            b_txt = (ws / 'materials_by_step' / '01_定方向写书纲' / '主线结构与开篇承诺.jsonl').read_text(encoding='utf-8')
             w_txt = (ws / 'materials_by_step' / '02_建世界卡和人物卡' / '世界规则与资源权限.jsonl').read_text(encoding='utf-8')
             r_txt = (ws / 'materials_by_step' / '02_建世界卡和人物卡' / '人物非对称关系与势力.jsonl').read_text(encoding='utf-8')
             f_txt = (ws / 'materials_by_step' / '04_写章节卡' / '伏笔埋设与回收.jsonl').read_text(encoding='utf-8')
+            self.assertIn('STRUCTURE_FLASHBACK', b_txt)
             self.assertNotIn('m_tc', w_txt)
             self.assertNotIn('m_g3', w_txt)
             self.assertNotIn('m_end', w_txt)
+            self.assertNotIn('m_legacy_meta', w_txt)
             self.assertNotIn('m_meta_rel', r_txt)
             self.assertNotIn('m_tc', f_txt)
 
             with Store(ws / 'proj', test_mode=True, create=True) as store:
                 dj = _DummyJournal(store)
+                # Blocked legacy profile must NOT leak even through Stage 2 fallback pool!
+                no_legacy = _step_materials(dj, 'story_cards', '各板块设计应用对应表 规则 代价', limit=4)
+                self.assertFalse(any(item['id'] == 'm_legacy_meta' for item in no_legacy))
                 # 2. Opening & ending gating in Step 4
                 early = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇 终章 结尾', limit=4, exclude_opening_only=False, exclude_ending_only=True)
                 late = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇 终章 结尾', limit=4, exclude_opening_only=True, exclude_ending_only=True)

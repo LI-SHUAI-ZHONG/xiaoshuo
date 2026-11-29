@@ -572,13 +572,17 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
 STORY_CARDS_PROMPT = (
     '你是资深小说设定与人设策划。严格围绕《书纲》及其 world_and_cast_needs，建立简短、立体、可直接给写作模型阅读的世界卡和人物卡。\n'
     '规则：\n'
-    '1. 世界卡只收会影响故事选择的规则（rule）、硬限制（limits）、地点（locations）、资源（resources）、权限（permissions）'
+    '1. 世界卡只收会影响故事选择的规则（rule，奇幻/科幻题材含力量体系与代价，现实题材写制度与生活硬规则）、硬限制（limits）、'
+    '地点（locations）、资源与交易/关键道具限制（resources）、权限（permissions）、'
+    '势力格局与阶层划分（factions_and_hierarchy）、时代历法/昼夜节律与专有术语（time_and_terminology）'
     '与结构性矛盾（structural_tension：无主角时仍在运转的制度或利益矛盾），不要写无关百科。\n'
     '2. 人物卡必须设计立体人设，并同时绑定世界观和剧情：\n'
     '   - identity_and_appearance（年龄、职业/社会身份、辨识度外貌或标志细节）\n'
     '   - public_persona（外在人设/面具：别人眼里的他是什么样）\n'
     '   - want（核心欲望）与 fear_and_bottom_line（内在软肋、最怕失去什么与底线）\n'
-    '   - personality（性格特点，如老人性格稳重、爱面子、固执）与 emotional_traits（情绪特点与应激反应，如一点就炸、遇事越急越沉默）\n'
+    '   - personality（性格特点）与 emotional_traits（情绪特点与应激反应）\n'
+    '   - decision_and_bias（认知偏差与决策风格：惯性误判与作选择的方式）\n'
+    '   - moral_stance（道德立场与破戒妥协条件）与 physical_state（当前身体/伤病/精力状态及日常节律）\n'
     '   - world_binding（与世界卡的绑定：处在什么规则/权限/资源位置、受哪条世界限制）\n'
     '   - story_function（剧情功能绑定：为本书哪条冲突、阻力、信息或镜像服务；无剧情功能不建卡）\n'
     '   - situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、'
@@ -586,10 +590,12 @@ STORY_CARDS_PROMPT = (
     'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、'
     'asymmetric_relations（人物关系数组，每项含 target_id、target_name、attitude、trust、knows_about_target，显式保留双向不对称认知）。\n'
     '只输出 JSON 对象：{"world_cards": [{"id": "w_...", "title": "...", "rule": "...", "limits": "...", '
-    '"locations": "...", "resources": "...", "permissions": "...", "structural_tension": "..."}], '
+    '"locations": "...", "resources": "...", "permissions": "...", "factions_and_hierarchy": "...", '
+    '"time_and_terminology": "...", "structural_tension": "..."}], '
     '"character_cards": [{"id": "c_...", "name": "...", "role": "...", "identity_and_appearance": "...", '
     '"public_persona": "...", "want": "...", "fear_and_bottom_line": "...", "personality": "...", '
-    '"emotional_traits": "...", "world_binding": "...", "story_function": "...", "situation": "...", '
+    '"emotional_traits": "...", "decision_and_bias": "...", "moral_stance": "...", "physical_state": "...", '
+    '"world_binding": "...", "story_function": "...", "situation": "...", '
     '"knowledge_scope": "...", "ability_limits": "...", "speech_and_habits": "...", '
     '"arc_start": "...", "arc_direction": "...", "asymmetric_relations": [...]}]}。'
 )
@@ -650,7 +656,8 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('locations', 'resources', 'permissions', 'structural_tension', 'cost', 'history'):
+        for opt in ('locations', 'resources', 'permissions', 'factions_and_hierarchy',
+                    'time_and_terminology', 'structural_tension', 'cost', 'history'):
             if _nonempty(w.get(opt)):
                 body[opt] = _nonempty(w.get(opt))
         specs.append((cid, 'world', body))
@@ -666,6 +673,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
         }
         for opt in ('identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                     'world_binding', 'story_function',
+                    'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
                     'speech_and_habits', 'arc_start', 'arc_direction', 'voice', 'behavior', 'boundaries'):
             if _nonempty(c.get(opt)):
@@ -838,7 +846,8 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 CHAPTER_CARD_PROMPT = (
     '你是资深小说章节策划。根据书纲、卷纲、最新人物卡/世界卡、待回收伏笔和上一章实际定稿进展，为本章写一份简明、可直接指导写手的《章节卡（章细纲）》。\n'
     '必填与核心要素：\n'
-    '- title（章名）、inherits_from（承接上章实际后果与开场局面）、pov（视角人物 ID）、characters（出场人物 ID 列表）、cast_notes（本章人物分工）\n'
+    '- title（章名）、inherits_from（承接上章实际后果与开场局面）、time_and_span（本章故事时间：昼夜/日期/距上章经过多久，保持真实时间流逝与作息）、'
+    'location（本章主场景地点与空间约束）、pov（视角人物 ID）、characters（出场人物 ID 列表）、cast_notes（本章人物分工）\n'
     '- core_event（一句话核心事件）、chapter_synopsis（本章模糊剧情梗概：100–200字写清整章来龙去脉）\n'
     '- plot_beats（3–5 条简明推进脉络数组：开场承接 → 遇阻升级 → 博弈/转折 → 抉择与代价 → 章末收束留钩；只定因果走势，不定死具体动作与对白）\n'
     '- goal（本章目标）、key_choice_and_cost（关键选择、权限与代价）、consequence（后果）、'
@@ -848,7 +857,8 @@ CHAPTER_CARD_PROMPT = (
     '1. 普通动作、对白、句式和具体情绪表演留给正文写手落笔决定，不要写逐动作剧本。\n'
     '2. 角色分布控制：每章控制合适的出场人数（通常 2–5 位有戏份角色），优先复用已有角色；只有承担明确剧情/阻力/信息/见证功能时才引入新角色，并在 cast_notes 中简述本章人物分工。\n'
     '3. 默认整章单场（scene_splits 为空数组）；确有明显时空或视角切换时，才在 scene_splits 中列出每场简短说明。\n'
-    '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "pov": "char_id", "characters": ["char_id", ...], '
+    '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "time_and_span": "...", "location": "...", '
+    '"pov": "char_id", "characters": ["char_id", ...], '
     '"cast_notes": "...", "core_event": "...", "chapter_synopsis": "...", "plot_beats": ["1. ...", "2. ...", "3. ..."], '
     '"goal": "...", "key_choice_and_cost": "...", "consequence": "...", "emotional_arc": "...", '
     '"knowledge_boundary": "...", "reader_gains": "...", "chapter_hook": "...", '
@@ -1005,7 +1015,8 @@ def run_chapter_card(
                 'visibility': 'public',
                 'updated_at_chapter': ch_idx,
             }
-            for opt in ('locations', 'resources', 'permissions', 'cost'):
+            for opt in ('locations', 'resources', 'permissions', 'factions_and_hierarchy',
+                        'time_and_terminology', 'structural_tension', 'cost'):
                 if _nonempty(w.get(opt)):
                     wbody[opt] = _nonempty(w.get(opt))
             card_specs.append((wid, 'world', wbody))
@@ -1020,7 +1031,10 @@ def run_chapter_card(
                 'visibility': 'public',
                 'updated_at_chapter': ch_idx,
             }
-            for opt in ('situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
+            for opt in ('identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+                        'decision_and_bias', 'moral_stance', 'physical_state',
+                        'personality', 'emotional_traits', 'world_binding', 'story_function',
+                        'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
                         'arc_start', 'arc_direction', 'voice'):
                 if _nonempty(c.get(opt)):
                     cbody[opt] = _nonempty(c.get(opt))
@@ -1064,8 +1078,9 @@ def run_chapter_card(
         'visibility': 'public',
         'updated_at_chapter': ch_idx,
     }
-    for opt in ('inherits_from', 'core_event', 'chapter_synopsis', 'key_choice_and_cost', 'emotional_arc',
-                'knowledge_boundary', 'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes'):
+    for opt in ('inherits_from', 'time_and_span', 'location', 'core_event', 'chapter_synopsis',
+                'key_choice_and_cost', 'emotional_arc', 'knowledge_boundary', 'reader_gains',
+                'chapter_hook', 'reader_promise', 'cast_notes'):
         if _nonempty(parsed.get(opt)):
             ch_body[opt] = _nonempty(parsed.get(opt))
     if words_hint:
@@ -1099,6 +1114,10 @@ def run_chapter_card(
             'story_time': str(base_order + s_idx - 1),
             'visibility': 'public',
         }
+        if ch_body.get('time_and_span'):
+            sc_body['time_and_span'] = ch_body['time_and_span']
+        if ch_body.get('location'):
+            sc_body['location'] = ch_body['location']
         if ch_body.get('chapter_synopsis'):
             sc_body['chapter_synopsis'] = ch_body['chapter_synopsis']
         if ch_body.get('plot_beats'):
