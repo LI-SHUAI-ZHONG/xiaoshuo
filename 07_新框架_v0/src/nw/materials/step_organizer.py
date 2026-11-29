@@ -29,6 +29,16 @@ MANIFEST_NAME = '步骤读取清单.json'
 RECONCILIATION_NAME = '分类对账单.json'
 
 _UNENABLED_STATES = frozenset({'quarantined', 'missing', 'suspended', 'blocked'})
+_NO_CROSS_STEP_KW_PROFILES = frozenset({'type_combination', 'type_link', 'opening'})
+_STORY_CARDS_BLOCKED_KEYS = ('黄金三章', '123.4_', '终章', '112.5_', '112.7_', '112.8_', '112.9_', '112.10_')
+_CHAR_RELATION_HINTS = (
+    '人物', '主角', '配角', '反派', '角色', '关系', '信任', '不对称', '权力',
+    '势力', '阵营', '情感', '债务', '立场', '师徒', '亲情', '爱情', '友情',
+    '宿敌', '背叛', '盟友', '对手', '家族', '人际', '社交',
+)
+_META_STRUCTURE_RELATION_EXCLUDES = (
+    '完读率', '黄金三章', '收尾设计', '终章', '三幕结构', '开篇吸引力', '合上书体验', '闭环结构',
+)
 
 
 def load_rules(rules_path: Path | None = None) -> dict[str, Any]:
@@ -84,6 +94,7 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
     seen_targets: set[tuple[str, str]] = set()
 
     for step in rules.get('steps') or []:
+        step_id = str(step.get('step_id') or '')
         dir_name = step['dir_name']
         for fspec in step.get('functional_files') or []:
             fname = fspec['filename']
@@ -93,14 +104,27 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
             prof_match = profile in set(fspec.get('profiles') or ())
             kw_hits = [kw for kw in (fspec.get('keywords') or ()) if kw.casefold() in searchable]
 
+            # Prevent opening/ending & genre-combination profiles from leaking into unrelated steps.
+            if step_id == 'story_cards' and any(tok in key for tok in _STORY_CARDS_BLOCKED_KEYS):
+                continue
+            if (
+                step_id == 'story_cards'
+                and fname == '人物非对称关系与势力.jsonl'
+                and profile == 'static_relation'
+            ):
+                if any(ex in key for ex in _META_STRUCTURE_RELATION_EXCLUDES):
+                    continue
+                if not any(h in searchable for h in _CHAR_RELATION_HINTS):
+                    continue
+
             # High-precision rule:
             # - Strong profile match AND (at least 1 keyword hit OR the profile is exclusive to this bucket)
-            # - OR >= 2 keyword hits even if profile is broader/unclassified
+            # - OR >= 2 keyword hits even if profile is broader/unclassified (blocked for strict profiles)
             if prof_match and (kw_hits or len(fspec.get('profiles') or ()) <= 2):
                 basis = f'profile:{profile}' + (f'+kw:{",".join(kw_hits[:2])}' if kw_hits else '')
                 assignments.append((dir_name, fname, basis))
                 seen_targets.add(target)
-            elif len(kw_hits) >= 2:
+            elif len(kw_hits) >= 2 and profile not in _NO_CROSS_STEP_KW_PROFILES:
                 assignments.append((dir_name, fname, f'kw:{",".join(kw_hits[:3])}'))
                 seen_targets.add(target)
 

@@ -657,7 +657,15 @@ class SixStepWorkflowTests(unittest.TestCase):
                 'profile': 'plot',
                 'state': 'approved',
                 'sha256': 'g3',
-                'meaning': '黄金三章必须在开篇前三章建立核心冲突、人物亮点与强追读钩子。',
+                'meaning': '黄金三章必须在开篇前三章建立核心冲突、规则边界、人物亮点与强追读钩子。',
+            },
+            {
+                'id': 'm_end',
+                'key': '112.5_终章设计',
+                'profile': 'opening',
+                'state': 'approved',
+                'sha256': 'end',
+                'meaning': '终章设计需要完成全书结局回应与不可逆收束，呼应开篇承诺。',
             },
             {
                 'id': 'm_mid',
@@ -667,6 +675,22 @@ class SixStepWorkflowTests(unittest.TestCase):
                 'sha256': 'mid',
                 'meaning': '常规章节推进需在前情基础上制造阻力升级与不可逆代价。',
             },
+            {
+                'id': 'm_tc',
+                'key': '悬疑×都市多题材组合',
+                'profile': 'type_combination',
+                'state': 'approved',
+                'sha256': 'tc',
+                'meaning': '多类型融合时注意悬念、伏笔、规则、代价与制度冲突的调和。',
+            },
+            {
+                'id': 'm_meta_rel',
+                'key': '123.14_完读率优化 / 112.5_收尾设计 / 绑定',
+                'profile': 'static_relation',
+                'state': 'approved',
+                'sha256': 'mr',
+                'meaning': '完读率与收尾设计的结构性绑定关系。',
+            },
         ]
 
         class _DummyJournal:
@@ -675,14 +699,37 @@ class SixStepWorkflowTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             ws = pathlib.Path(tmp)
-            organize_workspace_materials(ws, rows_override=sample_rows)
+            rep = organize_workspace_materials(ws, rows_override=sample_rows)
+            self.assertTrue(rep['zero_loss_verified'])
+
+            # Anti-leakage verification:
+            # 1. type_combination & 123.4 / 112.5 must NOT leak into step 2 story_cards
+            w_txt = (ws / 'materials_by_step' / '02_建世界卡和人物卡' / '世界规则与资源权限.jsonl').read_text(encoding='utf-8')
+            r_txt = (ws / 'materials_by_step' / '02_建世界卡和人物卡' / '人物非对称关系与势力.jsonl').read_text(encoding='utf-8')
+            f_txt = (ws / 'materials_by_step' / '04_写章节卡' / '伏笔埋设与回收.jsonl').read_text(encoding='utf-8')
+            self.assertNotIn('m_tc', w_txt)
+            self.assertNotIn('m_g3', w_txt)
+            self.assertNotIn('m_end', w_txt)
+            self.assertNotIn('m_meta_rel', r_txt)
+            self.assertNotIn('m_tc', f_txt)
+
             with Store(ws / 'proj', test_mode=True, create=True) as store:
                 dj = _DummyJournal(store)
-                early = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇', limit=4, exclude_opening_only=False)
-                late = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇', limit=4, exclude_opening_only=True)
+                # 2. Opening & ending gating in Step 4
+                early = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇 终章 结尾', limit=4, exclude_opening_only=False, exclude_ending_only=True)
+                late = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇 终章 结尾', limit=4, exclude_opening_only=True, exclude_ending_only=True)
+                ending = _step_materials(dj, 'chapter_card', '章节 冲突 终章 结尾', limit=4, exclude_opening_only=True, exclude_ending_only=False)
                 self.assertTrue(any('123.4_黄金三章规则' in item['key'] for item in early))
+                self.assertFalse(any('112.5_终章设计' in item['key'] for item in early))
                 self.assertFalse(any('123.4_黄金三章规则' in item['key'] for item in late))
-                self.assertTrue(any('章节冲突升级与转折' in item['key'] for item in late))
+                self.assertFalse(any('112.5_终章设计' in item['key'] for item in late))
+                self.assertTrue(any('112.5_终章设计' in item['key'] for item in ending))
+
+                # 3. Single-genre skip in Step 1
+                single_g = _step_materials(dj, 'book_outline', '多类型 融合 悬疑 都市', limit=4, exclude_filenames=('多类型组合与冲突.jsonl',))
+                multi_g = _step_materials(dj, 'book_outline', '多类型 融合 悬疑 都市', limit=4)
+                self.assertFalse(any(item['id'] == 'm_tc' for item in single_g))
+                self.assertTrue(any(item['id'] == 'm_tc' for item in multi_g))
 
 
 if __name__ == '__main__':

@@ -444,11 +444,20 @@ _OPENING_ONLY_TOKENS = (
     '黄金三章', '123.4_', '112.1_', '112.2_', '112.3_', '112.4_',
     '第一句话设计', '第一页信息释放', '开篇场景选择',
 )
+_ENDING_ONLY_TOKENS = (
+    '终章', '大结局', '112.5_', '112.6_', '112.7_', '112.8_', '112.9_', '112.10_',
+    '结尾余波', '结尾类型', '结尾与开篇呼应', '结尾的不可逆性', '最后一句话设计',
+)
 
 
 def _is_opening_only_material(item: dict[str, Any]) -> bool:
     key = str(item.get('key') or '')
     return any(tok in key for tok in _OPENING_ONLY_TOKENS)
+
+
+def _is_ending_only_material(item: dict[str, Any]) -> bool:
+    key = str(item.get('key') or '')
+    return any(tok in key for tok in _ENDING_ONLY_TOKENS)
 
 
 def _step_materials(
@@ -458,18 +467,23 @@ def _step_materials(
     *,
     limit: int = 4,
     exclude_opening_only: bool = False,
+    exclude_ending_only: bool = False,
+    exclude_filenames: tuple[str, ...] = (),
 ) -> list[dict[str, str]]:
     from nw.step_materials_reader import retrieve_step_materials
-    fetch_limit = limit + 4 if exclude_opening_only else limit
+    extra = (4 if exclude_opening_only else 0) + (4 if exclude_ending_only else 0)
     items = retrieve_step_materials(
         journal.store.directory.parent,
         step_id,
         query_text,
-        limit=fetch_limit,
+        exclude_filenames=exclude_filenames,
+        limit=limit + extra,
         test_mode=journal.store.test_mode,
     )
     if exclude_opening_only:
         items = [it for it in items if not _is_opening_only_material(it)]
+    if exclude_ending_only:
+        items = [it for it in items if not _is_ending_only_material(it)]
     return items[:limit]
 
 
@@ -504,7 +518,11 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         ' '.join(str(x) for x in (prefs.get('structure_ids') or ())),
         '黄金三章 开篇 读者承诺',
     ])
-    mats = _step_materials(j, 'book_outline', q_terms, limit=5)
+    single_genre = len(prefs.get('genre_ids') or ()) <= 1
+    mats = _step_materials(
+        j, 'book_outline', q_terms, limit=5,
+        exclude_filenames=('多类型组合与冲突.jsonl',) if single_genre else (),
+    )
     usage_rules = _step_usage_rules(j, 'book_outline')
     from nw.craft_specs import build_direction_specs_summary, build_stage_craft_spec_packet
     craft_specs = _load_craft_specs(j)
@@ -909,23 +927,35 @@ def run_chapter_card(
     prev_tail = _previous_accepted_prose_tail(j.store, snap)
     prefs = _wizard_prefs(j)
     words_hint = _target_words_hint(prefs)
+    vol_body = volume_outline['body'] if volume_outline else {}
+    pacing_window = _slice_pacing_table(vol_body.get('pacing_table'), ch_idx)
+    vol_body_for_prompt = {k: v for k, v in vol_body.items() if k != 'pacing_table'} if vol_body else {}
+    cast_recency = _cast_appearance_recency(chars, prev_chapters, ch_idx)
+
+    tc = prefs.get('target_chapters')
+    is_ending_chapter = (
+        (isinstance(tc, int) and tc > 3 and ch_idx >= tc - 2)
+        or any(
+            any(tok in f"{r.get('beat_role', '')} {r.get('promise_slot', '')}" for tok in ('收束', '终局', '大结局', '尾声', '终章'))
+            for r in (pacing_window.get('current') or ())
+        )
+    )
     q_terms = ' '.join([
-        str((volume_outline or {}).get('body', {}).get('goal') or ''),
+        str(vol_body.get('goal') or ''),
         str((book_outline or {}).get('body', {}).get('conflict') or ''),
         '章节 视角 知情 伏笔 钩子 角色分布',
         '黄金三章 开篇 第一页' if ch_idx <= 3 else '',
+        '终章 结尾 收束 呼应' if is_ending_chapter else '',
     ])
     mats = _step_materials(
-        j, 'chapter_card', q_terms, limit=4, exclude_opening_only=(ch_idx > 3),
+        j, 'chapter_card', q_terms, limit=4,
+        exclude_opening_only=(ch_idx > 3),
+        exclude_ending_only=(not is_ending_chapter),
     )
     usage_rules = _step_usage_rules(j, 'chapter_card')
     from nw.craft_specs import build_stage_craft_spec_packet
     craft_specs = _load_craft_specs(j)
     craft_pacing = build_stage_craft_spec_packet('scene_design', 'chapter', craft_specs)
-    vol_body = volume_outline['body'] if volume_outline else {}
-    pacing_window = _slice_pacing_table(vol_body.get('pacing_table'), ch_idx)
-    vol_body_for_prompt = {k: v for k, v in vol_body.items() if k != 'pacing_table'} if vol_body else {}
-    cast_recency = _cast_appearance_recency(chars, prev_chapters, ch_idx)
 
     payload = {
         'chapter_index': ch_idx,

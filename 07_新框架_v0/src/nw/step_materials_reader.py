@@ -111,6 +111,7 @@ def retrieve_step_materials(
     query_text: str,
     *,
     functional_hint: str = '',
+    exclude_filenames: set[str] | frozenset[str] | tuple[str, ...] = (),
     limit: int = 4,
     max_chars: int = 360,
     test_mode: bool = False,
@@ -120,6 +121,7 @@ def retrieve_step_materials(
     q_fold = q_clean.casefold()
     words = _keywords([q_clean, functional_hint]) if (q_clean or functional_hint) else set()
     hint_fold = (functional_hint or '').strip().casefold()
+    excluded_fnames = set(exclude_filenames or ())
 
     picked: list[dict[str, str]] = []
     seen_ids: set[str] = set()
@@ -137,6 +139,8 @@ def retrieve_step_materials(
         )
         for fspec in ordered_files:
             fname = fspec['filename']
+            if fname in excluded_fnames:
+                continue
             ftitle = str(fspec.get('title') or fname)
             r_order = int(fspec.get('retrieval_order', 99))
             hint_boost = 15 if (hint_fold and (hint_fold in fname.casefold() or hint_fold in ftitle.casefold())) else 0
