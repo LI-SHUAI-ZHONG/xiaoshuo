@@ -12,6 +12,7 @@ never inherit deleted events.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from uuid import uuid4
 
@@ -73,6 +74,7 @@ def apply_post_acceptance_card_updates(
     char_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'character'}
     world_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'world'}
     promise_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'promise'}
+    volume_ids = [cid for cid, c in active_by_id.items() if c['kind'] == 'volume']
     chapter_cards_by_idx = {
         c['body'].get('updated_at_chapter'): cid
         for cid, c in active_by_id.items()
@@ -95,17 +97,17 @@ def apply_post_acceptance_card_updates(
         ch_idx = chapter.index
 
         # 0. Record concise actual_summary on the accepted chapter card for Chapter N+1 handoff.
+        try:
+            prose = store.get('draft', delta.draft_id).text.strip()
+        except Exception:
+            prose = ''
+        op_notes = [
+            f"{op.get('predicate')}={_fmt(op.get('new_value'))}"
+            for op in (delta.operations or [])[:5]
+            if op.get('predicate') and _fmt(op.get('new_value'))
+        ]
         ch_cid = chapter_cards_by_idx.get(ch_idx) or (f'chapter_{ch_idx}' if f'chapter_{ch_idx}' in active_by_id else None)
         if ch_cid and ch_cid in active_by_id:
-            try:
-                prose = store.get('draft', delta.draft_id).text.strip()
-            except Exception:
-                prose = ''
-            op_notes = [
-                f"{op.get('predicate')}={_fmt(op.get('new_value'))}"
-                for op in (delta.operations or [])[:5]
-                if op.get('predicate') and _fmt(op.get('new_value'))
-            ]
             tail_excerpt = prose[-180:] if len(prose) > 180 else prose
             summary_parts = [f'定稿正文约{len(prose)}字']
             if op_notes:
@@ -114,6 +116,38 @@ def apply_post_acceptance_card_updates(
                 summary_parts.append('章末实写：' + tail_excerpt.replace('\n', ' '))
             ch_body = get_mut_body(ch_cid, ch_idx)
             ch_body['actual_summary'] = '｜'.join(summary_parts)[:900]
+
+        # 0b. Calibrate the volume card's persisted pacing_table row(s) covering ch_idx.
+        for vid in volume_ids:
+            v_orig = active_by_id[vid]['body']
+            raw_pt = v_orig.get('pacing_table')
+            if not isinstance(raw_pt, list) or not raw_pt:
+                continue
+            v_body = get_mut_body(vid, ch_idx)
+            pt_rows = [dict(r) for r in (v_body.get('pacing_table') or raw_pt) if isinstance(r, dict)]
+            touched = False
+            for r_idx, row in enumerate(pt_rows, 1):
+                cs = row.get('chapter_start')
+                ce = row.get('chapter_end')
+                if type(cs) is not int or cs < 1:
+                    nums = [int(m) for m in re.findall(r'\d+', str(row.get('chapter_range') or ''))]
+                    if len(nums) >= 2:
+                        cs, ce = nums[0], max(nums[0], nums[1])
+                    elif len(nums) == 1:
+                        cs, ce = nums[0], nums[0]
+                    else:
+                        cs, ce = r_idx, r_idx
+                elif type(ce) is not int or ce < cs:
+                    ce = cs
+                if cs <= ch_idx <= ce:
+                    row['status'] = 'done' if ch_idx >= ce else 'in_progress'
+                    brief_note = f'第{ch_idx}章定稿（约{len(prose)}字）'
+                    if op_notes:
+                        brief_note += '：' + '；'.join(op_notes[:2])
+                    row['actual_note'] = _append_note(row.get('actual_note'), brief_note, max_len=400)
+                    touched = True
+            if touched:
+                v_body['pacing_table'] = pt_rows
 
         if not delta.operations:
             continue

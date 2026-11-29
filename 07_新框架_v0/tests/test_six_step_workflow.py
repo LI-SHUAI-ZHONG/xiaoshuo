@@ -469,6 +469,183 @@ class SixStepWorkflowTests(unittest.TestCase):
                 kb_reply_msg = provider.calls[2][-1]['content']
                 self.assertIn('双向非对称信任与防备', kb_reply_msg)
 
+    def test_craft_specs_pacing_table_and_cast_recency(self) -> None:
+        from nw.craft_specs import compile_craft_spec, save_craft_spec
+
+        book_json = json.dumps({
+            'title': '长卷测试',
+            'protagonist_want': '查明旧案并立足江湖',
+            'conflict': '门派暗流与旧案追凶',
+            'cost': '暴露真实身份',
+            'ending_direction': '揭开真相并重塑秩序',
+            'single_volume': False,
+        }, ensure_ascii=False)
+        cards_json = json.dumps({
+            'world_cards': [{'id': 'w1', 'title': '门派规矩', 'rule': '内门禁私斗', 'limits': '违者废功'}],
+            'character_cards': [
+                {'id': 'c1', 'name': '林沉', 'role': '主角', 'want': '查明师兄死因'},
+                {'id': 'c2', 'name': '沈青', 'role': '重要配角', 'want': '守住卷宗秘密'},
+            ],
+        }, ensure_ascii=False)
+        vol_json = json.dumps({
+            'title': '第一卷 · 暗流',
+            'goal': '进入内门拿到旧案卷宗',
+            'turn': '卷宗被毁，反倒引出幕后真凶',
+            'pacing_table': [
+                {
+                    'chapter_range': '第1章',
+                    'tension_level': '中',
+                    'beat_role': '开篇破局',
+                    'promise_slot': '埋下旧案残页伏笔',
+                    'hook_direction': '夜探藏书阁被盯上',
+                },
+                {
+                    'chapter_range': '第2章',
+                    'tension_level': '重',
+                    'beat_role': '升级试探',
+                    'promise_slot': '推进残页线索',
+                    'hook_direction': '沈青亮出底牌',
+                },
+                {
+                    'chapter_range': '第3-4章',
+                    'tension_level': '爆发',
+                    'beat_role': '小高潮对决',
+                    'promise_slot': '回收残页伏笔',
+                    'hook_direction': '引出更高层黑手',
+                },
+            ],
+        }, ensure_ascii=False)
+        ch1_json = json.dumps({
+            'title': '夜探残页',
+            'pov': 'c1',
+            'characters': ['c1'],
+            'core_event': '林沉夜探藏书阁发现旧案残页',
+            'goal': '拿到残页脱身',
+            'consequence': '拿到残页但留下脚印',
+        }, ensure_ascii=False)
+        ch1_prose = '夜风掠过屋檐，林沉推开藏书阁偏窗，在最底层案卷里抽出一张焦边残页，转身跃出窗外时鞋底蹭落半片瓦灰。'
+        review_pass_json = json.dumps({
+            'recommendation': 'pass',
+            'notes': '节奏准确，完成开篇破局与残页伏笔。',
+            'core_changes': [],
+        }, ensure_ascii=False)
+        idx_page = ch1_prose.index('抽出一张焦边残页')
+        extract_json = json.dumps({
+            'operations': [
+                {
+                    'op': 'set',
+                    'entity_id': 'c1',
+                    'predicate': 'clue_obtained',
+                    'holder': 'WORLD',
+                    'claim': 'fact',
+                    'story_order': 1,
+                    'disclosure_order': [1, 1, 0],
+                    'expected_old': None,
+                    'new_value': '取得旧案焦边残页',
+                    'evidence': [{'draft_id': '__DRAFT_ID__', 'text_sha256': '__DRAFT_SHA__', 'start': idx_page, 'end': idx_page + 8}],
+                },
+            ],
+        }, ensure_ascii=False)
+        ch2_json = json.dumps({
+            'title': '暗室试探',
+            'pov': 'c1',
+            'characters': ['c1', 'c2'],
+            'core_event': '沈青借盘查试探林沉',
+            'goal': '稳住身份并套出情报',
+            'consequence': '两人互相试出底细',
+        }, ensure_ascii=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project_dir = pathlib.Path(tmp) / 'proj'
+            with Store(project_dir, test_mode=True, create=True) as store:
+                store.init_project('长卷测试')
+                store.add_brief('江湖门派旧案追凶', '节奏紧凑')
+                for domain in ('world', 'cast', 'plot_pacing', 'voice'):
+                    sp = compile_craft_spec(domain, ['GENRE_WUXIA'], target_words=200000)
+                    save_craft_spec(store, domain, sp)
+                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+
+                # 1. Run Steps 1-4 for Chapter 1
+                provider1 = ScriptedProvider([book_json, cards_json, vol_json, ch1_json])
+                job1 = start_job(store, JobRequest('design', design_scope='book',
+                                                   budget=Budget(max_calls=20, context_char_limit=150000, output_limit=4096, max_revisions=2),
+                                                   planning_hierarchy=True, creative_workflow=True))
+                res1 = resume_job(store, job1.id, provider1, _make_config())
+                self.assertEqual(res1.status, 'DONE', res1.reason)
+                self.assertEqual(len(provider1.calls), 4)
+
+                # Verify Step 1-4 received their domain Craft Specs (and NOT voice)
+                p1 = json.loads(provider1.calls[0][-1]['content'])
+                p2 = json.loads(provider1.calls[1][-1]['content'])
+                p3 = json.loads(provider1.calls[2][-1]['content'])
+                p4 = json.loads(provider1.calls[3][-1]['content'])
+                self.assertIn('craft_plot_pacing_spec', p1)
+                self.assertIn('craft_world_spec', p2)
+                self.assertIn('craft_cast_spec', p2)
+                self.assertIn('craft_relations_spec', p2)
+                self.assertIn('craft_plot_pacing_spec', p3)
+                self.assertIn('craft_pacing_spec', p4)
+                self.assertNotIn('voice_spec', p1)
+                self.assertNotIn('voice_spec', p4)
+
+                # Verify Step 4 Ch1 got sliced volume_pacing_window, not raw full pacing_table in volume_outline
+                self.assertNotIn('pacing_table', p4['volume_outline'])
+                win1 = p4['volume_pacing_window']
+                self.assertEqual(len(win1['current']), 1)
+                self.assertEqual(win1['current'][0]['chapter_range'], '第1章')
+                self.assertEqual(win1['upcoming'][0]['chapter_range'], '第2章')
+
+                # 2. Draft + Review + Accept Chapter 1 (Step 5-6)
+                scenes = store.list('scene')
+                self.assertEqual(len(scenes), 1)
+                scene_id = scenes[0].id
+
+                class _DynamicExtractProvider:
+                    name = 'fake'
+                    def __init__(self, responses: list[str]) -> None:
+                        self._responses = list(responses)
+                    def generate(self, messages: list[dict], **params) -> GenResult:
+                        txt = self._responses.pop(0)
+                        if '__DRAFT_ID__' in txt:
+                            payload = json.loads(messages[-1]['content'])
+                            d_id = payload['draft']['id']
+                            d_sha = payload['evidence_format']['text_sha256']
+                            txt = txt.replace('__DRAFT_ID__', d_id).replace('__DRAFT_SHA__', d_sha)
+                        return GenResult(text=txt, finish_reason='complete', usage={'total_tokens': 100}, request_id='req', raw={})
+
+                fact_review_json = json.dumps({'findings': []}, ensure_ascii=False)
+                w_prov = _DynamicExtractProvider([ch1_prose, review_pass_json, extract_json, fact_review_json])
+                job_w = start_job(store, JobRequest('write', scene_ids=[scene_id],
+                                                    budget=Budget(max_calls=20, context_char_limit=150000, output_limit=4096, max_revisions=2)))
+                res_w = resume_job(store, job_w.id, w_prov, _make_config(), decision=lambda gate, target: {'action': 'accept', 'reason': 'ok'})
+                self.assertEqual(res_w.status, 'DONE', res_w.reason)
+
+                # Verify Step 6 acceptance wrote back status='done' & actual_note to volume_1 pacing_table!
+                snap = revision_state(store, current_head(store, 'main'))
+                vol_entry = next(s for s in snap['settings'] if s['card_id'] == 'volume_1')
+                vol_card = read_card(store, CardRef(vol_entry['card_id'], vol_entry['version']))
+                pt_after = vol_card['body']['pacing_table']
+                self.assertEqual(pt_after[0]['status'], 'done')
+                self.assertIn('第1章定稿', pt_after[0]['actual_note'])
+                self.assertEqual(pt_after[1]['status'], 'planned')
+
+                # 3. Design Chapter 2 and verify previous pacing row + cast_appearance_recency
+                provider2 = ScriptedProvider([ch2_json])
+                job2 = start_job(store, JobRequest('design', design_scope='chapter',
+                                                   budget=Budget(max_calls=10, context_char_limit=150000, output_limit=4096, max_revisions=2),
+                                                   planning_hierarchy=True, creative_workflow=True))
+                res2 = resume_job(store, job2.id, provider2, _make_config())
+                self.assertEqual(res2.status, 'DONE', res2.reason)
+                p4_ch2 = json.loads(provider2.calls[0][-1]['content'])
+                win2 = p4_ch2['volume_pacing_window']
+                self.assertEqual(win2['previous'][0]['status'], 'done')
+                self.assertEqual(win2['current'][0]['chapter_range'], '第2章')
+                recency = {r['id']: r for r in p4_ch2['cast_appearance_recency']}
+                self.assertEqual(recency['c1']['last_appeared_chapter'], 1)
+                self.assertEqual(recency['c1']['chapters_since_last'], 1)
+                self.assertIsNone(recency['c2']['last_appeared_chapter'])
+
 
 if __name__ == '__main__':
     unittest.main()

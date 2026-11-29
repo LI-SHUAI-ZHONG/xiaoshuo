@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import json
+import re
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -335,6 +336,110 @@ def _wizard_prefs(journal: Journal) -> dict[str, Any]:
     return dict(prefs) if isinstance(prefs, dict) else {}
 
 
+def _load_craft_specs(journal: Journal) -> dict[str, dict[str, Any] | None]:
+    from nw.craft_specs import load_all_craft_specs
+    return load_all_craft_specs(journal.store, wizard=_wizard_prefs(journal))
+
+
+def _parse_chapter_bounds(row: dict[str, Any], fallback_idx: int) -> tuple[int, int]:
+    ci = row.get('chapter_index')
+    if type(ci) is int and ci >= 1:
+        return ci, ci
+    cs = row.get('chapter_start')
+    ce = row.get('chapter_end')
+    if type(cs) is int and cs >= 1:
+        return cs, ce if (type(ce) is int and ce >= cs) else cs
+    text = str(row.get('chapter_range') or '')
+    nums = [int(m) for m in re.findall(r'\d+', text)]
+    if len(nums) >= 2:
+        return nums[0], max(nums[0], nums[1])
+    if len(nums) == 1:
+        return nums[0], nums[0]
+    return fallback_idx, fallback_idx
+
+
+def _normalize_pacing_table(raw_table: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_table, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_table, 1):
+        if not isinstance(item, dict):
+            continue
+        start, end = _parse_chapter_bounds(item, idx)
+        ch_range = _nonempty(
+            item.get('chapter_range'),
+            f'第{start}章' if start == end else f'第{start}-{end}章',
+        )
+        row: dict[str, Any] = {
+            'chapter_range': ch_range,
+            'chapter_start': start,
+            'chapter_end': end,
+            'tension_level': _nonempty(item.get('tension_level'), '中'),
+            'beat_role': _nonempty(item.get('beat_role'), '推进'),
+            'status': _nonempty(item.get('status'), 'planned'),
+        }
+        if _nonempty(item.get('promise_slot')):
+            row['promise_slot'] = _nonempty(item.get('promise_slot'))
+        if _nonempty(item.get('hook_direction')):
+            row['hook_direction'] = _nonempty(item.get('hook_direction'))
+        if _nonempty(item.get('actual_note')):
+            row['actual_note'] = _nonempty(item.get('actual_note'))
+        out.append(row)
+    return out
+
+
+def _slice_pacing_table(pacing_table: Any, chapter_index: int) -> dict[str, list[dict[str, Any]]]:
+    rows = _normalize_pacing_table(pacing_table)
+    if not rows:
+        return {}
+    previous = [r for r in rows if r['chapter_end'] < chapter_index][-2:]
+    current = [r for r in rows if r['chapter_start'] <= chapter_index <= r['chapter_end']]
+    upcoming = [r for r in rows if r['chapter_start'] > chapter_index][:2]
+    if not (previous or current or upcoming):
+        return {}
+    return {
+        **({'previous': previous} if previous else {}),
+        **({'current': current} if current else {}),
+        **({'upcoming': upcoming} if upcoming else {}),
+    }
+
+
+def _cast_appearance_recency(
+    chars: list[dict[str, Any]],
+    prev_chapters: list[dict[str, Any]],
+    current_chapter_index: int,
+) -> list[dict[str, Any]]:
+    if not chars or not prev_chapters:
+        return []
+    last_seen: dict[str, int] = {}
+    for ch in prev_chapters:
+        body = ch.get('body') or {}
+        idx = body.get('updated_at_chapter')
+        if type(idx) is not int:
+            m = re.search(r'(\d+)$', str(ch.get('card_id') or ''))
+            idx = int(m.group(1)) if m else 0
+        if idx <= 0:
+            continue
+        appeared = set(body.get('characters') or ())
+        if body.get('pov'):
+            appeared.add(body['pov'])
+        for cid in appeared:
+            if cid not in last_seen or idx > last_seen[cid]:
+                last_seen[cid] = idx
+    out: list[dict[str, Any]] = []
+    for c in chars:
+        cid = c['card_id']
+        seen = last_seen.get(cid)
+        out.append({
+            'id': cid,
+            'name': str(c['body'].get('name') or cid),
+            'role': str(c['body'].get('role') or ''),
+            'last_appeared_chapter': seen,
+            'chapters_since_last': (current_chapter_index - seen) if seen is not None else None,
+        })
+    return out
+
+
 def _step_materials(journal: Journal, step_id: str, query_text: str, *, limit: int = 4) -> list[dict[str, str]]:
     from nw.step_materials_reader import retrieve_step_materials
     return retrieve_step_materials(
@@ -378,10 +483,16 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
     ])
     mats = _step_materials(j, 'book_outline', q_terms, limit=5)
     usage_rules = _step_usage_rules(j, 'book_outline')
+    from nw.craft_specs import build_direction_specs_summary, build_stage_craft_spec_packet
+    craft_specs = _load_craft_specs(j)
+    craft_plot = build_stage_craft_spec_packet('plot_design', 'book', craft_specs)
+    craft_summary = build_direction_specs_summary(craft_specs)
     payload = {
         'brief': {'text': brief.text, 'constraints': brief.constraints},
         'approved_direction': approved_direction,
         **({'wizard_preferences': prefs} if prefs else {}),
+        **({'craft_specs_summary': craft_summary} if craft_summary else {}),
+        **({'craft_plot_pacing_spec': craft_plot} if craft_plot else {}),
         **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
     }
@@ -468,11 +579,19 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
     ])
     mats = _step_materials(j, 'story_cards', q_terms, limit=5)
     usage_rules = _step_usage_rules(j, 'story_cards')
+    from nw.craft_specs import build_stage_craft_spec_packet
+    craft_specs = _load_craft_specs(j)
+    craft_world = build_stage_craft_spec_packet('world_design', 'book', craft_specs)
+    craft_cast = build_stage_craft_spec_packet('character_design', 'book', craft_specs)
+    craft_rels = build_stage_craft_spec_packet('static_relations', 'book', craft_specs)
     payload = {
         'brief': {'text': brief.text, 'constraints': brief.constraints},
         'book_outline': book_outline['body'],
         'existing_cards': [{'card_id': c['card_id'], 'kind': c['kind'], 'body': c['body']} for c in existing],
         **({'wizard_preferences': prefs} if prefs else {}),
+        **({'craft_world_spec': craft_world} if craft_world else {}),
+        **({'craft_cast_spec': craft_cast} if craft_cast else {}),
+        **({'craft_relations_spec': craft_rels} if craft_rels else {}),
         **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
     }
@@ -540,14 +659,19 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
 # ── Step 3: 写卷纲 ─────────────────────────────────────────────────────────
 
 VOLUME_OUTLINE_PROMPT = (
-    '你是资深小说分卷策划。根据《书纲》和已有世界卡/人物卡，写一份可直接阅读的本卷《卷纲》。'
+    '你是资深小说分卷策划。根据《书纲》、已有世界卡/人物卡与剧情节奏基座（craft_plot_pacing_spec，如有），写一份可直接阅读的本卷《卷纲》。'
     '写清：本卷起手局面（opening_situation）、本卷目标（goal）、本卷核心对手/阻力（volume_antagonist）、'
     '经过哪些关键选择（key_choices）、核心转折（turn）、到卷末局面怎样改变（ending_shift）、'
-    '本卷埋设/推进/回收的伏笔安排（volume_promises）、本卷总体推进概要（chapter_outline_summary），'
-    '以及可供第4步逐章领取的粗纲推进列表（chapter_roadmap：字符串数组，每项简述一章的核心推进任务）。'
+    '本卷埋设/推进/回收的伏笔安排（volume_promises）、本卷总体推进概要（chapter_outline_summary）、'
+    '可供第4步逐章领取的粗纲推进列表（chapter_roadmap：字符串数组，每项简述一章的核心推进任务），'
+    '以及持久化保存的《卷级节奏表》（pacing_table：数组，按单章或2–3章区间编排结构性节奏槽位，每项含 '
+    'chapter_range、tension_level[轻/中/重/爆发]、beat_role[如破局/蓄势/升级/代价反转/喘息埋钩/卷末高潮]、'
+    'promise_slot[伏笔埋收位]、hook_direction[章末钩子方向]；只定节奏波峰波谷与功能槽位，不写死具体对白细节）。'
     '只输出 JSON 对象：{"title": "...", "opening_situation": "...", "goal": "...", "volume_antagonist": "...", '
     '"key_choices": "...", "turn": "...", "ending_shift": "...", "volume_promises": "...", '
-    '"chapter_outline_summary": "...", "chapter_roadmap": ["第1章：...", "第2章：..."]}。'
+    '"chapter_outline_summary": "...", "chapter_roadmap": ["第1章：...", "第2章：..."], '
+    '"pacing_table": [{"chapter_range": "第1章", "tension_level": "中", "beat_role": "破局立矛盾", '
+    '"promise_slot": "...", "hook_direction": "..."}]}。'
 )
 
 
@@ -571,6 +695,29 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             f"转折：{book_body.get('key_turns')}" if book_body.get('key_turns') else '',
             f"收束：{book_body.get('ending_direction')}" if book_body.get('ending_direction') else '',
         ) if x]
+        default_pacing = _normalize_pacing_table([
+            {
+                'chapter_range': '第1章',
+                'tension_level': '中',
+                'beat_role': '开篇破局',
+                'promise_slot': _nonempty(book_body.get('opening_hook'), '立住核心冲突与疑点'),
+                'hook_direction': '章末留出推进疑点或迫近代价',
+            },
+            {
+                'chapter_range': '第2章',
+                'tension_level': '重',
+                'beat_role': '升级与关键抉择',
+                'promise_slot': _nonempty(book_body.get('key_turns'), '推进核心矛盾并付出代价'),
+                'hook_direction': '抉择后果显现，逼近终局摊牌',
+            },
+            {
+                'chapter_range': '第3章',
+                'tension_level': '爆发',
+                'beat_role': '收束与回应',
+                'promise_slot': _nonempty(book_body.get('ending_echo'), '回收前文伏笔并回应主题'),
+                'hook_direction': '落定余韵',
+            },
+        ])
         body: dict[str, Any] = {
             'title': f"第一卷 · {book_body.get('title', '全卷')}",
             'opening_situation': _nonempty(book_body.get('opening_hook') or book_body.get('conflict'), '沿用书纲开局'),
@@ -579,6 +726,7 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             'turn': _nonempty(book_body.get('key_turns'), book_body.get('choice', '沿用书纲转折')),
             'ending_shift': _nonempty(book_body.get('ending_direction'), '沿用书纲结局'),
             'reused_from_book': True,
+            'pacing_table': default_pacing,
             'visibility': 'public',
         }
         if _nonempty(book_body.get('antagonist_force')):
@@ -597,12 +745,16 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
     prefs = _wizard_prefs(j)
     mats = _step_materials(j, 'volume_outline', str(book_body.get('conflict') or book_body.get('title') or ''), limit=4)
     usage_rules = _step_usage_rules(j, 'volume_outline')
+    from nw.craft_specs import build_stage_craft_spec_packet
+    craft_specs = _load_craft_specs(j)
+    craft_plot = build_stage_craft_spec_packet('plot_design', 'volume', craft_specs)
     payload = {
         'volume_index': volume_index,
         'book_outline': book_body,
         'world_cards': [c['body'] for c in active if c['kind'] == 'world'],
         'character_cards': [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'character'],
         **({'wizard_preferences': prefs} if prefs else {}),
+        **({'craft_plot_pacing_spec': craft_plot} if craft_plot else {}),
         **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
     }
@@ -624,6 +776,9 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
         rm = [str(x).strip() for x in parsed['chapter_roadmap'] if str(x).strip()]
         if rm:
             body['chapter_roadmap'] = rm
+    pt = _normalize_pacing_table(parsed.get('pacing_table'))
+    if pt:
+        body['pacing_table'] = pt
     next_head, saved, _ = _commit_cards_to_branch(
         j.store, j.head.branch_id, [(vol_id, 'volume', body)],
         f'六步流程 · 步骤3：第{volume_index}卷卷纲定稿', proposal_tag='sixstep-vol',
@@ -652,7 +807,9 @@ CHAPTER_CARD_PROMPT = (
     '"goal": "...", "key_choice_and_cost": "...", "consequence": "...", "emotional_arc": "...", '
     '"knowledge_boundary": "...", "reader_gains": "...", "chapter_hook": "...", '
     '"scene_splits": [], "new_world_cards": [], "new_character_cards": [], "new_promises": []}。'
-    '如输入含 step_materials（本步绑定的章节/视角/伏笔参考资料）、previous_prose_tail（上章实际定稿尾段）或 active_promises（待回收伏笔），请自然承接，不要照搬资料编号。'
+    '如输入含 craft_pacing_spec（单章节奏基座）、volume_pacing_window（卷级节奏表切片：前两章实际进展、本章目标张力与节奏槽位、后两章衔接预告）、'
+    'cast_appearance_recency（各重要人物上次出场章号，防冷落配角）、step_materials（本步参考资料）、'
+    'previous_prose_tail（上章实际定稿尾段）或 active_promises（待回收伏笔），请精准贴合并自然承接，不要照搬资料编号。'
 )
 
 
@@ -731,13 +888,23 @@ def run_chapter_card(
     ])
     mats = _step_materials(j, 'chapter_card', q_terms, limit=4)
     usage_rules = _step_usage_rules(j, 'chapter_card')
+    from nw.craft_specs import build_stage_craft_spec_packet
+    craft_specs = _load_craft_specs(j)
+    craft_pacing = build_stage_craft_spec_packet('scene_design', 'chapter', craft_specs)
+    vol_body = volume_outline['body'] if volume_outline else {}
+    pacing_window = _slice_pacing_table(vol_body.get('pacing_table'), ch_idx)
+    vol_body_for_prompt = {k: v for k, v in vol_body.items() if k != 'pacing_table'} if vol_body else {}
+    cast_recency = _cast_appearance_recency(chars, prev_chapters, ch_idx)
 
     payload = {
         'chapter_index': ch_idx,
         'book_outline': book_outline['body'] if book_outline else {},
-        'volume_outline': volume_outline['body'] if volume_outline else {},
+        'volume_outline': vol_body_for_prompt,
+        **({'craft_pacing_spec': craft_pacing} if craft_pacing else {}),
+        **({'volume_pacing_window': pacing_window} if pacing_window else {}),
         'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds],
         'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],
+        **({'cast_appearance_recency': cast_recency} if cast_recency else {}),
         'active_promises': [{'id': c['card_id'], **c['body']} for c in promises],
         'previous_chapters': [{'id': c['card_id'], **c['body']} for c in prev_chapters[-3:]],
         **({'previous_prose_tail': prev_tail} if prev_tail else {}),

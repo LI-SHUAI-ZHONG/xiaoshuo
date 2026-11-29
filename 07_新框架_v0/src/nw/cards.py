@@ -83,7 +83,7 @@ def _body(kind: str, value: object) -> dict:
         'character': {'casting', 'asymmetric_relations', 'state_history', 'updated_at_chapter'},
         'world': {'state_history', 'updated_at_chapter'},
         'plot': {'members', 'single_volume'},
-        'volume': {'reused_from_book'},
+        'volume': {'reused_from_book', 'pacing_table'},
         'chapter': {'updated_at_chapter'},
     }.get(kind, set())
     if (not isinstance(value, dict) or
@@ -101,6 +101,14 @@ def _body(kind: str, value: object) -> dict:
         raise ValueError('Invalid plot single_volume flag')
     if 'reused_from_book' in value and type(value['reused_from_book']) is not bool:
         raise ValueError('Invalid volume reused_from_book flag')
+    if 'pacing_table' in value:
+        pt = value['pacing_table']
+        if not isinstance(pt, list) or any(
+            not isinstance(row, dict)
+            or not (_text(row.get('chapter_range')) or (type(row.get('chapter_index')) is int and row['chapter_index'] >= 1))
+            for row in pt
+        ):
+            raise ValueError('Invalid volume pacing_table')
     if 'asymmetric_relations' in value:
         rels = value['asymmetric_relations']
         if not isinstance(rels, list) or any(not isinstance(r, dict) or not _text(r.get('target_id') or r.get('target_name')) for r in rels):
