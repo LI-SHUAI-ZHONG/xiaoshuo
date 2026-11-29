@@ -37,7 +37,7 @@ _OPTIONAL = {
                   'ability_cost', 'independent_goal',
                   'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                   'world_binding', 'story_function',
-                  'decision_and_bias', 'moral_stance', 'physical_state', 'character_tier',
+                  'decision_and_bias', 'moral_stance', 'physical_state', 'character_tier', 'arc_type',
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
                   'personality', 'emotional_traits',
                   'arc_start', 'arc_direction', 'current_state'),

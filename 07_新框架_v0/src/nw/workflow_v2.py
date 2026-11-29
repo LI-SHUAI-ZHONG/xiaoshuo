@@ -445,6 +445,7 @@ def _active_character_arcs(chars: list[dict[str, Any]]) -> list[dict[str, Any]]:
             'id': c['card_id'],
             'name': str(body.get('name') or c['card_id']),
             'tier': str(body.get('character_tier') or 'core'),
+            'arc_type': str(body.get('arc_type') or 'positive'),
             'progress': f'{done_count}/{len(arcs)}',
             'current_stage': active_stage.get('stage', '') if active_stage else '已完成全部弧光阶段',
             'trigger': active_stage.get('trigger', '') if active_stage else '',
@@ -639,12 +640,17 @@ STORY_CARDS_PROMPT = (
     '   - situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、'
     'speech_and_habits（说话与行为习惯——写这个人的特点，不写具体某场动作脚本）、'
     'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、'
-    'arc_milestones（仅 core 核心人物填 3–5 阶段递进弧光数组，每项含 stage、trigger[触发条件]、status[首项 active，其余 planned]）、'
+    'arc_type（仅 core 核心人物必填，须对照角色设计选择：positive[正向成长弧：适合初始带认知执念/创伤的主角或关键成长配角]、'
+    'negative[负向堕落弧：适合有合理苦衷的核心反派、渐行渐远的挚友或悲剧宿敌，道德底线逐步失守]、'
+    'flat[平坦坚守弧：适合信念已成型的宗师/老刑警/复仇者/杀伐果断主角，高压代价下死守真相X并反向改变他人与世界]）、'
+    'arc_milestones（仅 core 核心人物填 3–5 阶段递进弧光数组，严禁写空泛的“懦弱变勇敢/我要变强”，必须落到实操链条：'
+    '正向/负向弧遵循「初始信念X → 具体欲望Y → 封死退路的递进压力W → 反复选A → 怀疑A → 两难中选B并付出不可逆代价C → 最终坚信Z」；'
+    '平坦弧遵循「坚守真相X → 递进高压与两难诱惑 → 宁付不可逆代价也不背叛X → 反向改变他人/规则」；每项含 stage、trigger[压力与两难触发条件]、status[首项 active，其余 planned]）、'
     'asymmetric_relations（人物关系数组，每项含 target_id、target_name、attitude、trust、knows_about_target，显式保留双向不对称认知）。\n'
     '只输出 JSON 对象：{"world_cards": [{"id": "w_...", "title": "...", "rule": "...", "limits": "...", '
     '"locations": "...", "resources": "...", "permissions": "...", "factions_and_hierarchy": "...", '
     '"time_and_terminology": "...", "structural_tension": "..."}], '
-    '"character_cards": [{"id": "c_...", "character_tier": "core或supporting", "name": "...", "role": "...", "identity_and_appearance": "...", '
+    '"character_cards": [{"id": "c_...", "character_tier": "core或supporting", "arc_type": "positive或negative或flat", "name": "...", "role": "...", "identity_and_appearance": "...", '
     '"public_persona": "...", "want": "...", "fear_and_bottom_line": "...", "personality": "...", '
     '"emotional_traits": "...", "decision_and_bias": "...", "moral_stance": "...", "physical_state": "...", '
     '"world_binding": "...", "story_function": "...", "situation": "...", '
@@ -724,7 +730,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('character_tier', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+        for opt in ('character_tier', 'arc_type', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                     'world_binding', 'story_function',
                     'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
@@ -958,7 +964,7 @@ CHAPTER_CARD_PROMPT = (
     '- core_event（一句话核心事件）、chapter_synopsis（本章模糊剧情梗概：100–200字写清整章来龙去脉）\n'
     '- plot_beats（3–5 条简明推进脉络数组：开场承接 → 遇阻升级 → 博弈/转折 → 抉择与代价 → 章末收束留钩；只定因果走势，不定死具体动作与对白）\n'
     '- goal（本章目标）、key_choice_and_cost（关键选择、权限与代价）、consequence（后果）、'
-    'emotional_arc（本章整体情绪节奏走向）、arc_beat（可选：若本章触发 active_character_arcs 中某核心人物的当前弧光阶段，写清角色名/ID与具体动摇或转折落点，否则留空）、'
+    'emotional_arc（本章整体情绪节奏走向）、arc_beat（可选：若本章触发 active_character_arcs 中某核心人物的当前弧光阶段，写清角色名/ID与具体动摇或转折落点；必须由逐步封死退路的压力、两难选择与不可逆代价驱动，严禁廉价嘴遁或突然洗白，否则留空）、'
     'knowledge_boundary（知情边界：此刻谁知道什么、不知道什么）、'
     'reader_gains（读者新知）、chapter_hook（章末留下什么）。\n'
     '重要原则：\n'
@@ -1165,7 +1171,7 @@ def run_chapter_card(
                 'visibility': 'public',
                 'updated_at_chapter': ch_idx,
             }
-            for opt in ('character_tier', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+            for opt in ('character_tier', 'arc_type', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                         'decision_and_bias', 'moral_stance', 'physical_state',
                         'personality', 'emotional_traits', 'world_binding', 'story_function',
                         'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',

@@ -319,8 +319,10 @@ def compile_writer_briefing(
             if active_arc is None:
                 active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') != 'done'), None)
             if active_arc:
+                arc_lbl = {'positive': '正向成长弧', 'negative': '负向堕落弧', 'flat': '平坦坚守弧'}.get(str(body.get('arc_type') or ''), '')
+                prefix = f'[{arc_lbl}] ' if arc_lbl else ''
                 trig = f"（触发：{active_arc['trigger']}）" if active_arc.get('trigger') else ''
-                s3.append(f"  · 当前弧光阶段：{active_arc.get('stage', '')}{trig}")
+                s3.append(f"  · 当前弧光阶段：{prefix}{active_arc.get('stage', '')}{trig}")
         rels = body.get('asymmetric_relations')
         if isinstance(rels, list) and rels:
             for rel in rels[:6]:
