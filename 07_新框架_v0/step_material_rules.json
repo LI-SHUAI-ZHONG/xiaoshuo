@@ -26,8 +26,14 @@
         "depends_on": [],
         "next_step": "story_cards",
         "auto_advance_after_confirm": true,
-        "inputs": ["作者构想与硬约束(Brief)", "立项题材与篇幅偏好", "可选方向短案"],
-        "deliverables": ["一份可直接阅读的《书纲》（主角欲望、主要冲突、关键转折、代价、结局回应）"]
+        "inputs": [
+          "作者构想与硬约束(Brief)",
+          "立项题材与篇幅偏好",
+          "可选方向短案"
+        ],
+        "deliverables": [
+          "一份可直接阅读的《书纲》（主角欲望、主要冲突、关键转折、代价、结局回应）"
+        ]
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
@@ -42,8 +48,17 @@
           "title": "题材类型与读者承诺",
           "when_to_read": "第1顺位：开书定方向时必读，明确本作题材承诺与禁区。",
           "description": "主/子/副类型定义、核心读者期待与题材边界。",
-          "profiles": ["type_identity", "brief"],
-          "keywords": ["类型", "题材", "读者承诺", "核心期待", "卖点"]
+          "profiles": [
+            "type_identity",
+            "brief"
+          ],
+          "keywords": [
+            "类型",
+            "题材",
+            "读者承诺",
+            "核心期待",
+            "卖点"
+          ]
         },
         {
           "retrieval_order": 2,
@@ -51,8 +66,17 @@
           "title": "多类型组合与冲突",
           "when_to_read": "第2顺位：多题材融合作品必读；单题材作品按需跳过。",
           "description": "多题材融合规则、组合张力与冲突调和方式。",
-          "profiles": ["type_combination", "type_link"],
-          "keywords": ["组合", "融合", "多类型", "副类型", "适配"]
+          "profiles": [
+            "type_combination",
+            "type_link"
+          ],
+          "keywords": [
+            "组合",
+            "融合",
+            "多类型",
+            "副类型",
+            "适配"
+          ]
         },
         {
           "retrieval_order": 3,
@@ -60,9 +84,67 @@
           "title": "主线结构与开篇承诺",
           "when_to_read": "第3顺位：构建全书因果骨架、开篇钩子与终局回应时读取。",
           "description": "全书主线因果、叙事结构、开篇钩子、关键转折、代价与终局回应。",
-          "profiles": ["plot", "opening", "promise_process", "type_expression"],
-          "keywords": ["主线", "开篇", "结构", "结局", "终局", "转折", "代价", "黄金三章"]
+          "profiles": [
+            "plot",
+            "opening",
+            "promise_process",
+            "type_expression"
+          ],
+          "keywords": [
+            "主线",
+            "开篇",
+            "结构",
+            "结局",
+            "终局",
+            "转折",
+            "代价",
+            "黄金三章"
+          ]
         }
+      ],
+      "craft_specs_binding": {
+        "domains": [
+          "plot_pacing",
+          "four_pillar_summary"
+        ],
+        "functions": [
+          "build_stage_craft_spec_packet(plot_design, book)",
+          "build_direction_specs_summary"
+        ],
+        "purpose": "定下全书篇幅档位、节奏速度、钩子形态、爽点配比与四维基座兼容性。"
+      },
+      "card_binding": {
+        "reads": [
+          "Brief(作者构想与约束)",
+          "wizard_preferences(立项题材与篇幅偏好)"
+        ],
+        "writes": [
+          "book_outline(kind=plot)"
+        ],
+        "key_fields": [
+          "title",
+          "core_selling_point",
+          "reader_promise",
+          "protagonist_want",
+          "conflict",
+          "antagonist_force",
+          "resistance",
+          "opening_hook",
+          "choice",
+          "key_turns",
+          "cost",
+          "consequence",
+          "ending_direction",
+          "ending_echo",
+          "world_and_cast_needs",
+          "single_volume"
+        ]
+      },
+      "timing_and_scope_gates": [
+        "单题材立项（len(genre_ids) <= 1）自动跳过 多类型组合与冲突.jsonl。",
+        "主线结构与开篇承诺.jsonl 中的 type_expression 仅接收 STRUCTURE_* / NARRATIVE_STRUCTURE_* 叙事结构条目。",
+        "检索词自动附带 黄金三章 开篇 读者承诺，确保开篇与终局呼应立住。",
+        "支持最多 2 轮模型自主 kb_query 按需补查。"
       ]
     },
     {
@@ -71,11 +153,20 @@
       "dir_name": "02_建世界卡和人物卡",
       "title": "2. 建世界卡和人物卡",
       "execution": {
-        "depends_on": ["book_outline"],
+        "depends_on": [
+          "book_outline"
+        ],
         "next_step": "volume_outline",
         "auto_advance_after_confirm": true,
-        "inputs": ["《书纲》", "作者构想与偏好", "已有设定卡（增量补卡时）"],
-        "deliverables": ["世界卡（规则/地点/资源/权限）", "人物卡（欲望/处境/非对称关系/知情范围/能力限制/习惯/弧光起点）"]
+        "inputs": [
+          "《书纲》",
+          "作者构想与偏好",
+          "已有设定卡（增量补卡时）"
+        ],
+        "deliverables": [
+          "世界卡（规则/地点/资源/权限）",
+          "人物卡（欲望/处境/非对称关系/知情范围/能力限制/习惯/弧光起点）"
+        ]
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
@@ -91,8 +182,20 @@
           "title": "世界规则与资源权限",
           "when_to_read": "第1顺位：先定会限制人物选择的外部规则、地点、资源与权限边界。",
           "description": "会影响故事的规则、地点、资源、制度、权限与使用代价。",
-          "profiles": ["world"],
-          "keywords": ["世界", "规则", "地点", "资源", "权限", "制度", "代价", "道具", "限制"]
+          "profiles": [
+            "world"
+          ],
+          "keywords": [
+            "世界",
+            "规则",
+            "地点",
+            "资源",
+            "权限",
+            "制度",
+            "代价",
+            "道具",
+            "限制"
+          ]
         },
         {
           "retrieval_order": 2,
@@ -100,8 +203,24 @@
           "title": "人物动机能力与习惯",
           "when_to_read": "第2顺位：在世界边界内建立核心人物卡，写清性格特点（如稳重/固执）、情绪特点（如一点就炸/越急越沉默）、能力限制与行为语言习惯。",
           "description": "人物欲望、性格特点、情绪特点与应激反应、处境、能力限制、说话与行为习惯、弧光起点。",
-          "profiles": ["character", "character_editor"],
-          "keywords": ["人物", "主角", "配角", "欲望", "动机", "习惯", "弧光", "性格", "脾气", "情绪特点", "应激", "能力"]
+          "profiles": [
+            "character",
+            "character_editor"
+          ],
+          "keywords": [
+            "人物",
+            "主角",
+            "配角",
+            "欲望",
+            "动机",
+            "习惯",
+            "弧光",
+            "性格",
+            "脾气",
+            "情绪特点",
+            "应激",
+            "能力"
+          ]
         },
         {
           "retrieval_order": 3,
@@ -109,9 +228,83 @@
           "title": "人物非对称关系与势力",
           "when_to_read": "第3顺位：把人物间的单向信任、信息差、权力差与旧账写进各自人物卡。",
           "description": "双向不对称信任/认知、权力差、情感债务与势力张力。",
-          "profiles": ["static_relation", "static_binding"],
-          "keywords": ["关系", "信任", "不对称", "权力", "债务", "立场", "势力", "对立"]
+          "profiles": [
+            "static_relation",
+            "static_binding"
+          ],
+          "keywords": [
+            "关系",
+            "信任",
+            "不对称",
+            "权力",
+            "债务",
+            "立场",
+            "势力",
+            "对立"
+          ]
         }
+      ],
+      "craft_specs_binding": {
+        "domains": [
+          "world",
+          "cast"
+        ],
+        "functions": [
+          "build_stage_craft_spec_packet(world_design, book)",
+          "build_stage_craft_spec_packet(character_design, book)",
+          "build_stage_craft_spec_packet(static_relations, book)"
+        ],
+        "purpose": "约束世界硬规则边界、人物立体度红线与双向不对称关系张力。"
+      },
+      "card_binding": {
+        "reads": [
+          "book_outline(含 world_and_cast_needs)",
+          "已有世界卡与人物卡(增量补卡时)"
+        ],
+        "writes": [
+          "world_cards(kind=world)",
+          "character_cards(kind=character)"
+        ],
+        "world_fields": [
+          "title",
+          "rule",
+          "limits",
+          "locations",
+          "resources",
+          "permissions",
+          "factions_and_hierarchy",
+          "time_and_terminology",
+          "structural_tension",
+          "cost",
+          "history"
+        ],
+        "character_fields": [
+          "name",
+          "role",
+          "identity_and_appearance",
+          "public_persona",
+          "want",
+          "fear_and_bottom_line",
+          "personality",
+          "emotional_traits",
+          "decision_and_bias",
+          "moral_stance",
+          "physical_state",
+          "world_binding",
+          "story_function",
+          "situation",
+          "knowledge_scope",
+          "ability_limits",
+          "speech_and_habits",
+          "arc_start",
+          "arc_direction",
+          "asymmetric_relations"
+        ]
+      },
+      "timing_and_scope_gates": [
+        "严格白名单：世界规则文件仅收 world；人物动机文件仅收 character/character_editor；人物关系文件仅收人物/势力/信任类 static_relation 与 static_binding。",
+        "严禁 黄金三章(123.4_)、终章(112.5~112.10)、type_combination 与纯结构完读率 static_relation 进入本步。",
+        "支持最多 2 轮模型自主 kb_query 按需补查。"
       ]
     },
     {
@@ -120,12 +313,21 @@
       "dir_name": "03_写卷纲",
       "title": "3. 写卷纲",
       "execution": {
-        "depends_on": ["book_outline", "story_cards"],
+        "depends_on": [
+          "book_outline",
+          "story_cards"
+        ],
         "next_step": "chapter_card",
         "skip_condition": "单卷短篇且《书纲》已交代完整（single_volume=true）时，0 调用直接沿用书纲作为第一卷。",
         "auto_advance_after_confirm": true,
-        "inputs": ["《书纲》", "世界卡与人物卡", "篇幅目标"],
-        "deliverables": ["一份可读《卷纲》（起手局面、关键选择、卷末局面变化、本卷各章推进概要）"]
+        "inputs": [
+          "《书纲》",
+          "世界卡与人物卡",
+          "篇幅目标"
+        ],
+        "deliverables": [
+          "一份可读《卷纲》（起手局面、关键选择、卷末局面变化、本卷各章推进概要）"
+        ]
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
@@ -140,9 +342,63 @@
           "title": "分卷推进与节奏规划",
           "when_to_read": "第1顺位：规划本卷推进动力、关键抉择、支线交汇与节奏起伏时读取。",
           "description": "本卷起手局面、关键选择、卷末变化、代价累积、跨卷转型、支线交汇与节奏轮换。",
-          "profiles": ["plot", "promise_process", "continuity", "type_transition"],
-          "keywords": ["卷", "分卷", "节奏", "推进", "支线", "阶段", "轮换", "局面", "代价", "转型"]
+          "profiles": [
+            "plot",
+            "promise_process",
+            "continuity",
+            "type_transition"
+          ],
+          "keywords": [
+            "卷",
+            "分卷",
+            "节奏",
+            "推进",
+            "支线",
+            "阶段",
+            "轮换",
+            "局面",
+            "代价",
+            "转型"
+          ]
         }
+      ],
+      "craft_specs_binding": {
+        "domains": [
+          "plot_pacing"
+        ],
+        "functions": [
+          "build_stage_craft_spec_packet(plot_design, volume)"
+        ],
+        "purpose": "依据剧情节奏基座与篇幅档位生成本卷推进骨架与持久化卷级节奏表 pacing_table。"
+      },
+      "card_binding": {
+        "reads": [
+          "book_outline",
+          "world_cards",
+          "character_cards"
+        ],
+        "writes": [
+          "volume_outline(kind=volume, 含持久化 pacing_table)"
+        ],
+        "key_fields": [
+          "title",
+          "opening_situation",
+          "goal",
+          "volume_antagonist",
+          "key_choices",
+          "turn",
+          "ending_shift",
+          "volume_promises",
+          "chapter_outline_summary",
+          "chapter_roadmap",
+          "pacing_table",
+          "reused_from_book"
+        ]
+      },
+      "timing_and_scope_gates": [
+        "单卷短篇且 single_volume=true 时 0 LLM 调用直接沿用书纲并生成 3 段默认 pacing_table。",
+        "仅第 1 卷（volume_index == 1）检索词附带 黄金三章 开篇；第 2 卷起自动屏蔽黄金三章与开篇首句条目。",
+        "支持最多 2 轮模型自主 kb_query 按需补查。"
       ]
     },
     {
@@ -151,11 +407,24 @@
       "dir_name": "04_写章节卡",
       "title": "4. 写章节卡",
       "execution": {
-        "depends_on": ["book_outline", "story_cards", "volume_outline"],
+        "depends_on": [
+          "book_outline",
+          "story_cards",
+          "volume_outline"
+        ],
         "next_step": "draft_chapter",
         "auto_advance_after_confirm": true,
-        "inputs": ["《书纲》", "当前《卷纲》", "最新版世界卡/人物卡", "待回收伏笔卡", "前章已定稿事实"],
-        "deliverables": ["一份简明《章节卡》（承接前情、POV、核心事件、关键选择/权限/代价、知情边界、读者新知、章末悬念）", "默认单场场景坐标（确有转场才分场）"]
+        "inputs": [
+          "《书纲》",
+          "当前《卷纲》",
+          "最新版世界卡/人物卡",
+          "待回收伏笔卡",
+          "前章已定稿事实"
+        ],
+        "deliverables": [
+          "一份简明《章节卡》（承接前情、POV、核心事件、关键选择/权限/代价、知情边界、读者新知、章末悬念）",
+          "默认单场场景坐标（确有转场才分场）"
+        ]
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
@@ -172,8 +441,30 @@
           "title": "章节推进与转折",
           "when_to_read": "第1顺位：确定本章核心事件、出场角色分布与分工、承接前情、关键抉择与章末钩子时读取。",
           "description": "单章承接、核心事件、出场人数与角色功能分布、关键选择与代价累积、章末钩子与转场。",
-          "profiles": ["plot", "scene", "opening", "preflight_process", "character", "continuity"],
-          "keywords": ["章", "章节", "场景", "转场", "钩子", "承接", "结尾", "冲突", "代价", "角色分布", "出场人数", "配角", "出场时机", "复用"]
+          "profiles": [
+            "plot",
+            "scene",
+            "opening",
+            "preflight_process",
+            "character",
+            "continuity"
+          ],
+          "keywords": [
+            "章",
+            "章节",
+            "场景",
+            "转场",
+            "钩子",
+            "承接",
+            "结尾",
+            "冲突",
+            "代价",
+            "角色分布",
+            "出场人数",
+            "配角",
+            "出场时机",
+            "复用"
+          ]
         },
         {
           "retrieval_order": 2,
@@ -181,8 +472,20 @@
           "title": "视角与知情边界",
           "when_to_read": "第2顺位：划定本章 POV 视角与此刻谁知道什么、不知道什么时读取。",
           "description": "POV 限制、信息差、披露时机与不可见信息边界。",
-          "profiles": ["knowledge", "pov_process", "timeline_process"],
-          "keywords": ["视角", "POV", "知情", "信息差", "披露", "不可见", "时间线"]
+          "profiles": [
+            "knowledge",
+            "pov_process",
+            "timeline_process"
+          ],
+          "keywords": [
+            "视角",
+            "POV",
+            "知情",
+            "信息差",
+            "披露",
+            "不可见",
+            "时间线"
+          ]
         },
         {
           "retrieval_order": 3,
@@ -190,9 +493,75 @@
           "title": "伏笔埋设与回收",
           "when_to_read": "第3顺位：安排本章新埋线索或核对到期伏笔回收时读取。",
           "description": "伏笔埋设窗口、线索推进、延迟解码与回收兑现。",
-          "profiles": ["plot", "promise_process", "knowledge"],
-          "keywords": ["伏笔", "承诺", "回收", "线索", "悬念", "反转", "埋设"]
+          "profiles": [
+            "plot",
+            "promise_process",
+            "knowledge"
+          ],
+          "keywords": [
+            "伏笔",
+            "承诺",
+            "回收",
+            "线索",
+            "悬念",
+            "反转",
+            "埋设"
+          ]
         }
+      ],
+      "craft_specs_binding": {
+        "domains": [
+          "plot_pacing"
+        ],
+        "functions": [
+          "build_stage_craft_spec_packet(scene_design, chapter)"
+        ],
+        "purpose": "约束单章节奏起伏与章末钩子形态。"
+      },
+      "card_binding": {
+        "reads": [
+          "book_outline",
+          "volume_outline(按章切片为 volume_pacing_window)",
+          "world_cards",
+          "character_cards",
+          "cast_appearance_recency(自动统计人物上次出场章号)",
+          "active_promises",
+          "previous_chapters(含 actual_summary)",
+          "previous_prose_tail(上章定稿尾段)",
+          "accepted_facts"
+        ],
+        "writes": [
+          "chapter_card(kind=chapter)",
+          "scene_card(kind=scene，默认整章单场)",
+          "可选增量 new_world_cards / new_character_cards / new_promises"
+        ],
+        "key_fields": [
+          "title",
+          "inherits_from",
+          "time_and_span",
+          "location",
+          "pov",
+          "characters",
+          "cast_notes",
+          "core_event",
+          "chapter_synopsis",
+          "plot_beats",
+          "goal",
+          "key_choice_and_cost",
+          "consequence",
+          "emotional_arc",
+          "knowledge_boundary",
+          "reader_gains",
+          "chapter_hook",
+          "target_words_hint",
+          "scene_splits"
+        ]
+      },
+      "timing_and_scope_gates": [
+        "黄金三章与开篇门控：仅第 1~3 章（chapter_index <= 3）附带 黄金三章 开篇 第一页 检索词；第 4 章起自动屏蔽黄金三章与 112.1~112.4 开篇条目。",
+        "终章与大结局门控：仅收尾章（target_chapters 最后 3 章或 pacing_table 当前槽位含 收束/终局/大结局/尾声/终章）放行 112.5~112.10 终章条目；其余章节自动屏蔽。",
+        "章节推进与转折.jsonl 中的 character 仅接收配角出场时机与角色分布类条目（121.x / 144）。",
+        "支持最多 2 轮模型自主 kb_query 按需补查。"
       ]
     },
     {
@@ -201,10 +570,22 @@
       "dir_name": "05_写正文",
       "title": "5. 写正文",
       "execution": {
-        "depends_on": ["chapter_card", "story_cards"],
+        "depends_on": [
+          "chapter_card",
+          "story_cards"
+        ],
         "next_step": "review_and_update",
-        "inputs": ["本章《章节卡》", "出场人物卡（POV 隔离）", "相关世界卡", "前文正文与近期脉络", "本场 POV 可知事实", "写前轻量资料参考包"],
-        "deliverables": ["一章完整小说正文草稿（不可变版本）"]
+        "inputs": [
+          "本章《章节卡》",
+          "出场人物卡（POV 隔离）",
+          "相关世界卡",
+          "前文正文与近期脉络",
+          "本场 POV 可知事实",
+          "写前轻量资料参考包"
+        ],
+        "deliverables": [
+          "一章完整小说正文草稿（不可变版本）"
+        ]
       },
       "usage_policy": "on_demand_optional_no_receipt",
       "usage_rules": [
@@ -219,8 +600,21 @@
           "title": "动作与肢体描写",
           "when_to_read": "写到具体动作、对抗、手部停顿或物件交互时按需查阅（category=action）。",
           "description": "具体动作、肢体停顿、神态细节与物件交互写法（按需取用）。",
-          "profiles": ["anchor", "expression", "scene"],
-          "keywords": ["动作", "肢体", "手", "神态", "停顿", "交互", "博弈", "行为"]
+          "profiles": [
+            "anchor",
+            "expression",
+            "scene"
+          ],
+          "keywords": [
+            "动作",
+            "肢体",
+            "手",
+            "神态",
+            "停顿",
+            "交互",
+            "博弈",
+            "行为"
+          ]
         },
         {
           "retrieval_order": 2,
@@ -228,8 +622,19 @@
           "title": "对白与潜台词",
           "when_to_read": "写到人物交锋、试探、话留一半或不同人说话差别时按需查阅（category=dialogue）。",
           "description": "人物对白、话语留白、语气差别与潜台词写法（按需取用）。",
-          "profiles": ["expression", "character"],
-          "keywords": ["对白", "对话", "说话", "潜台词", "语气", "口吻", "言语"]
+          "profiles": [
+            "expression",
+            "character"
+          ],
+          "keywords": [
+            "对白",
+            "对话",
+            "说话",
+            "潜台词",
+            "语气",
+            "口吻",
+            "言语"
+          ]
         },
         {
           "retrieval_order": 3,
@@ -237,8 +642,20 @@
           "title": "情绪与心理表现",
           "when_to_read": "写到人物压抑、犹豫、委屈、爆发或心理转折时按需查阅（category=emotion）。",
           "description": "情绪外化、压抑与释放、心理层次与共情铺垫（按需取用）。",
-          "profiles": ["anchor", "expression", "character"],
-          "keywords": ["情绪", "心理", "情感", "压抑", "共情", "反应", "内心"]
+          "profiles": [
+            "anchor",
+            "expression",
+            "character"
+          ],
+          "keywords": [
+            "情绪",
+            "心理",
+            "情感",
+            "压抑",
+            "共情",
+            "反应",
+            "内心"
+          ]
         },
         {
           "retrieval_order": 4,
@@ -246,8 +663,21 @@
           "title": "句式节奏与叙述距离",
           "when_to_read": "调整段落快慢、长短句呼吸、叙述距离或去 AI 味时按需查阅（category=pacing）。",
           "description": "句式长短、段落呼吸、叙述距离变化与文风控制（按需取用）。",
-          "profiles": ["expression", "type_expression", "prose_review", "preflight"],
-          "keywords": ["句式", "节奏", "叙述距离", "文风", "语体", "快慢", "留白"]
+          "profiles": [
+            "expression",
+            "type_expression",
+            "prose_review",
+            "preflight"
+          ],
+          "keywords": [
+            "句式",
+            "节奏",
+            "叙述距离",
+            "文风",
+            "语体",
+            "快慢",
+            "留白"
+          ]
         },
         {
           "retrieval_order": 5,
@@ -255,9 +685,51 @@
           "title": "感官与环境细节",
           "when_to_read": "营造现场氛围、空间感与五感细节时按需查阅（category=description）。",
           "description": "五感描写、空间氛围与环境映射写法（按需取用）。",
-          "profiles": ["anchor", "expression", "scene"],
-          "keywords": ["感官", "五感", "触觉", "嗅觉", "味觉", "氛围", "环境", "空间", "细节"]
+          "profiles": [
+            "anchor",
+            "expression",
+            "scene"
+          ],
+          "keywords": [
+            "感官",
+            "五感",
+            "触觉",
+            "嗅觉",
+            "味觉",
+            "氛围",
+            "环境",
+            "空间",
+            "细节"
+          ]
         }
+      ],
+      "craft_specs_binding": {
+        "domains": [
+          "voice",
+          "plot_pacing"
+        ],
+        "functions": [
+          "build_writer_voice_packet",
+          "build_writer_scene_beat_hint"
+        ],
+        "purpose": "保持全书统一叙事文风（voice 仅在第5/6步生效，不混入1~4步）与本场轻量节拍提示。"
+      },
+      "card_binding": {
+        "reads": [
+          "scene_card(含 time_and_span/location/chapter_synopsis/plot_beats/emotional_arc/target_words_hint)",
+          "POV人物卡(完整可见)",
+          "非POV出场人物卡(POV隔离：透传外貌/人设/性格/情绪/习惯/处境/physical_state/能力限制/当前状态，隐藏私密动机与decision_and_bias/moral_stance)",
+          "world_cards",
+          "previous_prose_tail",
+          "POV可知事实"
+        ],
+        "writes": [
+          "不可变正文草稿 Draft(不直接改写卡片)"
+        ]
+      },
+      "timing_and_scope_gates": [
+        "混合按需查库（1C）：写前附带 3~4 条轻量参考，写中可自主发 kb_query 查动作/对白/情绪/句式/感官（最多 3 轮，无需回执）。",
+        "第 2 级兜底池强制拦截 7 个禁入内部/旧流程 profile。"
       ]
     },
     {
@@ -266,11 +738,23 @@
       "dir_name": "06_审稿与更新",
       "title": "6. 审稿、更新、续写",
       "execution": {
-        "depends_on": ["draft_chapter", "chapter_card"],
+        "depends_on": [
+          "draft_chapter",
+          "chapter_card"
+        ],
         "next_step": "chapter_card",
         "loop_behavior": "审稿未通过 → 限次修订（最多2轮）重审；审稿通过并定稿 → 事务性写回人物卡/世界卡/伏笔卡新版本（标明章号） → 返回第4步续写下一章。",
-        "inputs": ["待审正文草稿", "本章《章节卡》", "出场人物卡与世界卡", "前文事实状态"],
-        "deliverables": ["4项叙事审稿结论", "本章实际变化单(StateDelta)", "定稿后自动更新的人物卡/世界卡/伏笔卡新版本"]
+        "inputs": [
+          "待审正文草稿",
+          "本章《章节卡》",
+          "出场人物卡与世界卡",
+          "前文事实状态"
+        ],
+        "deliverables": [
+          "4项叙事审稿结论",
+          "本章实际变化单(StateDelta)",
+          "定稿后自动更新的人物卡/世界卡/伏笔卡新版本"
+        ]
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
@@ -285,8 +769,25 @@
           "title": "剧情与人物一致性核查",
           "when_to_read": "第1顺位：审稿核查本章剧情完成度、人物言行合理性与文字有效性时读取。",
           "description": "核查剧情完成度、人物合理性、文字有效性与前后一致性。",
-          "profiles": ["editor", "character_editor", "prose_review", "scope_review", "continuity", "preflight", "preflight_process"],
-          "keywords": ["审稿", "审查", "一致性", "合理性", "文字", "连续性", "逻辑", "检查"]
+          "profiles": [
+            "editor",
+            "character_editor",
+            "prose_review",
+            "scope_review",
+            "continuity",
+            "preflight",
+            "preflight_process"
+          ],
+          "keywords": [
+            "审稿",
+            "审查",
+            "一致性",
+            "合理性",
+            "文字",
+            "连续性",
+            "逻辑",
+            "检查"
+          ]
         },
         {
           "retrieval_order": 2,
@@ -294,8 +795,20 @@
           "title": "视角与知情边界核查",
           "when_to_read": "第2顺位：审稿核查 POV 是否越界剧透、是否混淆人物说辞与真相时读取。",
           "description": "核查是否越过 POV 知情边界、是否存在未授权剧透或误把说法当真相。",
-          "profiles": ["pov_process", "knowledge", "continuity"],
-          "keywords": ["视角", "POV", "知情", "边界", "剧透", "误信", "受众"]
+          "profiles": [
+            "pov_process",
+            "knowledge",
+            "continuity"
+          ],
+          "keywords": [
+            "视角",
+            "POV",
+            "知情",
+            "边界",
+            "剧透",
+            "误信",
+            "受众"
+          ]
         },
         {
           "retrieval_order": 3,
@@ -303,14 +816,69 @@
           "title": "状态与关系更新规则",
           "when_to_read": "第3顺位：审稿通过后提取本章实际变化并定稿回写人物卡/世界卡时读取。",
           "description": "定稿后将实际发生的关系、知情、弧光与世界变化回写卡片的规则。",
-          "profiles": ["dynamic_relation", "dynamic_binding", "type_transition", "continuity"],
-          "keywords": ["状态", "变化", "关系", "更新", "后果", "传播", "触发"]
+          "profiles": [
+            "dynamic_relation",
+            "dynamic_binding",
+            "type_transition",
+            "continuity"
+          ],
+          "keywords": [
+            "状态",
+            "变化",
+            "关系",
+            "更新",
+            "后果",
+            "传播",
+            "触发"
+          ]
         }
+      ],
+      "craft_specs_binding": {
+        "domains": [
+          "voice",
+          "plot_pacing",
+          "world",
+          "cast"
+        ],
+        "functions": [
+          "build_review_craft_guards"
+        ],
+        "purpose": "四维防漂移红线联合审稿（文风、剧情节奏、世界规则、人物一致性）。"
+      },
+      "card_binding": {
+        "reads": [
+          "待审正文草稿",
+          "chapter_card",
+          "scene_card",
+          "出场人物卡与世界卡",
+          "volume_outline(含 pacing_table)",
+          "前文事实状态"
+        ],
+        "writes_on_accept_only": [
+          "chapter_card.actual_summary(定稿字数、核心变化与章末实写)",
+          "volume_outline.pacing_table(对应章号行更新 status=done/in_progress 与 actual_note)",
+          "character_card(asymmetric_relations、knowledge_scope、current_state、state_history、updated_at_chapter)",
+          "world_card(state_history、updated_at_chapter)",
+          "promise_card(partial_payoff 伏笔推进)"
+        ]
+      },
+      "timing_and_scope_gates": [
+        "草稿期提取的变化仅暂存于 StateDelta；退稿或重写绝不污染任何正式卡片。",
+        "仅在作者确认定稿（accept_batch）后，由 card_updater.py 事务性生成新版本卡片并推进主分支版本。",
+        "严禁 opening 与 7 个内部/旧流程 profile 进入本步。"
       ]
     }
   ],
   "legacy_process_profiles": {
-    "profiles": ["material_selection", "material_conversion", "usage_process", "metadata", "upgrade_review", "legacy", "example"],
+    "profiles": [
+      "material_selection",
+      "material_conversion",
+      "usage_process",
+      "metadata",
+      "upgrade_review",
+      "legacy",
+      "example"
+    ],
     "handling": "旧版流程调用规则、系统评分元数据与内部评审条目严禁进入 1~6 步功能文件或写作/设计召回，自动归入 _通用与跨步资料.jsonl 保持底库零丢失。"
   },
   "overrides": {
