@@ -316,6 +316,7 @@ BOOK_OUTLINE_PROMPT = (
     'key_turns（关键转折）、cost（主角要付的代价）、consequence（后果）、'
     'ending_direction（结局走向）、ending_echo（结尾要回应什么）、'
     'world_and_cast_needs（给第2步的设计前提：为了让本故事成立，世界观必须具备哪几条硬规则、必须设计哪些关键人物）、'
+    'golden_finger（可选，仅网文有金手指/系统/异能/先知/随身法宝时填写：核心作用、触发条件、硬限制/冷却/代价与防滥用边界；无金手指题材留空）、'
     'single_volume（布尔值：若是单卷短篇且本纲已交代完整则为 true，多卷长篇为 false）。'
     '如输入含 wizard_preferences 或 step_materials（本步绑定的题材/结构参考资料），请结合本作实际需要吸收适用要点，'
     '不要照搬无关模板，也不要在书纲正文里出现资料编号或内部术语。用清晰、克制、可读的中文写作。'
@@ -605,7 +606,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         'single_volume': bool(parsed.get('single_volume', False)),
         'visibility': 'public',
     }
-    for opt in ('core_selling_point', 'antagonist_force', 'opening_hook', 'world_and_cast_needs'):
+    for opt in ('core_selling_point', 'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger'):
         if _nonempty(parsed.get(opt)):
             body[opt] = _nonempty(parsed.get(opt))
     next_head, saved, _ = _commit_cards_to_branch(
@@ -621,7 +622,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
 STORY_CARDS_PROMPT = (
     '你是资深小说设定与人设策划。严格围绕《书纲》及其 world_and_cast_needs，建立简短、立体、可直接给写作模型阅读的世界卡和人物卡。\n'
     '规则：\n'
-    '1. 世界卡只收会影响故事选择的规则（rule，奇幻/科幻题材含力量体系与代价，现实题材写制度与生活硬规则）、硬限制（limits）、'
+    '1. 世界卡只收会影响故事选择的规则（rule：玄幻/仙侠/武侠/科幻/异能等超凡题材须写清力量体系的等级划分、战力上限、获取/晋升方式与使用代价防战力崩坏；现实题材写制度与生活硬规则）、硬限制（limits）、'
     '地点（locations）、资源与交易/关键道具限制（resources）、权限（permissions）、'
     '势力格局与阶层划分（factions_and_hierarchy）、时代历法/昼夜节律与专有术语（time_and_terminology）'
     '与结构性矛盾（structural_tension：无主角时仍在运转的制度或利益矛盾），不要写无关百科。\n'
@@ -637,7 +638,7 @@ STORY_CARDS_PROMPT = (
     '   - moral_stance（道德立场与破戒妥协条件）与 physical_state（当前身体/伤病/精力状态及日常节律）\n'
     '   - world_binding（与世界卡的绑定：处在什么规则/权限/资源位置、受哪条世界限制）\n'
     '   - story_function（剧情功能绑定：为本书哪条冲突、阻力、信息或镜像服务；无剧情功能不建卡）\n'
-    '   - situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、'
+    '   - situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、golden_finger（可选：若该角色持有金手指，写清作用、触发条件、硬限制/冷却/代价与防滥用边界；无则留空）、'
     'speech_and_habits（说话与行为习惯——写这个人的特点，不写具体某场动作脚本）、'
     'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、'
     'arc_type（仅 core 核心人物必填，须对照角色设计选择：positive[正向成长弧：适合初始带认知执念/创伤的主角或关键成长配角]、'
@@ -730,7 +731,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('character_tier', 'arc_type', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+        for opt in ('character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                     'world_binding', 'story_function',
                     'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
@@ -776,6 +777,16 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                     first_chapter=1,
                     reader_known=_nonempty(body.get('time_and_terminology') or body.get('rule'))[:260],
                     full_truth=_nonempty(body.get('limits') or body.get('structural_tension'))[:360],
+                    branch_id=j.head.branch_id,
+                )
+            elif kind == 'character' and _nonempty(body.get('golden_finger')):
+                upsert_fact_entry(
+                    j.store,
+                    name=f"{_nonempty(body.get('name'), cid)}金手指",
+                    category='term',
+                    first_chapter=1,
+                    reader_known=_nonempty(body.get('golden_finger'))[:260],
+                    full_truth=_nonempty(body.get('ability_limits') or body.get('golden_finger'))[:360],
                     branch_id=j.head.branch_id,
                 )
     except Exception:
@@ -1171,7 +1182,7 @@ def run_chapter_card(
                 'visibility': 'public',
                 'updated_at_chapter': ch_idx,
             }
-            for opt in ('character_tier', 'arc_type', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+            for opt in ('character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                         'decision_and_bias', 'moral_stance', 'physical_state',
                         'personality', 'emotional_traits', 'world_binding', 'story_function',
                         'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',

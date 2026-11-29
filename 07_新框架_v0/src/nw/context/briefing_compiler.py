@@ -301,6 +301,7 @@ def compile_writer_briefing(
             ('speech_and_habits', '说话与行为特点'),
             ('voice', '声线口吻'),
             ('ability_limits', '能力与权限限制'),
+            ('golden_finger', '金手指与硬限制'),
             ('knowledge_scope', '知情范围'),
             ('arc_start', '弧光起点'),
             ('arc_direction', '可能走向'),
