@@ -86,8 +86,15 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                     save_book_voice_spec(store, wizard['voice_spec'])
                 adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
                     'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+                wizard_prefs = {
+                    k: wizard[k] for k in (
+                        'genre_ids', 'tone_ids', 'style_ids', 'narration_ids',
+                        'world_ids', 'character_ids', 'structure_ids', 'mechanism_ids',
+                        'length_mode', 'target_words', 'target_chapters',
+                    ) if wizard.get(k)
+                }
                 job = start_job(store, JobRequest('design', design_scope='book', budget=budget,
-                                                 governance_inputs={},
+                                                 governance_inputs={'wizard_preferences': wizard_prefs} if wizard_prefs else {},
                                                  production_method_policy={},
                                                  direction_review=wizard.get('direction_review', False),
                                                  planning_hierarchy=True,

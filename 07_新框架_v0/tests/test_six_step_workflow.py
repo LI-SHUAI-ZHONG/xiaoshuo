@@ -310,6 +310,77 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertEqual(len(store.list('chapter')), 2)
                 self.assertEqual(len(store.list('scene')), 2)
 
+    def test_step_organizer_zero_loss_two_stage_recall_and_blueprint(self) -> None:
+        from nw.materials.step_organizer import organize_workspace_materials
+        from nw.step_materials_reader import read_step_manifest, retrieve_step_materials
+        from nw.studio.api import StudioService
+
+        sample_rows = [
+            {
+                'id': 'm_pov',
+                'key': '视角与知情边界规则',
+                'profile': 'knowledge',
+                'state': 'approved',
+                'sha256': 'aaa',
+                'meaning': 'POV 人物不能越界提前知道未获知的秘密，审稿需核查知情边界与信息差。',
+            },
+            {
+                'id': 'm_action',
+                'key': '手部动作停顿技法',
+                'profile': 'expression',
+                'state': 'approved',
+                'sha256': 'bbb',
+                'meaning': '争执时先写人物手上的动作停顿半拍，再交代对白与潜台词。',
+            },
+            {
+                'id': 'm_ambiguous',
+                'key': '奇特的跨题材隐喻手法',
+                'profile': 'misc_unclassified',
+                'state': 'approved',
+                'sha256': 'ccc',
+                'meaning': '用天气气压变化暗示局势暗涌的特殊比喻。',
+            },
+            {
+                'id': 'm_bad',
+                'key': '损坏条目',
+                'profile': 'expression',
+                'state': 'quarantined',
+                'sha256': 'ddd',
+                'meaning': '',
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            report = organize_workspace_materials(ws, rows_override=sample_rows)
+            self.assertTrue(report['zero_loss_verified'])
+            self.assertEqual(report['total_source_rows'], 4)
+            self.assertEqual(report['general_pool_rows'], 1)
+            self.assertEqual(report['unenabled_rows'], 1)
+            self.assertGreaterEqual(report['multi_assigned_rows'], 1)
+
+            # Manifest exists for Step 5
+            m5 = read_step_manifest(ws, 'draft_chapter')
+            self.assertIsNotNone(m5)
+            self.assertEqual(m5['usage_policy'], 'on_demand_optional_no_receipt')
+
+            # Stage 1 precision recall: action item found in Step 5 functional files
+            hits_action = retrieve_step_materials(ws, 'draft_chapter', '手部动作停顿', functional_hint='动作与肢体描写', limit=3)
+            self.assertTrue(any(h['id'] == 'm_action' and h['stage'] == 'step_functional' for h in hits_action))
+
+            # Stage 2 fallback recall: ambiguous item still found via _通用与跨步资料.jsonl!
+            hits_ambig = retrieve_step_materials(ws, 'draft_chapter', '天气气压变化 隐喻', limit=3)
+            self.assertTrue(any(h['id'] == 'm_ambiguous' and h['stage'] == 'general_fallback' for h in hits_ambig))
+
+            # Quarantined item must NEVER be returned
+            self.assertFalse(any(h['id'] == 'm_bad' for h in hits_action + hits_ambig))
+
+            # StudioService.pipeline_blueprint works cleanly with 6-step functional files
+            svc = StudioService(ws, config_path=ws / 'studio.config.toml')
+            bp = svc.pipeline_blueprint('book')
+            self.assertEqual([s['stage'] for s in bp['design_steps']], ['book_outline', 'story_cards', 'volume_outline', 'chapter_card'])
+            self.assertTrue(all('functional_files' in s for s in bp['design_steps']))
+
 
 if __name__ == '__main__':
     unittest.main()

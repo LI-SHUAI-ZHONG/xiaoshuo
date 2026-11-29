@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "policy": "six-step-multi-bucket-with-fallback-v1",
+  "description": "六步多归属资料分类规则。底库零丢失；跨步资料允许同时归入多个功能文件；边界模糊条目自动进入 _通用与跨步资料.jsonl 兜底池；可通过 overrides 手动覆写单条归属。",
+  "steps": [
+    {
+      "step_id": "book_outline",
+      "dir_name": "01_定方向写书纲",
+      "title": "1. 定方向、写书纲",
+      "usage_policy": "targeted_reference",
+      "functional_files": [
+        {
+          "filename": "题材类型与读者承诺.jsonl",
+          "title": "题材类型与读者承诺",
+          "description": "主/子/副类型定义、核心读者期待与题材边界。",
+          "profiles": ["type_identity", "brief"],
+          "keywords": ["类型", "题材", "读者承诺", "核心期待", "卖点"]
+        },
+        {
+          "filename": "多类型组合与冲突.jsonl",
+          "title": "多类型组合与冲突",
+          "description": "多题材融合规则、组合张力与冲突调和方式。",
+          "profiles": ["type_combination", "type_link"],
+          "keywords": ["组合", "融合", "多类型", "副类型", "适配"]
+        },
+        {
+          "filename": "主线结构与开篇承诺.jsonl",
+          "title": "主线结构与开篇承诺",
+          "description": "全书主线因果、开篇钩子、关键转折、代价与终局回应。",
+          "profiles": ["plot", "opening", "promise_process"],
+          "keywords": ["主线", "开篇", "结构", "结局", "终局", "转折", "代价", "黄金三章"]
+        }
+      ]
+    },
+    {
+      "step_id": "story_cards",
+      "dir_name": "02_建世界卡和人物卡",
+      "title": "2. 建世界卡和人物卡",
+      "usage_policy": "targeted_reference",
+      "functional_files": [
+        {
+          "filename": "世界规则与资源权限.jsonl",
+          "title": "世界规则与资源权限",
+          "description": "会影响故事的规则、地点、资源、制度、权限与使用代价。",
+          "profiles": ["world"],
+          "keywords": ["世界", "规则", "地点", "资源", "权限", "制度", "代价", "道具", "限制"]
+        },
+        {
+          "filename": "人物动机能力与习惯.jsonl",
+          "title": "人物动机能力与习惯",
+          "description": "人物欲望、处境、能力限制、说话与行为特点、弧光起点。",
+          "profiles": ["character", "character_editor"],
+          "keywords": ["人物", "主角", "配角", "欲望", "动机", "习惯", "弧光", "性格", "能力"]
+        },
+        {
+          "filename": "人物非对称关系与势力.jsonl",
+          "title": "人物非对称关系与势力",
+          "description": "双向不对称信任/认知、权力差、情感债务与势力张力。",
+          "profiles": ["static_relation", "static_binding"],
+          "keywords": ["关系", "信任", "不对称", "权力", "债务", "立场", "势力", "对立"]
+        }
+      ]
+    },
+    {
+      "step_id": "volume_outline",
+      "dir_name": "03_写卷纲",
+      "title": "3. 写卷纲",
+      "usage_policy": "targeted_reference",
+      "functional_files": [
+        {
+          "filename": "分卷推进与节奏规划.jsonl",
+          "title": "分卷推进与节奏规划",
+          "description": "本卷起手局面、关键选择、卷末变化、支线交汇与节奏轮换。",
+          "profiles": ["plot", "promise_process"],
+          "keywords": ["卷", "分卷", "节奏", "推进", "支线", "阶段", "轮换", "局面"]
+        }
+      ]
+    },
+    {
+      "step_id": "chapter_card",
+      "dir_name": "04_写章节卡",
+      "title": "4. 写章节卡",
+      "usage_policy": "targeted_reference",
+      "functional_files": [
+        {
+          "filename": "章节推进与转折.jsonl",
+          "title": "章节推进与转折",
+          "description": "单章承接、核心事件、关键选择与后果、章末钩子与转场。",
+          "profiles": ["plot", "scene", "opening"],
+          "keywords": ["章", "章节", "场景", "转场", "钩子", "承接", "结尾", "冲突"]
+        },
+        {
+          "filename": "视角与知情边界.jsonl",
+          "title": "视角与知情边界",
+          "description": "POV 限制、信息差、披露时机与不可见信息边界。",
+          "profiles": ["knowledge", "pov_process", "timeline_process"],
+          "keywords": ["视角", "POV", "知情", "信息差", "披露", "不可见", "时间线"]
+        },
+        {
+          "filename": "伏笔埋设与回收.jsonl",
+          "title": "伏笔埋设与回收",
+          "description": "伏笔埋设窗口、线索推进、延迟解码与回收兑现。",
+          "profiles": ["plot", "promise_process", "knowledge"],
+          "keywords": ["伏笔", "承诺", "回收", "线索", "悬念", "反转", "埋设"]
+        }
+      ]
+    },
+    {
+      "step_id": "draft_chapter",
+      "dir_name": "05_写正文",
+      "title": "5. 写正文",
+      "usage_policy": "on_demand_optional_no_receipt",
+      "functional_files": [
+        {
+          "filename": "动作与肢体描写.jsonl",
+          "title": "动作与肢体描写",
+          "description": "具体动作、肢体停顿、神态细节与物件交互写法（按需取用）。",
+          "profiles": ["anchor", "expression", "scene"],
+          "keywords": ["动作", "肢体", "手", "神态", "停顿", "交互", "博弈", "行为"]
+        },
+        {
+          "filename": "对白与潜台词.jsonl",
+          "title": "对白与潜台词",
+          "description": "人物对白、话语留白、语气差别与潜台词写法（按需取用）。",
+          "profiles": ["expression", "character"],
+          "keywords": ["对白", "对话", "说话", "潜台词", "语气", "口吻", "言语"]
+        },
+        {
+          "filename": "情绪与心理表现.jsonl",
+          "title": "情绪与心理表现",
+          "description": "情绪外化、压抑与释放、心理层次与共情铺垫（按需取用）。",
+          "profiles": ["anchor", "expression", "character"],
+          "keywords": ["情绪", "心理", "情感", "压抑", "共情", "反应", "内心"]
+        },
+        {
+          "filename": "句式节奏与叙述距离.jsonl",
+          "title": "句式节奏与叙述距离",
+          "description": "句式长短、段落呼吸、叙述距离变化与文风控制（按需取用）。",
+          "profiles": ["expression", "type_expression", "prose_review"],
+          "keywords": ["句式", "节奏", "叙述距离", "文风", "语体", "快慢", "留白"]
+        },
+        {
+          "filename": "感官与环境细节.jsonl",
+          "title": "感官与环境细节",
+          "description": "五感描写、空间氛围与环境映射写法（按需取用）。",
+          "profiles": ["anchor", "expression", "scene"],
+          "keywords": ["感官", "五感", "触觉", "嗅觉", "味觉", "氛围", "环境", "空间", "细节"]
+        }
+      ]
+    },
+    {
+      "step_id": "review_and_update",
+      "dir_name": "06_审稿与更新",
+      "title": "6. 审稿与更新",
+      "usage_policy": "targeted_reference",
+      "functional_files": [
+        {
+          "filename": "剧情与人物一致性核查.jsonl",
+          "title": "剧情与人物一致性核查",
+          "description": "核查剧情完成度、人物合理性、文字有效性与前后一致性。",
+          "profiles": ["editor", "character_editor", "prose_review", "scope_review", "continuity"],
+          "keywords": ["审稿", "审查", "一致性", "合理性", "文字", "连续性", "逻辑"]
+        },
+        {
+          "filename": "视角与知情边界核查.jsonl",
+          "title": "视角与知情边界核查",
+          "description": "核查是否越过 POV 知情边界、是否存在未授权剧透或误把说法当真相。",
+          "profiles": ["pov_process", "knowledge", "continuity"],
+          "keywords": ["视角", "POV", "知情", "边界", "剧透", "误信", "受众"]
+        },
+        {
+          "filename": "状态与关系更新规则.jsonl",
+          "title": "状态与关系更新规则",
+          "description": "定稿后将实际发生的关系、知情、弧光与世界变化回写卡片的规则。",
+          "profiles": ["dynamic_relation", "dynamic_binding", "type_transition", "continuity"],
+          "keywords": ["状态", "变化", "关系", "更新", "后果", "传播", "触发"]
+        }
+      ]
+    }
+  ],
+  "overrides": {
+    "by_id": {},
+    "exclude_ids": []
+  }
+}

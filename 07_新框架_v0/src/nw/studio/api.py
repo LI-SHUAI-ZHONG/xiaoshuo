@@ -625,16 +625,19 @@ class StudioService:
             meta = STAGE_LABELS.get(stage, {'zh': stage, 'group': '', 'owner_hint': ''})
             mat_text = STAGE_MATERIALS.get(stage, '')
             need = by_step.get(stage, {})
+            from nw.step_materials_reader import step_reading_summary
+            functional_files = step_reading_summary(self.workspace, stage)
             steps.append({
                 'step_no': idx,
                 'stage': stage,
                 'zh_title': meta['zh'],
                 'group': meta['group'],
                 'owner_hint': meta['owner_hint'],
-                'requires': list(REQUIRES[stage]),
-                'output_fields': sorted(FIELDS[stage]),
+                'requires': list(REQUIRES.get(stage, ())),
+                'output_fields': sorted(FIELDS.get(stage, set())),
                 'conditional_output_fields': conditional_outputs(stage),
                 'function_queries': list(FUNCTION_QUERIES.get(stage, ())),
+                'functional_files': functional_files,
                 'need_categories': need.get('need_categories', []),
                 'material_natures': need.get('material_natures', []),
                 'corpus_domains': need.get('corpus_domains', []),

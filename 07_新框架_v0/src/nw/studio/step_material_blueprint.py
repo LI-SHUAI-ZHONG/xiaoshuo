@@ -946,7 +946,7 @@ def build_step_blueprint(library: Any = None) -> dict[str, Any]:
             'is_design_stage': is_design,
             'scopes': [s for s in SCOPES if step_id in phase_order(s)] if is_design else ['scene'],
             'hierarchical_scopes': [s for s in SCOPES if step_id in phase_order(s, planning_hierarchy=True)] if is_design else ['scene'],
-            'required_prior_steps': list(REQUIRES[step_id]) if is_design else list(EXTERNAL_REQUIRES.get(step_id, ())),
+            'required_prior_steps': list(REQUIRES.get(step_id, ())) if is_design else list(EXTERNAL_REQUIRES.get(step_id, ())),
             'material_natures': [
                 {'id': nid, 'name': MATERIAL_NATURES[nid]['name']} for nid in spec['material_natures']
             ],
@@ -962,7 +962,7 @@ def build_step_blueprint(library: Any = None) -> dict[str, Any]:
             ],
             'decomposition_guide': deepcopy(spec['decomposition_guide']),
             'library_coverage': {**cov, 'status': cov_status},
-            **stats[step_id],
+            **(stats.get(step_id) or {'default_material_chars': 0, 'function_queries': []}),
         }
         if step_id == 'world_design':
             from nw.studio.world_materials import WORLD_CATEGORIES, WORLD_STEP_BOUNDARY

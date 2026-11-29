@@ -269,6 +269,23 @@ def _validate_book_outline(data: dict) -> None:
             raise ValueError(f'书纲缺少必填字段：{k}')
 
 
+def _wizard_prefs(journal: Journal) -> dict[str, Any]:
+    gov = journal.request.get('governance_inputs') or {}
+    prefs = gov.get('wizard_preferences')
+    return dict(prefs) if isinstance(prefs, dict) else {}
+
+
+def _step_materials(journal: Journal, step_id: str, query_text: str, *, limit: int = 4) -> list[dict[str, str]]:
+    from nw.step_materials_reader import retrieve_step_materials
+    return retrieve_step_materials(
+        journal.store.directory.parent,
+        step_id,
+        query_text,
+        limit=limit,
+        test_mode=journal.store.test_mode,
+    )
+
+
 def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: bool = False) -> dict:
     j = calls.journal
     plan_calls = calls.for_stage('plan')
@@ -277,9 +294,18 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         approved_direction = choose_direction(plan_calls, decide)
 
     brief = j.store.briefs()[-1]
+    prefs = _wizard_prefs(j)
+    q_terms = ' '.join([
+        brief.text[:240],
+        ' '.join(str(x) for x in (prefs.get('genre_ids') or ())),
+        ' '.join(str(x) for x in (prefs.get('structure_ids') or ())),
+    ])
+    mats = _step_materials(j, 'book_outline', q_terms, limit=5)
     payload = {
         'brief': {'text': brief.text, 'constraints': brief.constraints},
         'approved_direction': approved_direction,
+        **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
         plan_calls, 'sixstep:book_outline', BOOK_OUTLINE_PROMPT, payload,
@@ -342,10 +368,20 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
     plan_calls = calls.for_stage('plan')
     brief = j.store.briefs()[-1]
     existing = _active_cards(j.store, j.head.branch_id)
+    prefs = _wizard_prefs(j)
+    q_terms = ' '.join([
+        str(book_outline['body'].get('conflict') or ''),
+        str(book_outline['body'].get('protagonist_want') or ''),
+        ' '.join(str(x) for x in (prefs.get('world_ids') or ())),
+        ' '.join(str(x) for x in (prefs.get('character_ids') or ())),
+    ])
+    mats = _step_materials(j, 'story_cards', q_terms, limit=5)
     payload = {
         'brief': {'text': brief.text, 'constraints': brief.constraints},
         'book_outline': book_outline['body'],
         'existing_cards': [{'card_id': c['card_id'], 'kind': c['kind'], 'body': c['body']} for c in existing],
+        **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
         plan_calls, 'sixstep:story_cards', STORY_CARDS_PROMPT, payload,
@@ -451,11 +487,15 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 
     plan_calls = calls.for_stage('plan')
     active = _active_cards(j.store, j.head.branch_id)
+    prefs = _wizard_prefs(j)
+    mats = _step_materials(j, 'volume_outline', str(book_body.get('conflict') or book_body.get('title') or ''), limit=4)
     payload = {
         'volume_index': volume_index,
         'book_outline': book_body,
         'world_cards': [c['body'] for c in active if c['kind'] == 'world'],
         'character_cards': [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'character'],
+        **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
         plan_calls, f'sixstep:volume_outline:{volume_index}', VOLUME_OUTLINE_PROMPT, payload,
@@ -518,12 +558,20 @@ def run_chapter_card(
     volume_outline = _latest_card_by_kind(active, 'volume')
     chars = [c for c in active if c['kind'] == 'character']
     worlds = [c for c in active if c['kind'] == 'world']
+    promises = [c for c in active if c['kind'] == 'promise']
     prev_chapters = [c for c in active if c['kind'] == 'chapter']
 
     # Accepted facts so chapter card knows what actually happened in prior accepted chapters.
     snap = revision_state(j.store, j.head)
     ops = selected_operations(j.store, snap)
     facts = [asdict(f) for f in replay(baseline_for(j.store, j.head.branch_id), ops)]
+    prefs = _wizard_prefs(j)
+    q_terms = ' '.join([
+        str((volume_outline or {}).get('body', {}).get('goal') or ''),
+        str((book_outline or {}).get('body', {}).get('conflict') or ''),
+        '章节 视角 知情 伏笔 钩子',
+    ])
+    mats = _step_materials(j, 'chapter_card', q_terms, limit=4)
 
     payload = {
         'chapter_index': ch_idx,
@@ -531,8 +579,11 @@ def run_chapter_card(
         'volume_outline': volume_outline['body'] if volume_outline else {},
         'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds],
         'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],
+        'active_promises': [{'id': c['card_id'], **c['body']} for c in promises],
         'previous_chapters': [{'id': c['card_id'], **c['body']} for c in prev_chapters[-3:]],
         'accepted_facts': facts[-30:],
+        **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
         plan_calls, f'sixstep:chapter_card:{ch_idx}', CHAPTER_CARD_PROMPT, payload,
@@ -585,6 +636,20 @@ def run_chapter_card(
                     cbody[opt] = _nonempty(c.get(opt))
             card_specs.append((cid, 'character', cbody))
             known_char_ids.add(cid)
+
+    for idx, p in enumerate(parsed.get('new_promises') or [], 1):
+        if isinstance(p, dict) and _nonempty(p.get('title')) and _nonempty(p.get('setup')):
+            pid = _nonempty(p.get('id'), f'promise_ch{ch_idx}_{idx}')
+            pbody = {
+                'title': _nonempty(p.get('title')),
+                'setup': _nonempty(p.get('setup')),
+                'payoff': _nonempty(p.get('payoff'), '待后续章节揭示与回收'),
+                'introduced_at': f'第{ch_idx}章',
+                'visibility': 'author_only',
+            }
+            if _nonempty(p.get('due')):
+                pbody['due'] = _nonempty(p.get('due'))
+            card_specs.append((pid, 'promise', pbody))
 
     pov = _nonempty(parsed.get('pov'))
     if pov not in known_char_ids and known_char_ids:

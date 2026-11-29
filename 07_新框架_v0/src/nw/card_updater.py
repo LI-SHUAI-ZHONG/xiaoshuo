@@ -72,6 +72,7 @@ def apply_post_acceptance_card_updates(
 
     char_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'character'}
     world_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'world'}
+    promise_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'promise'}
     char_names = {cid: str(active_by_id[cid]['body'].get('name') or cid) for cid in char_ids}
 
     dirty: dict[str, tuple[dict[str, Any], int]] = {}  # card_id -> (mutated_body, chapter_index)
@@ -162,6 +163,13 @@ def apply_post_acceptance_card_updates(
                 note = f'第{ch_idx}章（{predicate}）：{new_val}'
                 hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
+
+            # 4. Promise / foreshadow card progression on accepted chapters.
+            if entity_id in promise_ids or str(op.get('op') or '') in ('advance_promise', 'introduce_promise'):
+                if entity_id in promise_ids:
+                    body = get_mut_body(entity_id, ch_idx)
+                    note = f'第{ch_idx}章进展：{new_val}'
+                    body['partial_payoff'] = _append_note(body.get('partial_payoff'), note)
 
     updates: list[dict[str, Any]] = []
     if not dirty:

@@ -1,0 +1,261 @@
+"""Organize runtime materials (catalog.db + adjudication.db) into 6-step × functional files.
+
+Design guarantees:
+  1. Zero loss: original catalog.db / adjudication.db are read-only; every indexed
+     row is accounted for in either one or more step/functional files, the shared
+     `_通用与跨步资料.jsonl` fallback pool, or `_未启用_待核查/待核查条目.jsonl`.
+  2. Multi-assignment: cross-step items (e.g. POV / knowledge boundaries, dialogue
+     with subtext) may appear in every step/functional file where they apply.
+  3. Ambiguity safety: items that do not clearly match any functional bucket are
+     never forced into the wrong step — they go into `_通用与跨步资料.jsonl` and
+     are automatically searched by the two-stage recall reader.
+  4. Full reconciliation: writes `分类对账单.json` and per-step `步骤读取清单.json`.
+"""
+from __future__ import annotations
+
+from collections import Counter
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from nw.task_models import content_sha256
+
+DEFAULT_RULES_PATH = Path(__file__).resolve().parents[3] / 'step_material_rules.json'
+GENERAL_POOL_NAME = '_通用与跨步资料.jsonl'
+UNENABLED_DIR = '_未启用_待核查'
+UNENABLED_FILE = '待核查条目.jsonl'
+MANIFEST_NAME = '步骤读取清单.json'
+RECONCILIATION_NAME = '分类对账单.json'
+
+_UNENABLED_STATES = frozenset({'quarantined', 'missing', 'suspended', 'blocked'})
+
+
+def load_rules(rules_path: Path | None = None) -> dict[str, Any]:
+    path = rules_path or DEFAULT_RULES_PATH
+    if not path.is_file():
+        raise FileNotFoundError(f'Material rules file not found: {path}')
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def _clean_excerpt(raw: Any, limit: int = 800) -> str:
+    if isinstance(raw, dict):
+        parts = []
+        for k in ('definition', 'description', 'guidance', 'rule', 'method', 'example', 'text'):
+            v = raw.get(k)
+            if isinstance(v, str) and v.strip():
+                parts.append(v.strip())
+        text = '；'.join(parts) if parts else json.dumps(raw, ensure_ascii=False)
+    else:
+        text = str(raw or '').strip()
+    text = re.sub(r'\s+', ' ', text)
+    return text[:limit] + ('…' if len(text) > limit else '')
+
+
+def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tuple[str, str, str]], str]:
+    """Return `(assignments, status)` for one SourceDesk row.
+
+    Each assignment is `(dir_name, filename, basis)`.
+    `status` is one of `'assigned'`, `'general_pool'`, `'unenabled'`.
+    """
+    overrides = rules.get('overrides') or {}
+    ident = str(row.get('id') or '')
+    if ident in set(overrides.get('exclude_ids') or ()):
+        return [], 'unenabled'
+
+    state = str(row.get('state') or '').strip().lower()
+    if state in _UNENABLED_STATES:
+        return [], 'unenabled'
+
+    key = str(row.get('key') or '')
+    meaning = str(row.get('meaning') or '')
+    func_text = str(row.get('function_text') or '')
+    profile = str(row.get('profile') or '').strip()
+    searchable = f'{key} {meaning} {func_text}'.casefold()
+
+    if not key.strip() and not meaning.strip() and not func_text.strip():
+        return [], 'unenabled'
+
+    if ident in (overrides.get('by_id') or {}):
+        manual = overrides['by_id'][ident]
+        return [(str(pair[0]), str(pair[1]), 'manual_override') for pair in manual], 'assigned'
+
+    assignments: list[tuple[str, str, str]] = []
+    seen_targets: set[tuple[str, str]] = set()
+
+    for step in rules.get('steps') or []:
+        dir_name = step['dir_name']
+        for fspec in step.get('functional_files') or []:
+            fname = fspec['filename']
+            target = (dir_name, fname)
+            if target in seen_targets:
+                continue
+            prof_match = profile in set(fspec.get('profiles') or ())
+            kw_hits = [kw for kw in (fspec.get('keywords') or ()) if kw.casefold() in searchable]
+
+            # High-precision rule:
+            # - Strong profile match AND (at least 1 keyword hit OR the profile is exclusive to this bucket)
+            # - OR >= 2 keyword hits even if profile is broader/unclassified
+            if prof_match and (kw_hits or len(fspec.get('profiles') or ()) <= 2):
+                basis = f'profile:{profile}' + (f'+kw:{",".join(kw_hits[:2])}' if kw_hits else '')
+                assignments.append((dir_name, fname, basis))
+                seen_targets.add(target)
+            elif len(kw_hits) >= 2:
+                assignments.append((dir_name, fname, f'kw:{",".join(kw_hits[:3])}'))
+                seen_targets.add(target)
+
+    if assignments:
+        return assignments, 'assigned'
+    return [], 'general_pool'
+
+
+def organize_workspace_materials(
+    workspace: Path,
+    output_dir: Path | None = None,
+    *,
+    rules_path: Path | None = None,
+    include_full_excerpt: bool = False,
+    test_mode: bool = False,
+    rows_override: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build `materials_by_step/` from `SourceDesk` (or `rows_override` in tests).
+
+    Returns the reconciliation report dict (also written to `分类对账单.json`).
+    """
+    rules = load_rules(rules_path)
+    out_root = output_dir or (workspace / 'materials_by_step')
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    desk = None
+    if rows_override is not None:
+        rows = list(rows_override)
+    else:
+        from nw.materials.work_catalog import SourceDesk
+        desk = SourceDesk(workspace, test_mode=test_mode)
+        rows = list(desk.rows)
+
+    buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for step in rules['steps']:
+        step_dir = out_root / step['dir_name']
+        step_dir.mkdir(parents=True, exist_ok=True)
+        for fspec in step['functional_files']:
+            buckets[(step['dir_name'], fspec['filename'])] = []
+
+    general_pool: list[dict[str, Any]] = []
+    unenabled_pool: list[dict[str, Any]] = []
+    assigned_unique_ids: set[str] = set()
+    multi_assigned_count = 0
+    profile_counts: Counter[str] = Counter()
+
+    for row in rows:
+        ident = str(row.get('id') or '')
+        profile = str(row.get('profile') or 'unknown')
+        profile_counts[profile] += 1
+        assignments, status = classify_item(row, rules)
+
+        excerpt = ''
+        if include_full_excerpt and desk is not None and status != 'unenabled':
+            try:
+                full = desk.read(ident)
+                excerpt = _clean_excerpt(full.get('original_text') or full.get('function_text') or row.get('meaning'))
+            except Exception:
+                excerpt = _clean_excerpt(row.get('meaning') or row.get('function_text'))
+        else:
+            excerpt = _clean_excerpt(row.get('excerpt') or row.get('meaning') or row.get('function_text'))
+
+        record = {
+            'id': ident,
+            'key': str(row.get('key') or ''),
+            'profile': profile,
+            'state': str(row.get('state') or ''),
+            'sha256': str(row.get('sha256') or ''),
+            'excerpt': excerpt,
+        }
+
+        if status == 'unenabled':
+            unenabled_pool.append({**record, 'reason': 'state_or_empty_or_excluded'})
+        elif status == 'general_pool':
+            general_pool.append({**record, 'basis': 'ambiguous_or_cross_step_fallback'})
+        else:
+            assigned_unique_ids.add(ident)
+            if len(assignments) > 1:
+                multi_assigned_count += 1
+            for dir_name, fname, basis in assignments:
+                if (dir_name, fname) in buckets:
+                    buckets[(dir_name, fname)].append({**record, 'basis': basis})
+
+    # Write per-step functional files & per-step 步骤读取清单.json
+    step_reports: list[dict[str, Any]] = []
+    for step in rules['steps']:
+        dir_name = step['dir_name']
+        step_dir = out_root / dir_name
+        file_entries: list[dict[str, Any]] = []
+        for fspec in step['functional_files']:
+            fname = fspec['filename']
+            items = buckets[(dir_name, fname)]
+            fpath = step_dir / fname
+            fpath.write_text(
+                '\n'.join(json.dumps(it, ensure_ascii=False) for it in items) + ('\n' if items else ''),
+                encoding='utf-8',
+            )
+            file_entries.append({
+                'filename': fname,
+                'title': fspec['title'],
+                'description': fspec['description'],
+                'profiles': fspec.get('profiles', []),
+                'keywords': fspec.get('keywords', []),
+                'item_count': len(items),
+            })
+
+        manifest = {
+            'schema_version': 1,
+            'policy': rules['policy'],
+            'step_id': step['step_id'],
+            'dir_name': dir_name,
+            'title': step['title'],
+            'usage_policy': step['usage_policy'],
+            'fallback_pool': f'../{GENERAL_POOL_NAME}',
+            'functional_files': file_entries,
+        }
+        (step_dir / MANIFEST_NAME).write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2),
+            encoding='utf-8',
+        )
+        step_reports.append({
+            'step_id': step['step_id'],
+            'dir_name': dir_name,
+            'title': step['title'],
+            'files': [{k: v for k, v in fe.items() if k in ('filename', 'title', 'item_count')} for fe in file_entries],
+        })
+
+    # Write general fallback pool & unenabled archive
+    (out_root / GENERAL_POOL_NAME).write_text(
+        '\n'.join(json.dumps(it, ensure_ascii=False) for it in general_pool) + ('\n' if general_pool else ''),
+        encoding='utf-8',
+    )
+    unenabled_dir = out_root / UNENABLED_DIR
+    unenabled_dir.mkdir(parents=True, exist_ok=True)
+    (unenabled_dir / UNENABLED_FILE).write_text(
+        '\n'.join(json.dumps(it, ensure_ascii=False) for it in unenabled_pool) + ('\n' if unenabled_pool else ''),
+        encoding='utf-8',
+    )
+
+    accounted = len(assigned_unique_ids) + len(general_pool) + len(unenabled_pool)
+    report = {
+        'schema_version': 1,
+        'policy': rules['policy'],
+        'rules_sha256': content_sha256(rules),
+        'total_source_rows': len(rows),
+        'assigned_unique_rows': len(assigned_unique_ids),
+        'multi_assigned_rows': multi_assigned_count,
+        'general_pool_rows': len(general_pool),
+        'unenabled_rows': len(unenabled_pool),
+        'zero_loss_verified': accounted == len(rows),
+        'profile_distribution': dict(profile_counts.most_common()),
+        'steps': step_reports,
+    }
+    (out_root / RECONCILIATION_NAME).write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
+        encoding='utf-8',
+    )
+    return report
