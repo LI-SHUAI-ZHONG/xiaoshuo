@@ -162,7 +162,7 @@ def compile_writer_briefing(
                 char_cards.append((cid, parsed))
             elif 'taboo' in cid.lower() or 'forbidden' in parsed or 'prohibitions' in parsed:
                 taboo_cards.append((cid, parsed))
-            elif 'rules' in parsed or 'setting' in parsed or 'premise' in parsed or 'world' in cid.lower():
+            elif 'rule' in parsed or 'rules' in parsed or 'limits' in parsed or 'setting' in parsed or 'premise' in parsed or 'world' in cid.lower():
                 world_cards.append((cid, parsed))
             else:
                 other_cards.append((cid, parsed))
@@ -183,9 +183,12 @@ def compile_writer_briefing(
             s1.append(f'- 本场标题：{title}')
         s1.append(f'- 叙述视角（POV）：{pov_name}' + (f'（{scene_data["narrative_person"]}）' if scene_data.get('narrative_person') else ''))
         for key, label in (
+            ('time_and_span', '故事时间与跨度'),
             ('location', '场景地点'),
             ('goal', '本场目标'),
             ('conflict', '核心阻力与冲突'),
+            ('choice', '关键抉择与代价'),
+            ('planned_result', '预期推进后果'),
             ('chapter_synopsis', '本章模糊剧情梗概'),
             ('emotional_arc', '本章情绪节奏走向'),
             ('allowed_disclosure', '允许披露边界'),
@@ -218,9 +221,13 @@ def compile_writer_briefing(
     if situation_data:
         for key, label in (
             ('scene_frame', '眼前现场处境'),
+            ('entering_state', '开场承接处境'),
             ('immediate_pressure', '当下逼近的压力'),
+            ('spotlight_to_expand', '最值得展开的核心场面'),
+            ('target_outcome_and_stop', '本场推进落点'),
             ('playable_beats', '自然推进节拍'),
             ('anti_checklist_note', '写前提醒'),
+            ('craft_reminder', '写前提醒'),
         ):
             val = _format_value(situation_data.get(key), 240)
             if val:
@@ -283,6 +290,9 @@ def compile_writer_briefing(
             ('fear_and_bottom_line', '软肋与底线'),
             ('personality', '性格特点'),
             ('emotional_traits', '情绪特点与应激反应'),
+            ('decision_and_bias', '认知偏差与决策风格'),
+            ('moral_stance', '道德立场与破戒条件'),
+            ('physical_state', '身体与精力状态'),
             ('world_binding', '世界观绑定'),
             ('story_function', '剧情功能'),
             ('situation', '当前处境'),
@@ -327,6 +337,8 @@ def compile_writer_briefing(
             ('locations', '地点'),
             ('resources', '资源'),
             ('permissions', '权限'),
+            ('factions_and_hierarchy', '势力与阶层'),
+            ('time_and_terminology', '时代历法与术语'),
             ('structural_tension', '结构性矛盾'),
         ):
             val = _format_value(body.get(field), 160)

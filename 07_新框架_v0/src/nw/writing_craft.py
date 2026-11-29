@@ -28,7 +28,7 @@ _RICH_SCENE_FIELDS = frozenset({
 PRE_WRITE_CRAFT_GUIDE = (
     '叙事生命力原则（写前减负·按处境推演）：'
     '1. 紧扣本场处境卡（谁在场、此刻要什么怕什么、知情差、必达结果与最值得展开的一场戏），'
-    '让人物按当下处境自然行动与接话，不要照着检查表逐步报点；工作包中的资料约束按情境自然融入，细碎打磨留给 16 步审稿。'
+    '让人物按当下处境自然行动与接话，不要照着检查表逐步报点；工作包中的资料约束按情境自然融入，细碎打磨留给第 6 步审稿。'
     '2. 先写人物此刻最强烈的真实冲击与情绪反应，再写动作与台词；大事发生要像天塌了，小事不必人人如临大敌；'
     '关键交锋、核心转折与能力亮相给足一整拍当场展开，不挪到场外转述。'
     '3. 后台状态机负责记账，正文绝不报账：用完物件的去向、钱数进出、本事不能做什么，读者当下不关心就不要在正文逐项清点防挑刺。'
@@ -97,11 +97,16 @@ def build_situation_card(
     elif pov_card.get('want'):
         pov_stance['want'] = _clip(pov_card['want'], 120)
     for field, out_key in (
+        ('fear_and_bottom_line', 'fear_or_wound'),
         ('wound', 'fear_or_wound'),
         ('fear', 'fear_or_wound'),
         ('need', 'deep_need'),
+        ('decision_and_bias', 'decision_style'),
+        ('moral_stance', 'moral_stance'),
+        ('physical_state', 'physical_state'),
         ('flaw', 'pressure_point'),
         ('boundaries', 'bottom_line'),
+        ('speech_and_habits', 'voice'),
         ('voice', 'voice'),
     ):
         if pov_card.get(field) and out_key not in pov_stance:
@@ -159,8 +164,9 @@ def build_situation_card(
             '重点展开本场最抓人的核心交锋/转变，钱物去向与能力禁区由后台记账、不在正文清点。'
         ),
     }
-    if scene_body.get('location') or scene_body.get('story_time'):
+    if scene_body.get('location') or scene_body.get('time_and_span') or scene_body.get('story_time'):
         card['setting'] = {
+            **({'time_and_span': _clip(scene_body['time_and_span'], 100)} if scene_body.get('time_and_span') else {}),
             **({'location': _clip(scene_body['location'], 80)} if scene_body.get('location') else {}),
             **({'story_time': str(scene_body['story_time'])} if scene_body.get('story_time') is not None else {}),
         }

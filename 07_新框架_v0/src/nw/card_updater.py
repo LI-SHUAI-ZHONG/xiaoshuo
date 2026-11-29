@@ -22,6 +22,7 @@ from nw.story_models import CardRef, StateDelta
 
 _RELATION_KEYS = ('relation', 'relationship', 'trust', 'attitude', '关系', '信任', '态度', '立场')
 _KNOWLEDGE_KEYS = ('know', 'knowledge', 'discover', 'suspect', 'belief', '知情', '知道', '发现', '怀疑', '察觉')
+_PHYSICAL_KEYS = ('physical', 'injury', 'wound', 'health', 'fatigue', 'stamina', '伤', '体力', '精力', '身体', '中毒', '疲惫', '虚弱')
 
 
 def _fmt(val: Any) -> str:
@@ -55,6 +56,11 @@ def _is_knowledge_op(predicate: str, claim: str) -> bool:
         return True
     low = predicate.casefold()
     return any(k in low for k in _KNOWLEDGE_KEYS)
+
+
+def _is_physical_op(predicate: str) -> bool:
+    low = predicate.casefold()
+    return any(k in low for k in _PHYSICAL_KEYS)
 
 
 def apply_post_acceptance_card_updates(
@@ -200,6 +206,10 @@ def apply_post_acceptance_card_updates(
                     note = f'第{ch_idx}章{prefix}{("关于" + target_lbl + "的") if target_lbl else ""}{predicate}：{new_val}'
                     body['knowledge_scope'] = _append_note(body.get('knowledge_scope'), note)
                     hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
+                elif _is_physical_op(predicate):
+                    note = f'第{ch_idx}章（{predicate}）：{new_val}'
+                    body['physical_state'] = _append_note(body.get('physical_state'), note)
+                    hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 else:
                     note = f'第{ch_idx}章（{predicate}）：{new_val}'
                     body['current_state'] = _append_note(body.get('current_state'), note)
@@ -212,7 +222,10 @@ def apply_post_acceptance_card_updates(
                 body['updated_at_chapter'] = ch_idx
                 hist = list(body.get('state_history') or [])
                 note = f'第{ch_idx}章（{predicate}）：{new_val}'
-                body['current_state'] = _append_note(body.get('current_state'), note)
+                if _is_physical_op(predicate):
+                    body['physical_state'] = _append_note(body.get('physical_state'), note)
+                else:
+                    body['current_state'] = _append_note(body.get('current_state'), note)
                 hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
 

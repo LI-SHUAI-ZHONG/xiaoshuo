@@ -774,6 +774,78 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertFalse(any(item['id'] == 'm_tc' for item in single_g))
                 self.assertTrue(any(item['id'] == 'm_tc' for item in multi_g))
 
+    def test_briefing_compiler_situation_card_and_physical_state_routing(self) -> None:
+        from nw.card_updater import _is_physical_op
+        from nw.context.briefing_compiler import compile_writer_briefing
+        from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE, build_situation_card
+
+        self.assertNotIn('16 步', PRE_WRITE_CRAFT_GUIDE)
+        self.assertTrue(_is_physical_op('injury_status'))
+        self.assertTrue(_is_physical_op('身体伤势'))
+        self.assertFalse(_is_physical_op('trust'))
+
+        scene_body = {
+            'title': '夜探残页',
+            'time_and_span': '深秋子时（刚过巡山换班）',
+            'location': '藏书阁三层',
+            'goal': '拿到残页脱身',
+            'conflict': '巡山执事提前折返',
+            'choice': '弃掉袖袋暗器换取脱身时间',
+            'planned_result': '脱身但留下脚印',
+            'characters': ['c1'],
+            'story_time': '1',
+        }
+        char_card = {
+            'card_id': 'c1',
+            'kind': 'character',
+            'body': {
+                'name': '林沉',
+                'role': '主角',
+                'want': '查明师兄死因',
+                'fear_and_bottom_line': '绝不连累无辜同门',
+                'decision_and_bias': '凡事先留后手，宁可多疑也不轻信口供',
+                'moral_stance': '为查真相可破门规但不伤无辜',
+                'physical_state': '左肩旧伤未愈，夜寒时发僵',
+                'speech_and_habits': '说话简短，紧张时摩挲袖口',
+            },
+        }
+        world_card = {
+            'card_id': 'w_sect',
+            'kind': 'world',
+            'body': {
+                'title': '门派规矩',
+                'rule': '内门禁私斗',
+                'limits': '违者废功',
+                'factions_and_hierarchy': '内门长老掌卷宗',
+                'time_and_terminology': '子时巡山换班，称执事为掌院',
+            },
+        }
+        sit = build_situation_card(scene_body, 'c1', [char_card, world_card], [], has_design=True)
+        self.assertIsNotNone(sit)
+        assert sit is not None
+        self.assertEqual(sit['setting']['time_and_span'], '深秋子时（刚过巡山换班）')
+        self.assertIn('凡事先留后手', sit['pov_stance']['decision_style'])
+        self.assertIn('左肩旧伤未愈', sit['pov_stance']['physical_state'])
+
+        pkg = {
+            'items': [
+                {'source': 'scene:scene_ch1_1', 'text': json.dumps(scene_body, ensure_ascii=False)},
+                {'source': 'situation:scene_ch1_1', 'text': json.dumps(sit, ensure_ascii=False)},
+                {'source': 'card:c1', 'text': json.dumps(char_card['body'], ensure_ascii=False)},
+                {'source': 'card:w_sect', 'text': json.dumps(world_card['body'], ensure_ascii=False)},
+                {'source': 'pov:c1', 'text': '[]'},
+            ],
+        }
+        briefing = compile_writer_briefing(pkg)
+        self.assertIn('故事时间与跨度：深秋子时', briefing)
+        self.assertIn('最值得展开的核心场面：巡山执事提前折返', briefing)
+        self.assertIn('认知偏差与决策风格：凡事先留后手', briefing)
+        self.assertIn('道德立场与破戒条件：为查真相可破门规', briefing)
+        self.assertIn('身体与精力状态：左肩旧伤未愈', briefing)
+        self.assertIn('世界卡「门派规矩」', briefing)
+        self.assertIn('势力与阶层：内门长老掌卷宗', briefing)
+        self.assertIn('时代历法与术语：子时巡山换班', briefing)
+
 
 if __name__ == '__main__':
     unittest.main()
