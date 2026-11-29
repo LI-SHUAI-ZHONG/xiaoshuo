@@ -86,7 +86,7 @@
           "filename": "章节推进与转折.jsonl",
           "title": "章节推进与转折",
           "description": "单章承接、核心事件、关键选择与后果、章末钩子与转场。",
-          "profiles": ["plot", "scene", "opening"],
+          "profiles": ["plot", "scene", "opening", "preflight_process"],
           "keywords": ["章", "章节", "场景", "转场", "钩子", "承接", "结尾", "冲突"]
         },
         {
@@ -158,8 +158,8 @@
           "filename": "剧情与人物一致性核查.jsonl",
           "title": "剧情与人物一致性核查",
           "description": "核查剧情完成度、人物合理性、文字有效性与前后一致性。",
-          "profiles": ["editor", "character_editor", "prose_review", "scope_review", "continuity"],
-          "keywords": ["审稿", "审查", "一致性", "合理性", "文字", "连续性", "逻辑"]
+          "profiles": ["editor", "character_editor", "prose_review", "scope_review", "continuity", "preflight", "preflight_process"],
+          "keywords": ["审稿", "审查", "一致性", "合理性", "文字", "连续性", "逻辑", "检查"]
         },
         {
           "filename": "视角与知情边界核查.jsonl",
@@ -178,6 +178,10 @@
       ]
     }
   ],
+  "legacy_process_profiles": {
+    "profiles": ["material_selection", "material_conversion", "usage_process"],
+    "handling": "旧版 127.5/128.4/回执证明类流程条目不再强制注入写章路径，自动归入 _通用与跨步资料.jsonl 仅供按需参考。"
+  },
   "overrides": {
     "by_id": {},
     "exclude_ids": []

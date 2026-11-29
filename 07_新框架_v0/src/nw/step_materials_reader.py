@@ -36,9 +36,9 @@ STEP_PROFILES: dict[str, frozenset[str]] = {
     'book_outline': frozenset({'type_identity', 'type_combination', 'type_link', 'brief', 'plot', 'opening', 'promise_process'}),
     'story_cards': frozenset({'world', 'character', 'static_relation', 'static_binding', 'character_editor'}),
     'volume_outline': frozenset({'plot', 'promise_process', 'opening'}),
-    'chapter_card': frozenset({'plot', 'scene', 'opening', 'knowledge', 'pov_process', 'timeline_process', 'promise_process'}),
-    'draft_chapter': frozenset({'anchor', 'expression', 'type_expression', 'scene', 'character', 'prose_review'}),
-    'review_and_update': frozenset({'editor', 'character_editor', 'prose_review', 'scope_review', 'continuity', 'pov_process', 'knowledge', 'dynamic_relation', 'dynamic_binding', 'type_transition'}),
+    'chapter_card': frozenset({'plot', 'scene', 'opening', 'knowledge', 'pov_process', 'timeline_process', 'promise_process', 'preflight_process'}),
+    'draft_chapter': frozenset({'anchor', 'expression', 'type_expression', 'scene', 'character', 'prose_review', 'preflight'}),
+    'review_and_update': frozenset({'editor', 'character_editor', 'prose_review', 'scope_review', 'continuity', 'pov_process', 'knowledge', 'dynamic_relation', 'dynamic_binding', 'type_transition', 'preflight', 'preflight_process'}),
 }
 
 

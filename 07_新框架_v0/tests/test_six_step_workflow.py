@@ -381,6 +381,23 @@ class SixStepWorkflowTests(unittest.TestCase):
             self.assertEqual([s['stage'] for s in bp['design_steps']], ['book_outline', 'story_cards', 'volume_outline', 'chapter_card'])
             self.assertTrue(all('functional_files' in s for s in bp['design_steps']))
 
+    def test_all_legacy_profiles_bound_across_six_steps(self) -> None:
+        import ast
+        root = pathlib.Path(__file__).resolve().parents[1]
+        old_routes = root / '旧步骤' / 'materials' / 'phase_routes.py'
+        tree = ast.parse(old_routes.read_text(encoding='utf-8'))
+        old_profiles = {
+            k.value
+            for n in tree.body
+            if isinstance(n, ast.Assign) and any(getattr(t, 'id', '') == 'ROUTES' for t in n.targets)
+            for k in n.value.keys
+        }
+        rules = json.loads((root / 'step_material_rules.json').read_text(encoding='utf-8'))
+        active_mapped = {p for s in rules['steps'] for f in s['functional_files'] for p in f['profiles']}
+        legacy_mapped = set(rules.get('legacy_process_profiles', {}).get('profiles', []))
+        self.assertEqual(old_profiles - active_mapped - legacy_mapped, set())
+        self.assertEqual(len(rules['steps']), 6)
+
 
 if __name__ == '__main__':
     unittest.main()

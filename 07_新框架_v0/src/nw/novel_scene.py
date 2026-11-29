@@ -117,6 +117,21 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
     package = frozen['package']
     material = frozen.get('review_material' if purpose == 'review' else 'writing_material', '')
     live_specs = load_all_craft_specs(calls.journal.store)
+    if purpose == 'review':
+        from nw.step_materials_reader import retrieve_step_materials
+        rev_mats = retrieve_step_materials(
+            calls.journal.store.directory.parent,
+            'review_and_update',
+            '剧情完成度 人物合理性 知情边界 文字有效性',
+            functional_hint='剧情与人物一致性核查',
+            limit=3,
+            test_mode=calls.journal.store.test_mode,
+        )
+        if rev_mats:
+            lines = ['\n【本步审稿参考资料（按需参考，无需交回执）】']
+            for item in rev_mats:
+                lines.append(f'- 【{item["key"]}】{item["excerpt"]}')
+            pre_review_note = (pre_review_note + '\n' + '\n'.join(lines)).strip()
     messages, version = draft_messages(package, purpose, draft, review, contract, material,
                                        frozen.get('writing_source_keys', ()), length_feedback,
                                        genre_ids=frozen.get('genre_ids'),

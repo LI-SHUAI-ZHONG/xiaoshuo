@@ -257,7 +257,8 @@ BOOK_OUTLINE_PROMPT = (
     'key_turns（关键转折）、cost（主角要付的代价）、consequence（后果）、'
     'ending_direction（结局走向）、ending_echo（结尾要回应什么）、'
     'single_volume（布尔值：若是单卷短篇且本纲已交代完整则为 true，多卷长篇为 false）。'
-    '用清晰、克制、可读的中文写作，不要堆砌术语或空洞套话。'
+    '如输入含 wizard_preferences 或 step_materials（本步绑定的题材/结构参考资料），请结合本作实际需要吸收适用要点，'
+    '不要照搬无关模板，也不要在书纲正文里出现资料编号或内部术语。用清晰、克制、可读的中文写作。'
 )
 
 
@@ -531,7 +532,8 @@ CHAPTER_CARD_PROMPT = (
     '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "pov": "char_id", "characters": ["char_id", ...], '
     '"core_event": "...", "goal": "...", "key_choice_and_cost": "...", "consequence": "...", '
     '"knowledge_boundary": "...", "reader_gains": "...", "chapter_hook": "...", '
-    '"scene_splits": [], "new_world_cards": [], "new_character_cards": []}。'
+    '"scene_splits": [], "new_world_cards": [], "new_character_cards": [], "new_promises": []}。'
+    '如输入含 step_materials（本步绑定的章节/视角/伏笔参考资料）或 active_promises（待回收伏笔），请结合本章剧情自然吸收，不要照搬资料编号。'
 )
 
 

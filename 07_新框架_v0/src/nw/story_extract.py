@@ -135,6 +135,20 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     evidence_format = {'draft_id': draft.id, 'text_sha256': draft_digest(draft), 'start': 0, 'end': len(draft.text)}
     step_material = package.get('state_extract_material')
     material_prompt = '\n\n' + step_material if step_material else ''
+    from nw.step_materials_reader import retrieve_step_materials
+    update_mats = retrieve_step_materials(
+        store.directory.parent,
+        'review_and_update',
+        '状态 关系 知情 更新 后果',
+        functional_hint='状态与关系更新规则',
+        limit=3,
+        test_mode=store.test_mode,
+    )
+    if update_mats:
+        mat_lines = ['\n【本步状态与关系更新参考资料（按需参考）】']
+        for item in update_mats:
+            mat_lines.append(f'- 【{item["key"]}】{item["excerpt"]}')
+        material_prompt += '\n' + '\n'.join(mat_lines)
     genre_note = ''
     if package.get('genre_ids'):
         from nw.studio.craft_materials import acceptance_genre_guidance
