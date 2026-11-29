@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from nw.acceptance import (_require_promotion_reviews, _snapshot_dependencies, _topological,
                            promote_branch as apply_promotion, promotion_impacts, record_story_decision)
-from nw.materials.action_review import check_material_acceptance
 from nw.novel_store import show_job
 from nw.story_delta import read_delta
 from nw.story_models import StateHead
@@ -68,8 +67,7 @@ def _promotion_preview(store: object, main: StateHead, candidate: StateHead) -> 
         try:
             _require_promotion_reviews(store, candidate.branch_id, old, new, [ident])
             slot = new['slots'][ident]
-            draft = store._check_acceptable(slot['draft_id'])
-            check_material_acceptance(store, draft, read_delta(store, slot['delta_id']))
+            store._check_acceptable(slot['draft_id'])
         except ValueError as exc:
             needs.add(ident)
             blockers.append(f'{ident}: {exc}')

@@ -2,13 +2,15 @@
 from collections.abc import Iterable
 from dataclasses import asdict
 
-from nw.materials.action_review import ACTION_ORDER_REASON, ACTION_REVIEW_PROMPT
 from nw.materials.evidence import PROMPT as MATERIAL_REVIEW_PROMPT
 from nw.materials.network_layers import POLICY as NETWORK_LAYER_POLICY, REVIEW_INSTRUCTION as NETWORK_LAYER_REVIEW
 from nw.materials import narration_review
 from nw.materials.stage_input import check_source_keys, step_material_prompt
 from nw.models import Draft
 from nw.task_models import canonical
+
+ACTION_ORDER_REASON = ''
+ACTION_REVIEW_PROMPT = ''
 
 
 REVIEW_PROMPT = (

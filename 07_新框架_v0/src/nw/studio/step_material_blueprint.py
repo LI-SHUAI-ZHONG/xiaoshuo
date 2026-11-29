@@ -652,8 +652,7 @@ DOMAIN_STEP_BINDINGS: dict[str, dict[str, Any]] = {
 
 @cache
 def _workflow_stage_material_stats() -> dict[str, dict[str, Any]]:
-    from nw.materials.phase_flow import DEFAULT_STAGE_MATERIALS, FUNCTION_QUERIES
-    from nw.materials.stage_input import extract_step_keys
+    return {}
 
     profiles_by_stage: dict[str, list[str]] = {}
     for profile, stages in ROUTES.items():

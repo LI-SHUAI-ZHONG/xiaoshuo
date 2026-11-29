@@ -68,8 +68,6 @@ def scene_materials(store: Store, scene_id: str, scene_ref: dict | None = None) 
     design = application.get('material_design')
     if not design or 'material_key' not in match or scene_ref is not None and scene_ref != match['scene_ref']:
         raise ValueError('MATERIAL_DESIGN: scene does not belong to this approved material plan')
-    from nw.materials.work_application import validate_saved_work
-    validate_saved_work(store,pointer,design,application['root'])
     process_artifacts = {'process_bindings': design['process_bindings']} if design.get('process_bindings') else {}
     context = design.get('process_context', {})
     validate_processes({**context, 'material_bindings': design.get('scene_bindings', {}), **process_artifacts},
@@ -89,9 +87,7 @@ def scene_checks(design: dict, *, scoped: bool = False) -> list[dict]:
     bindings = design.get('bindings', {})
     if rows.keys() != bindings.keys():
         raise ValueError('MATERIAL_DESIGN: approved scene bindings do not match the required sources')
-    from nw.materials.work_application import work_checks
-    methods=(work_checks(design['work_session'],design['work_application'],design['material_key'],design.get('process_ids'))
-             if design.get('work_session') and not scoped else [])
+    methods = []
     return [
         {'id': ident, 'profile': row['profile'], 'binding': bindings[ident],
          **({'source_contract': row['review']['contract'], 'source_refs': row['review']['source_refs']}

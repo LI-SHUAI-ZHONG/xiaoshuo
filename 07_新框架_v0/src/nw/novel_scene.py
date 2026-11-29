@@ -9,9 +9,8 @@ from nw.call_control import model_settings
 from nw.cards import eligible_rule_refs
 from nw.context.story import WRITE_PROMPT, StoryScope, build_story_context, scene_scope
 from nw.llm.base import GenResult
-from nw.materials.action_review import check_material_acceptance, review_result
 from nw.materials.binding import verify_materials
-from nw.materials.evidence import review_contract, scene_materials, state_hypotheses
+from nw.materials.evidence import review_result as _base_review_result, scene_materials, state_hypotheses
 from nw.materials.narration_review import reader_spans
 from nw.materials.steps.review import MATERIAL as REVIEW_MATERIAL
 from nw.materials.steps.writing import MATERIAL as WRITING_MATERIAL
@@ -509,10 +508,15 @@ def scene_delta(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...],
             last_pre_report = pre_report
             j.result(pre_step_key, 'DONE', pre_report)
         length_feedback = scene_length_feedback(j.store, scene, frozen['manifest'], draft.text)
-        # Normal 6-step writing path does not enforce action-order or material-usage receipts.
+        # Normal 6-step writing path uses 4-point narrative review without action-order or material-usage receipts.
         contract, comparison = None, None
         def assess(run: Run) -> dict:
-            result = review_result(run, contract, draft, comparison, ending=ending)
+            result = _base_review_result(run, None, draft, None)
+            if ending:
+                from nw.chapter_break import break_is_natural, chapter_break_from_notes
+                result['chapter_break'] = chapter_break_from_notes(result['notes'])
+                if not break_is_natural(result['chapter_break'], draft):
+                    result['recommendation'] = 'revise'
             if length_feedback:
                 result.update(recommendation='revise', length_feedback=length_feedback)
             return result

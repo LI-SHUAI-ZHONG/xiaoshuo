@@ -20,21 +20,25 @@ from nw.chapter_state import chapter_state
 from nw.project_paths import project_directory, projects_root_for
 from nw.config import ConfigRequired, ROOT, configured_workspace, load_config, model_window
 from nw.context.story import StoryScope, WRITE_PROMPT, build_story_context, scene_scope
-from nw.materials.phase_contract import FIELDS
 from nw.studio.method_catalog import conditional_outputs
-from nw.materials.phase_flow import (
-    FUNCTION_QUERIES,
-    SCHEMAS,
-    STAGE_INSTRUCTIONS,
-    STAGE_MATERIALS,
-    STEP_PROMPT,
-    STEP_SOURCE_PROMPT,
-    _sources,
-    _step_source_pool,
-    network_materials,
-)
 from nw.materials.phase_routes import EXTERNAL_REQUIRES, ORDER, POLICY, REQUIRES, phase_order, route_method
+from nw.workflow_v2 import SIX_STEP_SPECS, STEP_LABELS_ZH
 from nw.materials.stage_input import STEP_SOURCE_POLICY, step_material_prompt
+
+FIELDS: dict[str, set[str]] = {
+    'book_outline': {'title', 'protagonist_want', 'conflict', 'key_turns', 'cost', 'ending_direction', 'ending_echo'},
+    'story_cards': {'world_cards', 'character_cards', 'asymmetric_relations'},
+    'volume_outline': {'title', 'opening_situation', 'goal', 'key_choices', 'turn', 'ending_shift'},
+    'chapter_card': {'title', 'inherits_from', 'pov', 'core_event', 'key_choice_and_cost', 'knowledge_boundary', 'reader_gains', 'chapter_hook'},
+    'draft_chapter': {'prose', 'kb_references'},
+    'review_and_update': {'recommendation', 'notes', 'card_updates'},
+}
+FUNCTION_QUERIES: dict[str, tuple[str, ...]] = {}
+SCHEMAS: dict[str, str] = {}
+STAGE_INSTRUCTIONS: dict[str, str] = {s['id']: s['detail'] for s in SIX_STEP_SPECS}
+STAGE_MATERIALS: dict[str, str] = {}
+STEP_PROMPT = ''
+STEP_SOURCE_PROMPT = ''
 from nw.materials.step_guard import (
     PRIORITY_HIERARCHY,
     build_continuity_ledger,
@@ -59,20 +63,12 @@ from nw.story_state import adopt_story, approved_scene_positions, current_head, 
 from nw.task_models import Budget, canonical, content_sha256
 
 STAGE_LABELS: dict[str, dict[str, str]] = {
-    'type_selection': {'zh': '01. 类型判定与承诺', 'group': '全书与细化共用', 'owner_hint': 'Carbon 主力'},
-    'type_adaptation': {'zh': '02. 类型组合与适配', 'group': '全书与细化共用', 'owner_hint': 'Carbon 主力'},
-    'world_design': {'zh': '03. 世界设定与限制', 'group': '全书与细化共用', 'owner_hint': 'Carbon 主力'},
-    'character_design': {'zh': '04. 人物动机与弧线', 'group': '全书与细化共用', 'owner_hint': 'Opus 5.5 推荐'},
-    'static_relations': {'zh': '05. 静态关系与张力', 'group': '全书与细化共用', 'owner_hint': 'Carbon 主力'},
-    'plot_design': {'zh': '06. 剧情因果与伏笔', 'group': '全书与细化共用', 'owner_hint': 'Carbon 主力'},
-    'event_design': {'zh': '07. 事件链与候选分支', 'group': '卷/章/场细化专用', 'owner_hint': 'Carbon 主力'},
-    'action_design': {'zh': '08. 行动博弈与试错代价', 'group': '卷/章/场细化专用', 'owner_hint': 'Opus 5.5 推荐'},
-    'scene_design': {'zh': '09. 场景结构与POV边界', 'group': '卷/章/场细化专用', 'owner_hint': 'Carbon 主力'},
-    'state_transition': {'zh': '10. 状态变化与外部因果', 'group': '卷/章/场细化专用', 'owner_hint': 'Carbon 主力'},
-    'state_propagation': {'zh': '11. 状态传播与连锁感知', 'group': '卷/章/场细化专用', 'owner_hint': 'Carbon 主力'},
-    'anchor_design': {'zh': '12. 具象锚点与身体节拍', 'group': '卷/章/场细化专用', 'owner_hint': 'Opus 5.5 推荐'},
-    'expression_design': {'zh': '13. 叙述距离与表达设计', 'group': '卷/章/场细化专用', 'owner_hint': 'Opus 5.5 主力'},
-    'bind_scope': {'zh': '14. 范围绑定与检验收口', 'group': '全书收口(第7步)/细化收口(第14步)', 'owner_hint': 'Carbon 主力'},
+    'book_outline': {'zh': '1. 定方向、写书纲', 'group': '开书设计稿', 'owner_hint': '规划模型'},
+    'story_cards': {'zh': '2. 建世界卡和人物卡', 'group': '开书设计稿', 'owner_hint': '规划模型'},
+    'volume_outline': {'zh': '3. 写卷纲', 'group': '分卷设计稿', 'owner_hint': '规划模型'},
+    'chapter_card': {'zh': '4. 写章节卡', 'group': '单章设计稿', 'owner_hint': '规划模型'},
+    'draft_chapter': {'zh': '5. 写正文（按需读资料库）', 'group': '正文与审稿', 'owner_hint': '写作模型'},
+    'review_and_update': {'zh': '6. 审稿、更新卡片、续写', 'group': '正文与审稿', 'owner_hint': '审稿模型'},
 }
 
 RUNTIME_STAGE_LABELS: dict[str, dict[str, str]] = {

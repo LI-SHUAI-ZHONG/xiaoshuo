@@ -2,7 +2,11 @@
 import json
 import re
 
-from nw.materials.scene_actions import selected_action_ids
+def selected_action_ids(scene_product: dict) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = {}
+    for row in scene_product.get('selected_actions', []):
+        groups.setdefault(row['scene'], []).append(row['action'])
+    return groups
 from nw.materials.template_support import content, events, product, require
 from nw.task_models import canonical, content_sha256
 

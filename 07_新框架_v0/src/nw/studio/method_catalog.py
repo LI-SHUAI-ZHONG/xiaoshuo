@@ -1,8 +1,16 @@
 """Production tasks for reusable methods; classifications are not writing rules."""
 from copy import deepcopy
 
-from nw.materials.phase_contract import FIELDS
 from nw.materials.phase_routes import EXTERNAL_REQUIRES, ORDER, REQUIRES, phase_order
+
+FIELDS: dict[str, set[str]] = {
+    'book_outline': {'title', 'protagonist_want', 'conflict', 'key_turns', 'cost', 'ending_direction'},
+    'story_cards': {'world_cards', 'character_cards', 'asymmetric_relations'},
+    'volume_outline': {'title', 'opening_situation', 'goal', 'key_choices', 'turn', 'ending_shift'},
+    'chapter_card': {'title', 'pov', 'core_event', 'key_choice_and_cost', 'knowledge_boundary', 'chapter_hook'},
+    'draft_chapter': {'prose'},
+    'review_and_update': {'recommendation', 'notes', 'card_updates'},
+}
 
 CAST_OUTPUTS = {'character_design': {'cast_assignments'}, 'plot_design': {'cast_events'},
                 'scene_design': {'cast_payoffs'}}

@@ -1,6 +1,8 @@
 """Bind the change in a scene to its chosen event or an accepted earlier change."""
 from nw.materials.template_support import content, events, product, require, rows
-from nw.materials.phase_context import new_character_keys
+def new_character_keys(products: dict) -> set[str]:
+    return {row['key'] for row in products.get('character_design', {}).get('products', {}).get('members', [])
+            if isinstance(row, dict) and isinstance(row.get('key'), str)}
 from nw.story_models import Fact
 from nw.story_state import claim_group, fact_key
 from nw.task_models import canonical, content_sha256
