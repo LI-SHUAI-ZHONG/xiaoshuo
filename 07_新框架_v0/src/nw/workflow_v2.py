@@ -250,12 +250,14 @@ def _commit_cards_to_branch(
 # ── Step 1: 定方向、写书纲 ─────────────────────────────────────────────────
 
 BOOK_OUTLINE_PROMPT = (
-    '你是小说总策划。根据作者构想、硬约束与已选方向（如有），写一份可直接阅读的《书纲》。'
+    '你是资深小说总策划。根据作者构想、硬约束与已选方向（如有），写一份可直接阅读的《书纲》。'
     '只输出 JSON 对象，包含字段：'
-    'title（书名）、reader_promise（读者核心期待）、protagonist_want（主角想得到什么）、'
-    'conflict（主要冲突）、resistance（主要阻力）、choice（核心抉择）、'
+    'title（书名）、core_selling_point（核心卖点与差异化看点）、reader_promise（读者核心期待）、'
+    'protagonist_want（主角想得到什么）、conflict（主要冲突）、antagonist_force（核心对立面/反派或制度阻力及其合理动机）、'
+    'resistance（主要阻力）、opening_hook（开篇切入点与前几章如何立住矛盾）、choice（核心抉择）、'
     'key_turns（关键转折）、cost（主角要付的代价）、consequence（后果）、'
     'ending_direction（结局走向）、ending_echo（结尾要回应什么）、'
+    'world_and_cast_needs（给第2步的设计前提：为了让本故事成立，世界观必须具备哪几条硬规则、必须设计哪些关键人物）、'
     'single_volume（布尔值：若是单卷短篇且本纲已交代完整则为 true，多卷长篇为 false）。'
     '如输入含 wizard_preferences 或 step_materials（本步绑定的题材/结构参考资料），请结合本作实际需要吸收适用要点，'
     '不要照搬无关模板，也不要在书纲正文里出现资料编号或内部术语。用清晰、克制、可读的中文写作。'
@@ -335,7 +337,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         'reader_promise': _nonempty(parsed.get('reader_promise'), '清晰兑现核心冲突与代价'),
         'protagonist_want': _nonempty(parsed.get('protagonist_want')),
         'conflict': _nonempty(parsed.get('conflict')),
-        'resistance': _nonempty(parsed.get('resistance'), parsed.get('conflict')),
+        'resistance': _nonempty(parsed.get('resistance'), parsed.get('antagonist_force') or parsed.get('conflict')),
         'choice': _nonempty(parsed.get('choice'), '主角必须作出不可逆抉择'),
         'key_turns': _nonempty(parsed.get('key_turns'), parsed.get('choice')),
         'cost': _nonempty(parsed.get('cost')),
@@ -345,6 +347,9 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         'single_volume': bool(parsed.get('single_volume', False)),
         'visibility': 'public',
     }
+    for opt in ('core_selling_point', 'antagonist_force', 'opening_hook', 'world_and_cast_needs'):
+        if _nonempty(parsed.get(opt)):
+            body[opt] = _nonempty(parsed.get(opt))
     next_head, saved, _ = _commit_cards_to_branch(
         j.store, j.head.branch_id, [('book_outline', 'plot', body)],
         '六步流程 · 步骤1：书纲定稿', proposal_tag='sixstep-book',
@@ -356,19 +361,26 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
 # ── Step 2: 建世界卡和人物卡 ───────────────────────────────────────────────
 
 STORY_CARDS_PROMPT = (
-    '你是小说设定策划。根据《书纲》和作者构想，建立第一批简短、具体、可直接给写作模型阅读的世界卡和人物卡。'
+    '你是资深小说设定与人设策划。严格围绕《书纲》及其 world_and_cast_needs，建立简短、立体、可直接给写作模型阅读的世界卡和人物卡。\n'
     '规则：\n'
-    '1. 世界卡只收会影响故事的规则、地点、资源和权限，不要写无关百科。\n'
-    '2. 人物卡写清：name、role、want（欲望）、personality（性格特点，如老人性格稳重、爱面子、固执）、'
-    'emotional_traits（情绪特点与应激反应，如一点就炸、遇事越急越沉默、委屈时不哭反笑）、'
-    'situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、'
+    '1. 世界卡只收会影响故事选择的规则（rule）、硬限制（limits）、地点（locations）、资源（resources）、权限（permissions）'
+    '与结构性矛盾（structural_tension：无主角时仍在运转的制度或利益矛盾），不要写无关百科。\n'
+    '2. 人物卡必须设计立体人设，并同时绑定世界观和剧情：\n'
+    '   - identity_and_appearance（年龄、职业/社会身份、辨识度外貌或标志细节）\n'
+    '   - public_persona（外在人设/面具：别人眼里的他是什么样）\n'
+    '   - want（核心欲望）与 fear_and_bottom_line（内在软肋、最怕失去什么与底线）\n'
+    '   - personality（性格特点，如老人性格稳重、爱面子、固执）与 emotional_traits（情绪特点与应激反应，如一点就炸、遇事越急越沉默）\n'
+    '   - world_binding（与世界卡的绑定：处在什么规则/权限/资源位置、受哪条世界限制）\n'
+    '   - story_function（剧情功能绑定：为本书哪条冲突、阻力、信息或镜像服务；无剧情功能不建卡）\n'
+    '   - situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、'
     'speech_and_habits（说话与行为习惯——写这个人的特点，不写具体某场动作脚本）、'
-    'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、asymmetric_relations（人物关系数组，每项含 '
-    'target_id、target_name、attitude、trust、knows_about_target，显式保留双向不对称认知：甲信任乙不代表乙同样信任甲）。\n'
+    'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、'
+    'asymmetric_relations（人物关系数组，每项含 target_id、target_name、attitude、trust、knows_about_target，显式保留双向不对称认知）。\n'
     '只输出 JSON 对象：{"world_cards": [{"id": "w_...", "title": "...", "rule": "...", "limits": "...", '
-    '"locations": "...", "resources": "...", "permissions": "..."}], '
-    '"character_cards": [{"id": "c_...", "name": "...", "role": "...", "want": "...", '
-    '"personality": "...", "emotional_traits": "...", "situation": "...", '
+    '"locations": "...", "resources": "...", "permissions": "...", "structural_tension": "..."}], '
+    '"character_cards": [{"id": "c_...", "name": "...", "role": "...", "identity_and_appearance": "...", '
+    '"public_persona": "...", "want": "...", "fear_and_bottom_line": "...", "personality": "...", '
+    '"emotional_traits": "...", "world_binding": "...", "story_function": "...", "situation": "...", '
     '"knowledge_scope": "...", "ability_limits": "...", "speech_and_habits": "...", '
     '"arc_start": "...", "arc_direction": "...", "asymmetric_relations": [...]}]}。'
 )
@@ -421,7 +433,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('locations', 'resources', 'permissions', 'cost', 'history'):
+        for opt in ('locations', 'resources', 'permissions', 'structural_tension', 'cost', 'history'):
             if _nonempty(w.get(opt)):
                 body[opt] = _nonempty(w.get(opt))
         specs.append((cid, 'world', body))
@@ -435,7 +447,9 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
+        for opt in ('identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+                    'world_binding', 'story_function',
+                    'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
                     'speech_and_habits', 'arc_start', 'arc_direction', 'voice', 'behavior', 'boundaries'):
             if _nonempty(c.get(opt)):
                 body[opt] = _nonempty(c.get(opt))
@@ -469,11 +483,14 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
 # ── Step 3: 写卷纲 ─────────────────────────────────────────────────────────
 
 VOLUME_OUTLINE_PROMPT = (
-    '你是小说分卷策划。根据《书纲》和已有世界卡/人物卡，写一份可直接阅读的本卷《卷纲》。'
-    '写清：本卷从什么局面起（opening_situation）、本卷目标（goal）、经过哪些关键选择（key_choices）、'
-    '核心转折（turn）、到卷末局面怎样改变（ending_shift）、以及本卷各章推进概要（chapter_outline_summary）。'
-    '只输出 JSON 对象：{"title": "...", "opening_situation": "...", "goal": "...", '
-    '"key_choices": "...", "turn": "...", "ending_shift": "...", "chapter_outline_summary": "..."}。'
+    '你是资深小说分卷策划。根据《书纲》和已有世界卡/人物卡，写一份可直接阅读的本卷《卷纲》。'
+    '写清：本卷起手局面（opening_situation）、本卷目标（goal）、本卷核心对手/阻力（volume_antagonist）、'
+    '经过哪些关键选择（key_choices）、核心转折（turn）、到卷末局面怎样改变（ending_shift）、'
+    '本卷埋设/推进/回收的伏笔安排（volume_promises）、本卷总体推进概要（chapter_outline_summary），'
+    '以及可供第4步逐章领取的粗纲推进列表（chapter_roadmap：字符串数组，每项简述一章的核心推进任务）。'
+    '只输出 JSON 对象：{"title": "...", "opening_situation": "...", "goal": "...", "volume_antagonist": "...", '
+    '"key_choices": "...", "turn": "...", "ending_shift": "...", "volume_promises": "...", '
+    '"chapter_outline_summary": "...", "chapter_roadmap": ["第1章：...", "第2章：..."]}。'
 )
 
 
@@ -492,9 +509,14 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 
     # Single-volume short works whose book outline is already complete reuse it directly (0 LLM calls).
     if volume_index == 1 and book_body.get('single_volume') is True:
-        body = {
+        roadmap = [x for x in (
+            f"开篇：{book_body.get('opening_hook')}" if book_body.get('opening_hook') else '',
+            f"转折：{book_body.get('key_turns')}" if book_body.get('key_turns') else '',
+            f"收束：{book_body.get('ending_direction')}" if book_body.get('ending_direction') else '',
+        ) if x]
+        body: dict[str, Any] = {
             'title': f"第一卷 · {book_body.get('title', '全卷')}",
-            'opening_situation': _nonempty(book_body.get('conflict'), '沿用书纲开局'),
+            'opening_situation': _nonempty(book_body.get('opening_hook') or book_body.get('conflict'), '沿用书纲开局'),
             'goal': _nonempty(book_body.get('protagonist_want'), '沿用书纲主目标'),
             'key_choices': _nonempty(book_body.get('choice'), '沿用书纲核心抉择'),
             'turn': _nonempty(book_body.get('key_turns'), book_body.get('choice', '沿用书纲转折')),
@@ -502,6 +524,10 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             'reused_from_book': True,
             'visibility': 'public',
         }
+        if _nonempty(book_body.get('antagonist_force')):
+            body['volume_antagonist'] = _nonempty(book_body.get('antagonist_force'))
+        if roadmap:
+            body['chapter_roadmap'] = roadmap
         next_head, saved, _ = _commit_cards_to_branch(
             j.store, j.head.branch_id, [(vol_id, 'volume', body)],
             '六步流程 · 步骤3：单卷直接沿用书纲', proposal_tag='sixstep-vol-reuse',
@@ -533,9 +559,14 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
         'turn': _nonempty(parsed.get('turn')),
         'visibility': 'public',
     }
-    for opt in ('opening_situation', 'key_choices', 'ending_shift', 'chapter_outline_summary', 'ending_direction'):
+    for opt in ('opening_situation', 'volume_antagonist', 'key_choices', 'ending_shift',
+                'volume_promises', 'chapter_outline_summary', 'ending_direction'):
         if _nonempty(parsed.get(opt)):
             body[opt] = _nonempty(parsed.get(opt))
+    if isinstance(parsed.get('chapter_roadmap'), list):
+        rm = [str(x).strip() for x in parsed['chapter_roadmap'] if str(x).strip()]
+        if rm:
+            body['chapter_roadmap'] = rm
     next_head, saved, _ = _commit_cards_to_branch(
         j.store, j.head.branch_id, [(vol_id, 'volume', body)],
         f'六步流程 · 步骤3：第{volume_index}卷卷纲定稿', proposal_tag='sixstep-vol',
@@ -547,20 +578,24 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 # ── Step 4: 写章节卡（通过后直进写正文） ──────────────────────────────────
 
 CHAPTER_CARD_PROMPT = (
-    '你是小说章节策划。根据书纲、卷纲、最新人物卡/世界卡和前文进展，为本章写一份简明、可直接阅读的《章节卡》。\n'
-    '只提前定好：本章承接什么（inherits_from）、谁的视角（pov，填人物卡 ID）、出场人物 ID 列表（characters）、'
-    '核心事件（core_event）、本章目标（goal）、关键选择、权限与代价（key_choice_and_cost）、后果（consequence）、'
-    '知情边界（knowledge_boundary：此刻谁知道什么、不知道什么）、读者新知道什么（reader_gains）、'
-    '章末留下什么（chapter_hook）。\n'
+    '你是资深小说章节策划。根据书纲、卷纲、最新人物卡/世界卡、待回收伏笔和上一章实际定稿进展，为本章写一份简明、可直接指导写手的《章节卡（章细纲）》。\n'
+    '必填与核心要素：\n'
+    '- title（章名）、inherits_from（承接上章实际后果与开场局面）、pov（视角人物 ID）、characters（出场人物 ID 列表）、cast_notes（本章人物分工）\n'
+    '- core_event（一句话核心事件）、chapter_synopsis（本章模糊剧情梗概：100–200字写清整章来龙去脉）\n'
+    '- plot_beats（3–5 条简明推进脉络数组：开场承接 → 遇阻升级 → 博弈/转折 → 抉择与代价 → 章末收束留钩；只定因果走势，不定死具体动作与对白）\n'
+    '- goal（本章目标）、key_choice_and_cost（关键选择、权限与代价）、consequence（后果）、'
+    'emotional_arc（本章整体情绪节奏走向）、knowledge_boundary（知情边界：此刻谁知道什么、不知道什么）、'
+    'reader_gains（读者新知）、chapter_hook（章末留下什么）。\n'
     '重要原则：\n'
-    '1. 普通动作、对白、句式和情绪表现留给正文写手落笔决定，不要写逐动作剧本。\n'
+    '1. 普通动作、对白、句式和具体情绪表演留给正文写手落笔决定，不要写逐动作剧本。\n'
     '2. 角色分布控制：每章控制合适的出场人数（通常 2–5 位有戏份角色），优先复用已有角色；只有承担明确剧情/阻力/信息/见证功能时才引入新角色，并在 cast_notes 中简述本章人物分工。\n'
     '3. 默认整章单场（scene_splits 为空数组）；确有明显时空或视角切换时，才在 scene_splits 中列出每场简短说明。\n'
     '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "pov": "char_id", "characters": ["char_id", ...], '
-    '"cast_notes": "...", "core_event": "...", "goal": "...", "key_choice_and_cost": "...", "consequence": "...", '
+    '"cast_notes": "...", "core_event": "...", "chapter_synopsis": "...", "plot_beats": ["1. ...", "2. ...", "3. ..."], '
+    '"goal": "...", "key_choice_and_cost": "...", "consequence": "...", "emotional_arc": "...", '
     '"knowledge_boundary": "...", "reader_gains": "...", "chapter_hook": "...", '
     '"scene_splits": [], "new_world_cards": [], "new_character_cards": [], "new_promises": []}。'
-    '如输入含 step_materials（本步绑定的章节/视角/伏笔参考资料）或 active_promises（待回收伏笔），请结合本章剧情自然吸收，不要照搬资料编号。'
+    '如输入含 step_materials（本步绑定的章节/视角/伏笔参考资料）、previous_prose_tail（上章实际定稿尾段）或 active_promises（待回收伏笔），请自然承接，不要照搬资料编号。'
 )
 
 
@@ -570,6 +605,41 @@ def _validate_chapter_card(data: dict) -> None:
     for k in ('title', 'pov', 'core_event', 'goal', 'consequence'):
         if not _nonempty(data.get(k)):
             raise ValueError(f'章节卡缺少必填字段：{k}')
+
+
+def _previous_accepted_prose_tail(store: Store, snap: dict[str, Any], *, max_chars: int = 800) -> str:
+    slots = snap.get('slots') or {}
+    if not slots:
+        return ''
+    ranked: list[tuple[tuple[int, int], str]] = []
+    for scene_id, slot in slots.items():
+        if not isinstance(slot, dict) or not slot.get('draft_id'):
+            continue
+        try:
+            sc = store.get('scene', scene_id)
+            ch = store.get('chapter', sc.chapter_id)
+            ranked.append(((ch.index, sc.index), slot['draft_id']))
+        except Exception:
+            continue
+    if not ranked:
+        return ''
+    _, latest_draft_id = max(ranked)
+    try:
+        text = store.get('draft', latest_draft_id).text.strip()
+        return text[-max_chars:] if len(text) > max_chars else text
+    except Exception:
+        return ''
+
+
+def _target_words_hint(prefs: dict[str, Any]) -> str:
+    tw = prefs.get('target_words')
+    tc = prefs.get('target_chapters')
+    if isinstance(tw, int) and isinstance(tc, int) and tw > 0 and tc > 0:
+        avg = max(800, round(tw / tc / 100) * 100)
+        lo = max(600, round(avg * 0.8 / 100) * 100)
+        hi = round(avg * 1.2 / 100) * 100
+        return f'约 {lo}–{hi} 字（全书均章约 {avg} 字）'
+    return ''
 
 
 def run_chapter_card(
@@ -590,15 +660,17 @@ def run_chapter_card(
     promises = [c for c in active if c['kind'] == 'promise']
     prev_chapters = [c for c in active if c['kind'] == 'chapter']
 
-    # Accepted facts so chapter card knows what actually happened in prior accepted chapters.
+    # Accepted facts + actual prose tail from the most recent accepted chapter.
     snap = revision_state(j.store, j.head)
     ops = selected_operations(j.store, snap)
     facts = [asdict(f) for f in replay(baseline_for(j.store, j.head.branch_id), ops)]
+    prev_tail = _previous_accepted_prose_tail(j.store, snap)
     prefs = _wizard_prefs(j)
+    words_hint = _target_words_hint(prefs)
     q_terms = ' '.join([
         str((volume_outline or {}).get('body', {}).get('goal') or ''),
         str((book_outline or {}).get('body', {}).get('conflict') or ''),
-        '章节 视角 知情 伏笔 钩子',
+        '章节 视角 知情 伏笔 钩子 角色分布',
     ])
     mats = _step_materials(j, 'chapter_card', q_terms, limit=4)
     usage_rules = _step_usage_rules(j, 'chapter_card')
@@ -611,6 +683,8 @@ def run_chapter_card(
         'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],
         'active_promises': [{'id': c['card_id'], **c['body']} for c in promises],
         'previous_chapters': [{'id': c['card_id'], **c['body']} for c in prev_chapters[-3:]],
+        **({'previous_prose_tail': prev_tail} if prev_tail else {}),
+        **({'target_words_hint': words_hint} if words_hint else {}),
         'accepted_facts': facts[-30:],
         **({'wizard_preferences': prefs} if prefs else {}),
         **({'step_usage_rules': usage_rules} if usage_rules else {}),
@@ -705,10 +779,15 @@ def run_chapter_card(
         'visibility': 'public',
         'updated_at_chapter': ch_idx,
     }
-    for opt in ('inherits_from', 'core_event', 'key_choice_and_cost', 'knowledge_boundary',
-                'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes'):
+    for opt in ('inherits_from', 'core_event', 'chapter_synopsis', 'key_choice_and_cost', 'emotional_arc',
+                'knowledge_boundary', 'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes'):
         if _nonempty(parsed.get(opt)):
             ch_body[opt] = _nonempty(parsed.get(opt))
+    if words_hint:
+        ch_body['target_words_hint'] = words_hint
+    beats = [str(b).strip() for b in (parsed.get('plot_beats') or []) if str(b).strip()]
+    if beats:
+        ch_body['plot_beats'] = beats
     splits = [str(s).strip() for s in (parsed.get('scene_splits') or []) if str(s).strip()]
     if len(splits) > 1:
         ch_body['scene_splits'] = splits
@@ -735,6 +814,14 @@ def run_chapter_card(
             'story_time': str(base_order + s_idx - 1),
             'visibility': 'public',
         }
+        if ch_body.get('chapter_synopsis'):
+            sc_body['chapter_synopsis'] = ch_body['chapter_synopsis']
+        if ch_body.get('plot_beats'):
+            sc_body['plot_beats'] = list(ch_body['plot_beats'])
+        if ch_body.get('emotional_arc'):
+            sc_body['emotional_arc'] = ch_body['emotional_arc']
+        if ch_body.get('target_words_hint'):
+            sc_body['target_words_hint'] = ch_body['target_words_hint']
         card_specs.append((sc_card_id, 'scene', sc_body))
         scene_entries_for_mat.append({
             'index': s_idx,

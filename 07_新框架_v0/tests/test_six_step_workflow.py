@@ -302,11 +302,20 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertEqual(laozhou_v1['version'], 1)
 
                 # ── Seamless Continuation: Chapter 2 directly on main branch ──
+                # Verify Chapter 1 acceptance automatically recorded actual_summary on chapter_1 card!
+                ch1_after = by_id_after['chapter_1']
+                self.assertIn('actual_summary', ch1_after['body'])
+                self.assertIn('代', ch1_after['body']['actual_summary'])
+
                 ch2_provider = ScriptedProvider([ch2_card_json])
                 ch2_job = start_job(store, JobRequest('design', design_scope='chapter', budget=budget,
                                                       planning_hierarchy=True, creative_workflow=True))
                 ch2_res = resume_job(store, ch2_job.id, ch2_provider, cfg)
                 self.assertEqual(ch2_res.status, 'DONE')
+                # Verify Chapter 2 received Chapter 1's actual prose tail!
+                ch2_payload = json.loads(ch2_provider.calls[0][-1]['content'])
+                self.assertIn('previous_prose_tail', ch2_payload)
+                self.assertIn('代', ch2_payload['previous_prose_tail'])
                 self.assertEqual(len(store.list('chapter')), 2)
                 self.assertEqual(len(store.list('scene')), 2)
 

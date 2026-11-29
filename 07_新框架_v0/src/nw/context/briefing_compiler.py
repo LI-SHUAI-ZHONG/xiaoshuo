@@ -186,12 +186,20 @@ def compile_writer_briefing(
             ('location', '场景地点'),
             ('goal', '本场目标'),
             ('conflict', '核心阻力与冲突'),
+            ('chapter_synopsis', '本章模糊剧情梗概'),
+            ('emotional_arc', '本章情绪节奏走向'),
             ('allowed_disclosure', '允许披露边界'),
             ('outcome', '本场候选推进落点'),
+            ('target_words_hint', '本章参考字数'),
         ):
-            val = _format_value(scene_data.get(key), 240)
+            val = _format_value(scene_data.get(key), 280)
             if val:
                 s1.append(f'- {label}：{val}')
+        if isinstance(scene_data.get('plot_beats'), list) and scene_data['plot_beats']:
+            s1.append('- 本章细纲推进脉络（只定因果走势，具体动作对白由你落笔发挥）：')
+            for b in scene_data['plot_beats'][:6]:
+                if str(b or '').strip():
+                    s1.append(f'  · {str(b).strip()[:180]}')
         if isinstance(scene_data.get('character_goals'), dict) and scene_data['character_goals']:
             for actor, goal in scene_data['character_goals'].items():
                 s1.append(f'- {_human_entity_label(actor, name_map)}当下意图：{_format_value(goal, 180)}')
@@ -269,9 +277,14 @@ def compile_writer_briefing(
         line = f'- 人物「{nm}」' + (f'（{role}）' if role else '')
         details = []
         for field, lbl in (
+            ('identity_and_appearance', '身份与外貌'),
+            ('public_persona', '外在人设'),
             ('want', '欲望'),
+            ('fear_and_bottom_line', '软肋与底线'),
             ('personality', '性格特点'),
             ('emotional_traits', '情绪特点与应激反应'),
+            ('world_binding', '世界观绑定'),
+            ('story_function', '剧情功能'),
             ('situation', '当前处境'),
             ('current_state', '当前状态'),
             ('speech_and_habits', '说话与行为特点'),
@@ -314,6 +327,7 @@ def compile_writer_briefing(
             ('locations', '地点'),
             ('resources', '资源'),
             ('permissions', '权限'),
+            ('structural_tension', '结构性矛盾'),
         ):
             val = _format_value(body.get(field), 160)
             if val:
@@ -419,6 +433,7 @@ def compile_writer_briefing(
             ex = str(ref.get('excerpt') or '').strip()
             if ex:
                 s5.append(f'  · {("【" + key + "】") if key else ""}{ex[:260]}')
+    s5.append('- 写中按需查库提示：如落笔时需要补充技法或范例，可发 {"kb_query": "关键词", "category": "action|dialogue|emotion|pacing|description"}（分别对应 05_写正文 下的动作/对白/情绪/节奏/感官 5 类功能文件，最多 3 次，无需回执）。')
     if rules:
         s5.append('- 本场适用的写法检验要点：')
         for r in rules[:6]:

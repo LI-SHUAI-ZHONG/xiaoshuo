@@ -30,28 +30,35 @@ _REQUIRED = {
 }
 _OPTIONAL = {
     'brief': ('pov', 'reader_promise', 'author_words', 'interpretation', 'completion', 'acceptance'),
-    'world': ('cost', 'history', 'locations', 'resources', 'permissions'),
+    'world': ('cost', 'history', 'locations', 'resources', 'permissions', 'structural_tension'),
     'character': ('need', 'wound', 'strength', 'flaw', 'voice', 'relationship', 'scene_function',
                   'background', 'core_conflict', 'behavior', 'boundaries', 'change_conditions',
                   'ability_cost', 'independent_goal',
+                  'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+                  'world_binding', 'story_function',
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
                   'personality', 'emotional_traits',
                   'arc_start', 'arc_direction', 'current_state'),
     'style': ('reference', 'pov', 'syntax', 'avoid'),
     'taboo': ('reason',),
     'plot': ('choice', 'resistance', 'ending_direction', 'central_question', 'payoff_window',
-             'reader_promise', 'protagonist_want', 'cost', 'key_turns', 'ending_echo'),
+             'reader_promise', 'protagonist_want', 'cost', 'key_turns', 'ending_echo',
+             'core_selling_point', 'antagonist_force', 'opening_hook', 'world_and_cast_needs'),
     'scene': ('function', 'location', 'story_time', 'entering_state', 'conflict', 'choice',
-              'planned_result', 'allowed_disclosure', 'length_flexibility', 'narrative_person'),
+              'planned_result', 'allowed_disclosure', 'length_flexibility', 'narrative_person',
+              'chapter_synopsis', 'emotional_arc', 'target_words_hint'),
     'promise': ('due', 'introduced_at', 'misdirection', 'partial_payoff', 'invalidation_reason'),
     'rule': ('number',),
-    'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift', 'chapter_outline_summary'),
+    'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift',
+               'chapter_outline_summary', 'volume_antagonist', 'volume_promises'),
     'chapter': ('reader_promise', 'inherits_from', 'pov', 'core_event', 'key_choice_and_cost',
-                'reader_gains', 'chapter_hook', 'knowledge_boundary', 'cast_notes'),
+                'reader_gains', 'chapter_hook', 'knowledge_boundary', 'cast_notes',
+                'chapter_synopsis', 'emotional_arc', 'actual_summary', 'target_words_hint'),
 }
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
-          'scene': ('characters',), 'rule': ('effect_notes',),
-          'chapter': ('characters', 'scene_splits')}
+          'scene': ('characters', 'plot_beats'), 'rule': ('effect_notes',),
+          'volume': ('chapter_roadmap',),
+          'chapter': ('characters', 'scene_splits', 'plot_beats')}
 _MAPS = {'scene': ('character_goals',)}
 _DECISIONS = frozenset({'trial', 'approved', 'disabled'})
 _RELATIONS = frozenset({'interprets', 'corrects', 'contradicts', 'depends_on', 'contains', 'supersedes'})

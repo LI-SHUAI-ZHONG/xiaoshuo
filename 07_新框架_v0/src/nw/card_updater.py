@@ -73,6 +73,11 @@ def apply_post_acceptance_card_updates(
     char_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'character'}
     world_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'world'}
     promise_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'promise'}
+    chapter_cards_by_idx = {
+        c['body'].get('updated_at_chapter'): cid
+        for cid, c in active_by_id.items()
+        if c['kind'] == 'chapter' and isinstance(c['body'].get('updated_at_chapter'), int)
+    }
     char_names = {cid: str(active_by_id[cid]['body'].get('name') or cid) for cid in char_ids}
 
     dirty: dict[str, tuple[dict[str, Any], int]] = {}  # card_id -> (mutated_body, chapter_index)
@@ -85,11 +90,33 @@ def apply_post_acceptance_card_updates(
         return dirty[cid][0]
 
     for scene_id, delta in deltas.items():
-        if not delta.operations:
-            continue
         scene = store.get('scene', scene_id)
         chapter = store.get('chapter', scene.chapter_id)
         ch_idx = chapter.index
+
+        # 0. Record concise actual_summary on the accepted chapter card for Chapter N+1 handoff.
+        ch_cid = chapter_cards_by_idx.get(ch_idx) or (f'chapter_{ch_idx}' if f'chapter_{ch_idx}' in active_by_id else None)
+        if ch_cid and ch_cid in active_by_id:
+            try:
+                prose = store.get('draft', delta.draft_id).text.strip()
+            except Exception:
+                prose = ''
+            op_notes = [
+                f"{op.get('predicate')}={_fmt(op.get('new_value'))}"
+                for op in (delta.operations or [])[:5]
+                if op.get('predicate') and _fmt(op.get('new_value'))
+            ]
+            tail_excerpt = prose[-180:] if len(prose) > 180 else prose
+            summary_parts = [f'定稿正文约{len(prose)}字']
+            if op_notes:
+                summary_parts.append('实际变化：' + '；'.join(op_notes))
+            if tail_excerpt:
+                summary_parts.append('章末实写：' + tail_excerpt.replace('\n', ' '))
+            ch_body = get_mut_body(ch_cid, ch_idx)
+            ch_body['actual_summary'] = '｜'.join(summary_parts)[:900]
+
+        if not delta.operations:
+            continue
 
         for op in delta.operations:
             entity_id = str(op.get('entity_id') or '').strip()

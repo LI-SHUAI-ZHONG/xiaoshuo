@@ -21,7 +21,8 @@ REVIEW_PROMPT = (
     '4. 文字有效性：叙事是否自然有效，读者能否看懂关键牺牲、权限边界与章末留下的疑点？\n'
     '不要强求逐条动作清单或资料引用回执。只输出 JSON '
     '{"recommendation":"pass或revise","notes":"具体意见","core_changes":[]}；'
-    '需要修订时可附带可选字段 "repair_scope":"local或structural" 及 "target_paragraphs":[0基段落号] 以便精准局部手术修订。'
+    '需要修订时可附带可选字段 "repair_scope":"local（局部修订正文）或structural（整章重写）或chapter_card（章节卡逻辑/动机根源问题，建议回第4步调整细纲）" '
+    '及 "target_paragraphs":[0基段落号] 以便精准局部手术修订。'
     '只有影响核心人物目标、世界规则、重要生死、视角形式或终局承诺的变化才填入 core_changes。'
 )
 REVISE_PROMPT = (
