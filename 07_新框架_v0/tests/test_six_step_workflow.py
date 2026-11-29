@@ -647,7 +647,17 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertIn('第1章定稿', pt_after[0]['actual_note'])
                 self.assertEqual(pt_after[1]['status'], 'planned')
 
-                # 3. Design Chapter 2 and verify previous pacing row + cast_appearance_recency
+                # 3. Design Chapter 2 and verify previous pacing row + cast_appearance_recency + fact_ledger + volume_summaries
+                from nw.context.memory_orchestrator import save_volume_summary
+                from nw.fact_ledger import list_fact_entries
+                ledger_rows = list_fact_entries(store, branch_id='main', status='active')
+                ledger_names = {r['name'] for r in ledger_rows}
+                self.assertIn('门派规矩', ledger_names)
+                self.assertIn('第1章时间线', ledger_names)
+                save_volume_summary(
+                    store, branch_id='main', volume_index=1, title='第一卷摘要',
+                    chapter_start=1, chapter_end=1, summary_text='第1章夜探拿到焦边残页。',
+                )
                 provider2 = ScriptedProvider([ch2_json])
                 job2 = start_job(store, JobRequest('design', design_scope='chapter',
                                                    budget=Budget(max_calls=10, context_char_limit=150000, output_limit=4096, max_revisions=2),
@@ -655,6 +665,9 @@ class SixStepWorkflowTests(unittest.TestCase):
                 res2 = resume_job(store, job2.id, provider2, _make_config())
                 self.assertEqual(res2.status, 'DONE', res2.reason)
                 p4_ch2 = json.loads(provider2.calls[0][-1]['content'])
+                self.assertIn('fact_ledger', p4_ch2)
+                self.assertIn('volume_summaries', p4_ch2)
+                self.assertEqual(p4_ch2['volume_summaries'][0]['title'], '第一卷摘要')
                 win2 = p4_ch2['volume_pacing_window']
                 self.assertEqual(win2['previous'][0]['status'], 'done')
                 self.assertEqual(win2['current'][0]['chapter_range'], '第2章')

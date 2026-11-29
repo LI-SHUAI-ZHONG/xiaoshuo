@@ -702,6 +702,22 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
         '六步流程 · 步骤2：世界卡与人物卡定稿', proposal_tag='sixstep-cards',
     )
     j.head = next_head
+    # Auto-register world terminology & rules into fact_ledger for long-range consistency.
+    try:
+        from nw.fact_ledger import upsert_fact_entry
+        for cid, kind, body in specs:
+            if kind == 'world' and (_nonempty(body.get('time_and_terminology')) or _nonempty(body.get('title'))):
+                upsert_fact_entry(
+                    j.store,
+                    name=_nonempty(body.get('title'), cid),
+                    category='term',
+                    first_chapter=1,
+                    reader_known=_nonempty(body.get('time_and_terminology') or body.get('rule'))[:260],
+                    full_truth=_nonempty(body.get('limits') or body.get('structural_tension'))[:360],
+                    branch_id=j.head.branch_id,
+                )
+    except Exception:
+        pass
     return saved
 
 
@@ -791,6 +807,41 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 
     plan_calls = calls.for_stage('plan')
     active = _active_cards(j.store, j.head.branch_id)
+    # Auto-compress previous volume into L2 volume_summaries when advancing to Volume N > 1.
+    if volume_index > 1:
+        try:
+            from nw.context.memory_orchestrator import list_volume_summaries, save_volume_summary
+            existing_vs = {vs['volume_index'] for vs in list_volume_summaries(j.store, branch_id=j.head.branch_id)}
+            prev_vol_idx = volume_index - 1
+            if prev_vol_idx not in existing_vs:
+                prev_vol = next((c for c in active if c['kind'] == 'volume' and c['card_id'] == f'volume_{prev_vol_idx}'), None)
+                if prev_vol:
+                    vb = prev_vol['body']
+                    pt = vb.get('pacing_table') if isinstance(vb.get('pacing_table'), list) else []
+                    ch_starts = [int(r['chapter_start']) for r in pt if isinstance(r, dict) and type(r.get('chapter_start')) is int]
+                    ch_ends = [int(r['chapter_end']) for r in pt if isinstance(r, dict) and type(r.get('chapter_end')) is int]
+                    c_start = min(ch_starts) if ch_starts else 1
+                    c_end = max(ch_ends) if ch_ends else max(c_start, _next_chapter_index(j.store) - 1)
+                    done_notes = [str(r.get('actual_note')).strip() for r in pt if isinstance(r, dict) and str(r.get('actual_note') or '').strip()]
+                    sum_parts = [
+                        f"目标：{vb.get('goal', '')}",
+                        f"转折：{vb.get('turn', '')}",
+                        f"卷末变化：{vb.get('ending_shift', '')}" if vb.get('ending_shift') else '',
+                        ('关键实写：' + '；'.join(done_notes[-4:])) if done_notes else '',
+                    ]
+                    open_p = [str(c['body'].get('title') or c['card_id']) for c in active if c['kind'] == 'promise']
+                    save_volume_summary(
+                        j.store,
+                        branch_id=j.head.branch_id,
+                        volume_index=prev_vol_idx,
+                        title=str(vb.get('title') or f'第{prev_vol_idx}卷'),
+                        chapter_start=c_start,
+                        chapter_end=max(c_start, c_end),
+                        summary_text='｜'.join(x for x in sum_parts if x)[:500],
+                        open_promises=open_p[:12],
+                    )
+        except Exception:
+            pass
     prefs = _wizard_prefs(j)
     vol_q = str(book_body.get('conflict') or book_body.get('title') or '')
     if volume_index == 1:
@@ -930,10 +981,29 @@ def run_chapter_card(
     promises = [c for c in active if c['kind'] == 'promise']
     prev_chapters = [c for c in active if c['kind'] == 'chapter']
 
-    # Accepted facts + actual prose tail from the most recent accepted chapter.
+    # Accepted facts + actual prose tail + L2 volume summaries + fact_ledger for long-range continuity.
     snap = revision_state(j.store, j.head)
     ops = selected_operations(j.store, snap)
-    facts = [asdict(f) for f in replay(baseline_for(j.store, j.head.branch_id), ops)]
+    raw_facts = [asdict(f) for f in replay(baseline_for(j.store, j.head.branch_id), ops)]
+    try:
+        from nw.context.memory_orchestrator import list_volume_summaries, rank_pov_facts
+        ranked_facts, _ = rank_pov_facts(
+            raw_facts,
+            current_chapter=ch_idx,
+            pov_holder='',
+            scene_body={'characters': [c['card_id'] for c in chars]},
+            active_promise_ids=tuple(c['card_id'] for c in promises),
+            max_facts=40,
+        )
+        vol_summaries = list_volume_summaries(j.store, branch_id=j.head.branch_id, before_chapter=ch_idx, limit=10)
+    except Exception:
+        ranked_facts = raw_facts[-40:]
+        vol_summaries = []
+    try:
+        from nw.fact_ledger import build_writer_fact_ledger_packet
+        fact_ledger_pkt = build_writer_fact_ledger_packet(j.store, branch_id=j.head.branch_id, chapter_index=ch_idx, max_chars=900)
+    except Exception:
+        fact_ledger_pkt = None
     prev_tail = _previous_accepted_prose_tail(j.store, snap)
     prefs = _wizard_prefs(j)
     words_hint = _target_words_hint(prefs)
@@ -978,9 +1048,11 @@ def run_chapter_card(
         **({'cast_appearance_recency': cast_recency} if cast_recency else {}),
         'active_promises': [{'id': c['card_id'], **c['body']} for c in promises],
         'previous_chapters': [{'id': c['card_id'], **c['body']} for c in prev_chapters[-3:]],
+        **({'volume_summaries': vol_summaries} if vol_summaries else {}),
+        **({'fact_ledger': fact_ledger_pkt} if fact_ledger_pkt else {}),
         **({'previous_prose_tail': prev_tail} if prev_tail else {}),
         **({'target_words_hint': words_hint} if words_hint else {}),
-        'accepted_facts': facts[-30:],
+        'accepted_facts': ranked_facts,
         **({'wizard_preferences': prefs} if prefs else {}),
         **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
@@ -1151,6 +1223,35 @@ def run_chapter_card(
         proposal_tag=f'sixstep-ch{ch_idx}',
     )
     j.head = next_head
+    # Auto-register newly introduced promises & world terms into fact_ledger for long-range tracking.
+    try:
+        from nw.fact_ledger import upsert_fact_entry
+        for cid, kind, body in card_specs:
+            if kind == 'promise':
+                due_txt = str(body.get('due') or '')
+                due_nums = [int(m) for m in re.findall(r'\d+', due_txt)]
+                upsert_fact_entry(
+                    j.store,
+                    name=_nonempty(body.get('title'), cid),
+                    category='foreshadow',
+                    first_chapter=ch_idx,
+                    reader_known=_nonempty(body.get('setup'))[:260],
+                    full_truth=_nonempty(body.get('payoff'))[:360],
+                    planned_reveal_chapter=due_nums[0] if due_nums else None,
+                    branch_id=j.head.branch_id,
+                )
+            elif kind == 'world' and (_nonempty(body.get('time_and_terminology')) or _nonempty(body.get('title'))):
+                upsert_fact_entry(
+                    j.store,
+                    name=_nonempty(body.get('title'), cid),
+                    category='term',
+                    first_chapter=ch_idx,
+                    reader_known=_nonempty(body.get('time_and_terminology') or body.get('rule'))[:260],
+                    full_truth=_nonempty(body.get('limits'))[:360],
+                    branch_id=j.head.branch_id,
+                )
+    except Exception:
+        pass
     ch_card = next(c for c in saved if c['card_id'] == ch_card_id)
     return ch_card, chapters_out
 

@@ -122,6 +122,32 @@ def apply_post_acceptance_card_updates(
                 summary_parts.append('章末实写：' + tail_excerpt.replace('\n', ' '))
             ch_body = get_mut_body(ch_cid, ch_idx)
             ch_body['actual_summary'] = '｜'.join(summary_parts)[:900]
+            # Auto-record accepted chapter timeline anchor into fact_ledger inside the same transaction.
+            time_span = str(ch_body.get('time_and_span') or '').strip()
+            if time_span:
+                try:
+                    t_name = f'第{ch_idx}章时间线'
+                    ts_now = now()
+                    existing_tl = store.connection.execute(
+                        "SELECT id FROM fact_ledger WHERE branch_id='main' AND name=? AND category='timeline'",
+                        (t_name,),
+                    ).fetchone()
+                    if existing_tl:
+                        store.connection.execute(
+                            'UPDATE fact_ledger SET reader_known=?, updated_at=? WHERE id=?',
+                            (time_span[:260], ts_now, existing_tl['id']),
+                        )
+                    else:
+                        store.connection.execute(
+                            '''INSERT INTO fact_ledger
+                               (id, branch_id, category, name, first_chapter, reader_known, full_truth,
+                                planned_reveal_chapter, status, source_scene_id, created_at, updated_at)
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+                            (f'fl-{uuid4().hex[:12]}', 'main', 'timeline', t_name, ch_idx,
+                             time_span[:260], '', None, 'active', scene_id, ts_now, ts_now),
+                        )
+                except Exception:
+                    pass
 
         # 0b. Calibrate the volume card's persisted pacing_table row(s) covering ch_idx.
         for vid in volume_ids:
