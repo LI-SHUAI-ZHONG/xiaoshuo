@@ -130,9 +130,42 @@ def organize_workspace_materials(
     if rows_override is not None:
         rows = list(rows_override)
     else:
-        from nw.materials.work_catalog import SourceDesk
-        desk = SourceDesk(workspace, test_mode=test_mode)
-        rows = list(desk.rows)
+        try:
+            from nw.materials.work_catalog import SourceDesk
+            desk = SourceDesk(workspace, test_mode=test_mode)
+            rows = list(desk.rows)
+        except ValueError as exc:
+            if 'STALE_MATERIAL' not in str(exc):
+                raise
+            # Read-only fallback directly from adjudication.db / catalog.db when adjudication hash lags catalog.
+            import sqlite3
+            from contextlib import closing
+            adj_path = workspace / 'materials' / 'adjudication.db'
+            rows = []
+            if adj_path.is_file():
+                with closing(sqlite3.connect(adj_path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+                    db.row_factory = sqlite3.Row
+                    rows = [dict(r) for r in db.execute('''
+                        SELECT p.id, p.key, p.profile, p.state, p.sha256, p.file_sha256, p.path,
+                               json_extract(c.payload_json, '$.meaning') AS meaning,
+                               coalesce(json_extract(c.payload_json, '$.contract.guidance'),
+                                        json_extract(c.payload_json, '$.contract.definition'), '') AS function_text
+                        FROM positions p
+                        JOIN contracts c ON c.owner_id = p.owner_id
+                        WHERE p.id = p.owner_id
+                        ORDER BY p.path, p.key, p.id
+                    ''')]
+            if not rows:
+                from nw.materials.catalog import _connect
+                from nw.materials.route_catalog import _FRAGMENTS, _UNITS
+                from nw.materials.routing import disposition
+                with closing(_connect(workspace, write=False)) as db:
+                    for query in (_FRAGMENTS + " WHERE f.kind NOT IN ('library_upgrade','quarantined')",
+                                  _UNITS + " WHERE u.kind IN ('record','embedded_entry','embedded_block') AND u.origin='source'"):
+                        for raw in db.execute(query):
+                            r = dict(raw)
+                            r.update(profile=disposition(r)[0], state='not_adjudicated', meaning='')
+                            rows.append(r)
 
     buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for step in rules['steps']:
