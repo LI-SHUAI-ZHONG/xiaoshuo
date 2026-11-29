@@ -726,7 +726,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
 VOLUME_OUTLINE_PROMPT = (
     '你是资深小说分卷策划。根据《书纲》、已有世界卡/人物卡与剧情节奏基座（craft_plot_pacing_spec，如有），写一份可直接阅读的本卷《卷纲》。'
     '写清：本卷起手局面（opening_situation，第1卷须坚持“由小及大”，从身边具体困境切入禁宏大说教）、本卷目标（goal）、本卷核心对手/阻力（volume_antagonist）、'
-    '经过哪些关键选择（key_choices，须符合大众基本生存与人性逻辑，杜绝强行降智）、核心转折（turn）、到卷末局面怎样改变（ending_shift）、'
+    '经过哪些关键选择（key_choices，须符合大众基本生存与人性逻辑，杜绝强行降智；并安排由前期利己/现实逻辑认同向中后期双向情感回报递进的关系线）、核心转折（turn）、到卷末局面怎样改变（ending_shift）、'
     '本卷埋设/推进/回收的伏笔安排（volume_promises）、本卷总体推进概要（chapter_outline_summary）、'
     '可供第4步逐章领取的粗纲推进列表（chapter_roadmap：字符串数组，每项简述一章的核心推进任务），'
     '以及持久化保存的《卷级节奏表》（pacing_table：数组，按单章或2–3章区间编排结构性节奏槽位，每项含 '
@@ -910,6 +910,7 @@ CHAPTER_CARD_PROMPT = (
     '3. 默认整章单场（scene_splits 为空数组）；确有明显时空或视角切换时，才在 scene_splits 中列出每场简短说明。\n'
     '4. 逻辑认同、反差呼应与开局切口：主角在绝境、饥寒、生死或利益抉择时必须符合大众基本生存逻辑，杜绝莫名装清高或强行降智；'
     '在 plot_beats 中自然呼应人物卡的反差与记忆点，新增配角（new_character_cards）同样严禁扁平标签并保留留白；第 1–3 章坚持“由小及大”，从身边具体困境直接入戏，禁宏大背景说教。\n'
+    '5. 视角占比与情感递进：单章以主人物视角为核心（≥70%），情绪渲染须在人物视角内完成，禁频繁切上帝视角斩断代入；在关键关系线中逐步铺垫真实的双向情感回报（避免全员冷血工具人）。\n'
     '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "time_and_span": "...", "location": "...", '
     '"pov": "char_id", "characters": ["char_id", ...], '
     '"cast_notes": "...", "core_event": "...", "chapter_synopsis": "...", "plot_beats": ["1. ...", "2. ...", "3. ..."], '
