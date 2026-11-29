@@ -440,15 +440,37 @@ def _cast_appearance_recency(
     return out
 
 
-def _step_materials(journal: Journal, step_id: str, query_text: str, *, limit: int = 4) -> list[dict[str, str]]:
+_OPENING_ONLY_TOKENS = (
+    '黄金三章', '123.4_', '112.1_', '112.2_', '112.3_', '112.4_',
+    '第一句话设计', '第一页信息释放', '开篇场景选择',
+)
+
+
+def _is_opening_only_material(item: dict[str, Any]) -> bool:
+    key = str(item.get('key') or '')
+    return any(tok in key for tok in _OPENING_ONLY_TOKENS)
+
+
+def _step_materials(
+    journal: Journal,
+    step_id: str,
+    query_text: str,
+    *,
+    limit: int = 4,
+    exclude_opening_only: bool = False,
+) -> list[dict[str, str]]:
     from nw.step_materials_reader import retrieve_step_materials
-    return retrieve_step_materials(
+    fetch_limit = limit + 4 if exclude_opening_only else limit
+    items = retrieve_step_materials(
         journal.store.directory.parent,
         step_id,
         query_text,
-        limit=limit,
+        limit=fetch_limit,
         test_mode=journal.store.test_mode,
     )
+    if exclude_opening_only:
+        items = [it for it in items if not _is_opening_only_material(it)]
+    return items[:limit]
 
 
 def _step_usage_rules(journal: Journal, step_id: str) -> list[str]:
@@ -480,6 +502,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         brief.text[:240],
         ' '.join(str(x) for x in (prefs.get('genre_ids') or ())),
         ' '.join(str(x) for x in (prefs.get('structure_ids') or ())),
+        '黄金三章 开篇 读者承诺',
     ])
     mats = _step_materials(j, 'book_outline', q_terms, limit=5)
     usage_rules = _step_usage_rules(j, 'book_outline')
@@ -743,7 +766,12 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
     plan_calls = calls.for_stage('plan')
     active = _active_cards(j.store, j.head.branch_id)
     prefs = _wizard_prefs(j)
-    mats = _step_materials(j, 'volume_outline', str(book_body.get('conflict') or book_body.get('title') or ''), limit=4)
+    vol_q = str(book_body.get('conflict') or book_body.get('title') or '')
+    if volume_index == 1:
+        vol_q += ' 黄金三章 开篇'
+    mats = _step_materials(
+        j, 'volume_outline', vol_q, limit=4, exclude_opening_only=(volume_index > 1),
+    )
     usage_rules = _step_usage_rules(j, 'volume_outline')
     from nw.craft_specs import build_stage_craft_spec_packet
     craft_specs = _load_craft_specs(j)
@@ -885,8 +913,11 @@ def run_chapter_card(
         str((volume_outline or {}).get('body', {}).get('goal') or ''),
         str((book_outline or {}).get('body', {}).get('conflict') or ''),
         '章节 视角 知情 伏笔 钩子 角色分布',
+        '黄金三章 开篇 第一页' if ch_idx <= 3 else '',
     ])
-    mats = _step_materials(j, 'chapter_card', q_terms, limit=4)
+    mats = _step_materials(
+        j, 'chapter_card', q_terms, limit=4, exclude_opening_only=(ch_idx > 3),
+    )
     usage_rules = _step_usage_rules(j, 'chapter_card')
     from nw.craft_specs import build_stage_craft_spec_packet
     craft_specs = _load_craft_specs(j)

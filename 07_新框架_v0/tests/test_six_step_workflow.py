@@ -646,6 +646,44 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertEqual(recency['c1']['chapters_since_last'], 1)
                 self.assertIsNone(recency['c2']['last_appeared_chapter'])
 
+    def test_golden_three_chapters_material_gating(self) -> None:
+        from nw.materials.step_organizer import organize_workspace_materials
+        from nw.workflow_v2 import _step_materials
+
+        sample_rows = [
+            {
+                'id': 'm_g3',
+                'key': '123.4_黄金三章规则',
+                'profile': 'plot',
+                'state': 'approved',
+                'sha256': 'g3',
+                'meaning': '黄金三章必须在开篇前三章建立核心冲突、人物亮点与强追读钩子。',
+            },
+            {
+                'id': 'm_mid',
+                'key': '章节冲突升级与转折',
+                'profile': 'plot',
+                'state': 'approved',
+                'sha256': 'mid',
+                'meaning': '常规章节推进需在前情基础上制造阻力升级与不可逆代价。',
+            },
+        ]
+
+        class _DummyJournal:
+            def __init__(self, store: Store) -> None:
+                self.store = store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            organize_workspace_materials(ws, rows_override=sample_rows)
+            with Store(ws / 'proj', test_mode=True, create=True) as store:
+                dj = _DummyJournal(store)
+                early = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇', limit=4, exclude_opening_only=False)
+                late = _step_materials(dj, 'chapter_card', '章节 冲突 黄金三章 开篇', limit=4, exclude_opening_only=True)
+                self.assertTrue(any('123.4_黄金三章规则' in item['key'] for item in early))
+                self.assertFalse(any('123.4_黄金三章规则' in item['key'] for item in late))
+                self.assertTrue(any('章节冲突升级与转折' in item['key'] for item in late))
+
 
 if __name__ == '__main__':
     unittest.main()
