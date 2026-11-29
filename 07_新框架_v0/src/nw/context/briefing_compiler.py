@@ -270,6 +270,8 @@ def compile_writer_briefing(
         details = []
         for field, lbl in (
             ('want', '欲望'),
+            ('personality', '性格特点'),
+            ('emotional_traits', '情绪特点与应激反应'),
             ('situation', '当前处境'),
             ('current_state', '当前状态'),
             ('speech_and_habits', '说话与行为特点'),

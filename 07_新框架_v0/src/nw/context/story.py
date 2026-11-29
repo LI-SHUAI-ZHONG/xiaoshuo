@@ -92,8 +92,8 @@ def _filter_settings_for_pov(settings: list[dict], scene_body: dict, pov: str) -
                 body.get('visibility') == 'public' or scene_body.get('narrative_person') and body.get('visibility') == 'holders'):
             # Non-POV characters expose their observable traits, habits, and public situation
             # without leaking hidden author-only secrets or private thoughts.
-            body = {key: body[key] for key in ('name', 'role', 'voice', 'speech_and_habits',
-                                               'situation', 'ability_limits', 'current_state') if key in body}
+            body = {key: body[key] for key in ('name', 'role', 'voice', 'personality', 'emotional_traits',
+                                               'speech_and_habits', 'situation', 'ability_limits', 'current_state') if key in body}
         elif card['kind'] == 'scene':
             body = _pov_goals(body, pov)
         elif card['kind'] == 'world' and scene_body.get('narrative_person') and 'history' in body:

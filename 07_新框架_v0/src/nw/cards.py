@@ -35,6 +35,7 @@ _OPTIONAL = {
                   'background', 'core_conflict', 'behavior', 'boundaries', 'change_conditions',
                   'ability_cost', 'independent_goal',
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
+                  'personality', 'emotional_traits',
                   'arc_start', 'arc_direction', 'current_state'),
     'style': ('reference', 'pov', 'syntax', 'avoid'),
     'taboo': ('reason',),
@@ -46,7 +47,7 @@ _OPTIONAL = {
     'rule': ('number',),
     'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift', 'chapter_outline_summary'),
     'chapter': ('reader_promise', 'inherits_from', 'pov', 'core_event', 'key_choice_and_cost',
-                'reader_gains', 'chapter_hook', 'knowledge_boundary'),
+                'reader_gains', 'chapter_hook', 'knowledge_boundary', 'cast_notes'),
 }
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
           'scene': ('characters',), 'rule': ('effect_notes',),

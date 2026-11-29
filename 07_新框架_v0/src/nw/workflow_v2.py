@@ -287,6 +287,22 @@ def _step_materials(journal: Journal, step_id: str, query_text: str, *, limit: i
     )
 
 
+def _step_usage_rules(journal: Journal, step_id: str) -> list[str]:
+    from nw.step_materials_reader import read_step_manifest
+    from nw.materials.step_organizer import load_rules
+    manifest = read_step_manifest(journal.store.directory.parent, step_id, test_mode=journal.store.test_mode)
+    if manifest and manifest.get('usage_rules'):
+        return list(manifest['usage_rules'])
+    try:
+        rules = load_rules()
+        step = next((s for s in rules.get('steps', []) if s.get('step_id') == step_id), None)
+        if step and step.get('usage_rules'):
+            return list(step['usage_rules'])
+    except Exception:
+        pass
+    return []
+
+
 def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: bool = False) -> dict:
     j = calls.journal
     plan_calls = calls.for_stage('plan')
@@ -302,10 +318,12 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         ' '.join(str(x) for x in (prefs.get('structure_ids') or ())),
     ])
     mats = _step_materials(j, 'book_outline', q_terms, limit=5)
+    usage_rules = _step_usage_rules(j, 'book_outline')
     payload = {
         'brief': {'text': brief.text, 'constraints': brief.constraints},
         'approved_direction': approved_direction,
         **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
@@ -341,13 +359,16 @@ STORY_CARDS_PROMPT = (
     '你是小说设定策划。根据《书纲》和作者构想，建立第一批简短、具体、可直接给写作模型阅读的世界卡和人物卡。'
     '规则：\n'
     '1. 世界卡只收会影响故事的规则、地点、资源和权限，不要写无关百科。\n'
-    '2. 人物卡写清：name、role、want（欲望）、situation（当前处境）、knowledge_scope（知情范围）、'
-    'ability_limits（能力与权限限制）、speech_and_habits（说话与行为习惯——写这个人的特点，不写具体某场动作脚本）、'
+    '2. 人物卡写清：name、role、want（欲望）、personality（性格特点，如老人性格稳重、爱面子、固执）、'
+    'emotional_traits（情绪特点与应激反应，如一点就炸、遇事越急越沉默、委屈时不哭反笑）、'
+    'situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、'
+    'speech_and_habits（说话与行为习惯——写这个人的特点，不写具体某场动作脚本）、'
     'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、asymmetric_relations（人物关系数组，每项含 '
     'target_id、target_name、attitude、trust、knows_about_target，显式保留双向不对称认知：甲信任乙不代表乙同样信任甲）。\n'
     '只输出 JSON 对象：{"world_cards": [{"id": "w_...", "title": "...", "rule": "...", "limits": "...", '
     '"locations": "...", "resources": "...", "permissions": "..."}], '
-    '"character_cards": [{"id": "c_...", "name": "...", "role": "...", "want": "...", "situation": "...", '
+    '"character_cards": [{"id": "c_...", "name": "...", "role": "...", "want": "...", '
+    '"personality": "...", "emotional_traits": "...", "situation": "...", '
     '"knowledge_scope": "...", "ability_limits": "...", "speech_and_habits": "...", '
     '"arc_start": "...", "arc_direction": "...", "asymmetric_relations": [...]}]}。'
 )
@@ -377,11 +398,13 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
         ' '.join(str(x) for x in (prefs.get('character_ids') or ())),
     ])
     mats = _step_materials(j, 'story_cards', q_terms, limit=5)
+    usage_rules = _step_usage_rules(j, 'story_cards')
     payload = {
         'brief': {'text': brief.text, 'constraints': brief.constraints},
         'book_outline': book_outline['body'],
         'existing_cards': [{'card_id': c['card_id'], 'kind': c['kind'], 'body': c['body']} for c in existing],
         **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
@@ -412,8 +435,8 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
-                    'arc_start', 'arc_direction', 'voice', 'behavior', 'boundaries'):
+        for opt in ('personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
+                    'speech_and_habits', 'arc_start', 'arc_direction', 'voice', 'behavior', 'boundaries'):
             if _nonempty(c.get(opt)):
                 body[opt] = _nonempty(c.get(opt))
         if _nonempty(c.get('speech_and_habits')) and 'voice' not in body:
@@ -490,12 +513,14 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
     active = _active_cards(j.store, j.head.branch_id)
     prefs = _wizard_prefs(j)
     mats = _step_materials(j, 'volume_outline', str(book_body.get('conflict') or book_body.get('title') or ''), limit=4)
+    usage_rules = _step_usage_rules(j, 'volume_outline')
     payload = {
         'volume_index': volume_index,
         'book_outline': book_body,
         'world_cards': [c['body'] for c in active if c['kind'] == 'world'],
         'character_cards': [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'character'],
         **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
@@ -527,10 +552,12 @@ CHAPTER_CARD_PROMPT = (
     '核心事件（core_event）、本章目标（goal）、关键选择、权限与代价（key_choice_and_cost）、后果（consequence）、'
     '知情边界（knowledge_boundary：此刻谁知道什么、不知道什么）、读者新知道什么（reader_gains）、'
     '章末留下什么（chapter_hook）。\n'
-    '重要原则：普通动作、对白、句式和情绪表现留给正文写手落笔决定，不要写逐动作剧本。'
-    '默认整章单场（scene_splits 为空数组）；确有明显时空或视角切换时，才在 scene_splits 中列出每场简短说明。\n'
+    '重要原则：\n'
+    '1. 普通动作、对白、句式和情绪表现留给正文写手落笔决定，不要写逐动作剧本。\n'
+    '2. 角色分布控制：每章控制合适的出场人数（通常 2–5 位有戏份角色），优先复用已有角色；只有承担明确剧情/阻力/信息/见证功能时才引入新角色，并在 cast_notes 中简述本章人物分工。\n'
+    '3. 默认整章单场（scene_splits 为空数组）；确有明显时空或视角切换时，才在 scene_splits 中列出每场简短说明。\n'
     '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "pov": "char_id", "characters": ["char_id", ...], '
-    '"core_event": "...", "goal": "...", "key_choice_and_cost": "...", "consequence": "...", '
+    '"cast_notes": "...", "core_event": "...", "goal": "...", "key_choice_and_cost": "...", "consequence": "...", '
     '"knowledge_boundary": "...", "reader_gains": "...", "chapter_hook": "...", '
     '"scene_splits": [], "new_world_cards": [], "new_character_cards": [], "new_promises": []}。'
     '如输入含 step_materials（本步绑定的章节/视角/伏笔参考资料）或 active_promises（待回收伏笔），请结合本章剧情自然吸收，不要照搬资料编号。'
@@ -574,6 +601,7 @@ def run_chapter_card(
         '章节 视角 知情 伏笔 钩子',
     ])
     mats = _step_materials(j, 'chapter_card', q_terms, limit=4)
+    usage_rules = _step_usage_rules(j, 'chapter_card')
 
     payload = {
         'chapter_index': ch_idx,
@@ -585,6 +613,7 @@ def run_chapter_card(
         'previous_chapters': [{'id': c['card_id'], **c['body']} for c in prev_chapters[-3:]],
         'accepted_facts': facts[-30:],
         **({'wizard_preferences': prefs} if prefs else {}),
+        **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
     }
     parsed = _run_json_step(
@@ -677,7 +706,7 @@ def run_chapter_card(
         'updated_at_chapter': ch_idx,
     }
     for opt in ('inherits_from', 'core_event', 'key_choice_and_cost', 'knowledge_boundary',
-                'reader_gains', 'chapter_hook', 'reader_promise'):
+                'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes'):
         if _nonempty(parsed.get(opt)):
             ch_body[opt] = _nonempty(parsed.get(opt))
     splits = [str(s).strip() for s in (parsed.get('scene_splits') or []) if str(s).strip()]
