@@ -115,9 +115,8 @@ def start_job(store: Store, request: JobRequest) -> JobRef:
     if type(request.creative_workflow) is not bool or (request.creative_workflow and request.mode != 'design'):
         raise ValueError('实际创作工作流选项只用于设计任务')
     if (type(request.planning_hierarchy) is not bool or request.planning_hierarchy
-            and (request.mode != 'design' or request.design_scope not in ('book', 'volume', 'chapter')
-                 or (request.parent_id is None) != (request.design_scope == 'book'))):
-        raise ValueError('分级设计须按全书、卷纲、章纲的顺序选择已批准的上级方案')
+            and (request.mode != 'design' or request.design_scope not in ('book', 'volume', 'chapter'))):
+        raise ValueError('分级设计仅支持全书、卷纲或章节卡层级')
     if (type(request.direction_review) is not bool
             or request.direction_review and (request.mode != 'design' or request.design_scope != 'book')
             or request.direction_retry_of is not None
@@ -202,10 +201,7 @@ def start_job(store: Store, request: JobRequest) -> JobRef:
         frozen = {**asdict(request), 'scene_ids': scenes, 'brief_ref': pin,
                   'head': asdict(head), 'original_drafts': originals, 'materials': materials}
         if request.planning_hierarchy:
-            from nw.plan_hierarchy import parent_chain
-
-            frozen['outline_lineage'] = (parent_chain(store, request.design_scope, request.parent_id,
-                                                       branch=request.branch_id) if request.parent_id else [])
+            frozen['outline_lineage'] = []
         _insert_budget(store, ident, request.budget)
         store.connection.execute("""INSERT INTO novel_jobs
             (id,branch_id,request_json,budget_id,status,output_json) VALUES (?,?,?,?,'READY','{}')""",

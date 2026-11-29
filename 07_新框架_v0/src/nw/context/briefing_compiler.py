@@ -106,6 +106,7 @@ def compile_writer_briefing(
     world_cards: list[tuple[str, dict[str, Any]]] = []
     taboo_cards: list[tuple[str, dict[str, Any]]] = []
     other_cards: list[tuple[str, dict[str, Any]]] = []
+    kb_references: list[dict[str, Any]] = []
     material_checks: list[dict[str, Any]] = []
     rules: list[dict[str, Any]] = []
     tiered_memory_data: dict[str, Any] | None = dict(memory_layers) if isinstance(memory_layers, dict) else None
@@ -165,6 +166,8 @@ def compile_writer_briefing(
                 world_cards.append((cid, parsed))
             else:
                 other_cards.append((cid, parsed))
+        elif src == 'kb-references' and isinstance(parsed, list):
+            kb_references = [row for row in parsed if isinstance(row, dict)]
         elif src.startswith('material:') and isinstance(parsed, dict):
             material_checks.append(parsed)
         elif src.startswith('rule:') and isinstance(parsed, dict):
@@ -263,20 +266,59 @@ def compile_writer_briefing(
     for cid, body in char_cards[:12]:
         nm = str(body.get('name') or cid)
         role = str(body.get('role') or '').strip()
-        voice = _format_value(body.get('voice') or body.get('speech_style'), 140)
-        traits = _format_value(body.get('traits') or body.get('summary') or body.get('appearance'), 140)
-        line = f'- 人物「{nm}」'
-        if role:
-            line += f'（{role}）'
-        details = [x for x in (f'声线与口吻：{voice}' if voice else '', f'可见特征：{traits}' if traits else '') if x]
+        line = f'- 人物「{nm}」' + (f'（{role}）' if role else '')
+        details = []
+        for field, lbl in (
+            ('want', '欲望'),
+            ('situation', '当前处境'),
+            ('current_state', '当前状态'),
+            ('speech_and_habits', '说话与行为特点'),
+            ('voice', '声线口吻'),
+            ('ability_limits', '能力与权限限制'),
+            ('knowledge_scope', '知情范围'),
+            ('arc_start', '弧光起点'),
+            ('arc_direction', '可能走向'),
+        ):
+            if field == 'voice' and body.get('speech_and_habits'):
+                continue
+            val = _format_value(body.get(field), 140)
+            if val:
+                details.append(f'{lbl}：{val}')
         if details:
             line += '：' + '；'.join(details)
         s3.append(line)
+        rels = body.get('asymmetric_relations')
+        if isinstance(rels, list) and rels:
+            for rel in rels[:6]:
+                if not isinstance(rel, dict):
+                    continue
+                target = str(rel.get('target_name') or rel.get('target_id') or '').strip()
+                if not target:
+                    continue
+                rel_parts = [
+                    f'态度:{rel["attitude"]}' if rel.get('attitude') else '',
+                    f'信任:{rel["trust"]}' if rel.get('trust') else '',
+                    f'对其认知:{rel["knows_about_target"]}' if rel.get('knows_about_target') else '',
+                ]
+                rel_txt = '，'.join(p for p in rel_parts if p)
+                if rel_txt:
+                    s3.append(f'  · 对「{target}」单向认知：{rel_txt}')
     for cid, body in world_cards[:6]:
         title = str(body.get('name') or body.get('title') or '世界规则')
-        summary = _format_value(body.get('rules') or body.get('summary') or body.get('setting') or body, 220)
+        wparts = []
+        for field, lbl in (
+            ('rule', '规则'),
+            ('limits', '限制'),
+            ('locations', '地点'),
+            ('resources', '资源'),
+            ('permissions', '权限'),
+        ):
+            val = _format_value(body.get(field), 160)
+            if val:
+                wparts.append(f'{lbl}：{val}')
+        summary = '；'.join(wparts) if wparts else _format_value(body.get('rules') or body.get('summary') or body.get('setting') or body, 220)
         if summary:
-            s3.append(f'- 设定「{title}」：{summary}')
+            s3.append(f'- 世界卡「{title}」：{summary}')
     for cid, body in other_cards[:4]:
         title = str(body.get('name') or body.get('title') or '')
         summary = _format_value(body, 160)
@@ -368,13 +410,13 @@ def compile_writer_briefing(
             s5.append('- 前文支撑本场人物认知的关键原文片段：')
             for q in quotes[:4]:
                 s5.append(f'  · “{q[:160]}”')
-    if material_checks:
-        s5.append('- 本场已绑定的具体演出要求：')
-        for chk in material_checks[:8]:
-            obs = chk.get('observable') or chk.get('instruction') or chk.get('description') or chk.get('binding')
-            txt = _format_value(obs, 180)
-            if txt:
-                s5.append(f'  · {txt}')
+    if kb_references:
+        s5.append('- 按需参考资料（动作/对白/句式/情绪/节奏与范例，自由取用，无需回执）：')
+        for ref in kb_references[:5]:
+            key = str(ref.get('key') or '').strip()
+            ex = str(ref.get('excerpt') or '').strip()
+            if ex:
+                s5.append(f'  · {("【" + key + "】") if key else ""}{ex[:260]}')
     if rules:
         s5.append('- 本场适用的写法检验要点：')
         for r in rules[:6]:

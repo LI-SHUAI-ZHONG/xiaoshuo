@@ -105,15 +105,10 @@ def resume_job(store: Store, job_id: str, provider: LLMProvider, config: Config,
 
 def _design(calls: JobCalls, decide: Decision) -> JobResult:
     journal = calls.journal
-    if journal.request['design_scope'] == 'book':
-        proposal, application = _plan_stage(calls, 'book', None, decide)
-        return journal.move('DONE', 'plan:book:apply', proposal_id=proposal, application=application)
-    parent = journal.request['parent_id']
-    if parent is None:
-        parent, _ = _plan_stage(calls, 'book', None, decide)
-    proposal, application = _plan_stage(calls, journal.request['design_scope'], parent, decide)
-    return journal.move('DONE', f"plan:{journal.request['design_scope']}:apply",
-                        proposal_id=proposal, application=application)
+    from nw.workflow_v2 import run_six_step_design
+    result = run_six_step_design(calls, decide)
+    scope = journal.request.get('design_scope', 'book')
+    return journal.move('DONE', f'sixstep:{scope}:done', **result)
 
 
 def _scope_governance_inputs(raw_gov: dict | None, scope: str, *, planning_hierarchy: bool = False) -> dict | None:

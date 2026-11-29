@@ -106,70 +106,9 @@ def step_meta(scope: str, stage: str) -> dict[str, Any]:
 
 
 def workflow_overview() -> dict[str, Any]:
-    """Author-facing overview of the actual novel creation workflow across all 4 tiers."""
-    return {
-        'policy': POLICY,
-        'title': '实际创作工作流（立项契约自动继承 · 按真实写书步骤推进）',
-        'summary': (
-            '立项已选的类型、偏好、篇幅与拆解方法由程序自动冻结并逐级继承，不再在全书/卷纲/每章重复空转'
-            '「类型判定 / 类型适配」；模型专注完成全书大纲、世界与人物定稿、卷纲逐章切分、章细纲与可写场景包、'
-            '正文写作、独立审稿修订、状态提取接受与续章复盘。'
-        ),
-        'auto_contract': {
-            'label': '立项类型与偏好契约（程序自动冻结 · 免重复判定）',
-            'internal_stages': ['type_selection', 'type_adaptation'],
-            'behavior': '全书立项自动编译类型契约（仅多主类型融合冲突时才做一次融合校核）；卷纲与章纲 0 调用自动继承。',
-        },
-        'tiers': [
-            {
-                'id': 'book',
-                'order': 1,
-                'title': '一、全书方向与故事大纲',
-                'goal': '确立可推演的主线因果、开篇黄金三章承诺、关键人物弧光变化链，以及故事成立所需的世界与人物设计需求。',
-                'steps': [
-                    {'stage': 'book_direction', 'label': '全书方向与故事大纲（可选多案对比或直出）', 'deliverable': '开篇钩子、全书因果路线、主角弧光、世界/人物设计需求'},
-                    {'stage': 'world_design', 'label': '世界规则与限制定稿', 'deliverable': '世界规则卡、硬限制、代价与待确认边界'},
-                    {'stage': 'character_design', 'label': '核心人物与弧光起点', 'deliverable': '主角/反派/配角卡、能力上限、入场与知情边界'},
-                    {'stage': 'static_relations', 'label': '人物关系与势力张力', 'deliverable': '真实实体关系网、权力/信息不对称、配角独立互动'},
-                    {'stage': 'plot_design', 'label': '全书主线、开篇承诺与分卷大纲', 'deliverable': '主线方向、开篇与黄金三章、逐人弧光链、可拆分剧情段、伏笔总表'},
-                ],
-            },
-            {
-                'id': 'volume',
-                'order': 2,
-                'title': '二、当前卷纲与逐章切分',
-                'goal': '承接全书大纲与前卷状态，补齐本卷新增设定与角色，把本卷剧情拆成明确的逐章任务清单。',
-                'steps': [
-                    {'stage': 'world_design', 'label': '本卷新增世界规则补位（按需增量）', 'deliverable': '本卷新地图/新制度/新代价（无新增直接沿用全书卡）'},
-                    {'stage': 'character_design', 'label': '本卷新增人物与关系补位', 'deliverable': '复用全书角色优先，仅补本卷新势力与关系变动'},
-                    {'stage': 'plot_design', 'label': '本卷剧情分段与逐章任务切分', 'deliverable': '卷卡目标/转折/卷末交接 + 逐章任务切分表（chapter_splits）+ 伏笔节奏分配'},
-                ],
-            },
-            {
-                'id': 'chapter',
-                'order': 3,
-                'title': '三、当前章细纲与可写场景包',
-                'goal': '领取本卷切分给本章的任务与上章已接受后果，确认章纲后直接落地场景节拍、行动博弈、状态变化与写前表达包。',
-                'steps': [
-                    {'stage': 'plot_design', 'label': '本章前情承接、出场核对与章纲定稿', 'deliverable': '承接上章钩子/到期伏笔/人物所知 → 产出章卡与事件节点 → 作者确认章纲'},
-                    {'stage': 'scene_design', 'label': '事件链、行动博弈与场景 POV 排布', 'deliverable': '每场时空/POV/在场人物/行动试错代价/前态快照'},
-                    {'stage': 'state_transition', 'label': '场内状态变化与连锁传播预案', 'deliverable': '因果状态迁移、代价延续、非全知传播候选'},
-                    {'stage': 'expression_design', 'label': '具象锚点、表达指导与场景包冻结', 'deliverable': 'POV可见节拍、叙述距离与对白指导、可写场景工作包'},
-                ],
-            },
-            {
-                'id': 'writing',
-                'order': 4,
-                'title': '四、正文写作、审稿修订与连载推进',
-                'goal': '按受限 POV 场景包起草正文，经过事实+读者双审与限次修订，提取真实正文状态增量并接受入库，带着实际后果推进下一章。',
-                'steps': [
-                    {'stage': 'writer', 'label': '场景正文起草（15）', 'deliverable': '受限POV正文草稿（不可变版本）'},
-                    {'stage': 'review', 'label': '事实与读者独立审稿及限次修订（16）', 'deliverable': '逐条引文核验、语言/逻辑红线检查、最多2轮修订'},
-                    {'stage': 'acceptance', 'label': '状态提取、作者接受与续章复盘（17）', 'deliverable': '正文偏移状态增量、章节总结、7类周期复盘与伏笔清账'},
-                ],
-            },
-        ],
-    }
+    """Author-facing overview of the 6-step readable-design-doc workflow."""
+    from nw.workflow_v2 import six_step_overview
+    return six_step_overview()
 
 
 def _has_active_method_work(method_plan: dict | None, stage: str, context: dict) -> bool:

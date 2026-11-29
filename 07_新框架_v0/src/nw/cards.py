@@ -30,23 +30,27 @@ _REQUIRED = {
 }
 _OPTIONAL = {
     'brief': ('pov', 'reader_promise', 'author_words', 'interpretation', 'completion', 'acceptance'),
-    'world': ('cost', 'history'),
+    'world': ('cost', 'history', 'locations', 'resources', 'permissions'),
     'character': ('need', 'wound', 'strength', 'flaw', 'voice', 'relationship', 'scene_function',
                   'background', 'core_conflict', 'behavior', 'boundaries', 'change_conditions',
-                  'ability_cost', 'independent_goal'),
+                  'ability_cost', 'independent_goal',
+                  'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
+                  'arc_start', 'arc_direction', 'current_state'),
     'style': ('reference', 'pov', 'syntax', 'avoid'),
     'taboo': ('reason',),
     'plot': ('choice', 'resistance', 'ending_direction', 'central_question', 'payoff_window',
-             'reader_promise', 'protagonist_want', 'cost'),
+             'reader_promise', 'protagonist_want', 'cost', 'key_turns', 'ending_echo'),
     'scene': ('function', 'location', 'story_time', 'entering_state', 'conflict', 'choice',
               'planned_result', 'allowed_disclosure', 'length_flexibility', 'narrative_person'),
     'promise': ('due', 'introduced_at', 'misdirection', 'partial_payoff', 'invalidation_reason'),
     'rule': ('number',),
-    'volume': ('ending_direction',),
-    'chapter': ('reader_promise',),
+    'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift', 'chapter_outline_summary'),
+    'chapter': ('reader_promise', 'inherits_from', 'pov', 'core_event', 'key_choice_and_cost',
+                'reader_gains', 'chapter_hook', 'knowledge_boundary'),
 }
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
-          'scene': ('characters',), 'rule': ('effect_notes',)}
+          'scene': ('characters',), 'rule': ('effect_notes',),
+          'chapter': ('characters', 'scene_splits')}
 _MAPS = {'scene': ('character_goals',)}
 _DECISIONS = frozenset({'trial', 'approved', 'disabled'})
 _RELATIONS = frozenset({'interprets', 'corrects', 'contradicts', 'depends_on', 'contains', 'supersedes'})
@@ -67,7 +71,13 @@ def _body(kind: str, value: object) -> dict:
     maps = set(_MAPS.get(kind, ()))
     structured = {'plot': {'length_plan'}, 'chapter': {'word_budget'}, 'volume': {'word_budget'},
                   'scene': {'word_budget', 'chapter_word_budget', 'length_policy'}}.get(kind, set())
-    extra = {'character': {'casting'}, 'plot': {'members'}}.get(kind, set())
+    extra = {
+        'character': {'casting', 'asymmetric_relations', 'state_history', 'updated_at_chapter'},
+        'world': {'state_history', 'updated_at_chapter'},
+        'plot': {'members', 'single_volume'},
+        'volume': {'reused_from_book'},
+        'chapter': {'updated_at_chapter'},
+    }.get(kind, set())
     if (not isinstance(value, dict) or
             not required <= value.keys() or
             value.keys() - required - optional - lists - maps - structured - extra - {'visibility'} or
@@ -77,6 +87,20 @@ def _body(kind: str, value: object) -> dict:
             any(not isinstance(value[key], dict) or
                 any(not _text(k) or not _text(v) for k, v in value[key].items()) for key in maps & value.keys())):
         raise ValueError(f'Invalid {kind} card body')
+    if 'updated_at_chapter' in value and (type(value['updated_at_chapter']) is not int or value['updated_at_chapter'] < 0):
+        raise ValueError(f'Invalid {kind} updated_at_chapter')
+    if 'single_volume' in value and type(value['single_volume']) is not bool:
+        raise ValueError('Invalid plot single_volume flag')
+    if 'reused_from_book' in value and type(value['reused_from_book']) is not bool:
+        raise ValueError('Invalid volume reused_from_book flag')
+    if 'asymmetric_relations' in value:
+        rels = value['asymmetric_relations']
+        if not isinstance(rels, list) or any(not isinstance(r, dict) or not _text(r.get('target_id') or r.get('target_name')) for r in rels):
+            raise ValueError('Invalid character asymmetric_relations')
+    if 'state_history' in value:
+        hist = value['state_history']
+        if not isinstance(hist, list) or any(not isinstance(h, dict) or not _text(h.get('summary') or h.get('change')) for h in hist):
+            raise ValueError(f'Invalid {kind} state_history')
     if kind == 'character' and 'casting' in value:
         from nw.materials.cast_design import validate_card
         validate_card(value)

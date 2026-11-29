@@ -104,13 +104,10 @@ class ProductionViews:
                 if gate:
                     method_stage = STAGE_LABELS.get(gate.get('stage', ''), {}).get('zh', gate.get('stage', ''))
                     summary = ('全书方向待选择' if gate.get('kind') == DIRECTION_GATE else
-                               (f'制作方法待确认 · {method_stage}' if method_stage else '制作方法待确认')
-                               if gate.get('kind') == 'production_method_selection' else
-                               '章纲待确认' if gate.get('kind') == 'chapter_outline_approval' else
+                               '章节卡待确认' if gate.get('kind') in ('chapter_card_approval', 'chapter_outline_approval') else
                                '卷纲待确认' if gate.get('scope') == 'volume' else
-                               '场景设计待确认' if gate.get('scope') == 'chapter' else
                                '方案待选择' if str(job.step).startswith('plan:') else
-                               '核心设定变化需确认' if 'core' in str(job.step) else '本场稿件与状态待接受')
+                               '核心设定变化需确认' if 'core' in str(job.step) else '本章定稿与卡片更新待确认')
                     if type(index := gate.get('chapter_index')) is int:
                         summary = f'第 {index} 章 · {summary}'
                     result.append({'id': gate['token'], 'job_id': job.id, 'step': job.step, 'token': gate['token'],
@@ -248,93 +245,73 @@ class ProductionViews:
             if (job_row.get('branch_id') or request.get('branch_id', 'main')) not in visible_branches:
                 continue
             scope = request.get('design_scope', 'chapter')
-            scopes = ['book', scope] if scope != 'book' and not request.get('parent_id') else [scope]
-            creative_mode = bool(request.get('creative_workflow'))
-            gov_ts = (request.get('governance_inputs') or {}).get('type_selection', {})
-            from nw.studio.catalog import single_genre_path
-            chosen_genre_ids = (
-                [r['id'] for r in gov_ts.get('creation_plan', {}).get('types', []) if r.get('id')]
-                or list((request.get('production_method_policy') or {}).get('type_ids') or [])
-            )
-            single_genre_book = bool(gov_ts.get('single_genre_selection') or single_genre_path(chosen_genre_ids))
-            for node_scope in scopes:
-                matching = {row['stage']: row for row in phases
-                            if row['budget_id'] == job_row['id'] and row['scope'] == node_scope}
-                blocked = job_row['outputs'].get('blocked_design', {})
-                stage_nodes = []
-                auto_contracts = []
-                direction_enabled = node_scope == 'book' and request.get('direction_review')
-                hierarchical = request.get('planning_hierarchy', False)
-                if direction_enabled:
+            job_steps = {s['step_key']: s for s in job_row['outputs'].get('steps', [])}
+            six_nodes = []
+            if scope == 'book':
+                if request.get('direction_review'):
                     dir_node = self._direction_node(job_row, checkpoints.get((job_row['id'], DIRECTION_CONFIRM)))
-                    if creative_mode:
-                        dir_node['label'] = '全书方向与故事大纲'
-                        dir_node['group'] = 'book_direction'
-                        dir_node['group_label'] = '零、全书方向与故事大纲'
-                    stage_nodes.append(dir_node)
-                for stage in phase_order(node_scope, planning_hierarchy=hierarchical):
-                    phase = matching.get(stage)
-                    compiled = compiled_stages.get((job_row['id'], node_scope, stage))
-                    parsed = json.loads(phase['result_json']) if phase and phase['result_json'] else {}
-                    products_out = (parsed or {}).get('products') or (compiled.get('products') if compiled else None)
-                    is_programmatic = bool(compiled and str(compiled.get('execution_mode', '')).startswith('programmatic_'))
-                    complete = bool((phase and phase['validation'] == 'VALID' and (parsed or {}).get('products')) or is_programmatic)
-                    blocked_here = (job_row['status'] == 'BLOCKED'
-                                    and blocked.get('scope') == node_scope and blocked.get('stage') == stage)
-                    state = 'blocked' if blocked_here else 'done' if complete else ('running' if phase and phase['status'] == 'STARTED' else
-                            ('failed' if phase and phase['validation'] == 'INVALID' else 'pending'))
-                    meta = creative_step_meta(node_scope, stage) if creative_mode else {}
-                    node_entry = {
-                        'id': f"{job_row['id']}:{node_scope}:{stage}", 'stage': stage,
-                        'label': creative_step_label(node_scope, stage, fallback=STAGE_LABELS[stage]['zh']) if creative_mode else STAGE_LABELS[stage]['zh'],
-                        'status': state, 'scope': node_scope,
-                        'output': products_out, 'children': [],
-                        **({'execution_mode': compiled.get('execution_mode')} if is_programmatic else {}),
-                        **({'group': meta['group'], 'group_label': meta.get('group_label', '')} if creative_mode and meta.get('group') else {}),
-                    }
-                    # In creative workflow mode, auto-compiled/inherited type contracts and empty volume bind_scope
-                    # do not clutter the author's step list unless they ran via LLM or blocked/failed.
-                    auto_expected = (
-                        creative_mode and not blocked_here and state != 'failed' and phase is None and (
-                            (node_scope in ('volume', 'chapter') and stage in ('type_selection', 'type_adaptation'))
-                            or (node_scope == 'volume' and stage == 'bind_scope')
-                            or (node_scope == 'book' and stage == 'type_selection' and bool(chosen_genre_ids))
-                            or (node_scope == 'book' and stage == 'type_adaptation' and single_genre_book)
-                        )
-                    )
-                    if is_programmatic or auto_expected:
-                        node_entry['status'] = 'done' if (is_programmatic or any(
-                            matching.get(later) for later in phase_order(node_scope, planning_hierarchy=hierarchical)
-                            if later not in ('type_selection', 'type_adaptation', 'bind_scope')
-                        )) else state
-                        auto_contracts.append(node_entry)
-                    else:
-                        stage_nodes.append(node_entry)
-                    if hierarchical and node_scope == 'chapter' and stage == 'plot_design':
-                        ch_node = self._chapter_outline_node(
-                            job_row, checkpoints.get((job_row['id'], CHAPTER_OUTLINE_CONFIRM)))
-                        if creative_mode:
-                            ch_node['group'] = 'chapter_outline_prep'
-                            ch_node['group_label'] = '一、本章承接与章纲确认'
-                        stage_nodes.append(ch_node)
-                applied = any(step['step_key'] == f'plan:{node_scope}:apply' and step['status'] == 'DONE'
-                              for step in job_row['outputs']['steps'])
-                if direction_enabled:
-                    label = '全书创作大纲与定稿' if creative_mode else '全书制作'
-                elif creative_mode:
-                    label = {'book': '全书大纲与设定', 'volume': '卷纲与逐章切分', 'chapter': '章细纲与可写场景包'}.get(
-                        node_scope, SCOPE_LABELS.get(node_scope, '设计'))
-                else:
-                    label = SCOPE_LABELS.get(node_scope, '设计') if hierarchical or node_scope == 'volume' else (
-                        '全书设计' if node_scope == 'book' else '章节设计')
-                entry = {'id': f"{job_row['id']}:{node_scope}", 'label': label,
-                         'scope': node_scope, 'status': 'done' if applied else job_row['status'].lower(),
-                         'children': stage_nodes,
-                         **({'creative_workflow': True} if creative_mode else {}),
-                         **({'auto_contracts': auto_contracts} if auto_contracts else {})}
-                if lineage := request.get('outline_lineage'):
-                    entry['approved_parent'] = lineage[-1]
-                tree.append(entry)
+                    dir_node['label'] = '1. 定方向（选择书纲方向）'
+                    six_nodes.append(dir_node)
+                for step_key, label in (
+                    ('sixstep:book_outline', '1. 写书纲'),
+                    ('sixstep:story_cards', '2. 建世界卡和人物卡'),
+                    ('sixstep:volume_outline:1', '3. 写卷纲'),
+                    ('sixstep:chapter_card:1', '4. 写第 1 章章节卡'),
+                ):
+                    st = job_steps.get(step_key)
+                    status = 'done' if (st and st['status'] == 'DONE') else ('running' if (st and st['status'] == 'STARTED') else ('done' if job_row['status'] == 'DONE' else 'pending'))
+                    six_nodes.append({
+                        'id': f"{job_row['id']}:{step_key}",
+                        'stage': step_key,
+                        'label': label,
+                        'status': status,
+                        'scope': scope,
+                        'output': st.get('output') if st else None,
+                        'children': [],
+                    })
+                tree.append({
+                    'id': f"{job_row['id']}:book",
+                    'label': '开书设计稿（步骤 1–4）',
+                    'scope': 'book',
+                    'status': 'done' if job_row['status'] == 'DONE' else job_row['status'].lower(),
+                    'children': six_nodes,
+                })
+            elif scope == 'volume':
+                st = next((v for k, v in job_steps.items() if k.startswith('sixstep:volume_outline')), None)
+                six_nodes.append({
+                    'id': f"{job_row['id']}:volume_outline",
+                    'stage': 'volume_outline',
+                    'label': '3. 写卷纲',
+                    'status': 'done' if (job_row['status'] == 'DONE' or (st and st['status'] == 'DONE')) else job_row['status'].lower(),
+                    'scope': 'volume',
+                    'output': st.get('output') if st else None,
+                    'children': [],
+                })
+                tree.append({
+                    'id': f"{job_row['id']}:volume",
+                    'label': '卷纲设计（步骤 3）',
+                    'scope': 'volume',
+                    'status': 'done' if job_row['status'] == 'DONE' else job_row['status'].lower(),
+                    'children': six_nodes,
+                })
+            else:
+                st = next((v for k, v in job_steps.items() if k.startswith('sixstep:chapter_card')), None)
+                six_nodes.append({
+                    'id': f"{job_row['id']}:chapter_card",
+                    'stage': 'chapter_card',
+                    'label': '4. 写章节卡（通过后直进正文）',
+                    'status': 'done' if (job_row['status'] == 'DONE' or (st and st['status'] == 'DONE')) else job_row['status'].lower(),
+                    'scope': 'chapter',
+                    'output': st.get('output') if st else None,
+                    'children': [],
+                })
+                tree.append({
+                    'id': f"{job_row['id']}:chapter",
+                    'label': '章节卡设计（步骤 4）',
+                    'scope': 'chapter',
+                    'status': 'done' if job_row['status'] == 'DONE' else job_row['status'].lower(),
+                    'children': six_nodes,
+                })
         for chapter in project['chapters']:
             children = []
             chapter_scenes = [row for row in project['scenes'] if row['chapter_id'] == chapter['id']]

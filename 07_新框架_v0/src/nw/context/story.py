@@ -21,9 +21,16 @@ from nw.story_models import CardRef, Fact, SourceRef, StateHead
 from nw.story_state import baseline_for, current_head, position, revision_state, state_at
 from nw.task_models import Ref, canonical, content_sha256
 
-WRITE_PROMPT = ('按作者约束和本场任务写正文。人物只凭当前视角可知的信息判断，人物的belief可能有误。'
-                '仅在本场明确安排面向读者的叙述节拍时，叙述者可交代该拍获准的事实，保留人物原来的知情范围。'
-                '按场景卡的披露边界写作，计划结果仍是候选。方法卡只在适用条件有依据时使用。只输出正文。')
+WRITE_PROMPT = (
+    '你是小说正文写手。请依据章节卡、出场人物卡、世界卡、前文与当前POV可知信息，写出一章完整、自然的小说正文。\n'
+    '创作原则：\n'
+    '1. 严格守住章节卡定的决定、权限、代价与知情边界；人物只凭当前视角可知信息判断，误信可能有误。\n'
+    '2. 普通动作、对白、句式、情绪、节奏与描写方法由你落笔时自行组织，无需按逐项清单或动作剧本机械照抄。\n'
+    '3. 简报中附带的资料库条目仅供按需参考，可自由取用或忽略，无需填写引用路径或使用回执。\n'
+    '4. 写到具体段落时，如果确实需要从资料库补查动作、对白、句式、情绪、节奏或描写范例，'
+    '可先单独输出一行 JSON {"kb_query": "检索关键词", "category": "action|dialogue|emotion|pacing|description"}（最多3次）；'
+    '否则请直接输出完整小说正文，不要输出解释或元话语。'
+)
 
 # These scoped sources also have direct uses written into the prose step.
 _WRITING_SCOPE_KEYS = frozenset({
@@ -83,9 +90,10 @@ def _filter_settings_for_pov(settings: list[dict], scene_body: dict, pov: str) -
             body = writer_card(body, own=card['card_id'] == pov)
         elif card['kind'] == 'character' and card['card_id'] != pov and (
                 body.get('visibility') == 'public' or scene_body.get('narrative_person') and body.get('visibility') == 'holders'):
-            # Public casting cards often mix a speaking voice with author-side wounds
-            # and motives. Private facts the POV has learned come through its state.
-            body = {key: body[key] for key in ('name', 'role', 'voice') if key in body}
+            # Non-POV characters expose their observable traits, habits, and public situation
+            # without leaking hidden author-only secrets or private thoughts.
+            body = {key: body[key] for key in ('name', 'role', 'voice', 'speech_and_habits',
+                                               'situation', 'ability_limits', 'current_state') if key in body}
         elif card['kind'] == 'scene':
             body = _pov_goals(body, pov)
         elif card['kind'] == 'world' and scene_body.get('narrative_person') and 'history' in body:
@@ -154,10 +162,9 @@ class StoryProvider:
         if project.get('reader'):
             items.append(ContextItem('reader', canonical(project['reader']),
                                      '读者此前也已得知的本场可用信息'))
-        for check in project.get('material_checks', ()):
-            purpose = ('本场已绑定的世界规则与写法约束' if check['id'] in project.get('ai_world_checks', ())
-                       else '作者采用的本场资料约束')
-            items.append(ContextItem('material:' + check['id'], canonical(check), purpose))
+        if project.get('kb_references'):
+            items.append(ContextItem('kb-references', canonical(project['kb_references']),
+                                     '按需参考资料（动作/对白/句式/情绪/节奏与范例，自由取用，无需回执）'))
         for mapping in project.get('mappings', []):
             items.append(ContextItem('rule:' + mapping['ref']['card_id'], canonical(mapping), '场景问题与写法检验'))
         return package(items)
@@ -303,6 +310,10 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         from nw.materials.cast_design import writer_brief
         visible_brief = writer_brief(visible_brief, cast_guards)
     inputs = {'brief': visible_brief, 'settings': settings, 'holder': view.holder, 'facts': facts}
+    from nw.writer_kb import pre_draft_reference_pack
+    kb_refs = pre_draft_reference_pack(store.directory.parent, card['body'], test_mode=store.test_mode)
+    if kb_refs:
+        inputs['kb_references'] = kb_refs
     if 'chapter_word_budget' in card['body'] and 'word_budget' in card['body']:
         from nw.length_plan import approved_length_budgets, chapter_progress
         progress = chapter_progress(store, scene_id, snapshot, approved_length_budgets(store, snapshot))

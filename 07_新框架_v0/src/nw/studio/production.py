@@ -87,11 +87,11 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                 adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
                     'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
                 job = start_job(store, JobRequest('design', design_scope='book', budget=budget,
-                                                 governance_inputs=governance(wizard, library=self.library, store=store, scope='book'),
-                                                 production_method_policy=wizard.get('production_methods',{}),
+                                                 governance_inputs={},
+                                                 production_method_policy={},
                                                  direction_review=wizard.get('direction_review', False),
-                                                 planning_hierarchy=wizard.get('planning_hierarchy', False),
-                                                 creative_workflow=wizard.get('creative_workflow', False)))
+                                                 planning_hierarchy=True,
+                                                 creative_workflow=True))
         except Exception as exc:
             self.db.update(ident, status='paused', runtime_status='BLOCKED', reason=f'立项初始化未完成：{exc}')
             raise
@@ -174,15 +174,7 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         needs = self.branch_status(novel['id'])['needs_revalidation'] if branch != 'main' else []
         revalidate = [row['id'] for row in overview['scenes'] if row['id'] in needs and row['accepted_draft_id']]
         mode = body.get('mode') or ('revise' if (revalidate or manual_edits) else 'write' if scenes else 'design')
-        hierarchy = mode == 'design' and wizard.get('planning_hierarchy', False)
-        if hierarchy:
-            scope, parent_id = design_route(store, branch, body.get('scope'), body.get('parent_id'))
-        else:
-            scope = body.get('scope') or ('chapter' if book_id else 'book')
-            parent_id = book_id if mode == 'design' and scope != 'book' else None
-        if mode == 'design' and branch == 'main' and any(scene['accepted_draft_id'] for scene in overview['scenes']):
-            raise ValueError('已有正文后的追加设计需先建立候选分支并复核旧稿。'
-                             '请打开“⋯ → 制作候选与主线 → 建立候选”，完成旧稿复核后再合并。未启动模型调用。')
+        scope, parent_id = design_route(store, branch, body.get('scope'), body.get('parent_id')) if mode == 'design' else ('chapter', None)
         selected = body.get('scene_ids', revalidate[:1] if mode == 'revise' and revalidate else
                             manual_edits[:1] if mode == 'revise' and manual_edits else
                             scenes if mode in ('write', 'revise', 'continue') else [])
@@ -197,12 +189,12 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                          design_scope=str(scope) if mode == 'design' else 'chapter',
                          parent_id=parent_id,
                          scene_ids=selected, budget=budget,
-                         governance_inputs=governance(novel['wizard'], library=self.library, store=store, scope=str(scope)) if mode == 'design' else {},
-                         production_method_policy=novel['wizard'].get('production_methods',{}) if mode=='design' else {},
+                         governance_inputs={},
+                         production_method_policy={},
                          direction_review=direction_review,
                          direction_retry_of=self._rejected_direction_job(store, novel) if direction_review else None,
-                         planning_hierarchy=hierarchy,
-                         creative_workflow=(mode == 'design' and bool(wizard.get('creative_workflow', False))))
+                         planning_hierarchy=True,
+                         creative_workflow=True)
         job = start_job(store, req)
         self.db.update(novel['id'], job_id=job.id, status='designing' if mode == 'design' else 'writing')
         self.db.event(novel['id'], 'design' if mode == 'design' else 'write',

@@ -1,0 +1,724 @@
+"""Six-step readable-design-doc workflow engine.
+
+Replaces the mandatory 14-stage action-design / action-selection / receipt-proof
+pipeline on the normal novel-writing path with six readable, model-friendly steps:
+  1. book_outline       - 定方向、写书纲
+  2. story_cards        - 建世界卡和人物卡（含非对称关系与弧光起点）
+  3. volume_outline     - 写卷纲（单卷短篇书纲已完整时 0 调用直接沿用）
+  4. chapter_card       - 写章节卡（默认整章单场，确有转场才分场；通过后直进写正文）
+  5. draft_chapter      - 写正文（按需读取资料库，不强制动作回执）
+  6. review_and_update  - 审稿、定稿后更新卡片、续写下一章
+"""
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+from typing import Any, Callable
+from uuid import uuid4
+
+from nw.book_direction_flow import choose_direction
+from nw.call_budget import prepare_call
+from nw.call_control import model_settings
+from nw.cards import _append, _body, card_input_ref, decide_card, read_card
+from nw.models import Chapter, Scene
+from nw.novel_calls import JobCalls, call_id
+from nw.novel_store import JobPaused, Journal
+from nw.store import Store, now
+from nw.story_models import CardRef, StateHead
+from nw.story_state import baseline_for, current_head, replay, revision_state, selected_operations, write_revision
+from nw.task_models import InputManifest, TaskRequest, canonical, content_sha256
+from nw.tasks import freeze_manifest
+
+WORKFLOW_POLICY = 'readable-six-step-v1'
+
+SIX_STEP_SPECS: tuple[dict[str, str], ...] = (
+    {
+        'id': 'book_outline',
+        'order': '1',
+        'title': '1. 定方向、写书纲',
+        'deliverable': '一份可直接阅读的书纲',
+        'detail': '写清主角想得到什么、主要冲突、关键转折、要付的代价，以及结尾要回应什么。作者选定方向后，客户端自动往下走。',
+    },
+    {
+        'id': 'story_cards',
+        'order': '2',
+        'title': '2. 建世界卡和人物卡',
+        'deliverable': '一组短而具体的设定文本',
+        'detail': '世界卡只收会影响故事的规则、地点、资源和权限；人物卡写欲望、处境、非对称关系、知情范围、能力限制、说话与行为习惯、弧光起点。随剧情增补。',
+    },
+    {
+        'id': 'volume_outline',
+        'order': '3',
+        'title': '3. 写卷纲',
+        'deliverable': '一份本卷剧情',
+        'detail': '写本卷从什么局面起，经过哪些关键选择，到卷末局面怎样改变。单卷短篇如果书纲已经交代完整，直接沿用。',
+    },
+    {
+        'id': 'chapter_card',
+        'order': '4',
+        'title': '4. 写章节卡',
+        'deliverable': '每章一份简明的剧情安排',
+        'detail': '写本章承接什么、谁的视角、核心事件、关键选择与代价/权限边界、读者新知道什么、章末留下什么。确有转场才分场；通过后直接写正文。',
+    },
+    {
+        'id': 'draft_chapter',
+        'order': '5',
+        'title': '5. 写正文',
+        'deliverable': '一章完整小说',
+        'detail': '写手读取章节卡、相关人物和世界卡、前文及本场可知信息。写到具体段落时按需读取资料库（动作、对白、句式、情感、节奏、范例），自行组织叙事。',
+    },
+    {
+        'id': 'review_and_update',
+        'order': '6',
+        'title': '6. 审稿、更新、续写',
+        'deliverable': '定稿与本章实际发生的变化',
+        'detail': '审稿看剧情完成度、人物合理性、知情边界和文字有效性。通过定稿后把实际发生的关系/知情/状态变化更新到相关卡片，自动续写下一章。',
+    },
+)
+
+STEP_LABELS_ZH: dict[str, str] = {s['id']: s['title'] for s in SIX_STEP_SPECS}
+
+
+def six_step_overview() -> dict[str, Any]:
+    return {
+        'policy': WORKFLOW_POLICY,
+        'title': '六步可读设计稿写作流程',
+        'summary': (
+            '前面逐步交付能直接阅读的小说设计稿（书纲 → 世界卡/人物卡 → 卷纲 → 章节卡），'
+            '章纲通过后直接进入正文写作；写作模型按需取用资料库，审稿聚焦剧情、人物、知情边界与文字有效性，'
+            '定稿后将实际变化写回卡片并自动续写下一章。'
+        ),
+        'steps': [dict(s) for s in SIX_STEP_SPECS],
+    }
+
+
+def _active_cards(store: Store, branch: str) -> list[dict]:
+    head = current_head(store, branch) if store.managed_story() else None
+    if head is None:
+        return []
+    snap = revision_state(store, head)
+    return [read_card(store, CardRef(row['card_id'], row['version'])) for row in snap['settings']]
+
+
+def _latest_card_by_kind(cards: list[dict], kind: str) -> dict | None:
+    matches = [c for c in cards if c['kind'] == kind]
+    return matches[-1] if matches else None
+
+
+def _next_chapter_index(store: Store) -> int:
+    chapters = store.list('chapter')
+    return (max(c.index for c in chapters) + 1) if chapters else 1
+
+
+def _next_story_order(store: Store) -> int:
+    max_order = 0
+    for sc in store.list('scene'):
+        try:
+            order = int(json.loads(sc.card_json).get('story', {}).get('story_order', 0))
+            max_order = max(max_order, order)
+        except (ValueError, TypeError):
+            pass
+    return max_order + 1
+
+
+def _nonempty(val: Any, fallback: str = '') -> str:
+    text = str(val).strip() if val is not None else ''
+    return text or fallback
+
+
+def _run_json_step(
+    calls: JobCalls,
+    step_key: str,
+    prompt: str,
+    user_payload: dict[str, Any],
+    validate: Callable[[dict], None],
+    prompt_version: str,
+) -> dict:
+    j = calls.journal
+    done = j.latest(step_key)
+    if done and done['status'] == 'DONE' and isinstance(done.get('output'), dict) and 'parsed' in done['output']:
+        return done['output']['parsed']
+
+    def prepare() -> TaskRequest:
+        j.check_active(step_key)
+        messages = [
+            {'role': 'system', 'content': prompt},
+            {'role': 'user', 'content': canonical(user_payload)},
+        ]
+        params, _ = prepare_call(
+            j.store, j.id, calls.provider.name, calls.config.params, messages,
+            context_window_tokens=getattr(calls.config, 'context_window_tokens', None),
+        )
+        ident = call_id(j.id, step_key, 1)
+        manifest_id = f'sixstep:{ident}'
+        manifest = InputManifest(
+            manifest_id, 'material_work',
+            model_settings(calls.provider, calls.config.model, params, prompt_version),
+            content_sha256(user_payload),
+            branch_id=j.head.branch_id,
+            state_revision=j.head.revision,
+            story_order=0,
+            disclosure_order=(0, 0, 0),
+            novel_job_id=j.id,
+        )
+        if not j.store.connection.execute('SELECT 1 FROM input_manifests WHERE id=?', (manifest_id,)).fetchone():
+            freeze_manifest(j.store, manifest, user_payload)
+        return TaskRequest(ident, j.store.project().id, 'material_work', manifest_id, {'messages': messages}, j.id)
+
+    result = calls.task(step_key, prepare, validate)
+    return result.parsed
+
+
+def _commit_cards_to_branch(
+    store: Store,
+    branch: str,
+    card_specs: list[tuple[str, str, dict]],
+    reason: str,
+    *,
+    chapter_materialization: dict | None = None,
+    proposal_tag: str = 'sixstep',
+) -> tuple[StateHead, list[dict], list[dict]]:
+    """Persist new/updated readable cards and advance the branch revision atomically."""
+    head = current_head(store, branch)
+    snap = revision_state(store, head)
+    settings = list(snap['settings'])
+    approvals: list[dict] = []
+    saved_cards: list[dict] = []
+    chapters_out: list[dict] = []
+
+    with store.connection:
+        store.connection.execute('BEGIN IMMEDIATE')
+        for card_id, kind, raw_body in card_specs:
+            body = _body(kind, raw_body)
+            row = store.connection.execute(
+                'SELECT MAX(version) FROM cards WHERE card_id=?', (card_id,)
+            ).fetchone()
+            expected_v = row[0] if row and row[0] is not None else None
+            ref = _append(store, {
+                'card_id': card_id,
+                'kind': kind,
+                'origin': 'model',
+                'body': body,
+                'source_refs': [],
+            }, expected_v)
+            dec_id = uuid4().hex
+            store.connection.execute(
+                'INSERT INTO card_decisions VALUES (?,?,?,?,?,?)',
+                (dec_id, ref.card_id, ref.version, 'approved', reason, now()),
+            )
+            entry = {'card_id': ref.card_id, 'version': ref.version, 'decision_id': dec_id}
+            # Replace older version of the same card_id in active settings.
+            settings = [s for s in settings if s['card_id'] != ref.card_id]
+            settings.append(entry)
+            approvals.append(entry)
+            saved_cards.append(read_card(store, ref))
+
+        if chapter_materialization is not None:
+            project = store.project()
+            ch_index = int(chapter_materialization['chapter_index'])
+            ch_title = chapter_materialization['chapter_title']
+            existing_ch = next((c for c in store.list('chapter') if c.index == ch_index), None)
+            if existing_ch is None:
+                store._invalidate_outline()
+                chapter_row = store._insert('chapter', Chapter(uuid4().hex, project.id, ch_index, ch_title))
+            else:
+                chapter_row = existing_ch
+            existing_sc = {(s.chapter_id, s.index) for s in store.list('scene')}
+            ch_entry = {'chapter_id': chapter_row.id, 'index': chapter_row.index, 'scenes': []}
+            for sc_spec in chapter_materialization['scenes']:
+                sc_idx = int(sc_spec['index'])
+                if (chapter_row.id, sc_idx) in existing_sc:
+                    continue
+                binding = {
+                    'scene_ref': {'card_id': sc_spec['card_id'], 'version': sc_spec['version']},
+                    'story_order': int(sc_spec['story_order']),
+                }
+                sc_payload = {'story': binding, 'workflow': WORKFLOW_POLICY}
+                sc_row = store._insert('scene', Scene(uuid4().hex, chapter_row.id, sc_idx, canonical(sc_payload)))
+                ch_entry['scenes'].append({'scene_id': sc_row.id, 'index': sc_row.index, **binding})
+            chapters_out.append(ch_entry)
+
+        snap['settings'] = settings
+        next_head = StateHead(head.branch_id, head.revision + 1)
+        commit_id = f'{proposal_tag}:{uuid4().hex[:12]}'
+        payload = {'approvals': approvals, 'chapters': chapters_out, 'workflow': WORKFLOW_POLICY}
+        write_revision(store, next_head, head.revision, commit_id, content_sha256(payload), snap)
+
+    return next_head, saved_cards, chapters_out
+
+
+# ── Step 1: 定方向、写书纲 ─────────────────────────────────────────────────
+
+BOOK_OUTLINE_PROMPT = (
+    '你是小说总策划。根据作者构想、硬约束与已选方向（如有），写一份可直接阅读的《书纲》。'
+    '只输出 JSON 对象，包含字段：'
+    'title（书名）、reader_promise（读者核心期待）、protagonist_want（主角想得到什么）、'
+    'conflict（主要冲突）、resistance（主要阻力）、choice（核心抉择）、'
+    'key_turns（关键转折）、cost（主角要付的代价）、consequence（后果）、'
+    'ending_direction（结局走向）、ending_echo（结尾要回应什么）、'
+    'single_volume（布尔值：若是单卷短篇且本纲已交代完整则为 true，多卷长篇为 false）。'
+    '用清晰、克制、可读的中文写作，不要堆砌术语或空洞套话。'
+)
+
+
+def _validate_book_outline(data: dict) -> None:
+    if not isinstance(data, dict):
+        raise ValueError('书纲必须是 JSON 对象')
+    for k in ('title', 'protagonist_want', 'conflict', 'cost', 'ending_direction'):
+        if not _nonempty(data.get(k)):
+            raise ValueError(f'书纲缺少必填字段：{k}')
+
+
+def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: bool = False) -> dict:
+    j = calls.journal
+    plan_calls = calls.for_stage('plan')
+    approved_direction = None
+    if direction_review:
+        approved_direction = choose_direction(plan_calls, decide)
+
+    brief = j.store.briefs()[-1]
+    payload = {
+        'brief': {'text': brief.text, 'constraints': brief.constraints},
+        'approved_direction': approved_direction,
+    }
+    parsed = _run_json_step(
+        plan_calls, 'sixstep:book_outline', BOOK_OUTLINE_PROMPT, payload,
+        _validate_book_outline, 'sixstep-book-outline-v1',
+    )
+    body = {
+        'title': _nonempty(parsed.get('title'), j.store.project().name),
+        'reader_promise': _nonempty(parsed.get('reader_promise'), '清晰兑现核心冲突与代价'),
+        'protagonist_want': _nonempty(parsed.get('protagonist_want')),
+        'conflict': _nonempty(parsed.get('conflict')),
+        'resistance': _nonempty(parsed.get('resistance'), parsed.get('conflict')),
+        'choice': _nonempty(parsed.get('choice'), '主角必须作出不可逆抉择'),
+        'key_turns': _nonempty(parsed.get('key_turns'), parsed.get('choice')),
+        'cost': _nonempty(parsed.get('cost')),
+        'consequence': _nonempty(parsed.get('consequence'), parsed.get('cost')),
+        'ending_direction': _nonempty(parsed.get('ending_direction')),
+        'ending_echo': _nonempty(parsed.get('ending_echo'), parsed.get('ending_direction')),
+        'single_volume': bool(parsed.get('single_volume', False)),
+        'visibility': 'public',
+    }
+    next_head, saved, _ = _commit_cards_to_branch(
+        j.store, j.head.branch_id, [('book_outline', 'plot', body)],
+        '六步流程 · 步骤1：书纲定稿', proposal_tag='sixstep-book',
+    )
+    j.head = next_head
+    return saved[0]
+
+
+# ── Step 2: 建世界卡和人物卡 ───────────────────────────────────────────────
+
+STORY_CARDS_PROMPT = (
+    '你是小说设定策划。根据《书纲》和作者构想，建立第一批简短、具体、可直接给写作模型阅读的世界卡和人物卡。'
+    '规则：\n'
+    '1. 世界卡只收会影响故事的规则、地点、资源和权限，不要写无关百科。\n'
+    '2. 人物卡写清：name、role、want（欲望）、situation（当前处境）、knowledge_scope（知情范围）、'
+    'ability_limits（能力与权限限制）、speech_and_habits（说话与行为习惯——写这个人的特点，不写具体某场动作脚本）、'
+    'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、asymmetric_relations（人物关系数组，每项含 '
+    'target_id、target_name、attitude、trust、knows_about_target，显式保留双向不对称认知：甲信任乙不代表乙同样信任甲）。\n'
+    '只输出 JSON 对象：{"world_cards": [{"id": "w_...", "title": "...", "rule": "...", "limits": "...", '
+    '"locations": "...", "resources": "...", "permissions": "..."}], '
+    '"character_cards": [{"id": "c_...", "name": "...", "role": "...", "want": "...", "situation": "...", '
+    '"knowledge_scope": "...", "ability_limits": "...", "speech_and_habits": "...", '
+    '"arc_start": "...", "arc_direction": "...", "asymmetric_relations": [...]}]}。'
+)
+
+
+def _validate_story_cards(data: dict) -> None:
+    if not isinstance(data, dict):
+        raise ValueError('设定卡输出必须是 JSON 对象')
+    chars = data.get('character_cards')
+    if not isinstance(chars, list) or not chars:
+        raise ValueError('至少需要建立一张人物卡')
+    for c in chars:
+        if not isinstance(c, dict) or not _nonempty(c.get('name')) or not _nonempty(c.get('want')):
+            raise ValueError('每张人物卡必须包含 name 和 want')
+
+
+def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
+    j = calls.journal
+    plan_calls = calls.for_stage('plan')
+    brief = j.store.briefs()[-1]
+    existing = _active_cards(j.store, j.head.branch_id)
+    payload = {
+        'brief': {'text': brief.text, 'constraints': brief.constraints},
+        'book_outline': book_outline['body'],
+        'existing_cards': [{'card_id': c['card_id'], 'kind': c['kind'], 'body': c['body']} for c in existing],
+    }
+    parsed = _run_json_step(
+        plan_calls, 'sixstep:story_cards', STORY_CARDS_PROMPT, payload,
+        _validate_story_cards, 'sixstep-story-cards-v1',
+    )
+    specs: list[tuple[str, str, dict]] = []
+    for idx, w in enumerate(parsed.get('world_cards') or [], 1):
+        cid = _nonempty(w.get('id'), f'world_{idx}')
+        body = {
+            'title': _nonempty(w.get('title'), f'世界规则 {idx}'),
+            'rule': _nonempty(w.get('rule'), '见具体规则'),
+            'limits': _nonempty(w.get('limits'), '不得越过既有权限与资源边界'),
+            'visibility': 'public',
+            'updated_at_chapter': 0,
+        }
+        for opt in ('locations', 'resources', 'permissions', 'cost', 'history'):
+            if _nonempty(w.get(opt)):
+                body[opt] = _nonempty(w.get(opt))
+        specs.append((cid, 'world', body))
+
+    for idx, c in enumerate(parsed.get('character_cards') or [], 1):
+        cid = _nonempty(c.get('id'), f'char_{idx}')
+        body: dict[str, Any] = {
+            'name': _nonempty(c.get('name')),
+            'role': _nonempty(c.get('role'), '主要人物'),
+            'want': _nonempty(c.get('want')),
+            'visibility': 'public',
+            'updated_at_chapter': 0,
+        }
+        for opt in ('situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
+                    'arc_start', 'arc_direction', 'voice', 'behavior', 'boundaries'):
+            if _nonempty(c.get(opt)):
+                body[opt] = _nonempty(c.get(opt))
+        if _nonempty(c.get('speech_and_habits')) and 'voice' not in body:
+            body['voice'] = _nonempty(c.get('speech_and_habits'))
+        rels = c.get('asymmetric_relations')
+        if isinstance(rels, list) and rels:
+            cleaned_rels = []
+            for r in rels:
+                if isinstance(r, dict) and (_nonempty(r.get('target_id')) or _nonempty(r.get('target_name'))):
+                    cleaned_rels.append({
+                        'target_id': _nonempty(r.get('target_id'), r.get('target_name')),
+                        'target_name': _nonempty(r.get('target_name'), r.get('target_id')),
+                        'attitude': _nonempty(r.get('attitude')),
+                        'trust': _nonempty(r.get('trust')),
+                        'knows_about_target': _nonempty(r.get('knows_about_target')),
+                        'updated_at_chapter': 0,
+                    })
+            if cleaned_rels:
+                body['asymmetric_relations'] = cleaned_rels
+        specs.append((cid, 'character', body))
+
+    next_head, saved, _ = _commit_cards_to_branch(
+        j.store, j.head.branch_id, specs,
+        '六步流程 · 步骤2：世界卡与人物卡定稿', proposal_tag='sixstep-cards',
+    )
+    j.head = next_head
+    return saved
+
+
+# ── Step 3: 写卷纲 ─────────────────────────────────────────────────────────
+
+VOLUME_OUTLINE_PROMPT = (
+    '你是小说分卷策划。根据《书纲》和已有世界卡/人物卡，写一份可直接阅读的本卷《卷纲》。'
+    '写清：本卷从什么局面起（opening_situation）、本卷目标（goal）、经过哪些关键选择（key_choices）、'
+    '核心转折（turn）、到卷末局面怎样改变（ending_shift）、以及本卷各章推进概要（chapter_outline_summary）。'
+    '只输出 JSON 对象：{"title": "...", "opening_situation": "...", "goal": "...", '
+    '"key_choices": "...", "turn": "...", "ending_shift": "...", "chapter_outline_summary": "..."}。'
+)
+
+
+def _validate_volume_outline(data: dict) -> None:
+    if not isinstance(data, dict):
+        raise ValueError('卷纲必须是 JSON 对象')
+    for k in ('title', 'goal', 'turn'):
+        if not _nonempty(data.get(k)):
+            raise ValueError(f'卷纲缺少必填字段：{k}')
+
+
+def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int = 1) -> dict:
+    j = calls.journal
+    book_body = book_outline['body']
+    vol_id = f'volume_{volume_index}'
+
+    # Single-volume short works whose book outline is already complete reuse it directly (0 LLM calls).
+    if volume_index == 1 and book_body.get('single_volume') is True:
+        body = {
+            'title': f"第一卷 · {book_body.get('title', '全卷')}",
+            'opening_situation': _nonempty(book_body.get('conflict'), '沿用书纲开局'),
+            'goal': _nonempty(book_body.get('protagonist_want'), '沿用书纲主目标'),
+            'key_choices': _nonempty(book_body.get('choice'), '沿用书纲核心抉择'),
+            'turn': _nonempty(book_body.get('key_turns'), book_body.get('choice', '沿用书纲转折')),
+            'ending_shift': _nonempty(book_body.get('ending_direction'), '沿用书纲结局'),
+            'reused_from_book': True,
+            'visibility': 'public',
+        }
+        next_head, saved, _ = _commit_cards_to_branch(
+            j.store, j.head.branch_id, [(vol_id, 'volume', body)],
+            '六步流程 · 步骤3：单卷直接沿用书纲', proposal_tag='sixstep-vol-reuse',
+        )
+        j.head = next_head
+        return saved[0]
+
+    plan_calls = calls.for_stage('plan')
+    active = _active_cards(j.store, j.head.branch_id)
+    payload = {
+        'volume_index': volume_index,
+        'book_outline': book_body,
+        'world_cards': [c['body'] for c in active if c['kind'] == 'world'],
+        'character_cards': [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'character'],
+    }
+    parsed = _run_json_step(
+        plan_calls, f'sixstep:volume_outline:{volume_index}', VOLUME_OUTLINE_PROMPT, payload,
+        _validate_volume_outline, 'sixstep-volume-outline-v1',
+    )
+    body = {
+        'title': _nonempty(parsed.get('title'), f'第{volume_index}卷'),
+        'goal': _nonempty(parsed.get('goal')),
+        'turn': _nonempty(parsed.get('turn')),
+        'visibility': 'public',
+    }
+    for opt in ('opening_situation', 'key_choices', 'ending_shift', 'chapter_outline_summary', 'ending_direction'):
+        if _nonempty(parsed.get(opt)):
+            body[opt] = _nonempty(parsed.get(opt))
+    next_head, saved, _ = _commit_cards_to_branch(
+        j.store, j.head.branch_id, [(vol_id, 'volume', body)],
+        f'六步流程 · 步骤3：第{volume_index}卷卷纲定稿', proposal_tag='sixstep-vol',
+    )
+    j.head = next_head
+    return saved[0]
+
+
+# ── Step 4: 写章节卡（通过后直进写正文） ──────────────────────────────────
+
+CHAPTER_CARD_PROMPT = (
+    '你是小说章节策划。根据书纲、卷纲、最新人物卡/世界卡和前文进展，为本章写一份简明、可直接阅读的《章节卡》。\n'
+    '只提前定好：本章承接什么（inherits_from）、谁的视角（pov，填人物卡 ID）、出场人物 ID 列表（characters）、'
+    '核心事件（core_event）、本章目标（goal）、关键选择、权限与代价（key_choice_and_cost）、后果（consequence）、'
+    '知情边界（knowledge_boundary：此刻谁知道什么、不知道什么）、读者新知道什么（reader_gains）、'
+    '章末留下什么（chapter_hook）。\n'
+    '重要原则：普通动作、对白、句式和情绪表现留给正文写手落笔决定，不要写逐动作剧本。'
+    '默认整章单场（scene_splits 为空数组）；确有明显时空或视角切换时，才在 scene_splits 中列出每场简短说明。\n'
+    '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "pov": "char_id", "characters": ["char_id", ...], '
+    '"core_event": "...", "goal": "...", "key_choice_and_cost": "...", "consequence": "...", '
+    '"knowledge_boundary": "...", "reader_gains": "...", "chapter_hook": "...", '
+    '"scene_splits": [], "new_world_cards": [], "new_character_cards": []}。'
+)
+
+
+def _validate_chapter_card(data: dict) -> None:
+    if not isinstance(data, dict):
+        raise ValueError('章节卡必须是 JSON 对象')
+    for k in ('title', 'pov', 'core_event', 'goal', 'consequence'):
+        if not _nonempty(data.get(k)):
+            raise ValueError(f'章节卡缺少必填字段：{k}')
+
+
+def run_chapter_card(
+    calls: JobCalls,
+    decide: Callable | None = None,
+    *,
+    chapter_index: int | None = None,
+    confirm_chapter_card: bool = False,
+) -> tuple[dict, list[dict]]:
+    j = calls.journal
+    plan_calls = calls.for_stage('plan')
+    ch_idx = chapter_index if chapter_index is not None else _next_chapter_index(j.store)
+    active = _active_cards(j.store, j.head.branch_id)
+    book_outline = _latest_card_by_kind(active, 'plot')
+    volume_outline = _latest_card_by_kind(active, 'volume')
+    chars = [c for c in active if c['kind'] == 'character']
+    worlds = [c for c in active if c['kind'] == 'world']
+    prev_chapters = [c for c in active if c['kind'] == 'chapter']
+
+    # Accepted facts so chapter card knows what actually happened in prior accepted chapters.
+    snap = revision_state(j.store, j.head)
+    ops = selected_operations(j.store, snap)
+    facts = [asdict(f) for f in replay(baseline_for(j.store, j.head.branch_id), ops)]
+
+    payload = {
+        'chapter_index': ch_idx,
+        'book_outline': book_outline['body'] if book_outline else {},
+        'volume_outline': volume_outline['body'] if volume_outline else {},
+        'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds],
+        'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],
+        'previous_chapters': [{'id': c['card_id'], **c['body']} for c in prev_chapters[-3:]],
+        'accepted_facts': facts[-30:],
+    }
+    parsed = _run_json_step(
+        plan_calls, f'sixstep:chapter_card:{ch_idx}', CHAPTER_CARD_PROMPT, payload,
+        _validate_chapter_card, 'sixstep-chapter-card-v1',
+    )
+
+    if confirm_chapter_card and decide is not None:
+        gate_key = f'sixstep:chapter_card:{ch_idx}:confirm'
+        target = {
+            'kind': 'chapter_card_approval',
+            'chapter_index': ch_idx,
+            'chapter_card': parsed,
+        }
+        choice = j.gate(gate_key, target, decide, {'approve': 'novel_confirm', 'reject': 'novel_reject'})
+        if choice['action'] == 'reject':
+            raise JobPaused('REJECTED', gate_key, 'CHAPTER_CARD_REJECTED: 已退回章节卡，可重新生成')
+
+    # Resolve POV and characters safely against existing + newly introduced characters.
+    known_char_ids = {c['card_id'] for c in chars}
+    card_specs: list[tuple[str, str, dict]] = []
+
+    for idx, w in enumerate(parsed.get('new_world_cards') or [], 1):
+        if isinstance(w, dict) and _nonempty(w.get('title')) and _nonempty(w.get('rule')):
+            wid = _nonempty(w.get('id'), f'world_ch{ch_idx}_{idx}')
+            wbody = {
+                'title': _nonempty(w.get('title')),
+                'rule': _nonempty(w.get('rule')),
+                'limits': _nonempty(w.get('limits'), '不得违背既有设定'),
+                'visibility': 'public',
+                'updated_at_chapter': ch_idx,
+            }
+            for opt in ('locations', 'resources', 'permissions', 'cost'):
+                if _nonempty(w.get(opt)):
+                    wbody[opt] = _nonempty(w.get(opt))
+            card_specs.append((wid, 'world', wbody))
+
+    for idx, c in enumerate(parsed.get('new_character_cards') or [], 1):
+        if isinstance(c, dict) and _nonempty(c.get('name')) and _nonempty(c.get('want')):
+            cid = _nonempty(c.get('id'), f'char_ch{ch_idx}_{idx}')
+            cbody = {
+                'name': _nonempty(c.get('name')),
+                'role': _nonempty(c.get('role'), '出场人物'),
+                'want': _nonempty(c.get('want')),
+                'visibility': 'public',
+                'updated_at_chapter': ch_idx,
+            }
+            for opt in ('situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
+                        'arc_start', 'arc_direction', 'voice'):
+                if _nonempty(c.get(opt)):
+                    cbody[opt] = _nonempty(c.get(opt))
+            card_specs.append((cid, 'character', cbody))
+            known_char_ids.add(cid)
+
+    pov = _nonempty(parsed.get('pov'))
+    if pov not in known_char_ids and known_char_ids:
+        # Fallback to matching by character name, or first character card.
+        by_name = {c['body'].get('name'): c['card_id'] for c in chars}
+        pov = by_name.get(pov, next(iter(sorted(known_char_ids))))
+
+    raw_chars = parsed.get('characters') if isinstance(parsed.get('characters'), list) else []
+    scene_chars = [cid for cid in raw_chars if isinstance(cid, str) and cid in known_char_ids]
+    if pov and pov not in scene_chars:
+        scene_chars.insert(0, pov)
+    if not scene_chars and known_char_ids:
+        scene_chars = [next(iter(sorted(known_char_ids)))]
+
+    ch_card_id = f'chapter_{ch_idx}'
+    ch_body: dict[str, Any] = {
+        'title': _nonempty(parsed.get('title'), f'第{ch_idx}章'),
+        'goal': _nonempty(parsed.get('goal')),
+        'consequence': _nonempty(parsed.get('consequence')),
+        'pov': pov,
+        'characters': scene_chars,
+        'visibility': 'public',
+        'updated_at_chapter': ch_idx,
+    }
+    for opt in ('inherits_from', 'core_event', 'key_choice_and_cost', 'knowledge_boundary',
+                'reader_gains', 'chapter_hook', 'reader_promise'):
+        if _nonempty(parsed.get(opt)):
+            ch_body[opt] = _nonempty(parsed.get(opt))
+    splits = [str(s).strip() for s in (parsed.get('scene_splits') or []) if str(s).strip()]
+    if len(splits) > 1:
+        ch_body['scene_splits'] = splits
+    card_specs.append((ch_card_id, 'chapter', ch_body))
+
+    # Materialize 1 scene by default; only split when explicit scene_splits > 1.
+    scene_entries_for_mat: list[dict] = []
+    base_order = _next_story_order(j.store)
+    effective_splits = splits if len(splits) > 1 else [ch_body.get('core_event') or ch_body['goal']]
+    for s_idx, split_desc in enumerate(effective_splits, 1):
+        sc_card_id = f'scene_ch{ch_idx}_{s_idx}'
+        sc_title = f"{ch_body['title']}" if len(effective_splits) == 1 else f"{ch_body['title']} · 场{s_idx}"
+        sc_body: dict[str, Any] = {
+            'title': sc_title,
+            'goal': split_desc if len(effective_splits) > 1 else ch_body['goal'],
+            'pov': pov,
+            'characters': scene_chars,
+            'character_goals': {cid: (ch_body['goal'] if cid == pov else '按人物卡动机与现场自然应对') for cid in scene_chars},
+            'entering_state': ch_body.get('inherits_from') or '承接前情自然进入本章',
+            'conflict': ch_body.get('core_event') or ch_body['goal'],
+            'choice': ch_body.get('key_choice_and_cost') or ch_body['goal'],
+            'planned_result': ch_body['consequence'],
+            'allowed_disclosure': ch_body.get('knowledge_boundary') or '仅限当前POV人物可知事实，不得越界剧透',
+            'story_time': str(base_order + s_idx - 1),
+            'visibility': 'public',
+        }
+        card_specs.append((sc_card_id, 'scene', sc_body))
+        scene_entries_for_mat.append({
+            'index': s_idx,
+            'card_id': sc_card_id,
+            'story_order': base_order + s_idx - 1,
+        })
+
+    # Determine next versions for scene cards before committing.
+    for entry in scene_entries_for_mat:
+        row = j.store.connection.execute(
+            'SELECT MAX(version) FROM cards WHERE card_id=?', (entry['card_id'],)
+        ).fetchone()
+        entry['version'] = (row[0] or 0) + 1
+
+    next_head, saved, chapters_out = _commit_cards_to_branch(
+        j.store, j.head.branch_id, card_specs,
+        f'六步流程 · 步骤4：第{ch_idx}章章节卡定稿',
+        chapter_materialization={
+            'chapter_index': ch_idx,
+            'chapter_title': ch_body['title'],
+            'scenes': scene_entries_for_mat,
+        },
+        proposal_tag=f'sixstep-ch{ch_idx}',
+    )
+    j.head = next_head
+    ch_card = next(c for c in saved if c['card_id'] == ch_card_id)
+    return ch_card, chapters_out
+
+
+def run_six_step_design(calls: JobCalls, decide: Callable) -> dict:
+    """Execute the readable 6-step design flow for book, volume, or chapter scope.
+
+    After the author chooses the book direction, automatically advances through:
+      Step 1 (book_outline) -> Step 2 (story_cards) -> Step 3 (volume_outline) -> Step 4 (chapter_card for Ch 1)
+    so the book is immediately ready to enter Step 5 (draft_chapter).
+    """
+    j = calls.journal
+    scope = j.request.get('design_scope', 'book')
+    direction_review = bool(j.request.get('direction_review', False))
+
+    if scope == 'book':
+        book_card = run_book_outline(calls, decide, direction_review=direction_review)
+        story_cards = run_story_cards(calls, book_card)
+        vol_card = run_volume_outline(calls, book_card, volume_index=1)
+        ch_card, chapters_out = run_chapter_card(calls, decide, chapter_index=1, confirm_chapter_card=False)
+        return {
+            'workflow': WORKFLOW_POLICY,
+            'book_outline': book_card,
+            'story_cards_count': len(story_cards),
+            'volume_outline': vol_card,
+            'chapter_card': ch_card,
+            'chapters': chapters_out,
+            'branch_head': asdict(j.head),
+        }
+
+    active = _active_cards(j.store, j.head.branch_id)
+    book_card = _latest_card_by_kind(active, 'plot')
+    if book_card is None:
+        book_card = run_book_outline(calls, decide, direction_review=direction_review)
+        run_story_cards(calls, book_card)
+
+    if scope == 'volume':
+        existing_vols = [c for c in active if c['kind'] == 'volume']
+        vol_card = run_volume_outline(calls, book_card, volume_index=len(existing_vols) + 1)
+        return {
+            'workflow': WORKFLOW_POLICY,
+            'volume_outline': vol_card,
+            'branch_head': asdict(j.head),
+        }
+
+    # scope == 'chapter' (or continuation to Chapter N+1)
+    if _latest_card_by_kind(active, 'volume') is None:
+        run_volume_outline(calls, book_card, volume_index=1)
+    ch_card, chapters_out = run_chapter_card(
+        calls, decide,
+        confirm_chapter_card=bool(j.request.get('confirm_chapter_card', False)),
+    )
+    return {
+        'workflow': WORKFLOW_POLICY,
+        'chapter_card': ch_card,
+        'chapters': chapters_out,
+        'branch_head': asdict(j.head),
+    }

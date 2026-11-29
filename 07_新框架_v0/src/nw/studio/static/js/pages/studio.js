@@ -18,16 +18,18 @@ function workbenchProject(project) {
 }
 function creativeWorkflowRoadmapHtml() {
   const tiers = [
-    ['一、全书方向与故事大纲', '可选 2–3 份大纲对比或直接展开；交付开篇黄金三章、全书因果剧情段、逐人弧光变化链，以及世界规则与核心人物/关系定稿。'],
-    ['二、当前卷纲与逐章切分', '自动继承全书类型契约（0 调用免重判）；按需补位本卷新增设定与角色，重点交付「逐章任务切分表」，明确每章写什么、留什么给下章。'],
-    ['三、当前章细纲与可写场景包', '自动承接卷纲本章任务 + 上章已接受结果/遗留钩子/到期伏笔；确认章纲后直接完成事件链、行动博弈、POV 场景卡、状态变化、锚点与表达包。'],
-    ['四、正文起草 · 审稿修订 · 接受续写', '按受限 POV 场景包起草正文 → 事实与读者独立双审及限次修订 → 提取正文事实增量并接受入库 → 携带真实后果推进下一章与周期复盘。'],
+    ['1. 定方向、写书纲', '交付一份可直接阅读的书纲：主角想得到什么、主要冲突、关键转折、要付的代价与结尾回应。选定方向后客户端自动往下走。'],
+    ['2. 建世界卡和人物卡', '世界卡只收影响故事的规则、地点、资源和权限；人物卡含欲望、处境、非对称关系、知情范围、能力限制、说话与行为习惯及弧光起点，随剧情增补。'],
+    ['3. 写卷纲', '写清本卷起手局面、关键选择与卷末局面变化；单卷短篇若书纲已交代完整，0 调用直接沿用。'],
+    ['4. 写章节卡', '每章一份简明剧情安排（承接前情、POV、核心事件、关键选择/权限/代价、读者新知、章末悬念）；确有转场才分场，通过后直接进入写正文。'],
+    ['5. 写正文', '写手读取章节卡、人物/世界卡、前文与本场可知信息；写到具体段落时按需读取资料库（动作、对白、句式、情绪、节奏与范例），自由组织叙事，无需回执。'],
+    ['6. 审稿、更新、续写', '审稿核查剧情完成度、人物合理性、知情边界与文字有效性；定稿后再把实际发生的变化写回人物卡与世界卡，并自动续写下一章。'],
   ];
   return `<section class="card stack" id="creativeWorkflowRoadmap" style="margin-top:20px">
     <div class="row spread wrap">
-      <div><h3 style="margin:0">实际小说创作工作流（新版默认启用）</h3>
-      <p class="muted" style="margin:4px 0 0;font-size:12px">立项所选的类型、偏好、篇幅与拆解方法由程序自动冻结并逐级继承，不再在全书、卷纲、每章重复空转「类型判定 / 类型适配」。</p></div>
-      <span class="tag green">立项契约自动继承</span>
+      <div><h3 style="margin:0">六步可读设计稿写作流程</h3>
+      <p class="muted" style="margin:4px 0 0;font-size:12px">前面逐步交付可直接阅读的小说设计稿，写作模型拿着设计稿与按需读取的资料库自己写章；已去掉强制行动设计与逐项动作回执。</p></div>
+      <span class="tag green">六步直写模式</span>
     </div>
     <div class="stack" style="gap:10px">${tiers.map(([t, d]) => `<div class="method-section"><strong>${esc(t)}</strong><p class="muted" style="margin:4px 0 0;font-size:12px">${esc(d)}</p></div>`).join('')}</div>
   </section>`;
@@ -159,19 +161,18 @@ export async function render(ctx){
     if (progress.gates?.length) {
       const target = progress.gates[0].target;
       if (target?.kind === 'book_direction_selection') return '选择全书方向';
-      if (target?.kind === 'production_method_selection') return '确认制作方法';
-      if (target?.kind === 'chapter_outline_approval') return '确认章纲';
-      if (target?.scope === 'chapter' && target.approved_chapter) return '确认场景设计';
-      return '处理待确认事项';
+      if (target?.kind === 'chapter_card_approval' || target?.kind === 'chapter_outline_approval') return '确认章节卡';
+      return '确认定稿并更新卡片';
     }
     if (budgetBlocked) return '按已保存预算继续';
     if (providerOutcomeUnknown()) return '重试接口调用';
     if (progress.status === 'REJECTED' && flattenTree(progress.tree).some(node => node.kind === 'book_direction'
         && node.status === 'rejected' && node.job_id === progress.job?.id)) return '重新生成方向短案';
+    const hasPendingScene = project.scenes.some(s => s.story_approved_on_branch && !s.accepted_draft_id);
+    if (hasPendingScene) return '开始写正文（步骤 5）';
     if (progress.status === 'DONE' && scopeName(progress.next_design?.scope)) {
-      return progress.next_design.label || `开始${scopeName(progress.next_design.scope)}设计`;
+      return progress.next_design.label || '续写下一章';
     }
-    if (progress.continuation?.needs_candidate_branch) return '建立候选以续写';
     return '继续制作';
   }
   function renderToolbar(){const hasScene=Boolean(sceneId),budgetBlocked=contextBudgetBlocked(),currentBranch=progress.branch_id||novel.current_branch||project.branch_id||'main';$('#studioToolbar').innerHTML=`<button class="button" id="runNovel" ${progress.status==='RUNNING'||progress.status==='PAUSING'?'disabled':''}>${icon('play')} ${esc(runLabel(budgetBlocked))}</button><button class="secondary" id="pauseNovel" ${progress.status!=='RUNNING'?'disabled':''}>${icon('pause')} 暂停</button><button class="ghost" id="branchBadge" title="切换或提升工作分支">${esc(currentBranch==='main'?'主线':`候选 · ${currentBranch}`)}</button><span class="grow muted">${esc(currentNode()?.label||novel.title)}</span>${hasScene?`<select id="sceneSelect" aria-label="选择场景">${project.scenes.map(s=>`<option value="${esc(s.id)}" ${s.id===sceneId?'selected':''}>第${s.chapter_index}章 · 场${s.index} ${esc(s.title||s.card?.title||'')}</option>`).join('')}</select>`:''}<details class="menu"><summary class="icon-button" aria-label="更多操作">${icon('more')}</summary><div>${hasScene?'<button id="editScene">手动修改正文</button><button id="acceptScene">接受本场</button><button id="rewriteScene">重写本场</button><button id="reviseScene">退回修订</button>':''}${progress.can_plan_volume?'<button id="planNewVolume">开始新卷设计</button>':''}<button id="openBranches">制作候选与主线</button><a href="#/book/${enc(id)}?tab=continuation">连载复盘与完稿体检</a><button id="openProjectMethods">具体制作方法与回执</button><button id="menuStyleReference">本书四维基座卡与语感参照</button><button id="menuSerialHealth">连载盘面与卷级记忆</button><button id="menuBookAudit">全书 12 维机械审读（0-Token）</button><button id="menuFactLedger">设定名词与硬数字词典</button><button id="menuForecastSandbox">剧情多分支沙盘推演</button>${hasScene?'<button id="menuSemanticDeslop">语义去 AI 味精修（事实冻结）</button>':''}<button id="menuManuscriptImport">导入已有半成品书稿</button><button id="menuAuthorMemory">作者跨书记忆与样式白名单</button><button id="menuPublishPreflight">发书上架体检与一键清扫</button>${hasScene?'<button id="menuAbBlindJudge">同场双稿双向换位盲评</button>':''}<button id="menuCraftEvolution">活体基座演化与漂移体检</button><button id="menuColdRead">陌生读者冷读</button><button id="menuProjectDoctor">项目健康体检 Doctor</button><button id="retryNovel">${budgetBlocked?'按已保存预算继续':'重试当前任务'}</button><button id="rawOutput">查看原始数据</button><a href="#/book/${enc(id)}">制作档案</a><button id="cancelNovel" class="error">取消任务</button>${trashButton(novel)}</div></details>`;$('#runNovel').onclick=e=>busy(e.currentTarget,async()=>{if(progress.gates?.length){openGate(progress.gates[0].id);return;}if(!budgetBlocked&&!providerOutcomeUnknown()&&progress.continuation?.needs_candidate_branch){showBranches(id,refresh).catch(fail);return;}const r=await resumeCurrentTask();toast(r.reason||'制作任务已启动');await refresh();});$('#pauseNovel').onclick=e=>busy(e.currentTarget,async()=>{const r=await api.post(`/novels/${enc(id)}/pause`);toast(r.reason||'已请求暂停');await refresh();});$('#branchBadge').onclick=()=>showBranches(id,refresh).catch(fail);$('#openBranches').onclick=()=>showBranches(id,refresh).catch(fail);$('#planNewVolume')?.addEventListener('click',e=>busy(e.currentTarget,async()=>{const r=await api.post(`/novels/${enc(id)}/run`,{mode:'design',scope:'volume'});toast(r.reason||'新卷设计已启动');await refresh();}));$('#openProjectMethods').onclick=()=>showProjectMethods(id).catch(fail);$('#menuStyleReference').onclick=()=>openStyleReferenceDrawer(id,{onSaved:async()=>{workbench=null;await quality();if(tab==='context')await paintEditor();}});$('#menuSerialHealth').onclick=()=>openSerialHealthDrawer(id,{onChanged:refresh});$('#menuBookAudit').onclick=()=>openBookAuditDrawer(id,{onChanged:refresh});$('#menuFactLedger').onclick=()=>openFactLedgerDrawer(id,{onChanged:refresh});$('#menuForecastSandbox').onclick=()=>openForecastSandboxDrawer(id,{onChanged:refresh});$('#menuSemanticDeslop')?.addEventListener('click',()=>openSemanticDeslopDrawer(id,sceneId,{onChanged:async()=>{workbench=null;await refresh();await paintEditor();}}));$('#menuManuscriptImport').onclick=()=>openManuscriptImportDrawer(id,{onChanged:refresh});$('#menuAuthorMemory').onclick=()=>openAuthorMemoryDrawer(id,{onChanged:async()=>{workbench=null;await quality();}});$('#menuPublishPreflight').onclick=()=>openPublishPreflightDrawer(id,{onChanged:refresh});$('#menuAbBlindJudge')?.addEventListener('click',()=>openAbBlindJudgeDrawer(id,sceneId,{onChanged:()=>quality()}));$('#menuCraftEvolution').onclick=()=>openCraftEvolutionDrawer(id,{sceneId,onChanged:async()=>{workbench=null;await quality();}});$('#menuProjectDoctor').onclick=()=>openProjectDoctorDrawer(id);$('#menuColdRead').onclick=()=>{const sc=project.scenes.find(s=>s.id===sceneId);openColdReadDrawer(id,{sceneId,chapterIndex:sc?.chapter_index||null,branch:currentBranch,onCompleted:()=>quality()});};$('#retryNovel').onclick=e=>busy(e.currentTarget,async()=>{const r=await resumeCurrentTask(true);toast(r.reason||'已请求重试');await refresh();});$('#cancelNovel').onclick=async()=>{try{if(await confirmAction('取消当前任务','已保存的草稿与制作记录会保留，当前任务将停止。','取消任务')){await api.post(`/novels/${enc(id)}/cancel`);await refresh();}}catch(error){fail(error);}};$('#rawOutput').onclick=()=>drawer('高级 · 原始数据',`<pre class="raw-data">${esc(JSON.stringify(currentNode()?.output||progress,null,2))}</pre>`);$('#sceneSelect')?.addEventListener('change',e=>openNode(e.target.value).catch(fail));$('#editScene')?.addEventListener('click',()=>{editingBranch=novel.current_branch||project.branch_id||'main';tab='text';editing=true;renderTabs();paintEditor().catch(fail);});$('#acceptScene')?.addEventListener('click',acceptScene);$('#rewriteScene')?.addEventListener('click',()=>runScene('write'));$('#reviseScene')?.addEventListener('click',()=>runScene('revise'));}

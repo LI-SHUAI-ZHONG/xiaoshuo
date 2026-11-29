@@ -342,6 +342,49 @@ def _pin_manual_draft(calls: JobCalls, scene: str, source_draft: Draft, frozen: 
     return draft
 
 
+def _draft_with_kb_lookup(
+    calls: JobCalls,
+    step_key: str,
+    scene: str,
+    frozen: dict,
+    verify: Callable[[], None],
+) -> Draft:
+    """Draft a chapter/scene while supporting optional mid-draft KB lookups (Option 1C).
+
+    If the writer emits prose directly on turn 1, 0 extra calls are made.
+    If the writer emits `{"kb_query": "..."}`, runs read-only retrieval against
+    SourceDesk (at most MAX_KB_LOOKUPS rounds) and feeds the readable excerpts back
+    without requiring citation paths or usage receipts.
+    """
+    from nw.writer_kb import MAX_KB_LOOKUPS, format_kb_lookup_reply, parse_kb_query, retrieve_writing_references
+
+    write_calls = calls.for_stage('write')
+    messages = list(frozen['messages'])
+    workspace = calls.journal.store.directory.parent
+    test_mode = calls.journal.store.test_mode
+
+    for lookup_round in range(MAX_KB_LOOKUPS + 1):
+        round_key = step_key if lookup_round == 0 else f'{step_key}:kb{lookup_round}'
+        payload = frozen if lookup_round == 0 else {**frozen, 'messages': messages}
+        _, draft, _ = write_calls.run(round_key, scene, lambda p=payload: p, verify=verify)
+        kb_req = parse_kb_query(draft.text)
+        if kb_req is None or lookup_round >= MAX_KB_LOOKUPS:
+            return draft
+        items = retrieve_writing_references(
+            workspace,
+            kb_req['kb_query'],
+            category=kb_req.get('category', ''),
+            limit=3,
+            test_mode=test_mode,
+        )
+        messages = [
+            *messages,
+            {'role': 'assistant', 'content': draft.text},
+            {'role': 'user', 'content': format_kb_lookup_reply(kb_req['kb_query'], items)},
+        ]
+    return draft
+
+
 def scene_delta(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...], decide: Callable) -> StateDelta:
     j = calls.journal
     prefix = f'scene:{scene}'
@@ -370,7 +413,7 @@ def scene_delta(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...],
             if manual_prior and draft is not None:
                 draft = _pin_manual_draft(calls, scene, draft, frozen)
             else:
-                _, draft, _ = calls.for_stage('write').run(f'{prefix}:write', scene, lambda: frozen, verify=verify)
+                draft = _draft_with_kb_lookup(calls, f'{prefix}:write', scene, frozen, verify)
             episode_baseline_draft = draft
             last_authorized_paragraphs = None
         else:
@@ -466,7 +509,8 @@ def scene_delta(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...],
             last_pre_report = pre_report
             j.result(pre_step_key, 'DONE', pre_report)
         length_feedback = scene_length_feedback(j.store, scene, frozen['manifest'], draft.text)
-        contract, comparison = review_contract(j.store, draft, frozen['manifest'])
+        # Normal 6-step writing path does not enforce action-order or material-usage receipts.
+        contract, comparison = None, None
         def assess(run: Run) -> dict:
             result = review_result(run, contract, draft, comparison, ending=ending)
             if length_feedback:
@@ -554,7 +598,7 @@ def scene_delta(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...],
                 findings = reconciled_findings
         except Exception as exc:
             j.result(rec_key, 'FAILED', {'status': 'error', 'reason': str(exc)[:200]})
-    material_checks = check_material_acceptance(j.store, draft, delta)
+    material_checks = []
     if j.latest(key) is None:
         j.reserve(key, {'delta_id': delta.id, 'sha256': delta.sha256})
     output = {'findings': [asdict(finding) for finding in findings]}

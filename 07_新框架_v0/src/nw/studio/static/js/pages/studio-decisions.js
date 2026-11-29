@@ -50,16 +50,15 @@ function batchAcceptanceSummary(target, project) {
         <div class="row wrap" style="gap:6px">
           ${item.draft?.version ? `<span class="tag">版本 v${item.draft.version}</span>` : ''}
           <span class="tag">${draftText.length} 字</span>
-          ${checks.length ? `<span class="tag ${passedChecks === checks.length ? 'green' : 'amber'}">16 材料核验 ${passedChecks}/${checks.length}</span>` : ''}
-          <span class="tag ${findings.some(f => f.severity === 'hard') ? 'amber' : 'green'}">17 状态增量 ${ops.length} 项</span>
+          <span class="tag ${findings.some(f => f.severity === 'hard') ? 'amber' : 'green'}">定稿后卡片更新 ${ops.length} 项</span>
         </div>
       </div>
       <details class="details" style="margin-bottom:8px">
-        <summary>预览本场待接受正文（${draftText.length} 字）</summary>
+        <summary>预览本章待定稿正文（${draftText.length} 字）</summary>
         <div class="prose" style="max-height:240px;overflow:auto;white-space:pre-wrap;margin-top:8px">${esc(draftText || '（正文为空）')}</div>
       </details>
       <div style="margin-top:8px">
-        <p class="muted" style="font-size:12px;margin:0 0 6px">17 状态增量：客观世界 ${worldOps.length} 项 · 人物认知 ${charOps.length} 项</p>
+        <p class="muted" style="font-size:12px;margin:0 0 6px">本章实际发生的变化（定稿后将自动写入对应人物卡/世界卡；退稿不会污染后续章节）：客观世界 ${worldOps.length} 项 · 人物认知与关系 ${charOps.length} 项</p>
         ${ops.length
           ? ops.map(op => `<div class="review-item" style="margin-bottom:6px"><span class="tag ${op.holder === 'WORLD' ? 'blue' : ''}">${esc(op.holder === 'WORLD' ? 'WORLD' : op.holder || '人物')}</span> <strong>${esc([op.entity_id, op.predicate].filter(Boolean).join('.'))}</strong>：${esc(formatDeltaVal(op.expected_old))} → ${esc(formatDeltaVal(op.new_value))}</div>`).join('')
           : '<p class="muted" style="font-size:12px">本场无新增状态变更。</p>'}
@@ -75,18 +74,20 @@ export function showGate(gate,{novelId,project,onSaved}){
   if(gate.target?.kind==='production_method_selection'){methodGate(gate);bindMethodGate(gate,novelId,onSaved);return;}
   const target = gate.target || {};
   const candidates = target.candidates || [], sceneIds = target.scenes || target.scene_ids || [];
-  const isChapterOutline = target.kind === 'chapter_outline_approval';
+  const isChapterOutline = target.kind === 'chapter_outline_approval' || target.kind === 'chapter_card_approval';
   const isScenePlan = target.scope === 'chapter' && Boolean(target.approved_chapter);
   const isBatchConfirm = String(gate.step || '').includes('batch');
   const parent = target.approved_parent || target.outline_lineage?.at(-1);
-  const outline = isChapterOutline ? chapterOutline(target.chapter, target.event_nodes, target.direction) : '';
+  const outline = target.kind === 'chapter_card_approval'
+    ? `<div class="design-card"><h3>第 ${esc(target.chapter_index || '')} 章 · 章节卡</h3>${readable(target.chapter_card || {})}</div>`
+    : (isChapterOutline ? chapterOutline(target.chapter, target.event_nodes, target.direction) : '');
   const batchSummary = isBatchConfirm ? batchAcceptanceSummary(target, project) : '';
   const summaries = outline || batchSummary || (candidates.length
     ? candidates.map((candidate,index)=>candidateCard(candidate,index,isScenePlan?'scene':target.scope)).join('')
     : readable(Object.fromEntries(Object.entries(target).filter(([key])=>!['token','actions','job_id','step'].includes(key)))));
-  const actions = {approve:isChapterOutline?'批准章纲并设计场景':isScenePlan?'批准场景设计':'批准所选方案',
-    reject:isChapterOutline?'退回章纲':isBatchConfirm?'退回所选场景或整批':'退回',
-    accept:isBatchConfirm?'接受本批正文与状态增量':'接受本场', keep:'保留当前草稿', confirm:'确认', continue:'继续'};
+  const actions = {approve:isChapterOutline?'批准章节卡并写正文':isScenePlan?'批准设计':'批准所选方案',
+    reject:isChapterOutline?'退回章节卡':isBatchConfirm?'退回重写（不更新卡片）':'退回',
+    accept:isBatchConfirm?'定稿并更新人物/世界卡':'定稿并更新卡片', keep:'保留当前草稿', confirm:'确认', continue:'继续'};
   drawer(gate.summary,`<div class="notice">核对当前方案并填写决定理由。确认结果会保存在制作档案中。</div><div class="divider"></div>${approvedBookDirection(target.approved_direction)}${approvedParent(parent)}${approvedChapter(target.approved_chapter)}${summaries}${candidates.length?`<label class="field"><span>要批准的方案</span><select id="gateCandidate">${candidates.map((c,i)=>`<option value="${esc(c.root.card_id)}">方案 ${i+1} · ${esc(c.root.body?.title||c.root.body?.name||c.root.kind||'候选')}</option>`).join('')}</select></label>`:''}${String(gate.step).includes('batch')?`<label class="field" style="margin-top:16px"><span>退回时选择场景</span><select id="gateScene"><option value="">请选择需要退回的场景</option>${project.scenes.filter(s=>!sceneIds.length||sceneIds.some(i=>(typeof i==='string'?i:i.scene_id||i.id)===s.id)).map(s=>`<option value="${esc(s.id)}">第${s.chapter_index}章 · 场${s.index} ${esc(s.card?.title||'')}</option>`).join('')}</select></label>`:''}<label class="field" style="margin-top:16px"><span>决定理由（必填）</span><textarea id="gateReason" rows="3" required placeholder="记录你选择、接受或退回的原因"></textarea></label><div class="row wrap" style="margin-top:20px">${(gate.actions||[]).map(a=>`<button class="${a==='reject'?'ghost':'secondary'}" data-gate-action="${esc(a)}">${esc(actions[a]||a)}</button>`).join('')}</div><details class="details"><summary>高级 · 节点原始记录</summary><pre class="raw-data">${esc(JSON.stringify(gate,null,2))}</pre></details>`);
   $$('[data-gate-action]').forEach(b=>b.onclick=()=>busy(b,async()=>{const reason=$('#gateReason').value.trim();if(!reason)throw new Error('请填写本次决定的理由');const action=b.dataset.gateAction;const body={action,token:gate.token,reason};if($('#gateCandidate'))body.root=$('#gateCandidate').value;if(action==='reject'&&$('#gateScene')?.value)body.scene_id=$('#gateScene').value;const r=await api.post(`/novels/${enc(novelId)}/gates/${enc(gate.id)}`,body);$('#drawer').close();toast(r.reason||'作者决定已留档');await onSaved();}));
 }

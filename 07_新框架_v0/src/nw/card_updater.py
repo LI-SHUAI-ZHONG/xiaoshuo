@@ -1,0 +1,200 @@
+"""Post-acceptance card updater for the 6-step workflow.
+
+Pending changes extracted from a draft stay on `StateDelta` only.
+ONLY after a chapter/scene is approved and accepted (`accept_batch`), this module
+writes the actual changes (asymmetric relations, knowledge scope, character/world
+current state, and chapter-stamped history) into new immutable card versions and
+pins them into the branch's active `snapshot['settings']`.
+
+If a draft is rejected or rewritten, this never runs — so subsequent chapters
+never inherit deleted events.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+from uuid import uuid4
+
+from nw.cards import _append, _body, read_card
+from nw.store import Store, now
+from nw.story_models import CardRef, StateDelta
+
+_RELATION_KEYS = ('relation', 'relationship', 'trust', 'attitude', '关系', '信任', '态度', '立场')
+_KNOWLEDGE_KEYS = ('know', 'knowledge', 'discover', 'suspect', 'belief', '知情', '知道', '发现', '怀疑', '察觉')
+
+
+def _fmt(val: Any) -> str:
+    if val is None:
+        return ''
+    if isinstance(val, str):
+        return val.strip()
+    try:
+        return json.dumps(val, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(val)
+
+
+def _append_note(existing: str | None, addition: str, *, max_len: int = 1200) -> str:
+    base = (existing or '').strip()
+    if not addition:
+        return base
+    if addition in base:
+        return base
+    merged = f'{base}；{addition}' if base else addition
+    return merged[-max_len:] if len(merged) > max_len else merged
+
+
+def _is_relation_op(predicate: str) -> bool:
+    low = predicate.casefold()
+    return any(k in low for k in _RELATION_KEYS)
+
+
+def _is_knowledge_op(predicate: str, claim: str) -> bool:
+    if claim in ('belief', 'suspicion'):
+        return True
+    low = predicate.casefold()
+    return any(k in low for k in _KNOWLEDGE_KEYS)
+
+
+def apply_post_acceptance_card_updates(
+    store: Store,
+    snapshot: dict[str, Any],
+    deltas: dict[str, StateDelta],
+) -> list[dict[str, Any]]:
+    """Update active character & world cards in-transaction from accepted deltas.
+
+    Returns a list of `{card_id, old_version, new_version, chapter_index}` records.
+    """
+    active_by_id: dict[str, dict[str, Any]] = {}
+    for row in snapshot.get('settings', []):
+        card = read_card(store, CardRef(row['card_id'], row['version']))
+        active_by_id[row['card_id']] = card
+
+    char_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'character'}
+    world_ids = {cid for cid, c in active_by_id.items() if c['kind'] == 'world'}
+    char_names = {cid: str(active_by_id[cid]['body'].get('name') or cid) for cid in char_ids}
+
+    dirty: dict[str, tuple[dict[str, Any], int]] = {}  # card_id -> (mutated_body, chapter_index)
+
+    def get_mut_body(cid: str, ch_idx: int) -> dict[str, Any]:
+        if cid not in dirty:
+            dirty[cid] = (dict(active_by_id[cid]['body']), ch_idx)
+        else:
+            dirty[cid] = (dirty[cid][0], max(dirty[cid][1], ch_idx))
+        return dirty[cid][0]
+
+    for scene_id, delta in deltas.items():
+        if not delta.operations:
+            continue
+        scene = store.get('scene', scene_id)
+        chapter = store.get('chapter', scene.chapter_id)
+        ch_idx = chapter.index
+
+        for op in delta.operations:
+            entity_id = str(op.get('entity_id') or '').strip()
+            holder = str(op.get('holder') or '').strip()
+            predicate = str(op.get('predicate') or '').strip()
+            claim = str(op.get('claim') or 'fact').strip()
+            new_val = _fmt(op.get('new_value'))
+            if not predicate or not new_val:
+                continue
+
+            # 1. Holder-scoped knowledge or asymmetric relationship change on a character card.
+            if holder in char_ids:
+                body = get_mut_body(holder, ch_idx)
+                body['updated_at_chapter'] = ch_idx
+                hist = list(body.get('state_history') or [])
+
+                if _is_relation_op(predicate) and entity_id in char_ids and entity_id != holder:
+                    rels = [dict(r) for r in (body.get('asymmetric_relations') or []) if isinstance(r, dict)]
+                    existing_rel = next((r for r in rels if r.get('target_id') == entity_id), None)
+                    if existing_rel is None:
+                        existing_rel = {
+                            'target_id': entity_id,
+                            'target_name': char_names.get(entity_id, entity_id),
+                            'attitude': '',
+                            'trust': '',
+                            'knows_about_target': '',
+                            'updated_at_chapter': ch_idx,
+                        }
+                        rels.append(existing_rel)
+                    low_pred = predicate.casefold()
+                    if 'trust' in low_pred or '信任' in low_pred:
+                        existing_rel['trust'] = new_val
+                    elif 'know' in low_pred or '知' in low_pred:
+                        existing_rel['knows_about_target'] = _append_note(existing_rel.get('knows_about_target'), new_val, max_len=400)
+                    else:
+                        existing_rel['attitude'] = new_val
+                    existing_rel['updated_at_chapter'] = ch_idx
+                    body['asymmetric_relations'] = rels
+                    hist.append({
+                        'chapter': ch_idx,
+                        'summary': f'第{ch_idx}章对{char_names.get(entity_id, entity_id)}的关系变化（{predicate}）：{new_val}',
+                        'change': f'{predicate}={new_val}',
+                    })
+                elif _is_knowledge_op(predicate, claim):
+                    prefix = '怀疑' if claim == 'suspicion' else ('以为' if claim == 'belief' else '获知')
+                    target_lbl = char_names.get(entity_id, entity_id) if entity_id and entity_id != holder else ''
+                    note = f'第{ch_idx}章{prefix}{("关于" + target_lbl + "的") if target_lbl else ""}{predicate}：{new_val}'
+                    body['knowledge_scope'] = _append_note(body.get('knowledge_scope'), note)
+                    hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
+                else:
+                    note = f'第{ch_idx}章（{predicate}）：{new_val}'
+                    body['current_state'] = _append_note(body.get('current_state'), note)
+                    hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
+                body['state_history'] = hist[-30:]
+
+            # 2. Objective / entity-level state change on a character card (ONLY when holder == WORLD or unspecified).
+            if entity_id in char_ids and (holder == 'WORLD' or not holder):
+                body = get_mut_body(entity_id, ch_idx)
+                body['updated_at_chapter'] = ch_idx
+                hist = list(body.get('state_history') or [])
+                note = f'第{ch_idx}章（{predicate}）：{new_val}'
+                body['current_state'] = _append_note(body.get('current_state'), note)
+                hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
+                body['state_history'] = hist[-30:]
+
+            # 3. World card update when entity_id matches an active world card.
+            if entity_id in world_ids:
+                body = get_mut_body(entity_id, ch_idx)
+                body['updated_at_chapter'] = ch_idx
+                hist = list(body.get('state_history') or [])
+                note = f'第{ch_idx}章（{predicate}）：{new_val}'
+                hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
+                body['state_history'] = hist[-30:]
+
+    updates: list[dict[str, Any]] = []
+    if not dirty:
+        return updates
+
+    settings = list(snapshot.get('settings', []))
+    for cid, (raw_body, ch_idx) in sorted(dirty.items()):
+        old_card = active_by_id[cid]
+        validated = _body(old_card['kind'], raw_body)
+        if validated == old_card['body']:
+            continue
+        new_ref = _append(store, {
+            'card_id': cid,
+            'kind': old_card['kind'],
+            'origin': 'model',
+            'body': validated,
+            'source_refs': old_card.get('source_refs', []),
+        }, old_card['version'])
+        dec_id = uuid4().hex
+        store.connection.execute(
+            'INSERT INTO card_decisions VALUES (?,?,?,?,?,?)',
+            (dec_id, new_ref.card_id, new_ref.version, 'approved',
+             f'第{ch_idx}章定稿后自动更新卡片', now()),
+        )
+        settings = [row for row in settings if row['card_id'] != cid]
+        settings.append({'card_id': new_ref.card_id, 'version': new_ref.version, 'decision_id': dec_id})
+        updates.append({
+            'card_id': cid,
+            'kind': old_card['kind'],
+            'old_version': old_card['version'],
+            'new_version': new_ref.version,
+            'chapter_index': ch_idx,
+        })
+
+    snapshot['settings'] = settings
+    return updates

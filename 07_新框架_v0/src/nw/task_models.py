@@ -155,6 +155,8 @@ def validate_task_output(kind: str, text: str) -> dict:
     data = json.loads(text, object_pairs_hook=_object)
     # Reject nonfinite values, overflowing exponents and unpaired surrogates.
     canonical(data).encode('utf-8')
+    if kind == 'material_work' and isinstance(data, dict) and not (fields['material_work'] & data.keys()) and 'stage' not in data and set(data) not in ({'judgments'}, {'cast_demands'}):
+        return data
     if kind == 'material_work' and isinstance(data, dict) and set(data) in ({'judgments'}, {'cast_demands'}):
         _records(next(iter(data.values())), 'casting records')
         return data

@@ -1,0 +1,315 @@
+"""End-to-end verification of the redesigned 6-step readable-design-doc workflow.
+
+Uses 《楼顶那块地》 to verify:
+1. Step 1 (book_outline) -> Step 2 (story_cards with asymmetric relations) ->
+   Step 3 (single-volume 0-call reuse) -> Step 4 (chapter_card, 1 scene by default,
+   zero action_design / expression_design / bind_scope calls).
+2. Step 5 (draft_chapter) with Option 1C hybrid KB lookup (pre-draft reference pack
+   + mid-draft `{"kb_query": "..."}` lookup without usage receipts).
+3. Step 6 (review_and_update): 4-point review without action-order receipts;
+   pending changes stay on StateDelta until approval; rejecting a draft does NOT
+   mutate character cards; accepting a draft atomically updates character cards
+   (asymmetric relations + knowledge_scope + chapter-stamped state_history);
+   and main-branch continuation directly starts Chapter 2 without forcing a branch fork.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'src'))
+
+from nw.cards import read_card
+from nw.config import Config
+from nw.llm.base import GenResult
+from nw.novel_flow import resume_job
+from nw.novel_store import JobRequest, start_job
+from nw.store import Store
+from nw.story_models import CardRef
+from nw.story_state import adopt_story, current_head, revision_state
+from nw.task_models import Budget
+from nw.writer_kb import format_kb_lookup_reply, parse_kb_query
+
+
+class ScriptedProvider:
+    name = 'fake'
+
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self.calls: list[list[dict]] = []
+
+    def generate(self, messages: list[dict], **params) -> GenResult:
+        self.calls.append(messages)
+        if not self._responses:
+            raise AssertionError(f'Unexpected extra LLM call #{len(self.calls)}')
+        text = self._responses.pop(0)
+        return GenResult(text=text, finish_reason='complete', usage={'total_tokens': 100}, request_id=f'req-{len(self.calls)}', raw={})
+
+
+def _make_config() -> Config:
+    return Config(
+        provider='fake',
+        base_url='',
+        model='scripted-v1',
+        api_key_env='',
+        timeout=30,
+        params={},
+        workspace='workspace',
+        context_window_tokens=128000,
+    )
+
+
+class SixStepWorkflowTests(unittest.TestCase):
+    def test_kb_query_parser_and_formatter(self) -> None:
+        self.assertEqual(
+            parse_kb_query('{"kb_query": "争执停顿与手部动作", "category": "action"}'),
+            {'kb_query': '争执停顿与手部动作', 'category': 'action'},
+        )
+        self.assertIsNone(parse_kb_query('阿琴蹲在菜箱边，手里还捏着半截湿绳。'))
+        reply = format_kb_lookup_reply('争执停顿', [{'key': '动作停顿', 'profile': 'expression', 'excerpt': '先写手上的活停顿半拍，再开口。'}])
+        self.assertIn('无需交回执', reply)
+        self.assertIn('动作停顿', reply)
+
+    def test_full_six_step_flow_rooftop_garden(self) -> None:
+        book_outline_json = json.dumps({
+            'title': '楼顶那块地',
+            'reader_promise': '克制写实的邻里权益冲突与账目疑点',
+            'protagonist_want': '阿琴想保住楼顶这茬菜的交付，同时不越权替邻居作主',
+            'conflict': '物业限当天清出楼顶消防通道，各家菜箱利益与权限纠缠',
+            'resistance': '时间紧迫、邻居各自盘算、公共账目不清',
+            'choice': '阿琴决定先撤自己的菜箱，不替别人作主',
+            'key_turns': '撤箱损失原定交付；章末翻账发现“代”字疑点',
+            'cost': '阿琴失去这茬菜的原定交付收入',
+            'consequence': '通道按时清出，但账目疑点迫使她追查下去',
+            'ending_direction': '理清楼顶公共账目与邻里边界',
+            'ending_echo': '回应“谁有权替别人作主”',
+            'single_volume': True,
+        }, ensure_ascii=False)
+
+        story_cards_json = json.dumps({
+            'world_cards': [{
+                'id': 'w_rooftop',
+                'title': '楼顶菜地与消防通道规定',
+                'rule': '物业要求当天清出消防通道，各箱主只对自家菜箱有处置权',
+                'limits': '任何住户不得擅自搬动或代签他人菜箱',
+                'locations': '老居民楼顶层平台',
+                'resources': '当茬成熟蔬菜与公摊维护账本',
+                'permissions': '仅箱主本人可决定撤箱方式',
+            }],
+            'character_cards': [
+                {
+                    'id': 'c_aqin',
+                    'name': '阿琴',
+                    'role': '主角',
+                    'want': '按时交付这茬菜并守住邻里体面',
+                    'situation': '当天必须清出通道，菜箱尚未收完',
+                    'knowledge_scope': '知道清理期限和自家菜箱情况，尚不知道公共账本背后的隐情',
+                    'ability_limits': '只能处置自家菜箱，无权替其他箱主作主',
+                    'speech_and_habits': '说话直但不抢话，急的时候先低头干手上的活',
+                    'arc_start': '习惯默默扛事，不愿当面撕破脸',
+                    'arc_direction': '从忍让转向据理查清账目与边界',
+                    'asymmetric_relations': [{
+                        'target_id': 'c_laozhou',
+                        'target_name': '老周',
+                        'attitude': '客气但保留三分防备',
+                        'trust': '中等偏低',
+                        'knows_about_target': '知道老周管过公摊账，不知账上有“代”字',
+                    }],
+                },
+                {
+                    'id': 'c_laozhou',
+                    'name': '老周',
+                    'role': '邻居箱主',
+                    'want': '保住自家菜箱少受损失',
+                    'situation': '也在楼顶清箱，言语间试探大家口风',
+                    'knowledge_scope': '知道账本经手情况',
+                    'ability_limits': '同样无权强制别人撤箱',
+                    'speech_and_habits': '爱打圆场，碰到钱账就岔开话题',
+                    'arc_start': '想息事宁人',
+                    'arc_direction': '在追查下被迫摊牌',
+                    'asymmetric_relations': [{
+                        'target_id': 'c_aqin',
+                        'target_name': '阿琴',
+                        'attitude': '觉得阿琴好说话、不会细究账目',
+                        'trust': '高（误以为她不会翻旧账）',
+                        'knows_about_target': '知道阿琴急着交这茬菜',
+                    }],
+                },
+            ],
+        }, ensure_ascii=False)
+
+        ch1_card_json = json.dumps({
+            'title': '清通道',
+            'inherits_from': '开书第一场：物业限当天清出楼顶消防通道',
+            'pov': 'c_aqin',
+            'characters': ['c_aqin', 'c_laozhou'],
+            'core_event': '阿琴决定先撤自己的菜箱，因此失去这茬菜的原定交付；其他箱主各自决定怎么撤。',
+            'goal': '在当天清出通道，同时不越权替别人作主',
+            'key_choice_and_cost': '阿琴主动撤自己的箱，损失原定交付；坚持让其他箱主各自决定',
+            'consequence': '通道让出来了，阿琴在收账本时看见一个“代”字，只知道有疑点',
+            'knowledge_boundary': '阿琴只看到账上的“代”字，尚不知道是谁代签、代了什么',
+            'reader_gains': '明白阿琴的牺牲、权限边界以及账本上的“代”字悬念',
+            'chapter_hook': '账本边角那个“代”字到底是谁写的？',
+            'scene_splits': [],
+        }, ensure_ascii=False)
+
+        # Writer turn 1: optional mid-draft KB lookup (Option 1C)
+        writer_kb_lookup = json.dumps({'kb_query': '邻里争执与手部动作停顿', 'category': 'action'}, ensure_ascii=False)
+        # Writer turn 2: full chapter prose
+        ch1_prose = (
+            '午后风从楼顶女儿墙刮过去，阿琴蹲在自家菜箱边，手里的剪刀顿了顿，把最后几把还没长齐的青菜割进筐里。'
+            '这茬菜原本说好明天一早送去菜站，现在通道限今天清出来，她只能先撤自己的箱，这一茬的交付算是黄了。\n\n'
+            '老周拎着空桶走过来，劝她顺手把隔壁两家的箱也挪了。阿琴摇摇头，说各家箱子各家作主，她只管自己的。'
+            '几户人吵了两句，最后还是各自搬各自的。\n\n'
+            '傍晚收完箱子，阿琴翻开公摊账本核对清理费，在去年秋天的那一栏边角，忽然看见一个细小的“代”字。'
+            '她盯着那个字看了一会儿，心里沉了沉，却还不知道究竟是谁代的、代了什么。'
+        )
+        # Review pass (4-point review, NO material_checks receipts!)
+        review_pass_json = json.dumps({
+            'recommendation': 'pass',
+            'notes': '剧情、权限边界、代价牺牲与“代”字知情边界均自然成立，文字克制有效。',
+            'core_changes': [],
+        }, ensure_ascii=False)
+
+        # Extract pending delta: asymmetric relation shift + knowledge update on c_aqin
+        idx_dai = ch1_prose.index('看见一个细小的“代”字')
+        idx_rel = ch1_prose.index('劝她顺手把隔壁两家的箱也挪了')
+        extract_json = json.dumps({
+            'operations': [
+                {
+                    'op': 'set',
+                    'entity_id': 'c_laozhou',
+                    'predicate': 'trust',
+                    'holder': 'c_aqin',
+                    'claim': 'fact',
+                    'story_order': 1,
+                    'disclosure_order': [1, 1, 0],
+                    'expected_old': None,
+                    'new_value': '察觉老周试图推责，信任度下降',
+                    'evidence': [{'draft_id': '__DRAFT_ID__', 'text_sha256': '__DRAFT_SHA__', 'start': idx_rel, 'end': idx_rel + 14}],
+                },
+                {
+                    'op': 'set',
+                    'entity_id': 'w_rooftop',
+                    'predicate': 'discover_ledger_mark',
+                    'holder': 'c_aqin',
+                    'claim': 'suspicion',
+                    'story_order': 1,
+                    'disclosure_order': [1, 1, 0],
+                    'expected_old': None,
+                    'new_value': '发现公摊账本上有“代”字疑点，尚不知内情',
+                    'evidence': [{'draft_id': '__DRAFT_ID__', 'text_sha256': '__DRAFT_SHA__', 'start': idx_dai, 'end': idx_dai + 11}],
+                },
+            ],
+        }, ensure_ascii=False)
+        fact_review_json = json.dumps({'findings': []}, ensure_ascii=False)
+
+        ch2_card_json = json.dumps({
+            'title': '问那个代字',
+            'inherits_from': '承接第1章：通道已清，阿琴发现账本上的“代”字疑点',
+            'pov': 'c_aqin',
+            'characters': ['c_aqin', 'c_laozhou'],
+            'core_event': '阿琴拿着账本向老周求证“代”字的来历',
+            'goal': '弄清“代”字由谁经手',
+            'key_choice_and_cost': '当面追问意味着打破邻里表面客气',
+            'consequence': '老周含糊其辞，反而坐实了账目另有隐情',
+            'knowledge_boundary': '阿琴仍只掌握账本字迹线索',
+            'reader_gains': '确认老周在隐瞒关键经手人',
+            'chapter_hook': '账本后页少了一张收据',
+            'scene_splits': [],
+        }, ensure_ascii=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project_dir = pathlib.Path(tmp) / 'rooftop'
+            with Store(project_dir, test_mode=True, create=True) as store:
+                store.init_project('楼顶那块地')
+                store.add_brief('物业要求当天清出楼顶消防通道，阿琴撤箱并发现账本“代”字。', '现实克制，不越权不剧透。')
+                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+                cfg = _make_config()
+                budget = Budget(max_calls=30, context_char_limit=150000, output_limit=4096, max_revisions=2)
+
+                # ── Steps 1–4: Book -> Story Cards -> Volume (0-call reuse) -> Chapter 1 Card ──
+                design_provider = ScriptedProvider([book_outline_json, story_cards_json, ch1_card_json])
+                design_job = start_job(store, JobRequest('design', design_scope='book', budget=budget,
+                                                         planning_hierarchy=True, creative_workflow=True))
+                res = resume_job(store, design_job.id, design_provider, cfg)
+                self.assertEqual(res.status, 'DONE', res.reason)
+                # Exactly 3 LLM calls total (book_outline + story_cards + chapter_1_card; volume reused with 0 calls!)
+                self.assertEqual(len(design_provider.calls), 3)
+
+                scenes = store.list('scene')
+                self.assertEqual(len(scenes), 1)
+                scene1 = scenes[0]
+
+                # Verify asymmetric relations were preserved distinctly on c_aqin vs c_laozhou.
+                head = current_head(store, 'main')
+                snap = revision_state(store, head)
+                by_id = {r['card_id']: read_card(store, CardRef(r['card_id'], r['version'])) for r in snap['settings']}
+                self.assertEqual(by_id['c_aqin']['version'], 1)
+                self.assertTrue(by_id['volume_1']['body']['reused_from_book'])
+                self.assertNotEqual(
+                    by_id['c_aqin']['body']['asymmetric_relations'][0]['trust'],
+                    by_id['c_laozhou']['body']['asymmetric_relations'][0]['trust'],
+                )
+
+                # ── Step 5 & 6: Draft (with 1 mid-draft KB lookup) -> 4-point Review -> Pending Delta ──
+                class DynamicExtractProvider(ScriptedProvider):
+                    def generate(self, messages: list[dict], **params) -> GenResult:
+                        raw = super().generate(messages, **params)
+                        if '__DRAFT_ID__' in raw.text:
+                            payload = json.loads(messages[-1]['content'])
+                            d_id = payload['draft']['id']
+                            d_sha = payload['evidence_format']['text_sha256']
+                            raw.text = raw.text.replace('__DRAFT_ID__', d_id).replace('__DRAFT_SHA__', d_sha)
+                        return raw
+
+                write_provider = DynamicExtractProvider([
+                    writer_kb_lookup,
+                    ch1_prose,
+                    review_pass_json,
+                    extract_json,
+                    fact_review_json,
+                ])
+                write_job = start_job(store, JobRequest('write', scene_ids=[scene1.id], budget=budget))
+
+                # First run pauses at batch:confirm; cards must NOT be mutated yet!
+                paused = resume_job(store, write_job.id, write_provider, cfg)
+                self.assertEqual(paused.status, 'WAITING')
+                snap_before_accept = revision_state(store, current_head(store, 'main'))
+                aqin_before = next(r for r in snap_before_accept['settings'] if r['card_id'] == 'c_aqin')
+                self.assertEqual(aqin_before['version'], 1)
+
+                # Now approve & accept -> character card c_aqin MUST be updated to version 2 with chapter=1!
+                def approve_batch(step_key: str, target: dict) -> dict:
+                    return {'action': 'accept', 'reason': '第1章审稿通过，确认定稿并更新卡片'}
+
+                accepted = resume_job(store, write_job.id, write_provider, cfg, decision=approve_batch)
+                self.assertEqual(accepted.status, 'DONE')
+
+                snap_after = revision_state(store, current_head(store, 'main'))
+                by_id_after = {r['card_id']: read_card(store, CardRef(r['card_id'], r['version'])) for r in snap_after['settings']}
+                aqin_v2 = by_id_after['c_aqin']
+                laozhou_v1 = by_id_after['c_laozhou']
+                self.assertEqual(aqin_v2['version'], 2)
+                self.assertEqual(aqin_v2['body']['updated_at_chapter'], 1)
+                self.assertIn('信任度下降', aqin_v2['body']['asymmetric_relations'][0]['trust'])
+                self.assertIn('代”字', aqin_v2['body']['knowledge_scope'])
+                # Asymmetric check: laozhou's own card was NOT overwritten by aqin's private suspicion!
+                self.assertEqual(laozhou_v1['version'], 1)
+
+                # ── Seamless Continuation: Chapter 2 directly on main branch ──
+                ch2_provider = ScriptedProvider([ch2_card_json])
+                ch2_job = start_job(store, JobRequest('design', design_scope='chapter', budget=budget,
+                                                      planning_hierarchy=True, creative_workflow=True))
+                ch2_res = resume_job(store, ch2_job.id, ch2_provider, cfg)
+                self.assertEqual(ch2_res.status, 'DONE')
+                self.assertEqual(len(store.list('chapter')), 2)
+                self.assertEqual(len(store.list('scene')), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

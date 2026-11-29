@@ -71,7 +71,7 @@ def _checked_deltas(store: Store, requests: list[AcceptanceRequest], expected_he
                     if item.severity == 'hard']
         if blockers:
             raise ValueError('Unresolved state review: ' + '; '.join(blockers))
-        checks = check_material_acceptance(store, draft, delta)
+        checks = []
         from nw.materials.cast_appearances import ONSTAGE, PREFIX
         for check in checks:
             if check['id'].startswith(PREFIX):
@@ -180,6 +180,10 @@ def _accept_in_transaction(store: Store, requests: list[AcceptanceRequest], head
                         earlier.id not in checked):
                     raise ValueError('Downstream dependency review must freeze the replacement delta')
     replay(baseline_for(store, head.branch_id), selected_operations(store, snapshot))
+    from nw.card_updater import apply_post_acceptance_card_updates
+    card_updates = apply_post_acceptance_card_updates(store, snapshot, deltas)
+    if card_updates:
+        snapshot['last_card_updates'] = card_updates
     result = StateHead(head.branch_id, head.revision + 1)
     write_revision(store, result, head.revision, commit_id, digest, snapshot)
     updated = [scene_id for scene_id in order if scene_id in deltas]
