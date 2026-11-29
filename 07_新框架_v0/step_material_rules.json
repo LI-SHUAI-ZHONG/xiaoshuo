@@ -1,31 +1,64 @@
 {
-  "schema_version": 1,
-  "policy": "six-step-multi-bucket-with-fallback-v1",
-  "description": "六步多归属资料分类规则。底库零丢失；跨步资料允许同时归入多个功能文件；边界模糊条目自动进入 _通用与跨步资料.jsonl 兜底池；可通过 overrides 手动覆写单条归属。",
+  "schema_version": 2,
+  "policy": "six-step-multi-bucket-with-fallback-v2",
+  "description": "六步多归属资料分类规则，完整包含：步骤运行顺序（execution）、文件调取顺序（retrieval_order）、每步使用规则（usage_rules）与两级兜底策略。底库零丢失；跨步资料允许同时归入多个功能文件；模糊条目自动进入 _通用与跨步资料.jsonl 兜底池。",
+  "workflow_execution_order": [
+    "book_outline",
+    "story_cards",
+    "volume_outline",
+    "chapter_card",
+    "draft_chapter",
+    "review_and_update"
+  ],
+  "global_retrieval_rules": [
+    "第1级（精准优先）：先按本步 步骤读取清单.json 中 functional_files 的 retrieval_order 依次检索对应功能文件。",
+    "第2级（防漏兜底）：若本步功能文件命中数不足上限，自动回查 ../_通用与跨步资料.jsonl；仍不足时回查按本步 profile 过滤的 catalog.db。",
+    "第3级（隔离保护）：_未启用_待核查/待核查条目.jsonl 中的损坏、空字段或已停用条目永不进入写作和审稿路径。",
+    "所有资料仅供设计、写作与审稿按需参考，不再要求写手填写引用路径或逐项动作使用回执。"
+  ],
   "steps": [
     {
       "step_id": "book_outline",
+      "step_order": 1,
       "dir_name": "01_定方向写书纲",
       "title": "1. 定方向、写书纲",
+      "execution": {
+        "depends_on": [],
+        "next_step": "story_cards",
+        "auto_advance_after_confirm": true,
+        "inputs": ["作者构想与硬约束(Brief)", "立项题材与篇幅偏好", "可选方向短案"],
+        "deliverables": ["一份可直接阅读的《书纲》（主角欲望、主要冲突、关键转折、代价、结局回应）"]
+      },
       "usage_policy": "targeted_reference",
+      "usage_rules": [
+        "先按本作立项题材读取题材类型与读者承诺，仅采用与本作题材匹配的条目，跳过跨题材模板。",
+        "多主类型作品再读多类型组合与冲突，单类型作品可跳过组合冲突条目。",
+        "结合主线结构与开篇承诺，写清主角想得到什么、主要冲突、关键转折、要付的代价与结尾回应；作者选定方向后客户端自动进入第2步。"
+      ],
       "functional_files": [
         {
+          "retrieval_order": 1,
           "filename": "题材类型与读者承诺.jsonl",
           "title": "题材类型与读者承诺",
+          "when_to_read": "第1顺位：开书定方向时必读，明确本作题材承诺与禁区。",
           "description": "主/子/副类型定义、核心读者期待与题材边界。",
           "profiles": ["type_identity", "brief"],
           "keywords": ["类型", "题材", "读者承诺", "核心期待", "卖点"]
         },
         {
+          "retrieval_order": 2,
           "filename": "多类型组合与冲突.jsonl",
           "title": "多类型组合与冲突",
+          "when_to_read": "第2顺位：多题材融合作品必读；单题材作品按需跳过。",
           "description": "多题材融合规则、组合张力与冲突调和方式。",
           "profiles": ["type_combination", "type_link"],
           "keywords": ["组合", "融合", "多类型", "副类型", "适配"]
         },
         {
+          "retrieval_order": 3,
           "filename": "主线结构与开篇承诺.jsonl",
           "title": "主线结构与开篇承诺",
+          "when_to_read": "第3顺位：构建全书因果骨架、开篇钩子与终局回应时读取。",
           "description": "全书主线因果、开篇钩子、关键转折、代价与终局回应。",
           "profiles": ["plot", "opening", "promise_process"],
           "keywords": ["主线", "开篇", "结构", "结局", "终局", "转折", "代价", "黄金三章"]
@@ -34,27 +67,47 @@
     },
     {
       "step_id": "story_cards",
+      "step_order": 2,
       "dir_name": "02_建世界卡和人物卡",
       "title": "2. 建世界卡和人物卡",
+      "execution": {
+        "depends_on": ["book_outline"],
+        "next_step": "volume_outline",
+        "auto_advance_after_confirm": true,
+        "inputs": ["《书纲》", "作者构想与偏好", "已有设定卡（增量补卡时）"],
+        "deliverables": ["世界卡（规则/地点/资源/权限）", "人物卡（欲望/处境/非对称关系/知情范围/能力限制/习惯/弧光起点）"]
+      },
       "usage_policy": "targeted_reference",
+      "usage_rules": [
+        "世界卡只收会影响故事选择的规则、地点、资源和权限，不写无关百科。",
+        "人物卡写这个人的特点（欲望、处境、知情范围、能力限制、说话与行为习惯、弧光起点），不写具体某场的逐动作剧本。",
+        "人物关系直接写进人物卡并保留双向不对称认知（甲信任乙不代表乙同样信任甲；甲知道某事不代表乙知道）。",
+        "后续卷/章按剧情需要增量补卡，不要求开书一次写完所有配角。"
+      ],
       "functional_files": [
         {
+          "retrieval_order": 1,
           "filename": "世界规则与资源权限.jsonl",
           "title": "世界规则与资源权限",
+          "when_to_read": "第1顺位：先定会限制人物选择的外部规则、地点、资源与权限边界。",
           "description": "会影响故事的规则、地点、资源、制度、权限与使用代价。",
           "profiles": ["world"],
           "keywords": ["世界", "规则", "地点", "资源", "权限", "制度", "代价", "道具", "限制"]
         },
         {
+          "retrieval_order": 2,
           "filename": "人物动机能力与习惯.jsonl",
           "title": "人物动机能力与习惯",
+          "when_to_read": "第2顺位：在世界边界内建立核心人物卡、能力限制与行为语言特点。",
           "description": "人物欲望、处境、能力限制、说话与行为特点、弧光起点。",
           "profiles": ["character", "character_editor"],
           "keywords": ["人物", "主角", "配角", "欲望", "动机", "习惯", "弧光", "性格", "能力"]
         },
         {
+          "retrieval_order": 3,
           "filename": "人物非对称关系与势力.jsonl",
           "title": "人物非对称关系与势力",
+          "when_to_read": "第3顺位：把人物间的单向信任、信息差、权力差与旧账写进各自人物卡。",
           "description": "双向不对称信任/认知、权力差、情感债务与势力张力。",
           "profiles": ["static_relation", "static_binding"],
           "keywords": ["关系", "信任", "不对称", "权力", "债务", "立场", "势力", "对立"]
@@ -63,13 +116,29 @@
     },
     {
       "step_id": "volume_outline",
+      "step_order": 3,
       "dir_name": "03_写卷纲",
       "title": "3. 写卷纲",
+      "execution": {
+        "depends_on": ["book_outline", "story_cards"],
+        "next_step": "chapter_card",
+        "skip_condition": "单卷短篇且《书纲》已交代完整（single_volume=true）时，0 调用直接沿用书纲作为第一卷。",
+        "auto_advance_after_confirm": true,
+        "inputs": ["《书纲》", "世界卡与人物卡", "篇幅目标"],
+        "deliverables": ["一份可读《卷纲》（起手局面、关键选择、卷末局面变化、本卷各章推进概要）"]
+      },
       "usage_policy": "targeted_reference",
+      "usage_rules": [
+        "写清本卷从什么局面起、经过哪些关键选择、到卷末局面怎样改变。",
+        "确实会改变全书走向的弧光抉择落在本卷卷纲里，具体在哪句话或哪次退让里显出变化留给正文去写。",
+        "单卷短篇若书纲已完整，直接沿用，不重复生成。"
+      ],
       "functional_files": [
         {
+          "retrieval_order": 1,
           "filename": "分卷推进与节奏规划.jsonl",
           "title": "分卷推进与节奏规划",
+          "when_to_read": "第1顺位：规划本卷推进动力、关键抉择、支线交汇与节奏起伏时读取。",
           "description": "本卷起手局面、关键选择、卷末变化、支线交汇与节奏轮换。",
           "profiles": ["plot", "promise_process"],
           "keywords": ["卷", "分卷", "节奏", "推进", "支线", "阶段", "轮换", "局面"]
@@ -78,27 +147,47 @@
     },
     {
       "step_id": "chapter_card",
+      "step_order": 4,
       "dir_name": "04_写章节卡",
       "title": "4. 写章节卡",
+      "execution": {
+        "depends_on": ["book_outline", "story_cards", "volume_outline"],
+        "next_step": "draft_chapter",
+        "auto_advance_after_confirm": true,
+        "inputs": ["《书纲》", "当前《卷纲》", "最新版世界卡/人物卡", "待回收伏笔卡", "前章已定稿事实"],
+        "deliverables": ["一份简明《章节卡》（承接前情、POV、核心事件、关键选择/权限/代价、知情边界、读者新知、章末悬念）", "默认单场场景坐标（确有转场才分场）"]
+      },
       "usage_policy": "targeted_reference",
+      "usage_rules": [
+        "只提前确定本章的决定、权限、代价、知情边界与章末留下什么；普通动作、对白、句式与情绪留给第5步写手落笔决定。",
+        "默认整章单场，确有明显时空或视角切换时才在 scene_splits 中分场。",
+        "必须承接上章定稿后的真实状态与待回收伏笔，不得凭空重置人物关系或知情范围。",
+        "章节卡通过后直接进入第5步写正文，不再经过旧版行动设计/场景选动作/表达包步骤。"
+      ],
       "functional_files": [
         {
+          "retrieval_order": 1,
           "filename": "章节推进与转折.jsonl",
           "title": "章节推进与转折",
+          "when_to_read": "第1顺位：确定本章核心事件、承接前情、关键抉择与章末钩子时读取。",
           "description": "单章承接、核心事件、关键选择与后果、章末钩子与转场。",
           "profiles": ["plot", "scene", "opening", "preflight_process"],
           "keywords": ["章", "章节", "场景", "转场", "钩子", "承接", "结尾", "冲突"]
         },
         {
+          "retrieval_order": 2,
           "filename": "视角与知情边界.jsonl",
           "title": "视角与知情边界",
+          "when_to_read": "第2顺位：划定本章 POV 视角与此刻谁知道什么、不知道什么时读取。",
           "description": "POV 限制、信息差、披露时机与不可见信息边界。",
           "profiles": ["knowledge", "pov_process", "timeline_process"],
           "keywords": ["视角", "POV", "知情", "信息差", "披露", "不可见", "时间线"]
         },
         {
+          "retrieval_order": 3,
           "filename": "伏笔埋设与回收.jsonl",
           "title": "伏笔埋设与回收",
+          "when_to_read": "第3顺位：安排本章新埋线索或核对到期伏笔回收时读取。",
           "description": "伏笔埋设窗口、线索推进、延迟解码与回收兑现。",
           "profiles": ["plot", "promise_process", "knowledge"],
           "keywords": ["伏笔", "承诺", "回收", "线索", "悬念", "反转", "埋设"]
@@ -107,41 +196,63 @@
     },
     {
       "step_id": "draft_chapter",
+      "step_order": 5,
       "dir_name": "05_写正文",
       "title": "5. 写正文",
+      "execution": {
+        "depends_on": ["chapter_card", "story_cards"],
+        "next_step": "review_and_update",
+        "inputs": ["本章《章节卡》", "出场人物卡（POV 隔离）", "相关世界卡", "前文正文与近期脉络", "本场 POV 可知事实", "写前轻量资料参考包"],
+        "deliverables": ["一章完整小说正文草稿（不可变版本）"]
+      },
       "usage_policy": "on_demand_optional_no_receipt",
+      "usage_rules": [
+        "采用混合按需取用（1C）：写前自动附带 3–4 条轻量参考；写到具体段落时如需查动作、对白、情绪、节奏或描写范例，可发 {\"kb_query\": \"...\", \"category\": \"action|dialogue|emotion|pacing|description\"} 实时查对应功能文件（最多 3 轮）。",
+        "所有资料均为可选参考，写手自行决定先开口还是先动手、用什么动词与句式，严禁强迫引用或填写使用回执。",
+        "严格遵守人物卡特点与当前 POV 知情边界，不得泄露天机或把内部资料术语写进正文。"
+      ],
       "functional_files": [
         {
+          "retrieval_order": 1,
           "filename": "动作与肢体描写.jsonl",
           "title": "动作与肢体描写",
+          "when_to_read": "写到具体动作、对抗、手部停顿或物件交互时按需查阅（category=action）。",
           "description": "具体动作、肢体停顿、神态细节与物件交互写法（按需取用）。",
           "profiles": ["anchor", "expression", "scene"],
           "keywords": ["动作", "肢体", "手", "神态", "停顿", "交互", "博弈", "行为"]
         },
         {
+          "retrieval_order": 2,
           "filename": "对白与潜台词.jsonl",
           "title": "对白与潜台词",
+          "when_to_read": "写到人物交锋、试探、话留一半或不同人说话差别时按需查阅（category=dialogue）。",
           "description": "人物对白、话语留白、语气差别与潜台词写法（按需取用）。",
           "profiles": ["expression", "character"],
           "keywords": ["对白", "对话", "说话", "潜台词", "语气", "口吻", "言语"]
         },
         {
+          "retrieval_order": 3,
           "filename": "情绪与心理表现.jsonl",
           "title": "情绪与心理表现",
+          "when_to_read": "写到人物压抑、犹豫、委屈、爆发或心理转折时按需查阅（category=emotion）。",
           "description": "情绪外化、压抑与释放、心理层次与共情铺垫（按需取用）。",
           "profiles": ["anchor", "expression", "character"],
           "keywords": ["情绪", "心理", "情感", "压抑", "共情", "反应", "内心"]
         },
         {
+          "retrieval_order": 4,
           "filename": "句式节奏与叙述距离.jsonl",
           "title": "句式节奏与叙述距离",
+          "when_to_read": "调整段落快慢、长短句呼吸、叙述距离或去 AI 味时按需查阅（category=pacing）。",
           "description": "句式长短、段落呼吸、叙述距离变化与文风控制（按需取用）。",
-          "profiles": ["expression", "type_expression", "prose_review"],
+          "profiles": ["expression", "type_expression", "prose_review", "preflight"],
           "keywords": ["句式", "节奏", "叙述距离", "文风", "语体", "快慢", "留白"]
         },
         {
+          "retrieval_order": 5,
           "filename": "感官与环境细节.jsonl",
           "title": "感官与环境细节",
+          "when_to_read": "营造现场氛围、空间感与五感细节时按需查阅（category=description）。",
           "description": "五感描写、空间氛围与环境映射写法（按需取用）。",
           "profiles": ["anchor", "expression", "scene"],
           "keywords": ["感官", "五感", "触觉", "嗅觉", "味觉", "氛围", "环境", "空间", "细节"]
@@ -150,27 +261,46 @@
     },
     {
       "step_id": "review_and_update",
+      "step_order": 6,
       "dir_name": "06_审稿与更新",
-      "title": "6. 审稿与更新",
+      "title": "6. 审稿、更新、续写",
+      "execution": {
+        "depends_on": ["draft_chapter", "chapter_card"],
+        "next_step": "chapter_card",
+        "loop_behavior": "审稿未通过 → 限次修订（最多2轮）重审；审稿通过并定稿 → 事务性写回人物卡/世界卡/伏笔卡新版本（标明章号） → 返回第4步续写下一章。",
+        "inputs": ["待审正文草稿", "本章《章节卡》", "出场人物卡与世界卡", "前文事实状态"],
+        "deliverables": ["4项叙事审稿结论", "本章实际变化单(StateDelta)", "定稿后自动更新的人物卡/世界卡/伏笔卡新版本"]
+      },
       "usage_policy": "targeted_reference",
+      "usage_rules": [
+        "审稿只核查 4 项：剧情完成度（决定/权限/代价）、人物合理性、知情边界、文字有效性；不查旧版动作顺序引文或资料使用回执。",
+        "草稿期提取的变化先随草稿暂存为 StateDelta，不改正式卡片；若退稿或重写，后续章节绝不继承已删草稿的变化。",
+        "仅在作者确认定稿（accept_batch）后，才把本章实际发生的关系变化（保持单向不对称）、知情更新、状态变化与伏笔进展写入新版本卡片并标注章号。"
+      ],
       "functional_files": [
         {
+          "retrieval_order": 1,
           "filename": "剧情与人物一致性核查.jsonl",
           "title": "剧情与人物一致性核查",
+          "when_to_read": "第1顺位：审稿核查本章剧情完成度、人物言行合理性与文字有效性时读取。",
           "description": "核查剧情完成度、人物合理性、文字有效性与前后一致性。",
           "profiles": ["editor", "character_editor", "prose_review", "scope_review", "continuity", "preflight", "preflight_process"],
           "keywords": ["审稿", "审查", "一致性", "合理性", "文字", "连续性", "逻辑", "检查"]
         },
         {
+          "retrieval_order": 2,
           "filename": "视角与知情边界核查.jsonl",
           "title": "视角与知情边界核查",
+          "when_to_read": "第2顺位：审稿核查 POV 是否越界剧透、是否混淆人物说辞与真相时读取。",
           "description": "核查是否越过 POV 知情边界、是否存在未授权剧透或误把说法当真相。",
           "profiles": ["pov_process", "knowledge", "continuity"],
           "keywords": ["视角", "POV", "知情", "边界", "剧透", "误信", "受众"]
         },
         {
+          "retrieval_order": 3,
           "filename": "状态与关系更新规则.jsonl",
           "title": "状态与关系更新规则",
+          "when_to_read": "第3顺位：审稿通过后提取本章实际变化并定稿回写人物卡/世界卡时读取。",
           "description": "定稿后将实际发生的关系、知情、弧光与世界变化回写卡片的规则。",
           "profiles": ["dynamic_relation", "dynamic_binding", "type_transition", "continuity"],
           "keywords": ["状态", "变化", "关系", "更新", "后果", "传播", "触发"]

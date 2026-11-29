@@ -190,7 +190,7 @@ def organize_workspace_materials(
         dir_name = step['dir_name']
         step_dir = out_root / dir_name
         file_entries: list[dict[str, Any]] = []
-        for fspec in step['functional_files']:
+        for idx, fspec in enumerate(step['functional_files'], 1):
             fname = fspec['filename']
             items = buckets[(dir_name, fname)]
             fpath = step_dir / fname
@@ -199,21 +199,28 @@ def organize_workspace_materials(
                 encoding='utf-8',
             )
             file_entries.append({
+                'retrieval_order': int(fspec.get('retrieval_order', idx)),
                 'filename': fname,
                 'title': fspec['title'],
+                'when_to_read': fspec.get('when_to_read', ''),
                 'description': fspec['description'],
                 'profiles': fspec.get('profiles', []),
                 'keywords': fspec.get('keywords', []),
                 'item_count': len(items),
             })
+        file_entries.sort(key=lambda item: item['retrieval_order'])
 
         manifest = {
-            'schema_version': 1,
+            'schema_version': rules.get('schema_version', 2),
             'policy': rules['policy'],
             'step_id': step['step_id'],
+            'step_order': step.get('step_order'),
             'dir_name': dir_name,
             'title': step['title'],
+            'execution': step.get('execution', {}),
             'usage_policy': step['usage_policy'],
+            'usage_rules': step.get('usage_rules', []),
+            'global_retrieval_rules': rules.get('global_retrieval_rules', []),
             'fallback_pool': f'../{GENERAL_POOL_NAME}',
             'functional_files': file_entries,
         }

@@ -127,20 +127,25 @@ def retrieve_step_materials(
     root = ensure_step_materials(workspace, test_mode=test_mode)
     manifest = read_step_manifest(workspace, step_id, test_mode=test_mode) if root else None
 
-    # ── Stage 1: Current step's functional files ──
+    # ── Stage 1: Current step's functional files (respecting retrieval_order) ──
     if root is not None and manifest is not None:
         step_dir = root / manifest['dir_name']
-        scored: list[tuple[int, str, str, dict[str, Any]]] = []
-        for fspec in manifest.get('functional_files') or []:
+        scored: list[tuple[int, int, str, str, dict[str, Any]]] = []
+        ordered_files = sorted(
+            manifest.get('functional_files') or [],
+            key=lambda f: int(f.get('retrieval_order', 99)),
+        )
+        for fspec in ordered_files:
             fname = fspec['filename']
             ftitle = str(fspec.get('title') or fname)
+            r_order = int(fspec.get('retrieval_order', 99))
             hint_boost = 15 if (hint_fold and (hint_fold in fname.casefold() or hint_fold in ftitle.casefold())) else 0
             for row in _read_jsonl(step_dir / fname):
                 sc = _score_row(row, q_fold, words, boost=hint_boost)
                 if sc > 0 or (not q_clean and hint_boost > 0):
-                    scored.append((-sc, str(row.get('id') or row.get('key') or ''), ftitle, row))
-        scored.sort(key=lambda item: (item[0], item[1]))
-        for _, ident, ftitle, row in scored:
+                    scored.append((-sc, r_order, str(row.get('id') or row.get('key') or ''), ftitle, row))
+        scored.sort(key=lambda item: (item[0], item[1], item[2]))
+        for _, _, ident, ftitle, row in scored:
             if len(picked) >= limit:
                 break
             key = str(row.get('key') or ident).strip()

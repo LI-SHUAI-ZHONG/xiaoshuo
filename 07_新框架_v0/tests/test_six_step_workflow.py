@@ -359,10 +359,17 @@ class SixStepWorkflowTests(unittest.TestCase):
             self.assertEqual(report['unenabled_rows'], 1)
             self.assertGreaterEqual(report['multi_assigned_rows'], 1)
 
-            # Manifest exists for Step 5
+            # Manifest exists for Step 5 and includes execution order, retrieval_order, and usage_rules
             m5 = read_step_manifest(ws, 'draft_chapter')
             self.assertIsNotNone(m5)
+            self.assertEqual(m5['step_order'], 5)
             self.assertEqual(m5['usage_policy'], 'on_demand_optional_no_receipt')
+            self.assertEqual(m5['execution']['next_step'], 'review_and_update')
+            self.assertTrue(len(m5['usage_rules']) >= 3)
+            self.assertTrue(len(m5['global_retrieval_rules']) >= 3)
+            orders = [f['retrieval_order'] for f in m5['functional_files']]
+            self.assertEqual(orders, sorted(orders))
+            self.assertTrue(all(f.get('when_to_read') for f in m5['functional_files']))
 
             # Stage 1 precision recall: action item found in Step 5 functional files
             hits_action = retrieve_step_materials(ws, 'draft_chapter', '手部动作停顿', functional_hint='动作与肢体描写', limit=3)
