@@ -404,6 +404,54 @@ def _slice_pacing_table(pacing_table: Any, chapter_index: int) -> dict[str, list
     }
 
 
+def _normalize_arc_milestones(raw_arcs: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_arcs, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_arcs:
+        if isinstance(item, str) and item.strip():
+            out.append({'stage': item.strip(), 'trigger': '', 'status': 'planned'})
+        elif isinstance(item, dict) and _nonempty(item.get('stage')):
+            st = _nonempty(item.get('status'), 'planned')
+            if st not in ('planned', 'active', 'done'):
+                st = 'planned'
+            row: dict[str, Any] = {
+                'stage': _nonempty(item.get('stage')),
+                'trigger': _nonempty(item.get('trigger')),
+                'status': st,
+            }
+            if type(item.get('chapter')) is int and item['chapter'] >= 1:
+                row['chapter'] = item['chapter']
+            if _nonempty(item.get('note')):
+                row['note'] = _nonempty(item.get('note'))
+            out.append(row)
+    if out and not any(r['status'] in ('active', 'done') for r in out):
+        out[0]['status'] = 'active'
+    return out
+
+
+def _active_character_arcs(chars: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for c in chars:
+        body = c.get('body') or {}
+        arcs = body.get('arc_milestones')
+        if not isinstance(arcs, list) or not arcs:
+            continue
+        active_stage = next((a for a in arcs if isinstance(a, dict) and a.get('status') == 'active'), None)
+        if active_stage is None:
+            active_stage = next((a for a in arcs if isinstance(a, dict) and a.get('status') != 'done'), None)
+        done_count = sum(1 for a in arcs if isinstance(a, dict) and a.get('status') == 'done')
+        out.append({
+            'id': c['card_id'],
+            'name': str(body.get('name') or c['card_id']),
+            'tier': str(body.get('character_tier') or 'core'),
+            'progress': f'{done_count}/{len(arcs)}',
+            'current_stage': active_stage.get('stage', '') if active_stage else '已完成全部弧光阶段',
+            'trigger': active_stage.get('trigger', '') if active_stage else '',
+        })
+    return out
+
+
 def _cast_appearance_recency(
     chars: list[dict[str, Any]],
     prev_chapters: list[dict[str, Any]],
@@ -576,7 +624,10 @@ STORY_CARDS_PROMPT = (
     '地点（locations）、资源与交易/关键道具限制（resources）、权限（permissions）、'
     '势力格局与阶层划分（factions_and_hierarchy）、时代历法/昼夜节律与专有术语（time_and_terminology）'
     '与结构性矛盾（structural_tension：无主角时仍在运转的制度或利益矛盾），不要写无关百科。\n'
-    '2. 人物卡必须设计立体人设，并同时绑定世界观和剧情（严禁用“病娇/疯批/高冷/美强惨/腹黑”等扁平标签敷衍人设；核心人物需在外在面具与内在性格/习惯之间做出真实反差，设计1个能与后续剧情呼应的记忆点如标志小动作/物件/口头禅，并保留适度留白不把全部身世一次写死）：\n'
+    '2. 人物卡按 A/B/C 三级分层建卡（C级一次性路人如店小二/门卫严禁建卡，只在章节卡 cast_notes 一句话带过）：\n'
+    '   - character_tier：A级核心人物填 "core"（主角/核心反派/核心情感线与宿敌，通常2–5人：全量立体塑造 + 必须配 3–5 阶段 arc_milestones 活弧光进度）；'
+    'B级常驻配角填 "supporting"（1个鲜明记忆点 + 1处小反差 + 利益立场与不对称关系，不强求复杂弧光表）。\n'
+    '   - 严禁用“病娇/疯批/高冷/美强惨/腹黑”等扁平标签敷衍人设；核心人物需在外在面具与内在性格/习惯之间做出真实反差，设计1个能与后续剧情呼应的记忆点（标志小动作/物件/口头禅），并保留适度留白不把全部身世一次写死。\n'
     '   - identity_and_appearance（年龄、职业/社会身份、辨识度外貌或标志细节）\n'
     '   - public_persona（外在人设/面具：别人眼里的他是什么样）\n'
     '   - want（核心欲望）与 fear_and_bottom_line（内在软肋、最怕失去什么与底线）\n'
@@ -588,16 +639,18 @@ STORY_CARDS_PROMPT = (
     '   - situation（当前处境）、knowledge_scope（知情范围）、ability_limits（能力与权限限制）、'
     'speech_and_habits（说话与行为习惯——写这个人的特点，不写具体某场动作脚本）、'
     'arc_start（弧光起点与内在矛盾）、arc_direction（可能走向）、'
+    'arc_milestones（仅 core 核心人物填 3–5 阶段递进弧光数组，每项含 stage、trigger[触发条件]、status[首项 active，其余 planned]）、'
     'asymmetric_relations（人物关系数组，每项含 target_id、target_name、attitude、trust、knows_about_target，显式保留双向不对称认知）。\n'
     '只输出 JSON 对象：{"world_cards": [{"id": "w_...", "title": "...", "rule": "...", "limits": "...", '
     '"locations": "...", "resources": "...", "permissions": "...", "factions_and_hierarchy": "...", '
     '"time_and_terminology": "...", "structural_tension": "..."}], '
-    '"character_cards": [{"id": "c_...", "name": "...", "role": "...", "identity_and_appearance": "...", '
+    '"character_cards": [{"id": "c_...", "character_tier": "core或supporting", "name": "...", "role": "...", "identity_and_appearance": "...", '
     '"public_persona": "...", "want": "...", "fear_and_bottom_line": "...", "personality": "...", '
     '"emotional_traits": "...", "decision_and_bias": "...", "moral_stance": "...", "physical_state": "...", '
     '"world_binding": "...", "story_function": "...", "situation": "...", '
     '"knowledge_scope": "...", "ability_limits": "...", "speech_and_habits": "...", '
-    '"arc_start": "...", "arc_direction": "...", "asymmetric_relations": [...]}]}。'
+    '"arc_start": "...", "arc_direction": "...", '
+    '"arc_milestones": [{"stage": "起点执念", "trigger": "...", "status": "active"}], "asymmetric_relations": [...]}]}。'
 )
 
 
@@ -671,7 +724,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+        for opt in ('character_tier', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                     'world_binding', 'story_function',
                     'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
@@ -680,6 +733,9 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                 body[opt] = _nonempty(c.get(opt))
         if _nonempty(c.get('speech_and_habits')) and 'voice' not in body:
             body['voice'] = _nonempty(c.get('speech_and_habits'))
+        arcs = _normalize_arc_milestones(c.get('arc_milestones'))
+        if arcs:
+            body['arc_milestones'] = arcs
         rels = c.get('asymmetric_relations')
         if isinstance(rels, list) and rels:
             cleaned_rels = []
@@ -902,7 +958,8 @@ CHAPTER_CARD_PROMPT = (
     '- core_event（一句话核心事件）、chapter_synopsis（本章模糊剧情梗概：100–200字写清整章来龙去脉）\n'
     '- plot_beats（3–5 条简明推进脉络数组：开场承接 → 遇阻升级 → 博弈/转折 → 抉择与代价 → 章末收束留钩；只定因果走势，不定死具体动作与对白）\n'
     '- goal（本章目标）、key_choice_and_cost（关键选择、权限与代价）、consequence（后果）、'
-    'emotional_arc（本章整体情绪节奏走向）、knowledge_boundary（知情边界：此刻谁知道什么、不知道什么）、'
+    'emotional_arc（本章整体情绪节奏走向）、arc_beat（可选：若本章触发 active_character_arcs 中某核心人物的当前弧光阶段，写清角色名/ID与具体动摇或转折落点，否则留空）、'
+    'knowledge_boundary（知情边界：此刻谁知道什么、不知道什么）、'
     'reader_gains（读者新知）、chapter_hook（章末留下什么）。\n'
     '重要原则：\n'
     '1. 普通动作、对白、句式和具体情绪表演留给正文写手落笔决定，不要写逐动作剧本。\n'
@@ -914,7 +971,7 @@ CHAPTER_CARD_PROMPT = (
     '只输出 JSON 对象：{"title": "...", "inherits_from": "...", "time_and_span": "...", "location": "...", '
     '"pov": "char_id", "characters": ["char_id", ...], '
     '"cast_notes": "...", "core_event": "...", "chapter_synopsis": "...", "plot_beats": ["1. ...", "2. ...", "3. ..."], '
-    '"goal": "...", "key_choice_and_cost": "...", "consequence": "...", "emotional_arc": "...", '
+    '"goal": "...", "key_choice_and_cost": "...", "consequence": "...", "emotional_arc": "...", "arc_beat": "", '
     '"knowledge_boundary": "...", "reader_gains": "...", "chapter_hook": "...", '
     '"scene_splits": [], "new_world_cards": [], "new_character_cards": [], "new_promises": []}。'
     '如输入含 craft_pacing_spec（单章节奏基座）、volume_pacing_window（卷级节奏表切片：前两章实际进展、本章目标张力与节奏槽位、后两章衔接预告）、'
@@ -1014,6 +1071,7 @@ def run_chapter_card(
     pacing_window = _slice_pacing_table(vol_body.get('pacing_table'), ch_idx)
     vol_body_for_prompt = {k: v for k, v in vol_body.items() if k != 'pacing_table'} if vol_body else {}
     cast_recency = _cast_appearance_recency(chars, prev_chapters, ch_idx)
+    active_arcs = _active_character_arcs(chars)
 
     tc = prefs.get('target_chapters')
     is_ending_chapter = (
@@ -1049,6 +1107,7 @@ def run_chapter_card(
         'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds],
         'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],
         **({'cast_appearance_recency': cast_recency} if cast_recency else {}),
+        **({'active_character_arcs': active_arcs} if active_arcs else {}),
         'active_promises': [{'id': c['card_id'], **c['body']} for c in promises],
         'previous_chapters': [{'id': c['card_id'], **c['body']} for c in prev_chapters[-3:]],
         **({'volume_summaries': vol_summaries} if vol_summaries else {}),
@@ -1106,13 +1165,16 @@ def run_chapter_card(
                 'visibility': 'public',
                 'updated_at_chapter': ch_idx,
             }
-            for opt in ('identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+            for opt in ('character_tier', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                         'decision_and_bias', 'moral_stance', 'physical_state',
                         'personality', 'emotional_traits', 'world_binding', 'story_function',
                         'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
                         'arc_start', 'arc_direction', 'voice'):
                 if _nonempty(c.get(opt)):
                     cbody[opt] = _nonempty(c.get(opt))
+            arcs = _normalize_arc_milestones(c.get('arc_milestones'))
+            if arcs:
+                cbody['arc_milestones'] = arcs
             card_specs.append((cid, 'character', cbody))
             known_char_ids.add(cid)
 
@@ -1154,7 +1216,7 @@ def run_chapter_card(
         'updated_at_chapter': ch_idx,
     }
     for opt in ('inherits_from', 'time_and_span', 'location', 'core_event', 'chapter_synopsis',
-                'key_choice_and_cost', 'emotional_arc', 'knowledge_boundary', 'reader_gains',
+                'key_choice_and_cost', 'emotional_arc', 'arc_beat', 'knowledge_boundary', 'reader_gains',
                 'chapter_hook', 'reader_promise', 'cast_notes'):
         if _nonempty(parsed.get(opt)):
             ch_body[opt] = _nonempty(parsed.get(opt))
@@ -1199,6 +1261,8 @@ def run_chapter_card(
             sc_body['plot_beats'] = list(ch_body['plot_beats'])
         if ch_body.get('emotional_arc'):
             sc_body['emotional_arc'] = ch_body['emotional_arc']
+        if ch_body.get('arc_beat'):
+            sc_body['arc_beat'] = ch_body['arc_beat']
         if ch_body.get('target_words_hint'):
             sc_body['target_words_hint'] = ch_body['target_words_hint']
         card_specs.append((sc_card_id, 'scene', sc_body))

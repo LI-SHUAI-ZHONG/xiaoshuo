@@ -492,14 +492,19 @@ class SixStepWorkflowTests(unittest.TestCase):
             'character_cards': [
                 {
                     'id': 'c1',
+                    'character_tier': 'core',
                     'name': '林沉',
                     'role': '主角',
                     'want': '查明师兄死因',
                     'decision_and_bias': '凡事先留后手，宁可多疑也不轻信口供',
                     'moral_stance': '不伤无辜，但为查真相可破门规',
                     'physical_state': '左肩旧伤未愈，夜寒时发僵',
+                    'arc_milestones': [
+                        {'stage': '独行戒心', 'trigger': '残页牵连同门', 'status': 'active'},
+                        {'stage': '首次托付', 'trigger': '与沈青背水一战', 'status': 'planned'},
+                    ],
                 },
-                {'id': 'c2', 'name': '沈青', 'role': '重要配角', 'want': '守住卷宗秘密'},
+                {'id': 'c2', 'character_tier': 'supporting', 'name': '沈青', 'role': '重要配角', 'want': '守住卷宗秘密'},
             ],
         }, ensure_ascii=False)
         vol_json = json.dumps({
@@ -539,6 +544,7 @@ class SixStepWorkflowTests(unittest.TestCase):
             'core_event': '林沉夜探藏书阁发现旧案残页',
             'goal': '拿到残页脱身',
             'consequence': '拿到残页但留下脚印',
+            'arc_beat': '林沉（c1）发现残页牵连无辜同门，对独行不信任何人首次动摇',
         }, ensure_ascii=False)
         ch1_prose = '夜风掠过屋檐，林沉推开藏书阁偏窗，在最底层案卷里抽出一张焦边残页，转身跃出窗外时鞋底蹭落半片瓦灰。'
         review_pass_json = json.dumps({
@@ -646,6 +652,11 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertEqual(pt_after[0]['status'], 'done')
                 self.assertIn('第1章定稿', pt_after[0]['actual_note'])
                 self.assertEqual(pt_after[1]['status'], 'planned')
+                c1_entry = next(s for s in snap['settings'] if s['card_id'] == 'c1')
+                c1_card = read_card(store, CardRef(c1_entry['card_id'], c1_entry['version']))
+                self.assertEqual(c1_card['body']['arc_milestones'][0]['status'], 'done')
+                self.assertEqual(c1_card['body']['arc_milestones'][0]['chapter'], 1)
+                self.assertEqual(c1_card['body']['arc_milestones'][1]['status'], 'active')
 
                 # 3. Design Chapter 2 and verify previous pacing row + cast_appearance_recency + fact_ledger + volume_summaries
                 from nw.context.memory_orchestrator import save_volume_summary
@@ -668,6 +679,8 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertIn('fact_ledger', p4_ch2)
                 self.assertIn('volume_summaries', p4_ch2)
                 self.assertEqual(p4_ch2['volume_summaries'][0]['title'], '第一卷摘要')
+                self.assertEqual(p4_ch2['active_character_arcs'][0]['progress'], '1/2')
+                self.assertEqual(p4_ch2['active_character_arcs'][0]['current_stage'], '首次托付')
                 win2 = p4_ch2['volume_pacing_window']
                 self.assertEqual(win2['previous'][0]['status'], 'done')
                 self.assertEqual(win2['current'][0]['chapter_range'], '第2章')

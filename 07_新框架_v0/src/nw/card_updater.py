@@ -122,6 +122,37 @@ def apply_post_acceptance_card_updates(
                 summary_parts.append('章末实写：' + tail_excerpt.replace('\n', ' '))
             ch_body = get_mut_body(ch_cid, ch_idx)
             ch_body['actual_summary'] = '｜'.join(summary_parts)[:900]
+            # 0c. Advance core character arc_milestones if this accepted chapter executed an arc_beat.
+            arc_beat_txt = str(ch_body.get('arc_beat') or '').strip()
+            if arc_beat_txt:
+                for cid in char_ids:
+                    c_orig = active_by_id[cid]['body']
+                    raw_arcs = c_orig.get('arc_milestones')
+                    if not isinstance(raw_arcs, list) or not raw_arcs:
+                        continue
+                    cname = char_names.get(cid, '')
+                    if cid not in arc_beat_txt and (not cname or cname not in arc_beat_txt):
+                        continue
+                    c_body = get_mut_body(cid, ch_idx)
+                    c_body['updated_at_chapter'] = ch_idx
+                    arcs = [dict(a) for a in (c_body.get('arc_milestones') or raw_arcs) if isinstance(a, dict)]
+                    active_pos = next((i for i, a in enumerate(arcs) if a.get('status') == 'active'), None)
+                    if active_pos is None:
+                        active_pos = next((i for i, a in enumerate(arcs) if a.get('status') != 'done'), None)
+                    if active_pos is not None:
+                        arcs[active_pos]['status'] = 'done'
+                        arcs[active_pos]['chapter'] = ch_idx
+                        arcs[active_pos]['note'] = arc_beat_txt[:180]
+                        if active_pos + 1 < len(arcs) and arcs[active_pos + 1].get('status') != 'done':
+                            arcs[active_pos + 1]['status'] = 'active'
+                        c_body['arc_milestones'] = arcs
+                        hist = list(c_body.get('state_history') or [])
+                        hist.append({
+                            'chapter': ch_idx,
+                            'summary': f"第{ch_idx}章弧光推进「{arcs[active_pos].get('stage', '')}」：{arc_beat_txt[:140]}",
+                            'change': f"arc_milestone={arcs[active_pos].get('stage', '')}",
+                        })
+                        c_body['state_history'] = hist[-30:]
             # Auto-record accepted chapter timeline anchor into fact_ledger inside the same transaction.
             time_span = str(ch_body.get('time_and_span') or '').strip()
             if time_span:

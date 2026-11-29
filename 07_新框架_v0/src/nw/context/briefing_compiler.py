@@ -191,6 +191,7 @@ def compile_writer_briefing(
             ('planned_result', '预期推进后果'),
             ('chapter_synopsis', '本章模糊剧情梗概'),
             ('emotional_arc', '本章情绪节奏走向'),
+            ('arc_beat', '本章核心人物弧光落点（通过细节、犹豫与选择自然演出，禁旁白说教）'),
             ('allowed_disclosure', '允许披露边界'),
             ('outcome', '本场候选推进落点'),
             ('target_words_hint', '本章参考字数'),
@@ -312,6 +313,14 @@ def compile_writer_briefing(
         if details:
             line += '：' + '；'.join(details)
         s3.append(line)
+        arcs = body.get('arc_milestones')
+        if isinstance(arcs, list) and arcs:
+            active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') == 'active'), None)
+            if active_arc is None:
+                active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') != 'done'), None)
+            if active_arc:
+                trig = f"（触发：{active_arc['trigger']}）" if active_arc.get('trigger') else ''
+                s3.append(f"  · 当前弧光阶段：{active_arc.get('stage', '')}{trig}")
         rels = body.get('asymmetric_relations')
         if isinstance(rels, list) and rels:
             for rel in rels[:6]:

@@ -37,7 +37,7 @@ _OPTIONAL = {
                   'ability_cost', 'independent_goal',
                   'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                   'world_binding', 'story_function',
-                  'decision_and_bias', 'moral_stance', 'physical_state',
+                  'decision_and_bias', 'moral_stance', 'physical_state', 'character_tier',
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
                   'personality', 'emotional_traits',
                   'arc_start', 'arc_direction', 'current_state'),
@@ -48,7 +48,7 @@ _OPTIONAL = {
              'core_selling_point', 'antagonist_force', 'opening_hook', 'world_and_cast_needs'),
     'scene': ('function', 'location', 'story_time', 'time_and_span', 'entering_state', 'conflict', 'choice',
               'planned_result', 'allowed_disclosure', 'length_flexibility', 'narrative_person',
-              'chapter_synopsis', 'emotional_arc', 'target_words_hint'),
+              'chapter_synopsis', 'emotional_arc', 'arc_beat', 'target_words_hint'),
     'promise': ('due', 'introduced_at', 'misdirection', 'partial_payoff', 'invalidation_reason'),
     'rule': ('number',),
     'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift',
@@ -56,7 +56,7 @@ _OPTIONAL = {
     'chapter': ('reader_promise', 'inherits_from', 'pov', 'time_and_span', 'location',
                 'core_event', 'key_choice_and_cost',
                 'reader_gains', 'chapter_hook', 'knowledge_boundary', 'cast_notes',
-                'chapter_synopsis', 'emotional_arc', 'actual_summary', 'target_words_hint'),
+                'chapter_synopsis', 'emotional_arc', 'arc_beat', 'actual_summary', 'target_words_hint'),
 }
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
           'scene': ('characters', 'plot_beats'), 'rule': ('effect_notes',),
@@ -83,7 +83,7 @@ def _body(kind: str, value: object) -> dict:
     structured = {'plot': {'length_plan'}, 'chapter': {'word_budget'}, 'volume': {'word_budget'},
                   'scene': {'word_budget', 'chapter_word_budget', 'length_policy'}}.get(kind, set())
     extra = {
-        'character': {'casting', 'asymmetric_relations', 'state_history', 'updated_at_chapter'},
+        'character': {'casting', 'asymmetric_relations', 'arc_milestones', 'state_history', 'updated_at_chapter'},
         'world': {'state_history', 'updated_at_chapter'},
         'plot': {'members', 'single_volume'},
         'volume': {'reused_from_book', 'pacing_table'},
@@ -116,6 +116,10 @@ def _body(kind: str, value: object) -> dict:
         rels = value['asymmetric_relations']
         if not isinstance(rels, list) or any(not isinstance(r, dict) or not _text(r.get('target_id') or r.get('target_name')) for r in rels):
             raise ValueError('Invalid character asymmetric_relations')
+    if 'arc_milestones' in value:
+        arcs = value['arc_milestones']
+        if not isinstance(arcs, list) or any(not isinstance(a, dict) or not _text(a.get('stage')) for a in arcs):
+            raise ValueError('Invalid character arc_milestones')
     if 'state_history' in value:
         hist = value['state_history']
         if not isinstance(hist, list) or any(not isinstance(h, dict) or not _text(h.get('summary') or h.get('change')) for h in hist):

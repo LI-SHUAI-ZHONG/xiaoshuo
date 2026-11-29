@@ -175,7 +175,8 @@
         "人物卡写这个人的特点（欲望、处境、知情范围、能力限制、说话与行为习惯、弧光起点），不写具体某场的逐动作剧本。",
         "人物关系直接写进人物卡并保留双向不对称认知（甲信任乙不代表乙同样信任甲；甲知道某事不代表乙知道）。",
         "后续卷/章按剧情需要增量补卡，不要求开书一次写完所有配角。",
-        "反标签化与立体反差：严禁用「病娇/疯批/高冷/美强惨」等扁平标签，核心人物须具备外在/内在反差、可呼应剧情的记忆点与适度身世留白。"
+        "反标签化与立体反差：严禁用「病娇/疯批/高冷/美强惨」等扁平标签，核心人物须具备外在/内在反差、可呼应剧情的记忆点与适度身世留白。",
+        "人物A/B/C分级建卡：A级core核心人物（2-5人）全量立体塑造并配3-5阶段活弧光arc_milestones；B级supporting常驻配角轻量立体（1记忆点+1小反差+立场关系）；C级一次性路人严禁建卡。"
       ],
       "functional_files": [
         {
@@ -300,7 +301,9 @@
           "speech_and_habits",
           "arc_start",
           "arc_direction",
-          "asymmetric_relations"
+          "asymmetric_relations",
+          "character_tier",
+          "arc_milestones"
         ]
       },
       "timing_and_scope_gates": [
@@ -438,7 +441,8 @@
         "必须承接上章定稿后的真实状态与待回收伏笔，不得凭空重置人物关系或知情范围。",
         "章节卡通过后直接进入第5步写正文，不再经过旧版行动设计/场景选动作/表达包步骤。",
         "绝境与利益抉择须符合大众基本逻辑；plot_beats 自然呼应人物反差与记忆点，新增配角同样反标签并留白；第1~3章坚持「由小及大」。",
-        "视角占比与情感递进：单章保持主人物视角核心占比 >= 70%，情绪渲染须在人物视角内完成，禁频繁切上帝视角；关键关系线逐步铺垫真实双向情感回报。"
+        "视角占比与情感递进：单章保持主人物视角核心占比 >= 70%，情绪渲染须在人物视角内完成，禁频繁切上帝视角；关键关系线逐步铺垫真实双向情感回报。",
+        "活弧光联动：设计前读取核心人物active_character_arcs，若本章触发某核心人物当前弧光阶段则写入arc_beat；C级一次性路人仅在cast_notes一句话带过，绝不建人物卡。"
       ],
       "functional_files": [
         {
@@ -534,7 +538,8 @@
           "active_promises",
           "previous_chapters(含 actual_summary)",
           "previous_prose_tail(上章定稿尾段)",
-          "accepted_facts"
+          "accepted_facts",
+          "active_character_arcs(核心人物活弧光当前阶段)"
         ],
         "writes": [
           "chapter_card(kind=chapter)",
@@ -560,7 +565,8 @@
           "reader_gains",
           "chapter_hook",
           "target_words_hint",
-          "scene_splits"
+          "scene_splits",
+          "arc_beat"
         ]
       },
       "timing_and_scope_gates": [
@@ -599,7 +605,8 @@
         "所有资料均为可选参考，写手自行决定先开口还是先动手、用什么动词与句式，严禁强迫引用或填写使用回执。",
         "严格遵守人物卡特点与当前 POV 知情边界，不得泄露天机或把内部资料术语写进正文。",
         "开场与困境戏优先从当下生理直觉与五感切入，禁上帝视角空洞写景；通过标志小动作、口头禅与外在/内在反差立住角色，禁贴标签词。",
-        "视角占比红线：单章人物视角占比 >= 70%，情绪渲染必须在人物视角下完成，严禁频繁切上帝视角斩断代入（偶用旁白只交代客观局势，绝不替人物感受或做决定）。"
+        "视角占比红线：单章人物视角占比 >= 70%，情绪渲染必须在人物视角下完成，严禁频繁切上帝视角斩断代入（偶用旁白只交代客观局势，绝不替人物感受或做决定）。",
+        "弧光演出：若本场简报含arc_beat与当前弧光阶段，通过细节、犹豫、小动作与选择自然演出来，严禁用旁白直白说教人物成长。"
       ],
       "functional_files": [
         {
@@ -770,7 +777,8 @@
         "草稿期提取的变化先随草稿暂存为 StateDelta，不改正式卡片；若退稿或重写，后续章节绝不继承已删草稿的变化。",
         "仅在作者确认定稿（accept_batch）后，才把本章实际发生的关系变化（保持单向不对称）、知情更新、状态变化与伏笔进展写入新版本卡片并标注章号。",
         "审稿同步核查人物是否符合大众基本生存逻辑（无降智装清高）、是否立住反差与记忆点（无贴标签），以及开场/困境戏是否靠感官现场代入而非空洞说教。",
-        "视角代入核查：核查单章是否保持主人物视角核心占比（>= 70%）且情绪渲染在人物视角内完成，未频繁切上帝视角斩断代入。"
+        "视角代入核查：核查单章是否保持主人物视角核心占比（>= 70%）且情绪渲染在人物视角内完成，未频繁切上帝视角斩断代入。",
+        "定稿验收若本章完成arc_beat，card_updater自动将对应核心人物arc_milestones当前阶段标为done（记章号）并推进下一阶段为active。"
       ],
       "functional_files": [
         {
@@ -869,7 +877,8 @@
           "volume_outline.pacing_table(对应章号行更新 status=done/in_progress 与 actual_note)",
           "character_card(asymmetric_relations、knowledge_scope、current_state、state_history、updated_at_chapter)",
           "world_card(state_history、updated_at_chapter)",
-          "promise_card(partial_payoff 伏笔推进)"
+          "promise_card(partial_payoff 伏笔推进)",
+          "character_card.arc_milestones(完成arc_beat时当前阶段标为done并推进下一阶段为active)"
         ]
       },
       "timing_and_scope_gates": [
