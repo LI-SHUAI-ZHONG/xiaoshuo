@@ -414,6 +414,61 @@ class SixStepWorkflowTests(unittest.TestCase):
         self.assertEqual(old_profiles - active_mapped - legacy_mapped, set())
         self.assertEqual(len(rules['steps']), 6)
 
+    def test_planning_step_on_demand_kb_lookup(self) -> None:
+        from nw.materials.step_organizer import organize_workspace_materials
+
+        sample_rows = [
+            {
+                'id': 'm_rel_asym',
+                'key': '双向非对称信任与防备',
+                'profile': 'static_relation',
+                'state': 'approved',
+                'sha256': 'eee',
+                'meaning': '建立人物关系时分开记录甲对乙的信任与乙对甲的防备，制造互动张力。',
+            },
+        ]
+        book_json = json.dumps({
+            'title': '测试书',
+            'protagonist_want': '查清真相',
+            'conflict': '社区账目冲突',
+            'cost': '失去体面',
+            'ending_direction': '理清边界',
+            'single_volume': True,
+        }, ensure_ascii=False)
+        plan_kb_query = json.dumps({'kb_query': '非对称信任', 'hint': '人物非对称关系与势力'}, ensure_ascii=False)
+        cards_json = json.dumps({
+            'world_cards': [{'id': 'w1', 'title': '楼顶', 'rule': '限期清理', 'limits': '不得代签'}],
+            'character_cards': [{'id': 'c1', 'name': '阿琴', 'role': '主角', 'want': '保住菜箱', 'personality': '隐忍务实'}],
+        }, ensure_ascii=False)
+        ch1_json = json.dumps({
+            'title': '第一章',
+            'pov': 'c1',
+            'characters': ['c1'],
+            'core_event': '清理通道',
+            'goal': '撤箱',
+            'consequence': '发现账目疑点',
+        }, ensure_ascii=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            organize_workspace_materials(ws, rows_override=sample_rows)
+            project_dir = ws / 'proj'
+            with Store(project_dir, test_mode=True, create=True) as store:
+                store.init_project('测试书')
+                store.add_brief('社区清理冲突', '克制写实')
+                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+                provider = ScriptedProvider([book_json, plan_kb_query, cards_json, ch1_json])
+                job = start_job(store, JobRequest('design', design_scope='book',
+                                                  budget=Budget(max_calls=20, context_char_limit=150000, output_limit=4096, max_revisions=2),
+                                                  planning_hierarchy=True, creative_workflow=True))
+                res = resume_job(store, job.id, provider, _make_config())
+                self.assertEqual(res.status, 'DONE', res.reason)
+                # Call #3 (index 2) is story_cards round 2 after receiving the KB lookup reply!
+                self.assertEqual(len(provider.calls), 4)
+                kb_reply_msg = provider.calls[2][-1]['content']
+                self.assertIn('双向非对称信任与防备', kb_reply_msg)
+
 
 if __name__ == '__main__':
     unittest.main()

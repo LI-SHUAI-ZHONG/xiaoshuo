@@ -126,6 +126,19 @@ def _nonempty(val: Any, fallback: str = '') -> str:
     return text or fallback
 
 
+MAX_PLAN_KB_LOOKUPS = 2
+
+_PLAN_KB_HINT = (
+    '\n【按需查库权限】如当前输入里的 step_materials 不够，你需要从本步资料库补查特定规则、人设、结构或伏笔做法，'
+    '可先只输出一行 JSON {"kb_query": "检索关键词", "hint": "可选功能分类名"}（最多2次，无需回执）；'
+    '否则请直接输出本步最终 JSON 产物。'
+)
+
+
+def _is_plan_kb_query(data: Any) -> bool:
+    return isinstance(data, dict) and isinstance(data.get('kb_query'), str) and bool(data['kb_query'].strip())
+
+
 def _run_json_step(
     calls: JobCalls,
     step_key: str,
@@ -133,40 +146,84 @@ def _run_json_step(
     user_payload: dict[str, Any],
     validate: Callable[[dict], None],
     prompt_version: str,
+    *,
+    step_id: str = '',
+    max_kb_lookups: int = MAX_PLAN_KB_LOOKUPS,
 ) -> dict:
     j = calls.journal
     done = j.latest(step_key)
     if done and done['status'] == 'DONE' and isinstance(done.get('output'), dict) and 'parsed' in done['output']:
-        return done['output']['parsed']
+        if not _is_plan_kb_query(done['output']['parsed']):
+            return done['output']['parsed']
 
-    def prepare() -> TaskRequest:
-        j.check_active(step_key)
+    messages: list[dict[str, str]] = [
+        {'role': 'system', 'content': prompt + _PLAN_KB_HINT},
+        {'role': 'user', 'content': canonical(user_payload)},
+    ]
+
+    for lookup_round in range(max_kb_lookups + 1):
+        round_key = step_key if lookup_round == 0 else f'{step_key}:kb{lookup_round}'
+        allow_lookup = bool(step_id) and lookup_round < max_kb_lookups
+
+        def _round_validate(data: dict, _allow: bool = allow_lookup) -> None:
+            if _allow and _is_plan_kb_query(data):
+                return
+            validate(data)
+
+        def prepare(_msgs: list[dict[str, str]] = list(messages), _rkey: str = round_key, _r: int = lookup_round) -> TaskRequest:
+            j.check_active(_rkey)
+            params, _ = prepare_call(
+                j.store, j.id, calls.provider.name, calls.config.params, _msgs,
+                context_window_tokens=getattr(calls.config, 'context_window_tokens', None),
+            )
+            ident = call_id(j.id, _rkey, 1)
+            manifest_id = f'sixstep:{ident}'
+            frozen_pkg = {**user_payload, 'kb_lookup_round': _r} if _r > 0 else user_payload
+            manifest = InputManifest(
+                manifest_id, 'material_work',
+                model_settings(calls.provider, calls.config.model, params, prompt_version),
+                content_sha256(frozen_pkg),
+                branch_id=j.head.branch_id,
+                state_revision=j.head.revision,
+                story_order=0,
+                disclosure_order=(0, 0, 0),
+                novel_job_id=j.id,
+            )
+            if not j.store.connection.execute('SELECT 1 FROM input_manifests WHERE id=?', (manifest_id,)).fetchone():
+                freeze_manifest(j.store, manifest, frozen_pkg)
+            return TaskRequest(ident, j.store.project().id, 'material_work', manifest_id, {'messages': _msgs}, j.id)
+
+        result = calls.task(round_key, prepare, _round_validate)
+        parsed = result.parsed
+        if not (allow_lookup and _is_plan_kb_query(parsed)):
+            return parsed
+
+        q = str(parsed['kb_query']).strip()
+        hint = str(parsed.get('hint') or '').strip()
+        from nw.step_materials_reader import retrieve_step_materials
+        items = retrieve_step_materials(
+            j.store.directory.parent,
+            step_id,
+            q,
+            functional_hint=hint,
+            limit=4,
+            test_mode=j.store.test_mode,
+        )
+        if items:
+            lines = [f'以下是本步资料库中与「{q}」相关的参考条目（自由取用，无需回执）：']
+            for idx, item in enumerate(items, 1):
+                lines.append(f'{idx}. 【{item["key"]} · {item.get("source_file", "")}】{item["excerpt"]}')
+            lines.append('\n请结合上述参考直接输出本步最终 JSON 产物。')
+            reply = '\n'.join(lines)
+        else:
+            reply = f'资料库未检出与「{q}」直接相关的条目。请直接按已有上下文输出本步最终 JSON 产物。'
         messages = [
-            {'role': 'system', 'content': prompt},
-            {'role': 'user', 'content': canonical(user_payload)},
+            *messages,
+            {'role': 'assistant', 'content': canonical(parsed)},
+            {'role': 'user', 'content': reply},
         ]
-        params, _ = prepare_call(
-            j.store, j.id, calls.provider.name, calls.config.params, messages,
-            context_window_tokens=getattr(calls.config, 'context_window_tokens', None),
-        )
-        ident = call_id(j.id, step_key, 1)
-        manifest_id = f'sixstep:{ident}'
-        manifest = InputManifest(
-            manifest_id, 'material_work',
-            model_settings(calls.provider, calls.config.model, params, prompt_version),
-            content_sha256(user_payload),
-            branch_id=j.head.branch_id,
-            state_revision=j.head.revision,
-            story_order=0,
-            disclosure_order=(0, 0, 0),
-            novel_job_id=j.id,
-        )
-        if not j.store.connection.execute('SELECT 1 FROM input_manifests WHERE id=?', (manifest_id,)).fetchone():
-            freeze_manifest(j.store, manifest, user_payload)
-        return TaskRequest(ident, j.store.project().id, 'material_work', manifest_id, {'messages': messages}, j.id)
 
-    result = calls.task(step_key, prepare, validate)
-    return result.parsed
+    raise ValueError(f'Step {step_key} exceeded max on-demand KB lookup rounds')
 
 
 def _commit_cards_to_branch(
@@ -330,7 +387,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
     }
     parsed = _run_json_step(
         plan_calls, 'sixstep:book_outline', BOOK_OUTLINE_PROMPT, payload,
-        _validate_book_outline, 'sixstep-book-outline-v1',
+        _validate_book_outline, 'sixstep-book-outline-v1', step_id='book_outline',
     )
     body = {
         'title': _nonempty(parsed.get('title'), j.store.project().name),
@@ -421,7 +478,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
     }
     parsed = _run_json_step(
         plan_calls, 'sixstep:story_cards', STORY_CARDS_PROMPT, payload,
-        _validate_story_cards, 'sixstep-story-cards-v1',
+        _validate_story_cards, 'sixstep-story-cards-v1', step_id='story_cards',
     )
     specs: list[tuple[str, str, dict]] = []
     for idx, w in enumerate(parsed.get('world_cards') or [], 1):
@@ -551,7 +608,7 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
     }
     parsed = _run_json_step(
         plan_calls, f'sixstep:volume_outline:{volume_index}', VOLUME_OUTLINE_PROMPT, payload,
-        _validate_volume_outline, 'sixstep-volume-outline-v1',
+        _validate_volume_outline, 'sixstep-volume-outline-v1', step_id='volume_outline',
     )
     body = {
         'title': _nonempty(parsed.get('title'), f'第{volume_index}卷'),
@@ -692,7 +749,7 @@ def run_chapter_card(
     }
     parsed = _run_json_step(
         plan_calls, f'sixstep:chapter_card:{ch_idx}', CHAPTER_CARD_PROMPT, payload,
-        _validate_chapter_card, 'sixstep-chapter-card-v1',
+        _validate_chapter_card, 'sixstep-chapter-card-v1', step_id='chapter_card',
     )
 
     if confirm_chapter_card and decide is not None:
