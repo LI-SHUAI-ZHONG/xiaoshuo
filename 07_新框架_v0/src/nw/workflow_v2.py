@@ -725,6 +725,7 @@ STORY_CARDS_PROMPT = (
     '世界卡聚焦会影响选择的制度、地点、资源、权限和代价。'
     '人物卡写会影响剧情的动机、处境、说话腔调与处事习惯、底线和变化可能。'
     '把关系和知情范围写在对应人物卡上。写清谁知道、谁不知道、谁误以为知道，以及信息可能怎样传递。'
+    '每条关系（asymmetric_relations）须从发出态度者自身认知出发写清：target_id/target_name、perceived_tier（我眼中的对方位阶，如“视对方低于自己/平级/高于自己”——主角客观实力会变，位阶完全取决于旁人当下的主观认知）、surface_attitude（表面态度）、true_attitude（背地真实态度）与 knows_about_target（他以为自己知道的对方底细）。'
     '为主要角色补齐可公开观察的辨识锚点与一致性底线：'
     'speech_and_habits（独有的说话腔调/用词节奏与遇事本能习惯，删掉名字也能分清谁在说话，不靠硬造口头禅）、'
     'memory_anchor（自然融进言行决策的外在/内在反差或过目不忘的真实细节）、'
@@ -771,6 +772,22 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
     from nw.craft_specs import build_stage_craft_spec_packet
     craft_specs = _load_craft_specs(j)
     craft = build_stage_craft_spec_packet('story_cards', 'book', craft_specs) or {}
+    atlas_refs: list[dict[str, Any]] = []
+    try:
+        from nw.studio.character_atlas import select_atlas_for_planning
+        lib_db = j.store.directory.parent / 'library' / 'library.db'
+        aconn = None
+        if lib_db.is_file():
+            import sqlite3
+            aconn = sqlite3.connect(f'file:{lib_db}?mode=ro', uri=True, timeout=5)
+            aconn.row_factory = sqlite3.Row
+        try:
+            atlas_refs = select_atlas_for_planning(aconn, prefs.get('genre_ids') or (), limit=4)
+        finally:
+            if aconn is not None:
+                aconn.close()
+    except Exception:
+        atlas_refs = []
     payload = {
         'brief': {'text': brief.text, 'constraints': brief.constraints},
         'book_outline': book_outline['body'],
@@ -779,6 +796,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
         **({'craft_world_spec': craft['world']} if 'world' in craft else {}),
         **({'craft_cast_spec': craft['cast']} if 'cast' in craft else {}),
         **({'craft_relations_spec': craft['relationships']} if 'relationships' in craft else {}),
+        **({'character_atlas_references': atlas_refs} if atlas_refs else {}),
         **_studio_signals(j, 'story_cards'),
         **({'step_usage_rules': usage_rules} if usage_rules else {}),
         **({'step_materials': mats} if mats else {}),
@@ -830,7 +848,10 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                     cleaned_rels.append({
                         'target_id': _nonempty(r.get('target_id'), r.get('target_name')),
                         'target_name': _nonempty(r.get('target_name'), r.get('target_id')),
-                        'attitude': _nonempty(r.get('attitude')),
+                        **({'perceived_tier': _nonempty(r.get('perceived_tier'))} if _nonempty(r.get('perceived_tier')) else {}),
+                        **({'surface_attitude': _nonempty(r.get('surface_attitude'))} if _nonempty(r.get('surface_attitude')) else {}),
+                        **({'true_attitude': _nonempty(r.get('true_attitude'))} if _nonempty(r.get('true_attitude')) else {}),
+                        'attitude': _nonempty(r.get('attitude'), r.get('surface_attitude')),
                         'trust': _nonempty(r.get('trust')),
                         'knows_about_target': _nonempty(r.get('knows_about_target')),
                         'updated_at_chapter': 0,

@@ -286,6 +286,35 @@ def step_deconstruct_references(workspace: Path, stage: str, types: list[str], *
                                 return out
     except (OSError, sqlite3.Error, ValueError):
         return []
+    # Also surface 4D-routed micro-craft technique cards matching (genre_ids x step_id)
+    if len(out) < limit:
+        try:
+            from nw.studio.corpus_audit import list_craft_technique_cards
+            with reader.connect() as conn:
+                techs = list_craft_technique_cards(
+                    conn,
+                    genre_ids=types or None,
+                    step_id=stage,
+                    status='approved',
+                    limit=(limit - len(out)) + 4,
+                )
+            for card in techs:
+                if card.get('usage_mode') == 'verified_excerpt':
+                    continue
+                prefix = f"[{card['craft_dimension_name']}·{card['scene_slot_name']}·{card['usage_mode_name']}] "
+                body_txt = prefix + str(card.get('pattern_text') or '').strip()
+                if card.get('boundary_text'):
+                    body_txt += f"（边界：{card['boundary_text'][:100]}）"
+                out.append({
+                    'key': f"拆解技法·{card['title']}",
+                    'profile': 'craft_technique',
+                    'excerpt': body_txt[:380],
+                    'source_file': '四维精准技法库',
+                })
+                if len(out) >= limit:
+                    break
+        except (OSError, sqlite3.Error, ValueError):
+            pass
     return out[:limit]
 
 

@@ -187,10 +187,18 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
             if not isinstance(r, dict):
                 continue
             tgt = _nonempty(r.get('target_name') or r.get('target_id'))
-            att = _nonempty(r.get('attitude'))
+            tier = _nonempty(r.get('perceived_tier'))
+            surf = _nonempty(r.get('surface_attitude') or r.get('attitude'))
+            true_att = _nonempty(r.get('true_attitude'))
             kn = _nonempty(r.get('knows_about_target'))
             if tgt:
-                rel_strs.append(f"对{tgt}[{att or '关系未注'}" + (f"｜知情:{kn[:60]}" if kn else '') + ']')
+                bits = [x for x in (
+                    f"眼中位阶:{tier}" if tier else '',
+                    f"表:{surf}" if surf else '',
+                    f"里:{true_att}" if true_att else '',
+                    f"知情:{kn[:60]}" if kn else '',
+                ) if x]
+                rel_strs.append(f"对{tgt}[{'｜'.join(bits) or '关系未注'}]")
         if rel_strs:
             parts.append('人物关系：' + '、'.join(rel_strs))
     return head + ('\n  ' + '；'.join(parts) if parts else '')
@@ -321,6 +329,19 @@ def compile_plan_briefing(step_id: str, payload: dict[str, Any]) -> str:
                 s3.append(blk)
         if len(s3) > 1:
             sections.append('\n\n'.join(s3))
+
+        atlas_refs = payload.get('character_atlas_references') if isinstance(payload.get('character_atlas_references'), list) else []
+        if atlas_refs:
+            s_atlas = ['## 三（续）、分题材人物图鉴与位阶态度关系链设计参考（按需借用，避免脸谱化）']
+            for a in atlas_refs[:4]:
+                if not isinstance(a, dict) or not a.get('title'):
+                    continue
+                s_atlas.append(
+                    f"- 【{a.get('role_function_name', a.get('role_function', ''))}】{a['title']}（自身位阶:{a.get('self_tier', '')}）\n"
+                    f"  对上:{str(a.get('vs_superior') or '')[:90]}｜对平:{str(a.get('vs_peer') or '')[:90]}｜对下:{str(a.get('vs_subordinate') or '')[:90]}\n"
+                    f"  依仗根源:{str(a.get('leverage_root') or '')[:100]}；态度反转动作:{str(a.get('shift_trigger_and_action') or '')[:110]}"
+                )
+            sections.append('\n'.join(s_atlas))
 
         existing = payload.get('existing_cards') if isinstance(payload.get('existing_cards'), list) else []
         non_plot = [c for c in existing if isinstance(c, dict) and c.get('kind') in ('world', 'character')]

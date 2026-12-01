@@ -20,7 +20,10 @@ from nw.cards import _append, _body, read_card
 from nw.store import Store, now
 from nw.story_models import CardRef, StateDelta
 
-_RELATION_KEYS = ('relation', 'relationship', 'trust', 'attitude', '关系', '信任', '态度', '立场')
+_RELATION_KEYS = (
+    'relation', 'relationship', 'trust', 'attitude', 'perceived_tier', 'surface_attitude', 'true_attitude',
+    '关系', '信任', '态度', '立场', '位阶', '表面态度', '真实态度', '改观', '敬畏', '看低',
+)
 _KNOWLEDGE_KEYS = ('know', 'knowledge', 'discover', 'suspect', 'belief', '知情', '知道', '发现', '怀疑', '察觉')
 _MOOD_KEYS = ('mood', 'emotion', 'mindset', '心情', '情绪', '心态', '心境')
 _PHYSICAL_KEYS = ('physical', 'injury', 'wound', 'health', 'fatigue', 'stamina', '伤', '体力', '精力', '身体', '中毒', '疲惫', '虚弱')
@@ -299,6 +302,9 @@ def apply_post_acceptance_card_updates(
                         existing_rel = {
                             'target_id': entity_id,
                             'target_name': char_names.get(entity_id, entity_id),
+                            'perceived_tier': '',
+                            'surface_attitude': '',
+                            'true_attitude': '',
                             'attitude': '',
                             'trust': '',
                             'knows_about_target': '',
@@ -306,12 +312,19 @@ def apply_post_acceptance_card_updates(
                         }
                         rels.append(existing_rel)
                     low_pred = predicate.casefold()
-                    if 'trust' in low_pred or '信任' in low_pred:
+                    if 'tier' in low_pred or '位阶' in low_pred:
+                        existing_rel['perceived_tier'] = new_val
+                    elif 'surface' in low_pred or '表面' in low_pred:
+                        existing_rel['surface_attitude'] = new_val
+                    elif 'true' in low_pred or '背地' in low_pred or '真实' in low_pred:
+                        existing_rel['true_attitude'] = new_val
+                    elif 'trust' in low_pred or '信任' in low_pred:
                         existing_rel['trust'] = new_val
                     elif 'know' in low_pred or '知' in low_pred:
                         existing_rel['knows_about_target'] = _append_note(existing_rel.get('knows_about_target'), new_val, max_len=400)
                     else:
                         existing_rel['attitude'] = new_val
+                        existing_rel['surface_attitude'] = new_val
                     existing_rel['updated_at_chapter'] = ch_idx
                     body['asymmetric_relations'] = rels
                     hist.append({

@@ -183,6 +183,42 @@ class ProductionRoutes:
                     scene_function=first(query, 'scene_function'),
                 ),
             }
+        elif segs == ['corpus', 'coverage-audit']:
+            types = [t for t in first(query, 'types').split(',') if t]
+            data = lib.corpus_coverage_audit(types=types or None)
+        elif segs == ['corpus', 'techniques']:
+            types = [t for t in first(query, 'types').split(',') if t]
+            lim_raw = first(query, 'limit')
+            data = lib.corpus_list_techniques(
+                types=types or None,
+                step_id=first(query, 'step') or None,
+                craft_dimension=first(query, 'dimension') or None,
+                scene_slot=first(query, 'slot') or None,
+                usage_mode=first(query, 'usage_mode') or None,
+                limit=int(lim_raw) if lim_raw.isdigit() else 80,
+            )
+        elif segs == ['corpus', 'reverse-probes']:
+            lim_raw = first(query, 'limit')
+            data = lib.corpus_list_reverse_probes(limit=int(lim_raw) if lim_raw.isdigit() else 30)
+        elif len(segs) == 3 and segs[:2] == ['corpus', 'reverse-probes']:
+            data = lib.corpus_get_reverse_probe(segs[2])
+        elif segs == ['corpus', 'expression-craft']:
+            types = [t for t in first(query, 'types').split(',') if t]
+            lim_raw = first(query, 'limit')
+            data = lib.corpus_list_expression_cards(
+                category=first(query, 'category') or None,
+                types=types or None,
+                persona_tag=first(query, 'persona') or None,
+                scene_slot=first(query, 'slot') or None,
+                limit=int(lim_raw) if lim_raw.isdigit() else 100,
+            )
+        elif segs == ['corpus', 'character-atlas']:
+            types = [t for t in first(query, 'types').split(',') if t]
+            data = lib.corpus_character_atlas(
+                role_function=first(query, 'role_function') or None,
+                types=types or None,
+                lineage=first(query, 'lineage') or None,
+            )
         if data is None:
             return False
         handler._send_json(200, data)
@@ -355,6 +391,32 @@ class ProductionRoutes:
             raise ValueError('历史升级记录只读。新方法请从本书已批准的现行结构提炼并审核。')
         elif segs == ['kb', 'verified-excerpts']:
             data, status = lib.add_verified_excerpt(body), 201
+        elif segs == ['corpus', 'reclassify-materials']:
+            data = lib.corpus_reclassify_materials()
+        elif segs == ['corpus', 'techniques']:
+            data, status = lib.corpus_save_technique(body), 201
+        elif segs == ['corpus', 'reverse-probes']:
+            mode = str(body.get('mode') or 'fast').strip().lower() if isinstance(body, dict) else 'fast'
+            use_llm = bool(body.get('use_llm', mode == 'deep')) if isinstance(body, dict) else False
+            if use_llm:
+                from dataclasses import replace as _dc_replace
+                from nw.config import make_provider as _make_provider
+                from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+                cfg, prov = app._runtime()
+                if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
+                    cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
+                    prov = _make_provider(cfg)
+                data, status = lib.corpus_run_reverse_probe(body, provider=prov, model=cfg.model, params=dict(cfg.params)), 201
+            else:
+                data, status = lib.corpus_run_reverse_probe(body), 201
+        elif len(segs) == 4 and segs[:2] == ['corpus', 'reverse-probes'] and segs[3] == 'promote':
+            data = lib.corpus_promote_reverse_gap(segs[2], body)
+        elif segs == ['corpus', 'expression-craft']:
+            data, status = lib.corpus_save_expression_card(body), 201
+        elif segs == ['corpus', 'character-atlas']:
+            data, status = lib.corpus_save_atlas_entry(body), 201
+        elif segs == ['corpus', 'attitudes']:
+            data, status = lib.corpus_save_attitude_card(body), 201
         if data is None:
             return False
         handler._send_json(status, data)

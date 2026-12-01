@@ -18,6 +18,10 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
     ['staging?tab=queued','待拆解','inbox'],
     ['staging?tab=running','拆解中','refresh'],
     ['staging?tab=materials','小说拆解资料','layers'],
+    ['staging?tab=coverage','资料覆盖体检','check'],
+    ['staging?tab=expression','灵动用词技巧包','edit'],
+    ['staging?tab=atlas','人物图鉴与态度库','users'],
+    ['staging?tab=reverse','反推压测实验室','search'],
   ]);
   async function loadSource(){
     if(book.text===undefined){
@@ -111,6 +115,7 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
         <div class="row wrap corpus-toolbar">
           ${canStart?'<button class="button" id="startTargetedCorpus">开始精准拆解</button><button class="secondary" id="startCorpus">全书图谱拆解</button>':''}
           ${book.status!=='rejected'?'<button class="secondary" id="extractTypeConceptsBtn">提炼类型概念知识</button>':''}
+          ${book.status!=='rejected'?`<a class="secondary" href="#/staging?tab=reverse&book=${enc(book.id)}">反推复刻压测</a>`:''}
           ${record.initialized?`<a class="secondary" href="#/staging/${enc(book.id)}?view=structure">管理结构记录</a>`:''}
           ${canStart?`<a class="secondary" href="#/staging/${enc(book.id)}?view=anatomy">黄金三章拆解</a>`:''}
           <a class="secondary" href="#/staging/${enc(book.id)}?view=source">查看导入原文</a></div>
@@ -138,7 +143,7 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
       ['source','导入原文']];
     if(!tabs.some(([id])=>id===tab))tab='overview';
     ctx.content.innerHTML=`<div class="page"><div class="page-heading"><div><div class="eyebrow">${editTools?'结构记录':'小说拆解资料'}</div><h1>${esc(book.title)}</h1></div>
-      <div class="row wrap">${canStart&&!record.derived_methods.length?'<button class="button" id="startTargetedFromMaterials">开始精准拆解</button>':''}<button class="secondary" id="extractTypeConceptsFromMat">提炼类型概念知识</button><a class="secondary" href="#/staging/${enc(book.id)}?view=jobs">拆解任务</a><a class="secondary" href="${back}">返回小说拆解资料列表</a></div></div>
+      <div class="row wrap">${canStart&&!record.derived_methods.length?'<button class="button" id="startTargetedFromMaterials">开始精准拆解</button>':''}<button class="secondary" id="extractTypeConceptsFromMat">提炼类型概念知识</button><a class="secondary" href="#/staging?tab=reverse&book=${enc(book.id)}">反推复刻压测</a><a class="secondary" href="#/staging/${enc(book.id)}?view=jobs">拆解任务</a><a class="secondary" href="${back}">返回小说拆解资料列表</a></div></div>
       ${record.initialized?`<div class="row wrap corpus-toolbar"><span class="tag">${esc(catalog.source_extents[record.body.source_extent.status])}</span>
         <span class="muted">${record.body.events.length} 个事件 · ${record.body.threads.length} 条拆解观察 · ${record.body.links.length} 条关系</span>
         <label>结构版本 <select id="corpusVersion" aria-label="拆解版本">${record.history.map(v=>`<option value="${v.version}" ${v.version===record.version?'selected':''}>版本 ${v.version}</option>`).join('')}</select></label></div>`:''}

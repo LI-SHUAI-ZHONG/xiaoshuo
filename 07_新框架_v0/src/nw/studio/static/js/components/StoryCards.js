@@ -35,7 +35,9 @@ const kindTemplates = {
     ability_limits: '', knowledge_scope: '',
     golden_finger: '', current_mood: '', arc_start: '', arc_direction: '',
     arc_milestones: [{stage: '起点执念', trigger: '', status: 'active'}],
-    asymmetric_relations: [], visibility: 'public',
+    asymmetric_relations: [
+      {target_id: '', target_name: '', perceived_tier: '平级', surface_attitude: '', true_attitude: '', trust: '', knows_about_target: ''},
+    ], visibility: 'public',
   },
   plot: {
     title: '', core_selling_point: '', reader_promise: '', protagonist_want: '',

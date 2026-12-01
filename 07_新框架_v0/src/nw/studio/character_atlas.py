@@ -1,0 +1,858 @@
+"""Character Archetype Atlas & 26-Card Cognition-Driven Attitude Expression Matrix (`character_atlas.py`).
+
+Core Narrative Principle:
+  - Interpersonal attitude is NEVER triggered by an omniscient "objective power level".
+    It is strictly triggered by each character's OWN subjective `perceived_tier` (how high/low
+    they currently believe the target is) and `knows_about_target` (what they believe is true).
+  - Because the protagonist's status/strength evolves continuously, the protagonist's perceived
+    tier lives inside EACH OTHER CHARACTER'S `asymmetric_relations` (`perceived_tier`,
+    `surface_attitude`, `true_attitude`). Only characters who witness or learn of a change
+    update their perceived tier and perform an attitude shift; uninformed characters keep
+    their old cognition and old disdain/contempt, preserving information-gap payoff!
+
+Provides:
+  1. `ATTITUDE_EXPRESSION_MATRIX`: 20 core interpersonal attitudes across 4 lineages +
+     6 high-impact physical-action attitude-shift templates (26 total), each detailing
+     4 channels (dialogue, micro-action/distance, concrete behavior, inner monologue/tell).
+  2. `CHARACTER_ATLAS`: 6 role-function archetypes (`protagonist`, `low_tier_antagonist`,
+     `core_antagonist`, `key_ally`, `power_broker`, `authority_figure`) defined via
+     `[self_tier x attitudes toward superior/peer/subordinate + leverage_root + shift action]`.
+  3. SQLite tables `character_atlas_entries` and `attitude_expression_cards` in `library.db`
+     with idempotent seeding and read-only-safe selection helpers for Steps 2, 4, and 5.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from typing import Any
+
+from nw.studio.catalog import canonical_types
+from nw.studio.library_util import encode, timestamp
+
+ROLE_FUNCTIONS: tuple[dict[str, str], ...] = (
+    {'id': 'protagonist', 'name': '主角核心位', 'description': '读者代入锚点：对上守礼藏锋、对平重诺算账、对下护短不欺，凭眼界与代价步步破局。'},
+    {'id': 'low_tier_antagonist', 'name': '低阶反派/前期阻力', 'description': '欺下媚上、借靠山踩人立威（如势利外门女弟子/刁难小管事），前期冲突与爽点兑现口。'},
+    {'id': 'core_antagonist', 'name': '核心宿敌/高阶反派', 'description': '理性掌局、尊重对手手腕但不手软，靠筹码与规则碾压而非降智羞辱。'},
+    {'id': 'key_ally', 'name': '核心盟友/可转化对手', 'description': '自带独立底线，初期警惕或敌视，被主角真本事折服后以具体动作外化态度转变。'},
+    {'id': 'power_broker', 'name': '利益中间人/情报枢纽', 'description': '对上中下皆客气留三分、背地按筹码定价，天然驱动信息传递与多方博弈。'},
+    {'id': 'authority_figure', 'name': '高位掌权者/规则裁判', 'description': '惜字如金、不讲道理只定条件与期限，充当阶层压迫源与主角跃迁标尺。'},
+)
+ROLE_FUNCTION_MAP: dict[str, dict[str, str]] = {r['id']: r for r in ROLE_FUNCTIONS}
+
+ATTITUDE_LINEAGES: tuple[dict[str, str], ...] = (
+    {'id': 'cold_pressure', 'name': '冷压与轻蔑谱系'},
+    {'id': 'probing_game', 'name': '试探与博弈谱系'},
+    {'id': 'deference_pressure', 'name': '退让与承压谱系'},
+    {'id': 'affinity_tension', 'name': '亲近与情感拉扯谱系'},
+    {'id': 'attitude_shift', 'name': '态度骤转·动作外化（高光记忆点）'},
+)
+ATTITUDE_LINEAGE_MAP: dict[str, dict[str, str]] = {x['id']: x for x in ATTITUDE_LINEAGES}
+
+CHARACTER_ATLAS_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS character_atlas_entries (
+ id TEXT PRIMARY KEY,
+ role_function TEXT NOT NULL DEFAULT 'key_ally',
+ title TEXT NOT NULL,
+ self_tier TEXT NOT NULL DEFAULT '中位',
+ gender_profile TEXT NOT NULL DEFAULT '通用',
+ genre_tags_json TEXT NOT NULL DEFAULT '[]',
+ excluded_genres_json TEXT NOT NULL DEFAULT '[]',
+ vs_superior TEXT NOT NULL DEFAULT '',
+ vs_peer TEXT NOT NULL DEFAULT '',
+ vs_subordinate TEXT NOT NULL DEFAULT '',
+ leverage_root TEXT NOT NULL DEFAULT '',
+ shift_trigger_and_action TEXT NOT NULL DEFAULT '',
+ relation_chain_hint TEXT NOT NULL DEFAULT '',
+ source_kind TEXT NOT NULL DEFAULT 'curated',
+ status TEXT NOT NULL DEFAULT 'approved',
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS atlas_role_status ON character_atlas_entries(role_function, status);
+
+CREATE TABLE IF NOT EXISTS attitude_expression_cards (
+ id TEXT PRIMARY KEY,
+ lineage TEXT NOT NULL DEFAULT 'probing_game',
+ attitude_key TEXT NOT NULL,
+ name TEXT NOT NULL,
+ trigger_cognition TEXT NOT NULL DEFAULT '',
+ perceived_tier_scope TEXT NOT NULL DEFAULT '通用',
+ keywords_json TEXT NOT NULL DEFAULT '[]',
+ dialogue_channel TEXT NOT NULL DEFAULT '',
+ action_channel TEXT NOT NULL DEFAULT '',
+ behavior_channel TEXT NOT NULL DEFAULT '',
+ inner_channel TEXT NOT NULL DEFAULT '',
+ source_kind TEXT NOT NULL DEFAULT 'curated',
+ status TEXT NOT NULL DEFAULT 'approved',
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS att_lineage_status ON attitude_expression_cards(lineage, status);
+'''
+
+# ── Complete 20 Core Attitudes + 6 Attitude-Shift Physical-Action Templates (26 total) ──
+BUILTIN_ATTITUDE_CARDS: tuple[dict[str, Any], ...] = (
+    # 1. Cold Pressure Lineage (5)
+    {
+        'id': 'att-disdain', 'lineage': 'cold_pressure', 'attitude_key': 'disdain', 'name': '漠视与无视',
+        'trigger_cognition': '认定对方位阶远低于自己、构不成任何威胁或交易价值',
+        'perceived_tier_scope': '视对方远低于自己（上对下）',
+        'keywords': ['漠视', '无视', '懒得理', '不屑', '当空气', '敷衍'],
+        'dialogue_channel': '不接对方话茬，直接越过其向旁人下令或反问“这人谁放进来的”；回复不超过半句。',
+        'action_channel': '眼皮不抬、继续翻账/拭剑/拨炭，连转身朝向对方都省了，保持居高物理距离。',
+        'behavior_channel': '直接跳过对方的诉求推进自己的议程，或让随从代为打发。',
+        'inner_channel': '心里压根不记对方名字，只在被打断节奏时闪过一丝嫌烦。',
+    },
+    {
+        'id': 'att-contempt', 'lineage': 'cold_pressure', 'attitude_key': 'contempt', 'name': '轻蔑与看低',
+        'trigger_cognition': '自恃有靠山或阶层优势，认定对方是没根基的软柿子（如欺下媚上的低阶反派）',
+        'perceived_tier_scope': '视对方低于自己（上对下/中对下）',
+        'keywords': ['轻蔑', '看不起', '看低', '鄙夷', '轻视', '踩低', '刁难', '狗眼看人低'],
+        'dialogue_channel': '用施舍或挑刺口气给对方定价，夹杂贬损称呼（“就凭你”“外门杂役也配”）。',
+        'action_channel': '下巴微扬、用指背拨开对方递来的物件，或故意把对方晾在阶下站着不赐座。',
+        'behavior_channel': '借规矩克扣份额、当众点出对方的窘迫或把脏活累活甩给对方立威。',
+        'inner_channel': '暗自拿踩低对方来确认自己的体面与优越感，完全没防备对方藏着后手。',
+    },
+    {
+        'id': 'att-sarcasm', 'lineage': 'cold_pressure', 'attitude_key': 'sarcasm', 'name': '讽刺与阴阳怪气',
+        'trigger_cognition': '对对方心怀不满或嫉妒，但受规则/场合限制不便直接动手，改用言语刺痛',
+        'perceived_tier_scope': '平级竞争或体面人交锋',
+        'keywords': ['讽刺', '阴阳', '挖苦', '嘲讽', '冷嘲', '夹枪带棒', '软钉子'],
+        'dialogue_channel': '明褒暗贬、借夸对方“好本事/好福气”精准揭开最痛的旧疤，语尾拖长带笑。',
+        'action_channel': '嘴角挂着客气笑意，目光却慢悠悠扫过对方破绽处（旧衣袖/空手/缺席的靠山）。',
+        'behavior_channel': '当着外人面“好心”替对方圆场，实则把对方的难堪摊在明面上。',
+        'inner_channel': '盯着对方会不会当场失态发火，盼着对方先沉不住气坏了规矩。',
+    },
+    {
+        'id': 'att-hostility', 'lineage': 'cold_pressure', 'attitude_key': 'hostility', 'name': '敌意与杀机',
+        'trigger_cognition': '认定对方触碰死线或构成直接生存/利益威胁，准备动真格清除阻力',
+        'perceived_tier_scope': '任意位阶（生死/底线冲突）',
+        'keywords': ['敌意', '杀机', '杀意', '狠厉', '威逼', '翻脸', '死敌'],
+        'dialogue_channel': '废话骤减、称呼变冷或直呼全名，只抛最后通牒式的二选一。',
+        'action_channel': '主动逼近压迫距离、手指扣上剑柄/桌沿/门闩，目光锁死对方喉间或持物之手。',
+        'behavior_channel': '封死退路、切断对方援手或直接亮出硬筹码/武力压场。',
+        'inner_channel': '冷静评估动手代价与善后方式，计算一击彻底摁死对方的胜算。',
+    },
+    {
+        'id': 'att-condescension', 'lineage': 'cold_pressure', 'attitude_key': 'condescension', 'name': '居高施恩与俯视怜悯',
+        'trigger_cognition': '认定自己掌控全局，施舍一点甜头即可收买或驯服弱者',
+        'perceived_tier_scope': '视对方低于自己（上位对下位）',
+        'keywords': ['施恩', '怜悯', '施舍', '赏赐', '宽容', '高高在上', '大度'],
+        'dialogue_channel': '口气温和体恤，却字字替对方做主（“念你不易，这回便不追究，拿去吧”）。',
+        'action_channel': '随手把银钱/令牌抛在案头或让下属递过去，自己连身子都不必前倾。',
+        'behavior_channel': '用极低成本的小恩惠换取对方长期顺从，同时隐晦展示随时收回的权力。',
+        'inner_channel': '笃定对方别无选择只能感恩戴德，把对方按死在从属生态位里。',
+    },
+    # 2. Probing & Game Lineage (4)
+    {
+        'id': 'att-vigilance', 'lineage': 'probing_game', 'attitude_key': 'vigilance', 'name': '警惕与防备',
+        'trigger_cognition': '看不透对方底细或怀疑对方来者不善，先保退路再谈其他',
+        'perceived_tier_scope': '视对方实力/背景未知或略高于自己',
+        'keywords': ['警惕', '防备', '戒备', '提防', '留心', '戒心', '谨慎'],
+        'dialogue_channel': '答话留三分余地，多用反问把球踢回去，绝不主动交底或承诺死数。',
+        'action_channel': '进门先扫退路与窗闩、站位保持一臂以上安全距，绝不背对对方也不碰来路不明的茶水。',
+        'behavior_channel': '不动声色把关键物件收进袖内或压在手肘下，暗中留意对方随从站位。',
+        'inner_channel': '飞快核对对方每句话与已知事实的出入，随时准备抽身或反咬。',
+    },
+    {
+        'id': 'att-probing', 'lineage': 'probing_game', 'attitude_key': 'probing', 'name': '试探与套话',
+        'trigger_cognition': '怀疑对方握有关键信息或底牌，想在不亮自己底牌的前提下摸清虚实',
+        'perceived_tier_scope': '平级或上下博弈',
+        'keywords': ['试探', '套话', '摸底', '敲打', '旁敲侧击', '引蛇出洞'],
+        'dialogue_channel': '故意抛半真半假的饵料或顺口提一个敏感人名/日期，说完留两拍沉默等对方接茬。',
+        'action_channel': '表面漫不经心整理茶具/文书，余光却死盯对方端盏的手、喉结或眼神停顿。',
+        'behavior_channel': '先给一个无关痛痒的小让步，观察对方最急着伸手抓哪一块。',
+        'inner_channel': '凭对方反应快慢和回避角度，在心里瞬间排掉两个假假设、锁定真破绽。',
+    },
+    {
+        'id': 'att-two-faced', 'lineage': 'probing_game', 'attitude_key': 'two_faced', 'name': '笑面算计（表里反差）',
+        'trigger_cognition': '心里把对方当猎物或潜在隐患，但面上必须维持和气、体面或盟友假象',
+        'perceived_tier_scope': '平级或中上位掌局者',
+        'keywords': ['笑面', '算计', '表面客气', '背地', '阴险', '城府', '笑里藏刀', '虚与委蛇'],
+        'dialogue_channel': '满口替对方着想、称兄道弟或亲热寒暄，话尾却悄悄埋进逼对方签字/入局的软条件。',
+        'action_channel': '亲手添茶、拍肩让座，动作周到挑不出毛病；一转身或低头瞬间笑意立刻从眼底退干。',
+        'behavior_channel': '明面上帮对方解小围，暗地里抽走对方真正的退路或向第三方通风报信。',
+        'inner_channel': '心里早把对方的利用价值和弃子时机算清，面上却演得像最热心的熟人。',
+    },
+    {
+        'id': 'att-transactional', 'lineage': 'probing_game', 'attitude_key': 'transactional', 'name': '冷酷交易估价',
+        'trigger_cognition': '把对方视为对等或可定价的交易对象，不讲情分只看筹码与止损',
+        'perceived_tier_scope': '利益中间人/理性对手',
+        'keywords': ['交易', '筹码', '价码', '利益', '买卖', '算账', '定价', '互利'],
+        'dialogue_channel': '直奔主题问条件、期限与抵押物，绝不接道德绑架或感情牌。',
+        'action_channel': '手指轻叩账本/契约，听见空头许诺时微微往椅背一靠，直到实打实筹码摆上桌才前倾。',
+        'behavior_channel': '一手交筹码一手放消息，随时留好对方违约时的反制条款。',
+        'inner_channel': '快速折算这笔买卖的风险收益比——只要划算，昨天的对头今天也能合作。',
+    },
+    # 3. Deference & Pressure Lineage (5)
+    {
+        'id': 'att-respect', 'lineage': 'deference_pressure', 'attitude_key': 'respect', 'name': '尊敬与敬畏',
+        'trigger_cognition': '真心认可对方位阶、实力或眼界远高于自己（或刚亲眼见识对方破局手腕）',
+        'perceived_tier_scope': '视对方高于自己（下对上）',
+        'keywords': ['尊敬', '敬畏', '恭敬', '佩服', '礼敬', '不敢造次', '尊称'],
+        'dialogue_channel': '主动用恰当敬称，汇报先说结论与对对方最有利的选项，不打断对方沉思。',
+        'action_channel': '侧身让出半步通道、双手递物、落座只坐半椅，视线落点略低以示礼数。',
+        'behavior_channel': '主动替对方扫清外围杂务，或提前透露自己职权内可给的方便。',
+        'inner_channel': '暗自庆幸没站错队，仔细揣摩对方每一句弦外之音以免失礼。',
+    },
+    {
+        'id': 'att-flattery', 'lineage': 'deference_pressure', 'attitude_key': 'flattery', 'name': '谄媚与巴结',
+        'trigger_cognition': '自认位阶卑微且极度依赖上位者庇护，想借讨好攀附换取油水或靠山',
+        'perceived_tier_scope': '下位依附上位（常与对下位轻蔑成对出现）',
+        'keywords': ['谄媚', '巴结', '奉承', '讨好', '捧臭脚', '谄笑', '逢迎'],
+        'dialogue_channel': '抢着替上位者把话说圆，嘴甜捧高对方，顺带踩低旁边失势的人表忠心。',
+        'action_channel': '腰杆微弯、眼色比嘴还快——上位者刚抬手就递茶，刚皱眉就先出声呵斥下人。',
+        'behavior_channel': '主动替上位者干不体面的脏活，换取狐假虎威的授权。',
+        'inner_channel': '心里盘算着讨好这一回能换多少赏钱或靠山，一旦上位者失势立刻准备换码头。',
+    },
+    {
+        'id': 'att-fear', 'lineage': 'deference_pressure', 'attitude_key': 'fear', 'name': '恐惧与畏缩',
+        'trigger_cognition': '认定对方掌握自己生死、把柄或碾压级实力，退无可退',
+        'perceived_tier_scope': '视对方具压倒性威胁',
+        'keywords': ['恐惧', '害怕', '畏缩', '发怵', '胆寒', '惊慌', '发抖', '怯'],
+        'dialogue_channel': '语速骤快急着辩解，或喉头发紧半句卡壳、称呼瞬间拔高求饶。',
+        'action_channel': '脚步下意识后撤半寸、掌心攥紧衣角或手抖碰响杯盏，不敢与对方直视超过一秒。',
+        'behavior_channel': '慌忙抛出保命筹码、让步妥协，或把责任推给不在场的人求活路。',
+        'inner_channel': '脑中一片空白只剩保命本能，悔恨刚才不该招惹这尊煞神。',
+    },
+    {
+        'id': 'att-endurance', 'lineage': 'deference_pressure', 'attitude_key': 'endurance', 'name': '隐忍与憋屈克制',
+        'trigger_cognition': '清楚眼下硬拼必吃大亏，被迫承受对方压迫，但绝不认命',
+        'perceived_tier_scope': '下位承压蓄势（主角前期高频）',
+        'keywords': ['隐忍', '憋屈', '克制', '强压怒火', '忍耐', '低头', '咬牙'],
+        'dialogue_channel': '声音压得平且短，只答应底线内不得不应的事，绝不卑微讨饶。',
+        'action_channel': '垂眼藏住锋芒，袖中指节攥得发白或牙关微紧，停顿半拍才吐出平稳答复。',
+        'behavior_channel': '顺势接下眼前的亏，暗地却盯紧对方的破绽、人证或账目留作反杀凭证。',
+        'inner_channel': '把今日的耻辱和账目一笔笔刻进心里，冷静计算还需要几天或哪块筹码才能掀桌。',
+    },
+    {
+        'id': 'att-guilt-evasion', 'lineage': 'deference_pressure', 'attitude_key': 'guilt_evasion', 'name': '心虚与推责闪躲',
+        'trigger_cognition': '自己手里有见不得光的旧账或破绽，察觉对方可能正在逼近真相',
+        'perceived_tier_scope': '被戳中软肋的掌事者/暗鬼',
+        'keywords': ['心虚', '闪躲', '推责', '敷衍', '搪塞', '掩饰', '理亏'],
+        'dialogue_channel': '答非所问、拿“旧规矩/上头定下的”当挡箭牌，急着把话题往别处引或提早送客。',
+        'action_channel': '借端茶、掸袖、翻无关账页避开眼神直视，动作比平时略快半拍显出不自然。',
+        'behavior_channel': '口头承诺“改日核查”拖延时间，暗地急着派人灭口或补窟窿。',
+        'inner_channel': '拼命猜测对方究竟掌握了几分实证，是在诈自己还是真握着死穴。',
+    },
+    # 4. Affinity & Tension Lineage (6)
+    {
+        'id': 'att-teasing', 'lineage': 'affinity_tension', 'attitude_key': 'teasing', 'name': '调侃与戏谑',
+        'trigger_cognition': '对对方无恶意（或带点居高有趣/熟人亲近），乐于看对方吃瘪后的真实反应',
+        'perceived_tier_scope': '平级熟人或随性高人',
+        'keywords': ['调侃', '戏谑', '打趣', '逗弄', '揶揄', '玩笑', '损友'],
+        'dialogue_channel': '专挑对方无伤大雅的小窘迫打趣，嘴上毒舌却精准避开对方真正的伤口。',
+        'action_channel': '懒洋洋倚着门框或抛过一颗果子/小物件，眼底带笑等着看对方炸毛。',
+        'behavior_channel': '嘴上笑话对方狼狈，顺手却把救场的东西或线索丢在对方手边。',
+        'inner_channel': '觉得这人比周围装模作样的家伙有意思得多，起了一点多看两眼甚至帮一把的兴致。',
+    },
+    {
+        'id': 'att-protective', 'lineage': 'affinity_tension', 'attitude_key': 'protective', 'name': '护短与暗中兜底',
+        'trigger_cognition': '已把对方划进“自己人”圈子，容不得外人欺负，但性格别扭不爱肉麻表白',
+        'perceived_tier_scope': '长辈/师兄姐/亲密盟友/护短主角',
+        'keywords': ['护短', '兜底', '维护', '偏袒', '撑腰', '照应', '挡在身前'],
+        'dialogue_channel': '对内嫌弃对方笨手笨脚，对外却寸步不让直接把责任和火力全揽到自己身上。',
+        'action_channel': '不着痕迹往前跨半步把人挡在身后，或把更好的吃食/护具直接塞进对方手里不给推辞机会。',
+        'behavior_channel': '外人发难时当场冷脸立规矩，事后悄悄替对方补平麻烦却不邀功。',
+        'inner_channel': '嘴上骂着“净给我添乱”，心里想的却是“我的人轮不到外人指手画脚”。',
+    },
+    {
+        'id': 'att-trust', 'lineage': 'affinity_tension', 'attitude_key': 'trust_camaraderie', 'name': '信任与并肩默契',
+        'trigger_cognition': '共同扛过险局，确认对方底线可靠、关键时刻绝不卖队友',
+        'perceived_tier_scope': '核心战友/生死之交',
+        'keywords': ['信任', '默契', '并肩', '托付', '自己人', '交底', '战友'],
+        'dialogue_channel': '省去客套与解释，三言两语直接分工，甚至敢当面直指对方方案的漏洞。',
+        'action_channel': '不用回头便把后背留给对方，递武器/账册时连核对都省了，一个眼神接住行动节拍。',
+        'behavior_channel': '危机来临时按约定各守一翼，绝不互相猜忌或临时留私心。',
+        'inner_channel': '心里踏实笃定——只要这人在身边，另一侧的破绽就不用自己操心。',
+    },
+    {
+        'id': 'att-ambivalence', 'lineage': 'affinity_tension', 'attitude_key': 'ambivalence', 'name': '纠结拉扯与口是心非',
+        'trigger_cognition': '内心被对方触动或存有旧情，但受身份、立场或过往心结制约不敢坦诚',
+        'perceived_tier_scope': '情感线/昔日旧友/立场对立却惺惺相惜',
+        'keywords': ['纠结', '拉扯', '口是心非', '别扭', '动摇', '心软', '犹豫', '暗恋'],
+        'dialogue_channel': '明明关心却偏要冷着语气说“顺路/别误会”，话到嘴边软了半寸又硬掰回去。',
+        'action_channel': '伸出去的手停在半空又收回袖里；对方转身离开时目光停留半拍，回头前先错开视线。',
+        'behavior_channel': '嘴上说着划清界限，暗地里却记着对方的忌口、旧伤或留着没扔掉的旧物。',
+        'inner_channel': '理智一遍遍提醒“立场不同不该心软”，偏偏看见对方吃亏时先乱了方寸。',
+    },
+    {
+        'id': 'att-admiration', 'lineage': 'affinity_tension', 'attitude_key': 'admiration', 'name': '欣赏与刮目相看',
+        'trigger_cognition': '亲眼见证对方凭本事、胆识或格局破局，打破了对方的原有低估',
+        'perceived_tier_scope': '平级对手或上位者看后辈',
+        'keywords': ['欣赏', '刮目相看', '认可', '敬佩', '另眼相看', '折服', '惊艳'],
+        'dialogue_channel': '收起先前的敷衍或轻佻，认真叫出对方全名，开始用平级论事的口吻抛出真问题。',
+        'action_channel': '原本靠在椅背上的身子微微坐直，合上折扇/放下茶盏，头一回正眼打量对方。',
+        'behavior_channel': '愿意破例给对方一次真正的机会、筹码或平等谈判席位。',
+        'inner_channel': '暗叹自己先前看走了眼——这人绝非池中之物，早晚会成气候。',
+    },
+    {
+        'id': 'att-betrayal-chill', 'lineage': 'affinity_tension', 'attitude_key': 'betrayal_chill', 'name': '失望寒心与抽离',
+        'trigger_cognition': '确认对方触碰底线、背叛信任或一再让人心寒，不再抱有幻想',
+        'perceived_tier_scope': '决裂前的亲近关系/旧盟友',
+        'keywords': ['寒心', '失望', '抽离', '冷淡', '疏离', '死心', '决裂'],
+        'dialogue_channel': '不再争吵质问，声音反而变得极平静客气，称呼从亲昵退回生分全名或敬称。',
+        'action_channel': '不再多看对方一眼，利落收拾好属于自己的东西，连背影都透出干脆利落。',
+        'behavior_channel': '把欠对方的人情当场结清，从此公事公办、再不插手对方死活。',
+        'inner_channel': '连愤怒的力气都懒得再花，心里只剩一片彻底看透后的冷静空旷。',
+    },
+    # 5. High-Impact Attitude Shift via Physical Action Templates (6)
+    {
+        'id': 'att-shift-disarm', 'lineage': 'attitude_shift', 'attitude_key': 'shift_disarm', 'name': '【态度骤转】敌意松动·撤除压迫动作',
+        'trigger_cognition': '对方的言行、凭证或坦荡破除了己方最深的猜忌，杀机/压迫当场松动',
+        'perceived_tier_scope': '从敌对/防备转向暂信或留手',
+        'keywords': ['挪开', '收剑', '撤', '松手', '放行', '态度的转变', '态度松动', '解除敌意'],
+        'dialogue_channel': '不必解释“我相信你了”，只抛一句极短的务实转向（“坐下说”“给你一炷香”）。',
+        'action_channel': '核心记忆点动作：架在脖子上的剑缓缓挪开半寸归鞘、抵住门缝的靴尖收回去、扣在袖刃上的指节松开。',
+        'behavior_channel': '从封死退路改为让出半步空间或撤掉外围警戒，用物理安全距的放宽直接宣告态度松动。',
+        'inner_channel': '心里仍留着三分审视，但已经决定先听对方把牌打完，不再当场灭口。',
+    },
+    {
+        'id': 'att-shift-respect-flip', 'lineage': 'attitude_shift', 'attitude_key': 'shift_respect_flip', 'name': '【态度骤转】轻蔑崩塌·改口敬畏',
+        'trigger_cognition': '主角亮出底牌/实力/靠山，瞬间击碎对方“以为他低我一等”的旧认知',
+        'perceived_tier_scope': '认知位阶骤然倒转（核心爽点）',
+        'keywords': ['改口', '失态', '敬畏', '打脸', '翻盘', '惊变', '震惊', '态度大变'],
+        'dialogue_channel': '嘲讽卡在喉咙里生生拐弯，称呼从“你/小子/杂役”一秒换成敬称（“公子/师兄/先生”）。',
+        'action_channel': '瓷盏啪地磕在托盘上溅出冷茶、翘着的二郎腿慌忙放下、整个人从椅子上弹起半寸。',
+        'behavior_channel': '立刻把刚才克扣的物件双手奉还，甚至反过来替主角呵斥刚才帮腔的跟班。',
+        'inner_channel': '后背瞬间冒出冷汗，狂算自己刚才哪句话说重了、此刻怎么补救才能保命。',
+    },
+    {
+        'id': 'att-shift-mask-drop', 'lineage': 'attitude_shift', 'attitude_key': 'shift_mask_drop', 'name': '【态度骤转】客套撕裂·笑意骤冷',
+        'trigger_cognition': '对方敬酒不吃吃罚酒或直接戳穿底牌，维持体面假象已无意义',
+        'perceived_tier_scope': '笑面虎撕破脸（张力陡升）',
+        'keywords': ['撕破脸', '笑意敛去', '骤冷', '变脸', '摊牌', '图穷匕见'],
+        'dialogue_channel': '客套语气词瞬间消失，嗓音压低放慢，吐出直指要害的冷硬条件。',
+        'action_channel': '添茶的手停在半空直接撤回，笑意一寸寸从眼底退干，把对方送的礼盒轻推回桌沿。',
+        'behavior_channel': '不再拐弯抹角，直接亮出暗埋的规则杀招或示意门外人手合围。',
+        'inner_channel': '既然装傻糊弄不过去，干脆趁对方羽翼未丰直接摁死，省得夜长梦多。',
+    },
+    {
+        'id': 'att-shift-guard-down', 'lineage': 'attitude_shift', 'attitude_key': 'shift_guard_down', 'name': '【态度骤转】警惕瓦解·推过底牌',
+        'trigger_cognition': '经过试探或共渡险境，确认对方值得托付，主动卸下第一层心防',
+        'perceived_tier_scope': '从防备试探转向盟友信任',
+        'keywords': ['卸下防备', '交底', '信任建立', '坐下', '推过', '交付'],
+        'dialogue_channel': '不再滴水不漏地绕圈子，头一回主动说出一个对方本不知道的真线索或真软肋。',
+        'action_channel': '离开紧贴门框的戒备位真正坐进灯影里，把贴身收着的旧账册/信物推过桌面中线。',
+        'behavior_channel': '主动端起对方倒的茶喝了一口，或把背对着门的位置留给了自己。',
+        'inner_channel': '心里暗忖“赌这一把”，认定眼前这人的品性与手腕值得托付半条后路。',
+    },
+    {
+        'id': 'att-shift-hostile-snap', 'lineage': 'attitude_shift', 'attitude_key': 'shift_hostile_snap', 'name': '【态度骤转】隐忍破防·反客为主',
+        'trigger_cognition': '退让已到死线，或己方筹码终于凑齐，决定不再低头受气',
+        'perceived_tier_scope': '下位者掀桌反压（代入爽点）',
+        'keywords': ['掀桌', '反客为主', '不再忍', '拍案', '打断', '硬顶'],
+        'dialogue_channel': '头一回直接打断上位者未说完的训话，句式陡然变短变硬，反问句步步紧逼。',
+        'action_channel': '一直低垂的眼骤然抬起直视对方，椅子擦地猛退半尺，把实证啪地按在对方掌前。',
+        'behavior_channel': '从被动答话夺回全场主导权，反过来给原本的施压者定下时限与代价。',
+        'inner_channel': '压了这么久的闷气终于顺了过来——退一步换不来活路，今天索性把规矩重立一遍。',
+    },
+    {
+        'id': 'att-shift-estranged', 'lineage': 'attitude_shift', 'attitude_key': 'shift_estranged', 'name': '【态度骤转】亲近转寒·礼貌划界',
+        'trigger_cognition': '目睹对方在关键时刻的自私、欺骗或背叛，心里那根信任的弦彻底崩断',
+        'perceived_tier_scope': '从亲密/信任转向彻底疏离',
+        'keywords': ['划清界限', '改称呼', '疏远', '放回原位', '再不相欠', '冷掉'],
+        'dialogue_channel': '不哭不闹也不追问为什么，只礼貌补一句“多谢提醒，以后不敢再劳烦您”。',
+        'action_channel': '把原本随手拿着的信物/钥匙轻轻放回茶几正中，退后半步拉回陌生人的物理距离。',
+        'behavior_channel': '替对方顺手带上门却不再多回头看一眼，彻底断绝私下往来。',
+        'inner_channel': '心里反而奇异地平静了——看清一个人虽然疼，总好过糊里糊涂再被捅第二刀。',
+    },
+)
+
+# ── Curated Character Atlas Entries across 6 Role Functions x Major Genres ──
+BUILTIN_ATLAS_ENTRIES: tuple[dict[str, Any], ...] = (
+    {
+        'id': 'atlas-xianxia-low-antagonist',
+        'role_function': 'low_tier_antagonist',
+        'title': '欺下媚上的外门势利女弟子/小管事',
+        'self_tier': '下位（背靠中位靠山）',
+        'gender_profile': '女性角色（亦可变体为男性小管事）',
+        'genre_tags': ['GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_WUXIA'],
+        'excluded_genres': ['GENRE_DUSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO'],
+        'vs_superior': '表面：谄媚抢梯子、眼色极快；背地：琢磨借其名头狐假虎威',
+        'vs_peer': '表面：阴阳怪气、明褒暗贬；背地：嫉妒排挤、专挑对方短板踩',
+        'vs_subordinate': '表面：轻蔑看低、借规矩克扣刁难；背地：拿踩压底层寻找优越感与安全感',
+        'leverage_root': '背靠某位内门执事/管事亲戚，手里攥着杂役月例或考核签字的微小实权，且极度害怕自己失宠跌回最底层。',
+        'shift_trigger_and_action': '一旦靠山失势或主角当众亮出碾压实力/更高阶令符，立刻触发「轻蔑崩塌」：刻薄话卡在半截、玉牌脱手落地、称呼一秒改成敬称。',
+        'relation_chain_hint': '必绑定1名中上位靠山（谄媚依附线）+ 1名下位主角（轻蔑施压→被打脸反转线），绝不无缘无故作恶。',
+    },
+    {
+        'id': 'atlas-protagonist-underdog',
+        'role_function': 'protagonist',
+        'title': '底层起势·藏锋算明账型主角',
+        'self_tier': '初期下位（客观实力持续跃迁，外界认知滞后）',
+        'gender_profile': '通用（男/女主皆宜）',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：守礼克制、不卑不亢；背地：冷静记账、专盯规则漏洞与上位者分歧',
+        'vs_peer': '表面：讲规矩重实利、不吃暗亏；背地：用小事试人品，值得交则托底，阴险者留后手',
+        'vs_subordinate': '表面：不端架子、公道分利；背地：护短记恩，关键时刻替自己人撑腰',
+        'leverage_root': '吃过底层无依无靠的苦，深知退让换不来体面，习惯把每一步风险折算成实在筹码。',
+        'shift_trigger_and_action': '筹码凑齐或被踩到底线时触发「隐忍破防·反客为主」：垂眼骤抬、直接打断上位者训话、把实证拍上桌案夺回主导权。',
+        'relation_chain_hint': '主角客观成长不断提速，但各配角对主角的 `perceived_tier` 分批次滞后更新，持续制造“不知情者仍轻蔑→亮牌打脸→旁人改观”的多轮爽感。',
+    },
+    {
+        'id': 'atlas-core-antagonist-rational',
+        'role_function': 'core_antagonist',
+        'title': '笑面守成·理性算账型核心宿敌',
+        'self_tier': '中上位掌局者',
+        'gender_profile': '通用（老成掌权者/世家继承人/职场高层）',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：恭敬分忧、恪守礼制；背地：暗中架空或积累替代筹码',
+        'vs_peer': '表面：笑面客套、礼数周全；背地：冷酷估价、抓住破绽一击止损',
+        'vs_subordinate': '表面：居高施恩、温言敲打；背地：把下属视为可精准替换的棋子，绝不意气用事',
+        'leverage_root': '手握现行制度的红利与庞大利益链，对主角下手不是因为无脑嫉妒，而是主角的崛起直接威胁其生存格局。',
+        'shift_trigger_and_action': '被主角连续拆掉两步后手时触发「客套撕裂·笑意骤冷」：添茶手停在半空、笑容从眼底退干、改用平级甚至宿敌口吻动真格。',
+        'relation_chain_hint': '初期把主角视为微不足道的小卒（漠视/施恩）→ 中期察觉威胁（笑面算计/试探）→ 后期正式平视（敌意杀机与智斗）。',
+    },
+    {
+        'id': 'atlas-key-ally-convertible',
+        'role_function': 'key_ally',
+        'title': '外冷防备·认本事不认虚名的可转化强配角',
+        'self_tier': '平级或略上位（自带独立执念）',
+        'gender_profile': '通用（冷峻剑修/资深刑侦搭档/清醒世家贵女）',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：公事公办、不谄媚；背地：守着自身原则，越过底线敢硬顶',
+        'vs_peer': '表面：警惕防备或带刺调侃；背地：暗中观察对方遇险时的真实品性',
+        'vs_subordinate': '表面：要求严苛少夸奖；背地：嘴硬心软、出事时暗中兜底',
+        'leverage_root': '曾被虚情假意或蠢队友坑过，只相信在真刀真枪里扛住代价的人。',
+        'shift_trigger_and_action': '亲眼见证主角在绝境里守住底线或亮出真本事时，触发「敌意松动·撤除压迫动作」：架在脖子上的剑挪开归鞘 / 把贴身底牌推过桌沿。',
+        'relation_chain_hint': '与主角构成「警惕/敌视 → 并肩试探 → 动作外化认可 → 护短默契」的高记忆点成长关系链。',
+    },
+    {
+        'id': 'atlas-power-broker',
+        'role_function': 'power_broker',
+        'title': '八面玲珑·按筹码定价的利益中间人',
+        'self_tier': '中位（横跨多阵营的信息枢纽）',
+        'gender_profile': '老成老江湖（老掌柜/百事通/掮客/资深中介）',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：恭顺圆滑、帮着传话消灾；背地：暗留上位者的把柄保命',
+        'vs_peer': '表面：称兄道弟、热心搭桥；背地：两头吃差价、绝不站死单一阵营',
+        'vs_subordinate': '表面：和气调侃、顺手给条生路；背地：专挑有潜力的年轻人低价投资',
+        'leverage_root': '靠信息差与人脉网络吃饭，谁出得起价码或未来回报更高，消息就往哪边流。',
+        'shift_trigger_and_action': '看出主角身上藏着能改写局势的大买卖时，触发「警惕瓦解·推过底牌」：把原本藏着掖着的真名录推到主角手边，改口称“合作”。',
+        'relation_chain_hint': '同时连接主角与反派双方，凭自身商业/保命逻辑合法传递关键信息，彻底解决“信息凭空掉给主角”的硬伤。',
+    },
+    {
+        'id': 'atlas-authority-figure',
+        'role_function': 'authority_figure',
+        'title': '惜字如金·只定规矩与期限的高位掌权者',
+        'self_tier': '高位（宗门长老/朝堂重臣/集团掌舵人）',
+        'gender_profile': '上位掌权者',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：克制守礼、点到为止；背地：寸土必争维护自身派系格局',
+        'vs_peer': '表面：淡然试探、礼敬三分；背地：冷眼博弈、暗分势力地盘',
+        'vs_subordinate': '表面：漠视或居高施恩、只看结果不听苦劳；背地：把下属当棋子试炼筛选可用之才',
+        'leverage_root': '站得太高、见惯了无数成败，只在乎结果是否划算，绝不浪费口舌跟弱者讲道理。',
+        'shift_trigger_and_action': '主角破开死局交出超预期结果时，触发「欣赏与刮目相看」：一直低头批阅的手停住、头一回正眼抬头叫出主角名字并赐座。',
+        'relation_chain_hint': '充当全卷格局标尺——主角从“连见他一面的资格都没有”到“被他正眼叫出名字”，让读者强烈感受到阶层跃迁爽感。',
+    },
+    {
+        'id': 'atlas-urban-low-antagonist',
+        'role_function': 'low_tier_antagonist',
+        'title': '抢功甩锅·攀附高层的职场/都市势利小主管',
+        'self_tier': '中下位（手握考评/资源审批权）',
+        'gender_profile': '通用（男/女职场中层）',
+        'genre_tags': ['GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_XIANDAI_YANQING'],
+        'excluded_genres': ['GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_LISHI', 'GENRE_WUXIA'],
+        'vs_superior': '表面：抢先邀功、满口执行力；背地：紧盯高层派系风向随时站队',
+        'vs_peer': '表面：笑脸寒暄；背地：暗中截胡客户与项目预算',
+        'vs_subordinate': '表面：轻蔑挑刺、画饼施压、克扣绩效；背地：生怕能干的下属越级取代自己',
+        'leverage_root': '自身专业能力见顶，全靠信息卡位和向上管理占着位置，最怕底层的实干主角绕过自己直通高层。',
+        'shift_trigger_and_action': '主角当着客户或大老板面拿出实打实方案/证据时，触发「轻蔑崩塌」：咖啡杯晃出褐渍、笑脸僵硬、瞬间从训斥改成“我一直很看好他”。',
+        'relation_chain_hint': '绑定 1 名上位大老板/大客户（谄媚线）+ 1 名实干主角（压制抢功→当众反杀线）。',
+    },
+)
+
+
+def _make_id(prefix: str, key: str) -> str:
+    return f'{prefix}-{hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]}'
+
+
+def ensure_builtin_atlas_and_attitudes(conn: sqlite3.Connection) -> dict[str, int]:
+    """Idempotently seed built-in Character Atlas entries & all 26 Attitude Expression cards."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'character_atlas_entries' not in tables or 'attitude_expression_cards' not in tables:
+        conn.executescript(CHARACTER_ATLAS_SCHEMA)
+    now = timestamp()
+    ins_atlas = 0
+    existing_atlas = {r[0] for r in conn.execute('SELECT id FROM character_atlas_entries')}
+    for e in BUILTIN_ATLAS_ENTRIES:
+        if e['id'] in existing_atlas:
+            continue
+        conn.execute(
+            '''INSERT INTO character_atlas_entries
+               (id, role_function, title, self_tier, gender_profile, genre_tags_json, excluded_genres_json,
+                vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action,
+                relation_chain_hint, source_kind, status, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                e['id'], e['role_function'], e['title'], e['self_tier'], e['gender_profile'],
+                encode(canonical_types(list(e.get('genre_tags') or ())) if e.get('genre_tags') else []),
+                encode(canonical_types(list(e.get('excluded_genres') or ())) if e.get('excluded_genres') else []),
+                e['vs_superior'], e['vs_peer'], e['vs_subordinate'], e['leverage_root'],
+                e['shift_trigger_and_action'], e['relation_chain_hint'], 'curated', 'approved', now, now,
+            ),
+        )
+        ins_atlas += 1
+
+    ins_att = 0
+    existing_att = {r[0] for r in conn.execute('SELECT id FROM attitude_expression_cards')}
+    for a in BUILTIN_ATTITUDE_CARDS:
+        if a['id'] in existing_att:
+            continue
+        conn.execute(
+            '''INSERT INTO attitude_expression_cards
+               (id, lineage, attitude_key, name, trigger_cognition, perceived_tier_scope, keywords_json,
+                dialogue_channel, action_channel, behavior_channel, inner_channel,
+                source_kind, status, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                a['id'], a['lineage'], a['attitude_key'], a['name'], a['trigger_cognition'],
+                a['perceived_tier_scope'], encode(a.get('keywords') or []),
+                a['dialogue_channel'], a['action_channel'], a['behavior_channel'], a['inner_channel'],
+                'curated', 'approved', now, now,
+            ),
+        )
+        ins_att += 1
+    return {'atlas_seeded': ins_atlas, 'attitudes_seeded': ins_att}
+
+
+def _atlas_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
+    rf = str(r['role_function'] or 'key_ally')
+    return {
+        'id': r['id'],
+        'role_function': rf,
+        'role_function_name': (ROLE_FUNCTION_MAP.get(rf) or {}).get('name', rf),
+        'title': r['title'],
+        'self_tier': r['self_tier'],
+        'gender_profile': r['gender_profile'],
+        'genre_tags': json.loads(r['genre_tags_json'] or '[]'),
+        'excluded_genres': json.loads(r['excluded_genres_json'] or '[]'),
+        'vs_superior': r['vs_superior'],
+        'vs_peer': r['vs_peer'],
+        'vs_subordinate': r['vs_subordinate'],
+        'leverage_root': r['leverage_root'],
+        'shift_trigger_and_action': r['shift_trigger_and_action'],
+        'relation_chain_hint': r['relation_chain_hint'],
+        'source_kind': r['source_kind'],
+        'status': r['status'],
+        'created_at': r['created_at'],
+        'updated_at': r['updated_at'],
+    }
+
+
+def _att_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
+    lin = str(r['lineage'] or 'probing_game')
+    return {
+        'id': r['id'],
+        'lineage': lin,
+        'lineage_name': (ATTITUDE_LINEAGE_MAP.get(lin) or {}).get('name', lin),
+        'attitude_key': r['attitude_key'],
+        'name': r['name'],
+        'trigger_cognition': r['trigger_cognition'],
+        'perceived_tier_scope': r['perceived_tier_scope'],
+        'keywords': json.loads(r['keywords_json'] or '[]'),
+        'dialogue_channel': r['dialogue_channel'],
+        'action_channel': r['action_channel'],
+        'behavior_channel': r['behavior_channel'],
+        'inner_channel': r['inner_channel'],
+        'source_kind': r['source_kind'],
+        'status': r['status'],
+        'created_at': r['created_at'],
+        'updated_at': r['updated_at'],
+    }
+
+
+def list_atlas_entries(
+    conn: sqlite3.Connection | None,
+    *,
+    role_function: str | None = None,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    status: str | None = 'approved',
+    limit: int = 80,
+) -> list[dict[str, Any]]:
+    """Read-only-safe list of Character Atlas entries with in-memory fallback for unseeded/RO DBs."""
+    items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    if conn is not None:
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'character_atlas_entries' in tables:
+                clauses, params = [], []
+                if status:
+                    clauses.append('status=?')
+                    params.append(status)
+                if role_function and role_function in ROLE_FUNCTION_MAP:
+                    clauses.append('role_function=?')
+                    params.append(role_function)
+                sql = 'SELECT * FROM character_atlas_entries' + (' WHERE ' + ' AND '.join(clauses) if clauses else '') + ' ORDER BY updated_at DESC'
+                for r in conn.execute(sql, params).fetchall():
+                    d = _atlas_row_to_dict(r)
+                    seen_ids.add(d['id'])
+                    items.append(d)
+        except sqlite3.Error:
+            pass
+    if not status or status == 'approved':
+        for e in BUILTIN_ATLAS_ENTRIES:
+            if e['id'] in seen_ids:
+                continue
+            if role_function and role_function in ROLE_FUNCTION_MAP and e['role_function'] != role_function:
+                continue
+            items.append({
+                **e,
+                'role_function_name': (ROLE_FUNCTION_MAP.get(e['role_function']) or {}).get('name', e['role_function']),
+                'source_kind': 'curated',
+                'status': 'approved',
+                'created_at': '',
+                'updated_at': '',
+            })
+    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if want_genres:
+            if set(item.get('excluded_genres') or ()) & want_genres:
+                continue
+            gtags = set(item.get('genre_tags') or ())
+            if gtags and not (gtags & want_genres):
+                continue
+        out.append(item)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def upsert_atlas_entry(conn: sqlite3.Connection, body: dict[str, Any]) -> dict[str, Any]:
+    ensure_builtin_atlas_and_attitudes(conn)
+    rf = str(body.get('role_function') or 'key_ally').strip()
+    if rf not in ROLE_FUNCTION_MAP:
+        rf = 'key_ally'
+    title = str(body.get('title') or '').strip()[:100]
+    if not title:
+        raise ValueError('人物图鉴条目必须包含原型名称')
+    cid = str(body.get('id') or '').strip() or _make_id('atlas', f'{rf}|{title}')
+    now = timestamp()
+    existing = conn.execute('SELECT created_at FROM character_atlas_entries WHERE id=?', (cid,)).fetchone()
+    created = existing['created_at'] if existing else now
+    gtags = canonical_types(list(body.get('genre_tags') or ())) if body.get('genre_tags') else []
+    excl = canonical_types(list(body.get('excluded_genres') or ())) if body.get('excluded_genres') else []
+    conn.execute(
+        '''INSERT OR REPLACE INTO character_atlas_entries
+           (id, role_function, title, self_tier, gender_profile, genre_tags_json, excluded_genres_json,
+            vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action,
+            relation_chain_hint, source_kind, status, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+        (
+            cid, rf, title,
+            str(body.get('self_tier') or '中位')[:60],
+            str(body.get('gender_profile') or '通用')[:60],
+            encode(gtags), encode(excl),
+            str(body.get('vs_superior') or '')[:240],
+            str(body.get('vs_peer') or '')[:240],
+            str(body.get('vs_subordinate') or '')[:240],
+            str(body.get('leverage_root') or '')[:260],
+            str(body.get('shift_trigger_and_action') or '')[:260],
+            str(body.get('relation_chain_hint') or '')[:260],
+            str(body.get('source_kind') or 'manual')[:40],
+            str(body.get('status') or 'approved'),
+            created, now,
+        ),
+    )
+    return _atlas_row_to_dict(conn.execute('SELECT * FROM character_atlas_entries WHERE id=?', (cid,)).fetchone())
+
+
+def list_attitude_cards(
+    conn: sqlite3.Connection | None,
+    *,
+    lineage: str | None = None,
+    status: str | None = 'approved',
+    limit: int = 80,
+) -> list[dict[str, Any]]:
+    """Read-only-safe list of all Attitude Expression Matrix cards."""
+    items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    if conn is not None:
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'attitude_expression_cards' in tables:
+                clauses, params = [], []
+                if status:
+                    clauses.append('status=?')
+                    params.append(status)
+                if lineage and lineage in ATTITUDE_LINEAGE_MAP:
+                    clauses.append('lineage=?')
+                    params.append(lineage)
+                sql = 'SELECT * FROM attitude_expression_cards' + (' WHERE ' + ' AND '.join(clauses) if clauses else '') + ' ORDER BY updated_at DESC'
+                for r in conn.execute(sql, params).fetchall():
+                    d = _att_row_to_dict(r)
+                    seen_ids.add(d['id'])
+                    items.append(d)
+        except sqlite3.Error:
+            pass
+    if not status or status == 'approved':
+        for a in BUILTIN_ATTITUDE_CARDS:
+            if a['id'] in seen_ids:
+                continue
+            if lineage and lineage in ATTITUDE_LINEAGE_MAP and a['lineage'] != lineage:
+                continue
+            items.append({
+                **a,
+                'lineage_name': (ATTITUDE_LINEAGE_MAP.get(a['lineage']) or {}).get('name', a['lineage']),
+                'source_kind': 'curated',
+                'status': 'approved',
+                'created_at': '',
+                'updated_at': '',
+            })
+    return items[:limit]
+
+
+def upsert_attitude_card(conn: sqlite3.Connection, body: dict[str, Any]) -> dict[str, Any]:
+    ensure_builtin_atlas_and_attitudes(conn)
+    lin = str(body.get('lineage') or 'probing_game').strip()
+    if lin not in ATTITUDE_LINEAGE_MAP:
+        lin = 'probing_game'
+    name = str(body.get('name') or '').strip()[:80]
+    if not name:
+        raise ValueError('态度表达卡必须包含名称')
+    akey = str(body.get('attitude_key') or '').strip()[:40] or _make_id('ak', name)
+    cid = str(body.get('id') or '').strip() or _make_id('att', f'{lin}|{akey}|{name}')
+    now = timestamp()
+    existing = conn.execute('SELECT created_at FROM attitude_expression_cards WHERE id=?', (cid,)).fetchone()
+    created = existing['created_at'] if existing else now
+    kws = body.get('keywords') or []
+    if isinstance(kws, str):
+        kws = [x.strip() for x in kws.replace('，', ',').split(',') if x.strip()]
+    conn.execute(
+        '''INSERT OR REPLACE INTO attitude_expression_cards
+           (id, lineage, attitude_key, name, trigger_cognition, perceived_tier_scope, keywords_json,
+            dialogue_channel, action_channel, behavior_channel, inner_channel,
+            source_kind, status, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+        (
+            cid, lin, akey, name,
+            str(body.get('trigger_cognition') or '')[:220],
+            str(body.get('perceived_tier_scope') or '通用')[:80],
+            encode([str(x).strip() for x in kws if str(x).strip()][:12]),
+            str(body.get('dialogue_channel') or '')[:240],
+            str(body.get('action_channel') or '')[:240],
+            str(body.get('behavior_channel') or '')[:240],
+            str(body.get('inner_channel') or '')[:240],
+            str(body.get('source_kind') or 'manual')[:40],
+            str(body.get('status') or 'approved'),
+            created, now,
+        ),
+    )
+    return _att_row_to_dict(conn.execute('SELECT * FROM attitude_expression_cards WHERE id=?', (cid,)).fetchone())
+
+
+def select_atlas_for_planning(
+    conn: sqlite3.Connection | None,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    *,
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Select concise, role-diverse Character Atlas references for Step 2 (`story_cards`) & Step 4."""
+    entries = list_atlas_entries(conn, genre_ids=genre_ids, status='approved', limit=40)
+    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    # Rank genre-specific matches first, then pick role-function-diverse entries
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for e in entries:
+        sc = 10
+        if e.get('source_kind') != 'curated':
+            sc += 15
+        if want_genres and (set(e.get('genre_tags') or ()) & want_genres):
+            sc += 25
+        scored.append((sc, e))
+    scored.sort(key=lambda kv: (-kv[0], kv[1]['id']))
+    picked: list[dict[str, Any]] = []
+    used_roles: set[str] = set()
+    for _sc, e in scored:
+        rf = e['role_function']
+        if rf in used_roles and len(picked) < limit - 1:
+            continue
+        used_roles.add(rf)
+        picked.append(e)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def select_attitudes_for_scene(
+    conn: sqlite3.Connection | None,
+    *,
+    scene_body: dict[str, Any] | None = None,
+    char_cards: list[dict[str, Any]] | None = None,
+    limit_base: int = 2,
+    limit_shift: int = 1,
+) -> list[dict[str, Any]]:
+    """Dynamically select 1–2 matching 4-channel attitude cards + up to 1 attitude-shift physical-action card.
+
+    Strictly grounded in the characters' OWN subjective `asymmetric_relations` (perceived_tier,
+    surface_attitude, true_attitude, attitude, knows_about_target) and scene conflict/payoff cues.
+    """
+    all_cards = list_attitude_cards(conn, status='approved', limit=80)
+    sb = scene_body or {}
+    rel_texts: list[str] = []
+    for c in (char_cards or ()):
+        body = c.get('body') if isinstance(c.get('body'), dict) else c
+        if not isinstance(body, dict):
+            continue
+        for rel in (body.get('asymmetric_relations') or ()):
+            if not isinstance(rel, dict):
+                continue
+            rel_texts.append(' '.join(
+                str(rel.get(k) or '')
+                for k in ('perceived_tier', 'surface_attitude', 'true_attitude', 'attitude', 'trust', 'knows_about_target')
+            ))
+        for k in ('current_mood', 'public_persona', 'emotional_traits', 'memory_anchor'):
+            if body.get(k):
+                rel_texts.append(str(body[k]))
+    if isinstance(sb.get('character_initial_moods'), dict):
+        rel_texts.extend(str(v) for v in sb['character_initial_moods'].values() if v)
+    scene_blob = ' '.join(
+        str(sb.get(k) or '')
+        for k in ('title', 'goal', 'conflict', 'choice', 'planned_result', 'chapter_payoff', 'arc_beat', 'emotional_arc')
+    )
+    full_blob = ' '.join(rel_texts) + ' ' + scene_blob
+
+    base_scored: list[tuple[int, dict[str, Any]]] = []
+    shift_scored: list[tuple[int, dict[str, Any]]] = []
+    for card in all_cards:
+        score = 0
+        for kw in (card.get('keywords') or ()):
+            if kw and kw in full_blob:
+                score += 12
+        if card['name'] and card['name'][:2] in full_blob:
+            score += 8
+        if card.get('source_kind') != 'curated':
+            score += 6
+        if card['lineage'] == 'attitude_shift':
+            # Prefer attitude-shift physical-action templates when payoff/arc_beat/reversal cues exist
+            if sb.get('chapter_payoff') or sb.get('arc_beat') or any(k in scene_blob for k in ('反杀', '反转', '改口', '松动', '打脸', '翻盘', '转折', '亮底牌')):
+                score += 10
+            shift_scored.append((score, card))
+        else:
+            base_scored.append((score, card))
+
+    base_scored.sort(key=lambda kv: (-kv[0], kv[1]['id']))
+    shift_scored.sort(key=lambda kv: (-kv[0], kv[1]['id']))
+
+    picked: list[dict[str, Any]] = []
+    used_lineages: set[str] = set()
+    for sc, card in base_scored:
+        if sc <= 0 and picked:
+            break
+        if card['lineage'] in used_lineages and len(picked) > 0:
+            continue
+        used_lineages.add(card['lineage'])
+        picked.append(card)
+        if len(picked) >= limit_base:
+            break
+    if limit_shift > 0 and shift_scored and shift_scored[0][0] > 0:
+        picked.append(shift_scored[0][1])
+    return picked

@@ -92,6 +92,8 @@ def compile_writer_briefing(
     length_data: dict[str, Any] | None = None
     situation_data: dict[str, Any] | None = None
     voice_data: dict[str, Any] | None = None
+    expression_craft_cards: list[dict[str, Any]] = []
+    attitude_matrix_cards: list[dict[str, Any]] = []
     scene_beat_data: dict[str, Any] | None = None
     style_ref_data: dict[str, Any] | None = None
     calibration_anchor_data: dict[str, Any] | None = None
@@ -132,6 +134,10 @@ def compile_writer_briefing(
             situation_data = parsed
         elif src == 'voice-spec' and isinstance(parsed, dict):
             voice_data = parsed
+        elif src == 'expression-craft' and isinstance(parsed, list):
+            expression_craft_cards = [row for row in parsed if isinstance(row, dict)]
+        elif src == 'attitude-matrix' and isinstance(parsed, list):
+            attitude_matrix_cards = [row for row in parsed if isinstance(row, dict)]
         elif src == 'scene-beat' and isinstance(parsed, dict):
             scene_beat_data = parsed
         elif src == 'style-reference' and isinstance(parsed, dict):
@@ -378,7 +384,10 @@ def compile_writer_briefing(
                 if not target:
                     continue
                 rel_parts = [
-                    f'态度:{rel["attitude"]}' if rel.get('attitude') else '',
+                    f'眼中位阶:{rel["perceived_tier"]}' if rel.get('perceived_tier') else '',
+                    f'表面态度:{rel["surface_attitude"]}' if rel.get('surface_attitude') else '',
+                    f'背地态度:{rel["true_attitude"]}' if rel.get('true_attitude') else '',
+                    f'态度:{rel["attitude"]}' if (rel.get('attitude') and rel.get('attitude') != rel.get('surface_attitude')) else '',
                     f'信任:{rel["trust"]}' if rel.get('trust') else '',
                     f'对其认知:{rel["knows_about_target"]}' if rel.get('knows_about_target') else '',
                 ]
@@ -451,6 +460,32 @@ def compile_writer_briefing(
         notes = voice_data.get('author_voice_notes') or voice_data.get('custom_notes')
         if notes:
             s4.append(f'- 作者语感补充：{str(notes).strip()[:200]}')
+    if expression_craft_cards:
+        s4.append('- 本场精选灵动用词与表达技巧包（按题材、出场人物身份地位与本场冲突精选；只学遣词力度、动作切口与反差手法，严禁照搬示例原句）：')
+        for ec in expression_craft_cards[:3]:
+            cat_name = str(ec.get('category_name') or ec.get('category') or '表达技巧').strip()
+            ttl = str(ec.get('title') or '').strip()
+            ptags = '、'.join(str(x) for x in (ec.get('persona_tags') or ())[:3] if str(x).strip())
+            head = f'  · 【{cat_name}｜{ttl}】' + (f'（适用：{ptags}）' if ptags else '')
+            s4.append(head)
+            if ec.get('before_ai'):
+                s4.append(f"    ❌ 原本平庸写法：{str(ec['before_ai']).strip()[:180]}")
+            if ec.get('after_craft'):
+                s4.append(f"    ✅ 灵动巧妙写法：{str(ec['after_craft']).strip()[:220]}")
+            if ec.get('why_better'):
+                s4.append(f"    💡 巧处：{str(ec['why_better']).strip()[:150]}")
+    if attitude_matrix_cards:
+        s4.append('- 本场精准角色态度表达组合（态度严格由各角色自身认知位阶触发；主角变强后不知情者仍维持旧轻蔑，亲历者则借具体物理动作外化态度骤转）：')
+        for ac in attitude_matrix_cards[:3]:
+            s4.append(f"  · 【{ac.get('name', '')}】（认知触发：{str(ac.get('trigger_cognition') or '')[:90]}）")
+            if ac.get('dialogue_channel'):
+                s4.append(f"    语言：{str(ac['dialogue_channel'])[:120]}")
+            if ac.get('action_channel'):
+                s4.append(f"    动作/距离：{str(ac['action_channel'])[:140]}")
+            if ac.get('behavior_channel'):
+                s4.append(f"    行为：{str(ac['behavior_channel'])[:120]}")
+            if ac.get('inner_channel'):
+                s4.append(f"    内心/破绽：{str(ac['inner_channel'])[:120]}")
     if scene_beat_data:
         for k, lbl in (
             ('beat_hint', '本场节拍与收束提示'),

@@ -72,6 +72,38 @@ from nw.studio.type_concepts import (
     extract_concepts_with_llm as _extract_concepts_with_llm,
     merge_concepts_into_types as _merge_concepts_into_types,
 )
+from nw.studio.corpus_audit import (
+    CRAFT_TECHNIQUE_SCHEMA,
+    audit_material_coverage as _audit_material_coverage,
+    list_craft_technique_cards as _list_craft_technique_cards,
+    reclassify_existing_materials as _reclassify_existing_materials,
+    upsert_craft_technique_card as _upsert_craft_technique_card,
+)
+from nw.studio.reverse_probe import (
+    REVERSE_PROBE_SCHEMA,
+    get_reverse_report as _get_reverse_report,
+    list_reverse_reports as _list_reverse_reports,
+    promote_reverse_gap_to_technique as _promote_reverse_gap_to_technique,
+    run_reverse_probe as _run_reverse_probe,
+)
+from nw.studio.expression_craft import (
+    EXPRESSION_CATEGORIES as _EXPRESSION_CATEGORIES,
+    EXPRESSION_CRAFT_SCHEMA,
+    PERSONA_TAG_PRESETS as _PERSONA_TAG_PRESETS,
+    ensure_builtin_expression_cards as _ensure_builtin_expression_cards,
+    list_expression_craft_cards as _list_expression_craft_cards,
+    upsert_expression_craft_card as _upsert_expression_craft_card,
+)
+from nw.studio.character_atlas import (
+    ATTITUDE_LINEAGES as _ATTITUDE_LINEAGES,
+    CHARACTER_ATLAS_SCHEMA,
+    ROLE_FUNCTIONS as _ROLE_FUNCTIONS,
+    ensure_builtin_atlas_and_attitudes as _ensure_builtin_atlas_and_attitudes,
+    list_atlas_entries as _list_atlas_entries,
+    list_attitude_cards as _list_attitude_cards,
+    upsert_atlas_entry as _upsert_atlas_entry,
+    upsert_attitude_card as _upsert_attitude_card,
+)
 
 
 SCHEMA = '''
@@ -138,6 +170,12 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             conn.executescript(CHART_RADAR_SCHEMA)
             conn.executescript(BOOK_DECONSTRUCT_SCHEMA)
             conn.executescript(TYPE_CONCEPT_SCHEMA)
+            conn.executescript(CRAFT_TECHNIQUE_SCHEMA)
+            conn.executescript(REVERSE_PROBE_SCHEMA)
+            conn.executescript(EXPRESSION_CRAFT_SCHEMA)
+            _ensure_builtin_expression_cards(conn)
+            conn.executescript(CHARACTER_ATLAS_SCHEMA)
+            _ensure_builtin_atlas_and_attitudes(conn)
         migrate_legacy(self)
         recover_corpus_jobs(self)
         from nw.studio.staging_model import recover_decompositions
@@ -716,3 +754,210 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'saved_concepts': saved_concepts,
             'synced_type_kb': synced_types,
         }
+
+    # ── Dual-Engine Super Decomposition: Full Coverage Audit + Reverse Replication Probe ──
+
+    def corpus_coverage_audit(self, *, types: list[str] | None = None) -> dict:
+        with self.connect() as conn:
+            return _audit_material_coverage(conn, self.workspace, genre_ids=types or None)
+
+    def corpus_reclassify_materials(self) -> dict:
+        with self.connect() as conn:
+            res = _reclassify_existing_materials(conn, self.workspace)
+            audit = _audit_material_coverage(conn, self.workspace)
+        return {**res, 'audit': audit}
+
+    def corpus_list_techniques(
+        self,
+        *,
+        types: list[str] | None = None,
+        step_id: str | None = None,
+        craft_dimension: str | None = None,
+        scene_slot: str | None = None,
+        usage_mode: str | None = None,
+        limit: int = 80,
+    ) -> dict:
+        with self.connect() as conn:
+            cards = _list_craft_technique_cards(
+                conn,
+                genre_ids=types or None,
+                step_id=step_id or None,
+                craft_dimension=craft_dimension or None,
+                scene_slot=scene_slot or None,
+                usage_mode=usage_mode or None,
+                limit=limit,
+            )
+        return {'techniques': cards, 'count': len(cards)}
+
+    def corpus_save_technique(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError('技法卡片数据必须是 JSON 对象')
+        with self.connect() as conn:
+            card = _upsert_craft_technique_card(
+                conn,
+                title=str(body.get('title') or ''),
+                pattern_text=str(body.get('pattern_text') or ''),
+                genre_tags=body.get('genre_tags') or [],
+                excluded_genres=body.get('excluded_genres') or [],
+                target_steps=body.get('target_steps') or [],
+                craft_dimension=str(body.get('craft_dimension') or ''),
+                scene_slot=str(body.get('scene_slot') or ''),
+                usage_mode=str(body.get('usage_mode') or ''),
+                boundary_text=str(body.get('boundary_text') or ''),
+                example_quote=str(body.get('example_quote') or ''),
+                source_kind=str(body.get('source_kind') or 'manual'),
+                source_id=str(body.get('source_id') or ''),
+                card_id=body.get('id') or None,
+            )
+        return {'technique': card}
+
+    def corpus_list_reverse_probes(self, *, limit: int = 30) -> dict:
+        with self.connect() as conn:
+            rows = _list_reverse_reports(conn, limit=limit)
+        return {'reports': rows, 'count': len(rows)}
+
+    def corpus_get_reverse_probe(self, report_id: str) -> dict:
+        with self.connect() as conn:
+            return {'report': _get_reverse_report(conn, report_id)}
+
+    def corpus_run_reverse_probe(
+        self,
+        body: dict,
+        *,
+        provider: object | None = None,
+        model: str = '',
+        params: dict | None = None,
+    ) -> dict:
+        opts = body if isinstance(body, dict) else {}
+        excerpt_text = str(opts.get('excerpt_text') or '').strip()
+        source_book_id = str(opts.get('book_id') or opts.get('source_book_id') or '').strip()
+        source_title = str(opts.get('source_title') or '').strip()
+        excerpt_title = str(opts.get('excerpt_title') or '').strip()
+        raw_genres = opts.get('genre_ids') or opts.get('types') or []
+        if isinstance(raw_genres, str):
+            raw_genres = [x.strip() for x in raw_genres.split(',') if x.strip()]
+
+        # If book_id is supplied without pasted excerpt_text, slice the requested chapter (or first story chapter)
+        if not excerpt_text and source_book_id:
+            row = self._staging_row(source_book_id)
+            source_title = source_title or str(row['title'])
+            if not raw_genres:
+                raw_genres = json.loads(row['confirmed_types_json'] or '[]') or json.loads(row['detected_types_json'] or '[]')
+            full_text = self._book_text(row)
+            chapters = json.loads(row['chapters_json'] or '[]')
+            ch_idx = int(opts.get('chapter_index') or 1)
+            if chapters and isinstance(chapters, list):
+                pick = chapters[min(max(0, ch_idx - 1), len(chapters) - 1)]
+                if isinstance(pick, dict) and isinstance(pick.get('start'), int) and isinstance(pick.get('end'), int):
+                    excerpt_text = full_text[pick['start']:pick['end']].strip()[:4000]
+                    if not excerpt_title:
+                        excerpt_title = f"{source_title} · {pick.get('title') or f'第{ch_idx}章'}"
+            if not excerpt_text:
+                excerpt_text = full_text[:3500].strip()
+
+        mode = str(opts.get('mode') or 'fast').strip().lower()
+        use_llm = bool(opts.get('use_llm', mode == 'deep'))
+        scene_slot = str(opts.get('scene_slot') or 'confrontation').strip()
+        with self.connect() as conn:
+            report = _run_reverse_probe(
+                conn,
+                excerpt_text=excerpt_text,
+                genre_ids=raw_genres,
+                scene_slot=scene_slot,
+                excerpt_title=excerpt_title,
+                source_book_id=source_book_id,
+                source_title=source_title,
+                mode=mode,
+                use_llm=use_llm,
+                provider=provider,
+                model=model,
+                params=params,
+                workspace_root=self.workspace,
+            )
+        return {'report': report}
+
+    def corpus_promote_reverse_gap(self, report_id: str, body: dict | None = None) -> dict:
+        opts = body if isinstance(body, dict) else {}
+        gap_index = int(opts.get('gap_index', 0))
+        overrides = opts.get('overrides') if isinstance(opts.get('overrides'), dict) else None
+        with self.connect() as conn:
+            res = _promote_reverse_gap_to_technique(conn, report_id, gap_index=gap_index, overrides=overrides)
+        return res
+
+    def corpus_list_expression_cards(
+        self,
+        *,
+        category: str | None = None,
+        types: list[str] | None = None,
+        persona_tag: str | None = None,
+        scene_slot: str | None = None,
+        limit: int = 100,
+    ) -> dict:
+        with self.connect() as conn:
+            cards = _list_expression_craft_cards(
+                conn,
+                category=category or None,
+                genre_ids=types or None,
+                persona_tag=persona_tag or None,
+                scene_slot=scene_slot or None,
+                limit=limit,
+            )
+        return {
+            'cards': cards,
+            'count': len(cards),
+            'categories': list(_EXPRESSION_CATEGORIES),
+            'persona_presets': list(_PERSONA_TAG_PRESETS),
+        }
+
+    def corpus_save_expression_card(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError('用词技巧卡数据必须是 JSON 对象')
+        with self.connect() as conn:
+            card = _upsert_expression_craft_card(
+                conn,
+                category=str(body.get('category') or 'dialogue_craft'),
+                title=str(body.get('title') or ''),
+                before_ai=str(body.get('before_ai') or ''),
+                after_craft=str(body.get('after_craft') or ''),
+                why_better=str(body.get('why_better') or ''),
+                persona_tags=body.get('persona_tags') or ['通用'],
+                genre_tags=body.get('genre_tags') or [],
+                excluded_genres=body.get('excluded_genres') or [],
+                scene_slots=body.get('scene_slots') or [],
+                source_kind=str(body.get('source_kind') or 'manual'),
+                source_id=str(body.get('source_id') or ''),
+                priority=int(body.get('priority') or 80),
+                card_id=body.get('id') or None,
+            )
+        return {'card': card}
+
+    def corpus_character_atlas(
+        self,
+        *,
+        role_function: str | None = None,
+        types: list[str] | None = None,
+        lineage: str | None = None,
+    ) -> dict:
+        with self.connect() as conn:
+            entries = _list_atlas_entries(conn, role_function=role_function or None, genre_ids=types or None, limit=80)
+            attitudes = _list_attitude_cards(conn, lineage=lineage or None, limit=80)
+        return {
+            'entries': entries,
+            'attitudes': attitudes,
+            'role_functions': list(_ROLE_FUNCTIONS),
+            'attitude_lineages': list(_ATTITUDE_LINEAGES),
+        }
+
+    def corpus_save_atlas_entry(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError('人物图鉴条目必须是 JSON 对象')
+        with self.connect() as conn:
+            entry = _upsert_atlas_entry(conn, body)
+        return {'entry': entry}
+
+    def corpus_save_attitude_card(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError('态度表达卡必须是 JSON 对象')
+        with self.connect() as conn:
+            card = _upsert_attitude_card(conn, body)
+        return {'attitude': card}

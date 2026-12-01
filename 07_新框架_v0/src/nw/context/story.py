@@ -100,6 +100,22 @@ def _filter_settings_for_pov(settings: list[dict], scene_body: dict, pov: str) -
                                                'world_binding', 'speech_and_habits', 'memory_anchor', 'ooc_redline',
                                                'situation', 'physical_state', 'ability_limits',
                                                'current_state', 'current_mood') if key in body}
+            # Expose ONLY observable outward demeanor (`perceived_tier`, `surface_attitude`, `attitude`)
+            # toward present characters without leaking non-POV private `true_attitude` or hidden knowledge!
+            raw_rels = card['body'].get('asymmetric_relations')
+            if isinstance(raw_rels, list) and raw_rels:
+                obs_rels = []
+                for rel in raw_rels[:6]:
+                    if not isinstance(rel, dict):
+                        continue
+                    obs = {
+                        k: rel[k] for k in ('target_id', 'target_name', 'perceived_tier', 'surface_attitude', 'attitude')
+                        if rel.get(k)
+                    }
+                    if obs.get('target_id') or obs.get('target_name'):
+                        obs_rels.append(obs)
+                if obs_rels:
+                    body['asymmetric_relations'] = obs_rels
         elif card['kind'] == 'scene':
             body = _pov_goals(body, pov)
         elif card['kind'] == 'world' and scene_body.get('narrative_person') and 'history' in body:
@@ -141,6 +157,12 @@ class StoryProvider:
         if project.get('voice_spec'):
             items.append(ContextItem('voice-spec', canonical(project['voice_spec']),
                                      '本书语感规范卡（6维可执行语言指令 + 防漂移红线 + 本场正反微对照）'))
+        if project.get('expression_craft'):
+            items.append(ContextItem('expression-craft', canonical(project['expression_craft']),
+                                     '本场精选灵动用词与表达正反对照（2–3条，按题材/身份/场景匹配，只学手法严禁照搬原句）'))
+        if project.get('attitude_matrix'):
+            items.append(ContextItem('attitude-matrix', canonical(project['attitude_matrix']),
+                                     '本场精准角色态度四通道表达组合（按各角色自身主观认知位阶触发，含动作外化态度骤转）'))
         if project.get('scene_beat'):
             items.append(ContextItem('scene-beat', canonical(project['scene_beat']),
                                      '本场节奏节拍与章末钩子提示（精简2-3行，不塞宏观大纲）'))
@@ -564,6 +586,59 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                     optional_parts.insert(0, ('verified_excerpts', vex_packet))
             except Exception:
                 pass
+        try:
+            from nw.studio.expression_craft import select_expression_craft_for_scene
+            g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids
+            expr_cards = select_expression_craft_for_scene(
+                eff_library_conn,
+                genre_ids=g_ids or (),
+                scene_body=scene_body_filtered,
+                char_cards=[c for c in filtered_settings if c.get('kind') == 'character'],
+                limit=3,
+            )
+            if expr_cards:
+                optional_parts.insert(0, ('expression_craft', [
+                    {
+                        'id': ec['id'],
+                        'category': ec['category'],
+                        'category_name': ec['category_name'],
+                        'title': ec['title'],
+                        'persona_tags': ec.get('persona_tags') or [],
+                        'before_ai': ec['before_ai'],
+                        'after_craft': ec['after_craft'],
+                        'why_better': ec['why_better'],
+                    }
+                    for ec in expr_cards
+                ]))
+        except Exception:
+            pass
+        try:
+            from nw.studio.character_atlas import select_attitudes_for_scene
+            att_cards = select_attitudes_for_scene(
+                eff_library_conn,
+                scene_body=scene_body_filtered,
+                char_cards=[c for c in filtered_settings if c.get('kind') == 'character'],
+                limit_base=2,
+                limit_shift=1,
+            )
+            if att_cards:
+                optional_parts.insert(0, ('attitude_matrix', [
+                    {
+                        'id': ac['id'],
+                        'lineage': ac['lineage'],
+                        'lineage_name': ac['lineage_name'],
+                        'name': ac['name'],
+                        'trigger_cognition': ac.get('trigger_cognition', ''),
+                        'perceived_tier_scope': ac.get('perceived_tier_scope', ''),
+                        'dialogue_channel': ac.get('dialogue_channel', ''),
+                        'action_channel': ac.get('action_channel', ''),
+                        'behavior_channel': ac.get('behavior_channel', ''),
+                        'inner_channel': ac.get('inner_channel', ''),
+                    }
+                    for ac in att_cards
+                ]))
+        except Exception:
+            pass
         try:
             from nw.author_memory import query_merged_author_memory
             g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids

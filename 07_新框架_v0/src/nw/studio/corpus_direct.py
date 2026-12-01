@@ -378,6 +378,9 @@ def _extract_messages(span: dict[str, Any], chapter_text: str, tracks: list[str]
         '  "observations": [\n'
         '    {\n'
         '      "track": "必须是下方 tracks 中的 id 之一",\n'
+        '      "craft_dimension": "opening_hook | verbal_duel | inner_monologue_shift | spatial_camera | transition_craft | payoff_chain | plot_turn_design | diction_cadence",\n'
+        '      "scene_slot": "opening | confrontation | dialogue | action_reveal | emotional_shock | transition | payoff | climax | twist | foreshadow | hook | daily_light | voice | pacing",\n'
+        '      "usage_mode": "write_technique | hard_guardrail | review_check",\n'
         '      "title": "简明写法标题（<=36字，不带原作人名地名）",\n'
         '      "what_happened": "本章具体事件、选择与结果（<=120字）",\n'
         '      "function_effect": "作用性：在故事中解决什么问题、引发何种读者效果或限制（<=120字）",\n'
@@ -445,11 +448,22 @@ def _validate_extract(raw: dict[str, Any], content: str, span: dict[str, Any], a
                 verified_quotes.append({'start': loc[0], 'end': loc[1], 'quote': content[loc[0]:loc[1]]})
         if not title or not verified_quotes or not (pattern or effect):
             continue
+        from nw.studio.corpus_audit import (
+            MICRO_CRAFT_MAP, SCENE_SLOT_LABELS, infer_craft_dimension, infer_scene_slot, infer_usage_mode,
+        )
+        raw_dim = str(row.get('craft_dimension') or '').strip()
+        dim = raw_dim if raw_dim in MICRO_CRAFT_MAP else infer_craft_dimension(f'{title} {pattern} {effect}', track=track)
+        raw_slot = str(row.get('scene_slot') or '').strip()
+        slot = raw_slot if raw_slot in SCENE_SLOT_LABELS else infer_scene_slot(dim, f'{title} {pattern}')
+        usage = infer_usage_mode(f'{title} {pattern} {boundary}', explicit=str(row.get('usage_mode') or '').strip())
         obs_out.append({
             'unit_id': span['unit_id'],
             'chapter_index': span['story_chapter_index'],
             'chapter_title': span['title'],
             'track': track,
+            'craft_dimension': dim,
+            'scene_slot': slot,
+            'usage_mode': usage,
             'title': title,
             'what_happened': what or effect,
             'function_effect': effect or what,
@@ -1605,6 +1619,40 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                     )
                     if saved_gc:
                         state['published_type_concepts'] = [{'type_id': c['type_id'], 'version': c['version']} for c in saved_gc]
+                        conn.execute(
+                            'UPDATE corpus_jobs SET state_json=?,updated_at=? WHERE id=?',
+                            (encode(state), now, job['id']),
+                        )
+                except Exception:
+                    pass
+            # Publish 4D-routed micro-craft technique cards (`craft_technique_cards`) with 0 extra LLM calls!
+            if all_obs:
+                try:
+                    from nw.studio.corpus_audit import upsert_craft_technique_card
+                    saved_techs = 0
+                    for idx, obs in enumerate(all_obs[:24], 1):
+                        tr_info = TARGETED_TRACKS.get(str(obs.get('track') or ''), {})
+                        q_txt = ''
+                        if obs.get('quotes') and isinstance(obs['quotes'][0], dict):
+                            q_txt = str(obs['quotes'][0].get('quote') or '')[:220]
+                        upsert_craft_technique_card(
+                            conn,
+                            title=str(obs.get('title') or f'拆解技法{idx}'),
+                            pattern_text=str(obs.get('reusable_pattern') or obs.get('function_effect') or ''),
+                            genre_tags=confirmed_types,
+                            target_steps=tr_info.get('target_steps') or ['draft_chapter'],
+                            craft_dimension=str(obs.get('craft_dimension') or ''),
+                            scene_slot=str(obs.get('scene_slot') or ''),
+                            usage_mode=str(obs.get('usage_mode') or ''),
+                            boundary_text=str(obs.get('boundary') or ''),
+                            example_quote=q_txt,
+                            source_kind='targeted_decomp',
+                            source_id=f"{job['book_id']}:v{version}:o{idx}",
+                            ts=now,
+                        )
+                        saved_techs += 1
+                    if saved_techs:
+                        state['published_craft_techniques_count'] = saved_techs
                         conn.execute(
                             'UPDATE corpus_jobs SET state_json=?,updated_at=? WHERE id=?',
                             (encode(state), now, job['id']),

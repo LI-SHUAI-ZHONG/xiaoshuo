@@ -1,8 +1,17 @@
 import {api,enc} from '../api.js';
 import {renderCorpus} from './corpus.js';
+import {renderCoverageAudit,renderReverseLab,renderExpressionPack,renderCharacterAtlas} from './corpus_lab.js';
 import {$,esc,icon,loading,modal,busy,toast,number} from '../ui.js';
 
-const tabs=[['queued','待拆解'],['running','拆解中'],['materials','小说拆解资料']];
+const tabs=[
+  ['queued','待拆解'],
+  ['running','拆解中'],
+  ['materials','小说拆解资料'],
+  ['coverage','资料覆盖体检'],
+  ['expression','灵动用词技巧包'],
+  ['atlas','人物图鉴与态度库'],
+  ['reverse','反推压测实验室'],
+];
 const activeJob=status=>['pending','running'].includes(status);
 const jobLabels={pending:'正在启动',running:'正在拆解',paused:'已暂停',failed:'拆解失败'};
 
@@ -43,7 +52,7 @@ export async function render(ctx){
   }
 
   const selected=tabs.some(([key])=>key===ctx.params.get('tab'))?ctx.params.get('tab'):'queued';
-  ctx.sidebar('预存库',tabs.map(([key,label])=>[`staging?tab=${key}`,label,key==='materials'?'layers':'inbox']));
+  ctx.sidebar('预存库',tabs.map(([key,label])=>[`staging?tab=${key}`,label,key==='materials'?'layers':key==='coverage'?'check':key==='reverse'?'search':'inbox']));
   ctx.content.innerHTML=`<div class="page">
     <div class="page-heading"><h1>预存库</h1><button class="button" id="importBooks">${icon('plus')} 导入小说</button></div>
     <nav class="tabs corpus-tabs" id="stagingTabs" aria-label="预存库分类"></nav>
@@ -53,6 +62,25 @@ export async function render(ctx){
   let timer;
   ctx.onCleanup(()=>clearTimeout(timer));
 
+  function paintTabs(counts={}){
+    navigation.innerHTML=tabs.map(([key,label])=>`<a class="${selected===key?'active':''}" href="#/staging?tab=${key}" ${selected===key?'aria-current="page"':''}>${label}${counts[key]!==undefined?` <span>${counts[key]}</span>`:''}</a>`).join('');
+  }
+
+  if(selected==='coverage'||selected==='expression'||selected==='atlas'||selected==='reverse'){
+    paintTabs();
+    $('#importBooks',ctx.content).onclick=()=>openImport(async()=>{});
+    if(selected==='coverage'){
+      await renderCoverageAudit(list,ctx);
+    }else if(selected==='expression'){
+      await renderExpressionPack(list,ctx);
+    }else if(selected==='atlas'){
+      await renderCharacterAtlas(list,ctx);
+    }else{
+      await renderReverseLab(list,ctx,{prefillBookId:ctx.params.get('book')||''});
+    }
+    return;
+  }
+
   function paint(books){
     const included=books.filter(book=>book.status!=='rejected');
     const partitions={
@@ -61,7 +89,7 @@ export async function render(ctx){
       running:included.filter(book=>activeJob(book.job_status)||book.status==='decomposing'),
       materials:included.filter(book=>book.has_decomposition),
     };
-    navigation.innerHTML=tabs.map(([key,label])=>`<a class="${selected===key?'active':''}" href="#/staging?tab=${key}" ${selected===key?'aria-current="page"':''}>${label} <span>${partitions[key].length}</span></a>`).join('');
+    paintTabs({queued:partitions.queued.length,running:partitions.running.length,materials:partitions.materials.length});
     const rows=partitions[selected],scroll=list.querySelector('.staging-book-list')?.scrollTop||0;
     const noBooks={queued:'暂无待拆解小说',running:'暂无正在拆解的小说',materials:'暂无已拆解小说'};
     list.innerHTML=rows.length?`<ul class="staging-book-list" tabindex="0" aria-label="${tabs.find(([key])=>key===selected)[1]}书名列表">${rows.map(book=>{
