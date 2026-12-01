@@ -332,6 +332,8 @@ class ProductionRoutes:
                     data = lib.radar_title_workshop(body, provider=prov, model=cfg.model, params=dict(cfg.params))
                 else:
                     data = lib.radar_title_workshop(body)
+            elif segs[1] == 'send-to-staging':
+                data = lib.radar_send_to_staging(body)
         elif len(segs) == 3 and segs[:2] == ['kb', 'types']:
             data = lib.save_type(segs[2], body)
         elif len(segs) == 4 and segs[:2] == ['kb', 'types'] and segs[3] == 'sync-corpus':

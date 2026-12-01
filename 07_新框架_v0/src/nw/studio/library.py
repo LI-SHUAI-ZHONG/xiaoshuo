@@ -46,13 +46,19 @@ from nw.studio.chart_radar import (
     CHART_RADAR_SCHEMA,
     PLATFORMS as RADAR_PLATFORMS,
     aggregate_chart_snapshots as _aggregate_chart_snapshots,
+    attach_staging_links as _attach_staging_links,
     diff_chart_snapshots as _diff_chart_snapshots,
     fetch_live_chart as _fetch_live_chart,
+    fetch_public_book_sample as _fetch_public_book_sample,
+    format_radar_book_text as _format_radar_book_text,
     generate_topic_decisions as _generate_topic_decisions,
     get_chart_snapshot as _get_chart_snapshot,
     list_chart_snapshots as _list_chart_snapshots,
     list_topic_decisions as _list_topic_decisions,
+    map_platform_genre_to_type_ids as _map_platform_genre_to_type_ids,
+    normalize_platform_id as _normalize_platform_id,
     parse_chart_import as _parse_chart_import,
+    platform_display_name as _platform_display_name,
     save_chart_snapshot as _save_chart_snapshot,
 )
 from nw.studio.book_deconstructor import (
@@ -364,6 +370,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             snapshots = _list_chart_snapshots(conn, platform=platform, limit=40)
             aggregation = _aggregate_chart_snapshots(conn, platform=platform) if snapshots else {'snapshot_count': 0, 'skipped_duplicates': [], 'platforms': []}
             topics = _list_topic_decisions(conn, limit=30)
+            _attach_staging_links(conn, aggregation=aggregation, topics=topics)
         return {
             'platforms': list(RADAR_PLATFORMS.values()),
             'playbooks': list_platform_playbooks(),
@@ -387,7 +394,139 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
     def radar_snapshot_detail(self, snapshot_id: str) -> dict:
         with self.connect() as conn:
-            return _get_chart_snapshot(conn, snapshot_id)
+            snap = _get_chart_snapshot(conn, snapshot_id)
+            _attach_staging_links(conn, entries=snap.get('entries'))
+            return snap
+
+    def radar_send_to_staging(self, body: dict, *, fetcher: object | None = None) -> dict:
+        """Download public free trial chapters (or accept pasted/uploaded text) from a Radar book and send directly into Staging for decomposition."""
+        import re as _re
+        if not isinstance(body, dict):
+            raise ValueError('请求体必须是对象')
+        title = str(body.get('title') or '').strip()
+        if not title:
+            raise ValueError('书名不能为空')
+        author = str(body.get('author') or '').strip()
+        platform = str(body.get('platform') or '').strip()
+        pid = _normalize_platform_id(platform) if platform else 'custom'
+        pname = _platform_display_name(pid, fallback=platform)
+        book_url = str(body.get('book_url') or '').strip()
+        desc_text = str(body.get('desc_text') or '').strip()
+        genre_raw = str(body.get('genre_raw') or '').strip()
+        raw_types = body.get('types') or body.get('mapped_type_ids') or []
+        if isinstance(raw_types, str):
+            raw_types = [t.strip() for t in raw_types.split(',') if t.strip()]
+        valid_type_map = catalog.type_map()
+        confirmed_types = [t for t in catalog.canonical_types(list(raw_types)) if t in valid_type_map]
+        if not confirmed_types and genre_raw:
+            confirmed_types = [t for t in _map_platform_genre_to_type_ids(genre_raw) if t in valid_type_map]
+
+        pasted_text = str(body.get('text') or '').strip()
+        mode = str(body.get('mode') or ('text' if pasted_text else 'fetch')).strip().lower()
+        max_chapters = int(body.get('max_chapters') or 8)
+        grade = str(body.get('grade') or 'A').strip().upper()
+        if grade not in ('S', 'A', 'B'):
+            grade = 'A'
+
+        chapters_fetched = 0
+        stopped_at_vip = False
+        source_note = ''
+        if mode == 'fetch' and not pasted_text:
+            fetched = _fetch_public_book_sample(
+                title=title,
+                author=author,
+                platform=platform,
+                book_url=book_url,
+                desc_text=desc_text,
+                max_chapters=max_chapters,
+                fetcher=fetcher,
+            )
+            if not fetched.get('ok'):
+                return {
+                    'ok': False,
+                    'blocked': bool(fetched.get('blocked')),
+                    'needs_manual_text': True,
+                    'reason': str(fetched.get('reason') or '未能自动抓取公开试读章节，请改为粘贴正文或上传本地 TXT'),
+                    'prefill': {
+                        'title': title,
+                        'author': author,
+                        'platform': pid,
+                        'platform_name': pname,
+                        'book_url': book_url,
+                        'desc_text': str(fetched.get('intro') or desc_text),
+                        'mapped_type_ids': confirmed_types,
+                    },
+                }
+            final_text = fetched['text']
+            chapters_fetched = int(fetched.get('chapters_fetched') or 0)
+            stopped_at_vip = bool(fetched.get('stopped_at_vip'))
+            source_note = str(fetched.get('source_note') or f'扫榜雷达公开免费试读抓取（{pname}）')
+            extent = 'partial' if (stopped_at_vip or chapters_fetched > 0) else 'complete'
+        else:
+            if not pasted_text:
+                raise ValueError('请提供要导入的小说试读正文或本地文件内容')
+            final_text = _format_radar_book_text(
+                title=title,
+                author=author,
+                platform_name=pname,
+                book_url=book_url,
+                desc_text=desc_text,
+                raw_body=pasted_text,
+            )
+            source_note = f'扫榜雷达联动导入（{pname}）'
+            extent = str(body.get('extent') or 'partial')
+
+        safe_stem = _re.sub(r'[\\/:*?"<>|\r\n]+', '_', title)[:80] or '雷达导入小说'
+        imported = self.import_book(
+            {'title': title, 'filename': f'{safe_stem}.txt', 'text': final_text},
+            queue_for_decomposition=True,
+        )
+        book_id = imported['id']
+        duplicate = bool(imported.get('duplicate'))
+        auto_typed = False
+        if confirmed_types and not imported.get('confirmed_types'):
+            try:
+                imported = self.review_book(book_id, {
+                    'decision': 'approve',
+                    'types': confirmed_types,
+                    'grade': grade,
+                    'decompose': True,
+                    'note': source_note,
+                })
+                auto_typed = True
+            except ValueError:
+                pass
+        else:
+            auto_typed = bool(imported.get('confirmed_types'))
+
+        started_job = None
+        auto_decompose_error = ''
+        if bool(body.get('auto_decompose')) and imported.get('confirmed_types'):
+            try:
+                started_job = self.decompose_book(book_id, {
+                    'mode': 'targeted',
+                    'options': {
+                        'extent': extent if extent in ('complete', 'partial', 'unknown') else 'partial',
+                        'note': source_note,
+                        'auto_approve': True,
+                    },
+                })
+            except Exception as exc:
+                auto_decompose_error = str(exc)
+
+        book = self.get_staging(book_id, include_text=False)
+        return {
+            'ok': True,
+            'book': book,
+            'duplicate': duplicate,
+            'chapters_fetched': chapters_fetched,
+            'stopped_at_vip': stopped_at_vip,
+            'auto_typed': auto_typed,
+            'job': started_job,
+            'auto_decompose_error': auto_decompose_error,
+            'source_note': source_note,
+            'next_hash': f'#/staging/{book_id}?view=jobs',
+        }
 
     def radar_fetch_live(self, body: dict) -> dict:
         platform = str(body.get('platform') or 'qidian').strip()

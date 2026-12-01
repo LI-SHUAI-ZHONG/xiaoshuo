@@ -19,12 +19,14 @@ import csv
 import hashlib
 from html import unescape
 import io
+import ipaddress
 import json
 import re
 import sqlite3
 from statistics import median
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -1377,6 +1379,10 @@ def aggregate_chart_snapshots(
                     {
                         'title': b['title'],
                         'author': b['author'],
+                        'platform': pid,
+                        'platform_name': pname,
+                        'genre_raw': b['genre_raw'],
+                        'mapped_type_ids': list(b.get('mapped_type_ids') or ()),
                         'best_rank': b['best_rank'],
                         'heat': _heat_of(b),
                         'heat_label': format_cn_number(_heat_of(b)),
@@ -1384,8 +1390,9 @@ def aggregate_chart_snapshots(
                         'words_label': format_cn_number(b['words']),
                         'tags': b['tags'][:4],
                         'lists': b['lists'],
-                        'desc_text': b['desc_text'][:90],
+                        'desc_text': b['desc_text'][:180],
                         'book_url': b['book_url'],
+                        'book_key': b['book_key'],
                     }
                     for b in gbooks_sorted[:top_reps]
                 ],
@@ -1402,11 +1409,17 @@ def aggregate_chart_snapshots(
             {
                 'title': b['title'],
                 'author': b['author'],
+                'platform': pid,
+                'platform_name': pname,
                 'genre': b['genre_raw'],
+                'mapped_type_ids': list(b.get('mapped_type_ids') or ()),
                 'lists': b['lists'],
                 'list_count': len(b['lists']),
                 'in_new_list': b['in_new_list'],
                 'heat_label': format_cn_number(_heat_of(b)),
+                'desc_text': b['desc_text'][:180],
+                'book_url': b['book_url'],
+                'book_key': b['book_key'],
             }
             for b in sorted(
                 (b for b in uniq if len(b['lists']) >= 2),
@@ -1519,9 +1532,14 @@ def diff_chart_snapshots(
                     new_entrants.append({
                         'title': e['title'],
                         'author': e['author'],
+                        'platform': pid,
+                        'platform_name': cp['platform_name'],
                         'genre': e['genre_raw'],
+                        'mapped_type_ids': list(e.get('mapped_type_ids') or ()),
                         'rank': e['rank'],
                         'list_name': snap['list_name'],
+                        'book_url': e.get('book_url') or '',
+                        'desc_text': (e.get('desc_text') or '')[:160],
                     })
 
         new_entrants.sort(key=lambda x: (x['rank'], x['title']))
@@ -1620,7 +1638,17 @@ def generate_topic_decisions(
             tag_str = ' + '.join(top_tags[:3]) if top_tags else '强冲突切入'
             primary_gid = g['mapped_type_ids'][0] if g['mapped_type_ids'] else ''
             benchmarks = [
-                {'title': r['title'], 'author': r['author'], 'platform': p['platform_name'], 'heat': r['heat_label']}
+                {
+                    'title': r['title'],
+                    'author': r['author'],
+                    'platform': p['platform_name'],
+                    'platform_id': p['platform'],
+                    'heat': r['heat_label'],
+                    'genre_raw': g['genre'],
+                    'mapped_type_ids': list(r.get('mapped_type_ids') or g['mapped_type_ids'] or ()),
+                    'book_url': r.get('book_url') or '',
+                    'desc_text': r.get('desc_text') or '',
+                }
                 for r in reps[:2]
             ]
             candidates.append({
@@ -1751,3 +1779,532 @@ def backfill_topic_verification(
         refreshed = conn.execute('SELECT * FROM topic_decisions WHERE id=?', (row['id'],)).fetchone()
         updated.append(_row_to_topic(refreshed))
     return updated
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Radar -> Staging Bridge: Public Free-Chapter Fetcher & Staging Status Index
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _validate_public_http_url(url: str, *, allow_local: bool = False) -> str:
+    """Ensure book URL is strictly public http/https (prevents file:// and local SSRF)."""
+    cleaned = str(url or '').strip()
+    if not cleaned:
+        return ''
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        raise ValueError('仅支持公开 http/https 链接')
+    if not allow_local:
+        host = (parsed.hostname or '').strip().lower()
+        if host in ('localhost', '127.0.0.1', '::1', '0.0.0.0') or host.endswith('.local'):
+            raise ValueError('不允许抓取本机或内网地址')
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                raise ValueError('不允许抓取内网或保留地址')
+        except ValueError as exc:
+            if '不允许' in str(exc):
+                raise
+    return cleaned
+
+
+def _has_pua_obfuscation(text: str) -> bool:
+    """Detect custom anti-spider private-use-area webfont glyphs without trying to crack them."""
+    chars = [c for c in (text or '') if not c.isspace()]
+    if not chars:
+        return False
+    pua = sum(1 for c in chars if 0xE000 <= ord(c) <= 0xF8FF)
+    return pua >= 12 or (len(chars) >= 60 and pua / len(chars) >= 0.03)
+
+
+def _decode_web_bytes(raw: bytes, *, prefer_gb: bool = False) -> str:
+    order = ('gb18030', 'utf-8') if prefer_gb else ('utf-8', 'gb18030')
+    for enc in order:
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode('utf-8', errors='replace')
+
+
+def _html_paragraphs_to_text(html_fragment: str) -> str:
+    cleaned = re.sub(r'<(script|style|noscript)[^>]*>[\s\S]*?</\1>', '', str(html_fragment or ''), flags=re.IGNORECASE)
+    cleaned = re.sub(r'<br\s*/?>', '\n', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'</p\s*>', '\n', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'</div\s*>', '\n', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'<[^>]+>', '', cleaned)
+    cleaned = unescape(cleaned)
+    lines = [re.sub(r'[ \t\u3000]+', ' ', ln).strip() for ln in cleaned.splitlines()]
+    lines = [ln for ln in lines if ln and not re.match(r'^(?:作者有话说|求收藏|求推荐|求月票|上一章|下一章|返回目录|加入书架)$', ln)]
+    return '\n'.join(lines).strip()
+
+
+def _detect_platform_from_url(url: str, fallback: str = '') -> str:
+    host = (urlparse(url).hostname or '').lower() if url else ''
+    if 'qidian.com' in host:
+        return 'qidian'
+    if 'jjwxc.net' in host:
+        return 'jjwxc'
+    if 'qimao.com' in host:
+        return 'qimao'
+    if 'fanqienovel.com' in host or 'fanqiesdk.com' in host:
+        return 'fanqie'
+    if 'ciweimao.com' in host:
+        return 'ciweimao'
+    return normalize_platform_id(fallback) if fallback else 'custom'
+
+
+def format_radar_book_text(
+    *,
+    title: str,
+    author: str = '',
+    platform_name: str = '',
+    book_url: str = '',
+    desc_text: str = '',
+    chapters: list[tuple[str, str]] | None = None,
+    raw_body: str = '',
+) -> str:
+    """Format fetched or pasted book content with clean metadata header for staging import."""
+    body = (raw_body or '').strip()
+    if chapters:
+        blocks: list[str] = []
+        for idx, (ch_title, ch_text) in enumerate(chapters, start=1):
+            t = str(ch_title or '').strip()
+            if not re.match(r'^(?:第[〇零一二三四五六七八九十百千万两\d]+[卷部篇章回节]|#{1,6}\s)', t):
+                t = f'第{idx}章 {t}' if t else f'第{idx}章'
+            blocks.append(f'{t}\n{ch_text.strip()}')
+        body = '\n\n'.join(blocks)
+    if re.match(r'^书籍信息\b', body):
+        return body
+    header_lines = ['书籍信息', f'书名：{title.strip()}']
+    if author.strip():
+        header_lines.append(f'作者：{author.strip()}')
+    if platform_name.strip():
+        header_lines.append(f'来源平台：{platform_name.strip()}')
+    if book_url.strip():
+        header_lines.append(f'公开链接：{book_url.strip()}')
+    if desc_text.strip():
+        header_lines.append(f'【简介】{re.sub(r"\s+", " ", desc_text).strip()[:500]}')
+    return '\n'.join(header_lines) + '\n\n' + body + '\n'
+
+
+def _extract_qidian_ssr(html: str) -> dict[str, Any] | None:
+    m = re.search(
+        r'<script[^>]+id=["\']vite-plugin-ssr_pageContext["\'][^>]*>([\s\S]*?)</script>',
+        html or '',
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except ValueError:
+        return None
+
+
+def fetch_public_book_sample(
+    *,
+    title: str,
+    author: str = '',
+    platform: str = '',
+    book_url: str = '',
+    desc_text: str = '',
+    max_chapters: int = 8,
+    timeout: int = 15,
+    fetcher: Any | None = None,
+) -> dict[str, Any]:
+    """Fetch publicly accessible free trial chapters via plain HTTP (zero CAPTCHA/paywall/font bypass).
+
+    Stops immediately at the first VIP/locked chapter, CAPTCHA challenge, or anti-spider font
+    obfuscation and returns transparent status so the UI can guide paste/file import cleanly.
+    """
+    clean_title = str(title or '').strip()
+    if not clean_title:
+        raise ValueError('书名不能为空')
+    clean_url = _validate_public_http_url(book_url, allow_local=(fetcher is not None))
+    if not clean_url:
+        return {
+            'ok': False,
+            'blocked': False,
+            'needs_manual_text': True,
+            'reason': '该榜单条目没有公开书籍链接（如手工粘贴榜单），请直接粘贴公开试读正文或上传本地 TXT 导入。',
+        }
+    cap = max(1, min(20, int(max_chapters or 8)))
+    pid = _detect_platform_from_url(clean_url, fallback=platform)
+    pname = platform_display_name(pid, fallback=platform)
+    http_get = fetcher or (lambda u, h, t: _http_get_bytes(u, headers=h, timeout=t))
+
+    def _fail(reason: str, *, blocked: bool = True, intro: str = '') -> dict[str, Any]:
+        return {
+            'ok': False,
+            'blocked': blocked,
+            'needs_manual_text': True,
+            'reason': reason,
+            'platform': pid,
+            'platform_name': pname,
+            'intro': intro or desc_text,
+        }
+
+    try:
+        # Direct plain-text / markdown public link
+        if re.search(r'\.(?:txt|md)(?:\?.*)?$', clean_url, re.IGNORECASE):
+            status, _, raw = http_get(clean_url, _DESKTOP_HEADERS, timeout)
+            if status != 200:
+                return _fail(f'公开文本链接返回 HTTP {status}')
+            txt = _decode_web_bytes(raw)
+            if '<html' in txt[:600].lower():
+                return _fail('目标链接返回 HTML 页面而非纯文本，请改用粘贴或本地 TXT 导入')
+            if block := _detect_captcha_block(txt):
+                return _fail(block)
+            if _has_pua_obfuscation(txt):
+                return _fail('目标文本包含字体混淆字符，遵循合规原则不破解，请改用本地 TXT 导入')
+            full = format_radar_book_text(
+                title=clean_title, author=author, platform_name=pname,
+                book_url=clean_url, desc_text=desc_text, raw_body=txt,
+            )
+            return {
+                'ok': True, 'title': clean_title, 'author': author, 'platform': pid,
+                'platform_name': pname, 'chapters_fetched': 0, 'stopped_at_vip': False,
+                'words': len(re.sub(r'\s', '', full)), 'text': full,
+                'source_note': f'扫榜雷达公开文本直链导入（{pname}）',
+            }
+
+        chapters: list[tuple[str, str]] = []
+        intro = desc_text
+        stopped_at_vip = False
+
+        if pid == 'qidian':
+            bid_m = re.search(r'/book/(\d+)', clean_url)
+            if not bid_m:
+                return _fail('未能从起点链接识别书籍 ID，请改用粘贴或本地 TXT 导入', blocked=False)
+            bid = bid_m.group(1)
+            cat_url = f'https://m.qidian.com/book/{bid}/catalog/'
+            status, _, raw = http_get(cat_url, _MOBILE_HEADERS, timeout)
+            if status != 200:
+                return _fail(f'起点目录页返回 HTTP {status}（可能触发风控），请改用粘贴或本地 TXT 导入')
+            html = _decode_web_bytes(raw)
+            if block := _detect_captcha_block(html):
+                return _fail(block)
+            ctx = _extract_qidian_ssr(html)
+            if not ctx:
+                return _fail('起点公开目录页未返回 SSR 数据（可能触发风控或改版），请改用粘贴或本地 TXT 导入')
+            pdata = ctx.get('pageContext', {}).get('pageProps', {}).get('pageData', {}) or {}
+            book_info = pdata.get('bookInfo') or {}
+            intro = str(book_info.get('desc') or book_info.get('intro') or intro).strip()
+            author = author or str(book_info.get('authorName') or book_info.get('bAuth') or '').strip()
+            volumes = pdata.get('vs') or pdata.get('volumes') or []
+            free_list: list[tuple[str, str]] = []
+            for vol in volumes:
+                if not isinstance(vol, dict):
+                    continue
+                if vol.get('vS') in (1, True) or vol.get('isVip') is True:
+                    stopped_at_vip = True
+                    break
+                for ch in (vol.get('cs') or vol.get('chapters') or ()):
+                    if not isinstance(ch, dict):
+                        continue
+                    is_vip = (ch.get('sS') == 0) or bool(ch.get('isVip')) or (ch.get('isFree') is False)
+                    if is_vip:
+                        stopped_at_vip = True
+                        break
+                    cid = str(ch.get('id') or ch.get('chapterId') or '').strip()
+                    cname = str(ch.get('cN') or ch.get('chapterName') or '').strip()
+                    if cid:
+                        free_list.append((cid, cname))
+                    if len(free_list) >= cap:
+                        break
+                if len(free_list) >= cap or stopped_at_vip:
+                    break
+            for cid, cname in free_list[:cap]:
+                ch_url = f'https://m.qidian.com/chapter/{bid}/{cid}/'
+                st, _, ch_raw = http_get(ch_url, _MOBILE_HEADERS, timeout)
+                if st != 200:
+                    break
+                ch_html = _decode_web_bytes(ch_raw)
+                if _detect_captcha_block(ch_html):
+                    if not chapters:
+                        return _fail('起点章节页触发风控/验证，系统绝不绕过，请改用粘贴或本地 TXT 导入')
+                    break
+                ch_ctx = _extract_qidian_ssr(ch_html)
+                ch_text = ''
+                if ch_ctx:
+                    cinfo = (
+                        ch_ctx.get('pageContext', {}).get('pageProps', {}).get('pageData', {}).get('chapterInfo')
+                        or {}
+                    )
+                    if cinfo.get('vipStatus') in (1, True) or cinfo.get('isFree') is False:
+                        stopped_at_vip = True
+                        break
+                    ch_text = _html_paragraphs_to_text(str(cinfo.get('content') or ''))
+                    cname = str(cinfo.get('chapterName') or cname).strip()
+                if not ch_text:
+                    sec = re.search(r'<section[^>]*class=["\'][^"\']*read-section[^"\']*["\'][^>]*>([\s\S]*?)</section>', ch_html, re.IGNORECASE)
+                    if sec:
+                        ch_text = _html_paragraphs_to_text(sec.group(1))
+                if _has_pua_obfuscation(ch_text):
+                    return _fail('起点正文返回字体混淆字符，遵循合规原则不破解，请改用粘贴或本地 TXT 导入', intro=intro)
+                if len(ch_text) >= 40:
+                    chapters.append((cname, ch_text))
+
+        elif pid == 'jjwxc':
+            status, final_url, raw = http_get(clean_url, _DESKTOP_HEADERS, timeout)
+            if status != 200:
+                return _fail(f'晋江书籍页返回 HTTP {status}，请改用粘贴或本地 TXT 导入')
+            html = _decode_web_bytes(raw, prefer_gb=True)
+            if block := _detect_captcha_block(html):
+                return _fail(block)
+            intro_m = re.search(r'id=["\']novelintro["\'][^>]*>([\s\S]*?)</div>', html, re.IGNORECASE)
+            if intro_m:
+                intro = _html_paragraphs_to_text(intro_m.group(1)) or intro
+            free_links: list[tuple[str, str]] = []
+            seen_hrefs: set[str] = set()
+            for m in re.finditer(
+                r'<a\b[^>]*href=["\']([^"\']*onebook\.php\?novelid=\d+&(?:amp;)?chapterid=\d+)["\'][^>]*>([\s\S]*?)</a>',
+                html, re.IGNORECASE,
+            ):
+                href = unescape(m.group(1))
+                if 'vip' in href.lower():
+                    stopped_at_vip = True
+                    continue
+                abs_url = urljoin(final_url, href)
+                if abs_url in seen_hrefs:
+                    continue
+                seen_hrefs.add(abs_url)
+                cname = _clean_html_text(m.group(2))
+                free_links.append((abs_url, cname))
+                if len(free_links) >= cap:
+                    break
+            if re.search(r'onebook_vip\.php|\[VIP\]|vip章', html, re.IGNORECASE):
+                stopped_at_vip = True
+            for ch_url, cname in free_links[:cap]:
+                st, _, ch_raw = http_get(ch_url, _DESKTOP_HEADERS, timeout)
+                if st != 200:
+                    break
+                ch_html = _decode_web_bytes(ch_raw, prefer_gb=True)
+                if _detect_captcha_block(ch_html):
+                    if not chapters:
+                        return _fail('晋江章节页触发风控/验证，请改用粘贴或本地 TXT 导入', intro=intro)
+                    break
+                if '此章节为VIP章节' in ch_html or '购买VIP' in ch_html:
+                    stopped_at_vip = True
+                    break
+                body_m = re.search(r'<div[^>]*class=["\'][^"\']*\bnoveltext\b[^"\']*["\'][^>]*>([\s\S]*?)</div>', ch_html, re.IGNORECASE)
+                if not body_m:
+                    body_m = re.search(r'<div[^>]*class=["\'][^"\']*\bnovelbody\b[^"\']*["\'][^>]*>([\s\S]*?)</div>', ch_html, re.IGNORECASE)
+                ch_text = _html_paragraphs_to_text(body_m.group(1) if body_m else '')
+                if _has_pua_obfuscation(ch_text):
+                    return _fail('晋江正文存在字体混淆，遵循合规原则不破解，请改用粘贴或本地 TXT 导入', intro=intro)
+                if len(ch_text) >= 40:
+                    chapters.append((cname, ch_text))
+
+        elif pid == 'qimao':
+            status, final_url, raw = http_get(clean_url, _DESKTOP_HEADERS, timeout)
+            if status != 200:
+                return _fail(f'七猫书籍页返回 HTTP {status}，请改用粘贴或本地 TXT 导入')
+            html = _decode_web_bytes(raw)
+            if block := _detect_captcha_block(html):
+                return _fail(block)
+            intro_m = re.search(r'class=["\'][^"\']*\bintro\b[^"\']*["\'][^>]*>([\s\S]*?)</(?:p|div)>', html, re.IGNORECASE)
+            if intro_m:
+                intro = _html_paragraphs_to_text(intro_m.group(1)) or intro
+            links: list[tuple[str, str]] = []
+            seen_hrefs = set()
+            for m in re.finditer(r'<a\b[^>]*href=["\']([^"\']*/shuku/\d+-\d+/?)["\'][^>]*>([\s\S]*?)</a>', html, re.IGNORECASE):
+                abs_url = urljoin(final_url, unescape(m.group(1)))
+                if abs_url in seen_hrefs:
+                    continue
+                seen_hrefs.add(abs_url)
+                links.append((abs_url, _clean_html_text(m.group(2))))
+                if len(links) >= cap:
+                    break
+            for ch_url, cname in links[:cap]:
+                st, _, ch_raw = http_get(ch_url, _DESKTOP_HEADERS, timeout)
+                if st != 200:
+                    break
+                ch_html = _decode_web_bytes(ch_raw)
+                if _detect_captcha_block(ch_html):
+                    if not chapters:
+                        return _fail('七猫章节页触发风控/验证，请改用粘贴或本地 TXT 导入', intro=intro)
+                    break
+                art_m = re.search(r'<article\b[^>]*>([\s\S]*?)</article>', ch_html, re.IGNORECASE)
+                if not art_m:
+                    art_m = re.search(r'class=["\'][^"\']*\b(?:article|chapter-content)\b[^"\']*["\'][^>]*>([\s\S]*?)</div>', ch_html, re.IGNORECASE)
+                ch_text = _html_paragraphs_to_text(art_m.group(1) if art_m else '')
+                if _has_pua_obfuscation(ch_text):
+                    return _fail('七猫正文启用了字体加密，遵循合规原则不破解，请改用粘贴或本地 TXT 导入', intro=intro)
+                if len(ch_text) >= 40:
+                    chapters.append((cname, ch_text))
+
+        elif pid == 'fanqie':
+            status, final_url, raw = http_get(clean_url, _DESKTOP_HEADERS, timeout)
+            if status != 200:
+                return _fail(f'番茄书籍页返回 HTTP {status}，请改用粘贴或本地 TXT 导入')
+            html = _decode_web_bytes(raw)
+            if block := _detect_captcha_block(html):
+                return _fail(block)
+            links = []
+            seen_hrefs = set()
+            for m in re.finditer(r'<a\b[^>]*href=["\']([^"\']*/reader/\d+[^"\']*)["\'][^>]*>([\s\S]*?)</a>', html, re.IGNORECASE):
+                abs_url = urljoin(final_url, unescape(m.group(1)))
+                if abs_url in seen_hrefs:
+                    continue
+                seen_hrefs.add(abs_url)
+                links.append((abs_url, _clean_html_text(m.group(2))))
+                if len(links) >= cap:
+                    break
+            for ch_url, cname in links[:cap]:
+                st, _, ch_raw = http_get(ch_url, _DESKTOP_HEADERS, timeout)
+                if st != 200:
+                    break
+                ch_html = _decode_web_bytes(ch_raw)
+                if _detect_captcha_block(ch_html):
+                    return _fail('番茄章节页触发风控/验证，请改用粘贴或本地 TXT 导入', intro=intro)
+                art_m = re.search(r'class=["\'][^"\']*\bmuye-reader-content\b[^"\']*["\'][^>]*>([\s\S]*?)</div>', ch_html, re.IGNORECASE)
+                ch_text = _html_paragraphs_to_text(art_m.group(1) if art_m else ch_html)
+                if _has_pua_obfuscation(ch_text):
+                    return _fail('番茄网页端正文启用了字体加密/反爬保护（系统遵循合规原则不破解字体加密），已为您带入本书元信息，请粘贴试读正文或上传本地 TXT 一键入库拆解。', intro=intro)
+                if len(ch_text) >= 40:
+                    chapters.append((cname, ch_text))
+
+        else:
+            # Ciweimao or generic public book page
+            status, final_url, raw = http_get(clean_url, _DESKTOP_HEADERS, timeout)
+            if status != 200:
+                return _fail(f'公开页面返回 HTTP {status}，请改用粘贴或本地 TXT 导入')
+            html = _decode_web_bytes(raw)
+            if block := _detect_captcha_block(html):
+                return _fail(block)
+            links = []
+            seen_hrefs = set()
+            for m in re.finditer(r'<a\b[^>]*href=["\']([^"\']*(?:/chapter/|chapter_id=)\d+[^"\']*)["\'][^>]*>([\s\S]*?)</a>', html, re.IGNORECASE):
+                href = unescape(m.group(1))
+                if 'vip' in href.lower():
+                    stopped_at_vip = True
+                    continue
+                abs_url = urljoin(final_url, href)
+                if abs_url in seen_hrefs:
+                    continue
+                seen_hrefs.add(abs_url)
+                links.append((abs_url, _clean_html_text(m.group(2))))
+                if len(links) >= cap:
+                    break
+            for ch_url, cname in links[:cap]:
+                st, _, ch_raw = http_get(ch_url, _DESKTOP_HEADERS, timeout)
+                if st != 200:
+                    break
+                ch_html = _decode_web_bytes(ch_raw)
+                if _detect_captcha_block(ch_html):
+                    break
+                body_m = re.search(r'<(?:article|div)[^>]*class=["\'][^"\']*(?:chapter|content|read)[^"\']*["\'][^>]*>([\s\S]*?)</(?:article|div)>', ch_html, re.IGNORECASE)
+                ch_text = _html_paragraphs_to_text(body_m.group(1) if body_m else '')
+                if _has_pua_obfuscation(ch_text):
+                    return _fail('目标站点正文存在字体混淆，遵循合规原则不破解，请改用粘贴或本地 TXT 导入', intro=intro)
+                if len(ch_text) >= 40:
+                    chapters.append((cname, ch_text))
+
+        if not chapters:
+            return _fail(
+                f'未能从 {pname} 公开页面解析到可读免费试读章节（可能需登录、全本 VIP、前端动态渲染或反爬保护），'
+                '系统遵循合规原则不绕过限制，请直接粘贴公开试读正文或上传本地 TXT 一键入库拆解。',
+                blocked=True,
+                intro=intro,
+            )
+
+        full_text = format_radar_book_text(
+            title=clean_title,
+            author=author,
+            platform_name=pname,
+            book_url=clean_url,
+            desc_text=intro,
+            chapters=chapters,
+        )
+        return {
+            'ok': True,
+            'title': clean_title,
+            'author': author,
+            'platform': pid,
+            'platform_name': pname,
+            'chapters_fetched': len(chapters),
+            'stopped_at_vip': stopped_at_vip,
+            'words': len(re.sub(r'\s', '', full_text)),
+            'text': full_text,
+            'source_note': (
+                f'扫榜雷达公开免费试读自动抓取（{pname} · 共 {len(chapters)} 章'
+                + ('，遇 VIP 章自动停止' if stopped_at_vip else '') + '）'
+            ),
+        }
+    except HTTPError as exc:
+        return _fail(f'公开抓取返回 HTTP {exc.code}，请改用粘贴或本地 TXT 导入')
+    except (URLError, TimeoutError, OSError) as exc:
+        return _fail(f'网络请求失败（{exc}），请改用粘贴或本地 TXT 导入', blocked=False)
+
+
+def staging_status_index(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """Index existing non-rejected staging books by normalized title for radar <-> staging linkage."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'staging_books' not in tables:
+        return {}
+    has_struct = 'corpus_structure_versions' in tables
+    has_anat = 'book_deconstruct_artifacts' in tables
+    has_jobs = 'corpus_jobs' in tables
+    rows = conn.execute(
+        "SELECT id, title, status, words, chapters_json, confirmed_types_json FROM staging_books WHERE status != 'rejected' ORDER BY updated_at DESC"
+    ).fetchall()
+    decomposed_ids: set[str] = set()
+    if has_struct:
+        decomposed_ids.update(r[0] for r in conn.execute('SELECT DISTINCT book_id FROM corpus_structure_versions').fetchall())
+    if has_anat:
+        decomposed_ids.update(r[0] for r in conn.execute('SELECT DISTINCT book_id FROM book_deconstruct_artifacts').fetchall())
+    active_jobs: dict[str, str] = {}
+    if has_jobs:
+        for jr in conn.execute(
+            "SELECT book_id, status FROM corpus_jobs WHERE status IN ('pending','running','paused','failed') ORDER BY created_at DESC"
+        ).fetchall():
+            active_jobs.setdefault(jr['book_id'], jr['status'])
+    index: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        key = norm_book_key(row['title'], '').split('|')[0]
+        if not key or key in index:
+            continue
+        chapters = json.loads(row['chapters_json'] or '[]')
+        index[key] = {
+            'book_id': row['id'],
+            'title': row['title'],
+            'status': row['status'],
+            'words': int(row['words'] or 0),
+            'chapters_count': len(chapters),
+            'confirmed_types': json.loads(row['confirmed_types_json'] or '[]'),
+            'has_decomposition': row['id'] in decomposed_ids,
+            'job_status': active_jobs.get(row['id'], ''),
+        }
+    return index
+
+
+def attach_staging_links(
+    conn: sqlite3.Connection,
+    *,
+    entries: list[dict[str, Any]] | None = None,
+    aggregation: dict[str, Any] | None = None,
+    topics: list[dict[str, Any]] | None = None,
+) -> None:
+    """Annotate radar entries, aggregate reps/overlaps, and topic benchmarks with matching staging status."""
+    idx = staging_status_index(conn)
+
+    def _lookup(title: str) -> dict[str, Any] | None:
+        k = norm_book_key(title, '').split('|')[0]
+        return dict(idx[k]) if k and k in idx else None
+
+    for e in (entries or ()):
+        if isinstance(e, dict):
+            e['staging'] = _lookup(str(e.get('title') or ''))
+    if isinstance(aggregation, dict):
+        for p in (aggregation.get('platforms') or ()):
+            for g in (p.get('genres') or ()):
+                for r in (g.get('representatives') or ()):
+                    r['staging'] = _lookup(str(r.get('title') or ''))
+            for o in (p.get('multi_list_overlaps') or ()):
+                o['staging'] = _lookup(str(o.get('title') or ''))
+    for t in (topics or ()):
+        if isinstance(t, dict):
+            for b in (t.get('benchmark_books') or ()):
+                if isinstance(b, dict):
+                    b['staging'] = _lookup(str(b.get('title') or ''))

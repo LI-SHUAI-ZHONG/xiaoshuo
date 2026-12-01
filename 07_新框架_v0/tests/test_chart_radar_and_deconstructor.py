@@ -581,3 +581,152 @@ def test_platform_playbooks_recommendations_preflight_and_radar_route(tmp_path: 
     assert routes.post(h_top, ['radar', 'topics'], {'use_llm': False, 'max_topics': 1})
     assert '番茄小说变现指引' in h_top.payload['topics'][0]['validation_action']
 
+
+def test_radar_to_staging_public_fetch_vip_stop_pua_guard_and_full_loop(tmp_path: Path) -> None:
+    from nw.studio.chart_radar import fetch_public_book_sample
+
+    # 1. URL safety guards (SSRF & scheme validation)
+    with pytest.raises(ValueError, match='公开 http/https'):
+        fetch_public_book_sample(title='本地测试', book_url='file:///etc/passwd')
+    with pytest.raises(ValueError, match='本机或内网'):
+        fetch_public_book_sample(title='本机测试', book_url='http://127.0.0.1:8080/book.txt')
+
+    # 2. Fanqie PUA font obfuscation must NEVER be cracked — cleanly returns needs_manual_text
+    pua_chars = ''.join(chr(0xE001 + i) for i in range(40))
+    fanqie_pages = {
+        'https://fanqienovel.com/page/999001': f'<html><a href="/reader/1001">第一章 雾起</a></html>'.encode('utf-8'),
+        'https://fanqienovel.com/reader/1001': f'<html><div class="muye-reader-content"><p>{pua_chars}普通字</p></div></html>'.encode('utf-8'),
+    }
+    fq_res = fetch_public_book_sample(
+        title='雾城秘录',
+        platform='fanqie',
+        book_url='https://fanqienovel.com/page/999001',
+        fetcher=lambda u, h, t: (200, u, fanqie_pages[u]),
+    )
+    assert fq_res['ok'] is False and fq_res['needs_manual_text'] is True and fq_res['blocked'] is True
+    assert '字体加密' in fq_res['reason']
+
+    # 3. Qidian public free-chapter fetcher stops strictly before VIP chapter
+    qd_catalog = {
+        'pageContext': {
+            'pageProps': {
+                'pageData': {
+                    'bookInfo': {'authorName': '星河', 'desc': '在迷雾之城破译禁书秘密。'},
+                    'vs': [{
+                        'vS': 0,
+                        'cs': [
+                            {'id': '11', 'cN': '第一章 雾中灯塔', 'sS': 1, 'isFree': True},
+                            {'id': '12', 'cN': '第二章 失踪证物', 'sS': 1, 'isFree': True},
+                            {'id': '13', 'cN': '第三章 付费章节', 'sS': 0, 'isVip': True},
+                        ],
+                    }],
+                },
+            },
+        },
+    }
+    ch1_body = '暴雨砸在码头铁皮顶上，陆沉拎着煤油灯推开旧档案室，发现桌角压着一份署期竟在明日的尸检报告。' * 2
+    ch2_body = '次日清晨港口封锁，警署督察冷眼递来一张泛黄船票，票根背面的暗印正是失踪十年的灯塔徽记。' * 2
+    qd_pages = {
+        'https://m.qidian.com/book/1001/catalog/': (
+            f'<html><script id="vite-plugin-ssr_pageContext">{json.dumps(qd_catalog, ensure_ascii=False)}</script></html>'
+        ).encode('utf-8'),
+        'https://m.qidian.com/chapter/1001/11/': (
+            '<html><script id="vite-plugin-ssr_pageContext">'
+            + json.dumps({'pageContext': {'pageProps': {'pageData': {'chapterInfo': {'chapterName': '第一章 雾中灯塔', 'content': f'<p>{ch1_body}</p>', 'vipStatus': 0}}}}}, ensure_ascii=False)
+            + '</script></html>'
+        ).encode('utf-8'),
+        'https://m.qidian.com/chapter/1001/12/': (
+            '<html><script id="vite-plugin-ssr_pageContext">'
+            + json.dumps({'pageContext': {'pageProps': {'pageData': {'chapterInfo': {'chapterName': '第二章 失踪证物', 'content': f'<p>{ch2_body}</p>', 'vipStatus': 0}}}}}, ensure_ascii=False)
+            + '</script></html>'
+        ).encode('utf-8'),
+    }
+    visited: list[str] = []
+
+    def qd_fetcher(url: str, headers: dict, timeout: int):
+        visited.append(url)
+        return 200, url, qd_pages[url]
+
+    # Seed radar snapshot & topic decision, then bridge directly into Staging via radar_send_to_staging!
+    lib = LibraryService(tmp_path / 'library_bridge')
+    routes = ProductionRoutes(_StubProduction(), lib)
+
+    ssr_rank = {
+        'pageContext': {
+            'pageProps': {
+                'pageData': {
+                    'records': [{
+                        'rankNum': 1, 'bid': '1001', 'bName': '诡秘新纪元', 'bAuth': '星河',
+                        'cat': '悬疑', 'subCat': '诡秘悬疑', 'status': '连载', 'cnt': '45.2万',
+                        'totalRecommend': '8.6万', 'desc': '在迷雾之城破译禁书秘密。',
+                    }],
+                },
+            },
+        },
+    }
+    parsed = parse_qidian_mobile_ssr_html(
+        f'<html><script id="vite-plugin-ssr_pageContext">{json.dumps(ssr_rank, ensure_ascii=False)}</script></html>',
+        list_label='畅销榜',
+        url='https://m.qidian.com/rank/hotsales/',
+    )
+    with lib.connect() as conn:
+        snap = save_chart_snapshot(conn, parsed)
+    topics_res = lib.radar_generate_topics({'platform': 'qidian', 'use_llm': False, 'max_topics': 1})
+    bench = topics_res['topics'][0]['benchmark_books'][0]
+    assert bench['book_url'] == 'https://m.qidian.com/book/1001/'
+    assert 'GENRE_XUANYI' in bench['mapped_type_ids']
+
+    # Before sending: radar overview & snapshot show staging=None
+    ov_before = lib.radar_overview(platform='qidian')
+    assert ov_before['topics'][0]['benchmark_books'][0]['staging'] is None
+    assert lib.radar_snapshot_detail(snap['id'])['entries'][0]['staging'] is None
+
+    # Send from Radar to Staging via public free-chapter fetch
+    sent = lib.radar_send_to_staging({
+        'title': bench['title'],
+        'author': bench['author'],
+        'platform': bench['platform_id'],
+        'book_url': bench['book_url'],
+        'mapped_type_ids': bench['mapped_type_ids'],
+        'desc_text': bench['desc_text'],
+        'max_chapters': 5,
+    }, fetcher=qd_fetcher)
+    assert sent['ok'] is True
+    assert sent['chapters_fetched'] == 2
+    assert sent['stopped_at_vip'] is True
+    assert not any('/13/' in u for u in visited)  # VIP chapter never requested!
+    assert sent['auto_typed'] is True
+    assert 'GENRE_XUANYI' in sent['book']['confirmed_types']
+    assert sent['book']['status'] == 'queued'
+    assert sent['next_hash'] == f"#/staging/{sent['book']['id']}?view=jobs"
+
+    # Radar overview & snapshot detail immediately reflect staging link!
+    ov_after = lib.radar_overview(platform='qidian')
+    link_topic = ov_after['topics'][0]['benchmark_books'][0]['staging']
+    assert link_topic['book_id'] == sent['book']['id']
+    assert link_topic['has_decomposition'] is False
+    link_snap = lib.radar_snapshot_detail(snap['id'])['entries'][0]['staging']
+    assert link_snap['book_id'] == sent['book']['id']
+
+    # Running book anatomy deconstruction updates BOTH staging link and Radar Topic verification!
+    lib.run_book_anatomy(sent['book']['id'], {'use_llm': False, 'harvest_excerpts': False})
+    ov_done = lib.radar_overview(platform='qidian')
+    assert ov_done['topics'][0]['verification_status'] == 'verified'
+    assert ov_done['topics'][0]['benchmark_books'][0]['staging']['has_decomposition'] is True
+
+    # 4. HTTP route POST /api/radar/send-to-staging in manual paste mode works end-to-end
+    h_send = _StubHandler()
+    assert routes.post(h_send, ['radar', 'send-to-staging'], {
+        'title': '大明税务官',
+        'author': '清风',
+        'platform': 'qidian',
+        'genre_raw': '历史',
+        'mode': 'text',
+        'text': '第一章 户部旧账\n洪武二十五年冬，南京户部库房大雪封门，沈砚捧着缺页的鱼鳞册推开了堂官大门。\n',
+    })
+    assert h_send.status == 200
+    assert h_send.payload['ok'] is True
+    assert 'GENRE_LISHI' in h_send.payload['book']['confirmed_types']
+    assert h_send.payload['next_hash'].startswith('#/staging/')
+
+

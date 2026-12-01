@@ -68,8 +68,9 @@ export async function render(ctx){
       const status=jobLabels[book.job_status];
       const progress=book.progress>0&&status==='正在拆解'?` · ${Math.round(book.progress*100)}%`:'';
       const detail=selected==='materials'?`materials${book.material_version?`&amp;version=${book.material_version}`:''}`:'jobs';
+      const fromRadar=(book.note||'').includes('扫榜雷达');
       return `<li><a class="todo-row staging-book-link" href="#/staging/${enc(book.id)}?view=${detail}">
-        ${icon('book')}<span class="grow"><strong>${esc(book.title)}</strong><small class="muted">${number(book.words)} 字 · ${book.chapters?.length||0} 章</small></span>
+        ${icon('book')}<span class="grow"><strong>${esc(book.title)}</strong>${fromRadar?' <span class="tag blue" style="font-size:11px">来自扫榜</span>':''}<small class="muted">${number(book.words)} 字 · ${book.chapters?.length||0} 章${(book.confirmed_types||[]).length?` · 已确认类型 ${book.confirmed_types.length} 项`:''}</small></span>
         ${status&&selected!=='materials'?`<span class="muted">${status}${progress}</span>`:''}${icon('chevron')}
       </a></li>`;
     }).join('')}</ul>`:`<p class="staging-book-empty muted">${noBooks[selected]}</p>`;

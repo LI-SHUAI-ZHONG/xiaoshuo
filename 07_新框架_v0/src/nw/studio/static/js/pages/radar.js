@@ -1,5 +1,5 @@
 import {api,enc} from '../api.js';
-import {$,$$,esc,empty,loading,drawer,busy,toast,fail} from '../ui.js';
+import {$,$$,esc,empty,loading,drawer,modal,busy,toast,fail} from '../ui.js';
 
 const FEASIBILITY_LABEL={high:'高可行',medium:'中（受限/首扫）',low:'低'};
 const FEASIBILITY_CLASS={high:'green',medium:'amber',low:''};
@@ -13,6 +13,165 @@ export async function render(ctx){
   let diffResult=null;
   let fetchNote='';
   let recScale='long',recExp='beginner',recGenre='',recList=null;
+  const sendableBooks=new Map();
+  let sendableSeq=0;
+
+  function registerSendBook(item){
+    const key=`sb-${++sendableSeq}`;
+    sendableBooks.set(key,item);
+    return key;
+  }
+
+  function stagingActionHtml(item,{label='下载/送去拆书',compact=false}={}){
+    const st=item?.staging;
+    if(st?.has_decomposition){
+      return `<a class="tag green" href="#/staging/${enc(st.book_id)}?view=materials" title="已拆解完成，查看拆书报告">已拆解 · 看报告</a>`;
+    }
+    if(st?.book_id){
+      const running=['pending','running'].includes(st.job_status);
+      return `<a class="tag blue" href="#/staging/${enc(st.book_id)}?view=jobs" title="已入预存库，直接进入拆书页">${running?'拆解中 →':'去拆书 →'}</a>`;
+    }
+    const key=registerSendBook(item);
+    return `<button type="button" class="${compact?'ghost':'secondary'}" style="${compact?'padding:2px 8px;font-size:12px':''}" data-send-book="${esc(key)}">${esc(label)}</button>`;
+  }
+
+  function bindSendButtons(scope=document){
+    $$('[data-send-book]',scope).forEach(btn=>{
+      btn.onclick=e=>{
+        e.preventDefault();
+        const item=sendableBooks.get(btn.dataset.sendBook);
+        if(item)openSendToStagingModal(item);
+      };
+    });
+  }
+
+  function openSendToStagingModal(item){
+    const hasUrl=Boolean((item.book_url||'').trim());
+    let mode=hasUrl?'fetch':'paste';
+    let fallbackNotice='';
+    let localFileText='';
+    const typesList=Array.isArray(item.mapped_type_ids)?item.mapped_type_ids:[];
+    const renderBody=()=>{
+      const body=`<div class="stack" style="gap:12px">
+        <div class="notice" style="margin:0;font-size:13px">
+          <strong>《${esc(item.title||'')}》</strong>${item.author?` · ${esc(item.author)}`:''}${item.platform_name||item.platform?` · <span class="tag">${esc(item.platform_name||item.platform)}</span>`:''}
+          ${typesList.length?`<div style="margin-top:6px">已自动匹配类型：${typesList.map(t=>`<span class="tag blue">${esc(t)}</span>`).join(' ')}（入库后自动确认分类，免二次手选）</div>`:'<div class="muted" style="margin-top:6px">暂未自动映射到标准类型，可在拆书页确认分类。</div>'}
+          ${hasUrl?`<div class="muted" style="margin-top:4px;word-break:break-all">公开页：${esc(item.book_url)}</div>`:''}
+        </div>
+        ${fallbackNotice?`<p class="notice warning" style="margin:0">${esc(fallbackNotice)}</p>`:''}
+        <div class="tabs corpus-tabs" id="radarSendTabs">
+          <button type="button" data-send-mode="fetch" class="${mode==='fetch'?'active':''}">自动抓公开免费章</button>
+          <button type="button" data-send-mode="file" class="${mode==='file'?'active':''}">上传本地 TXT / MD</button>
+          <button type="button" data-send-mode="paste" class="${mode==='paste'?'active':''}">直接粘贴试读正文</button>
+        </div>
+        <div id="radarSendModeBox" class="stack" style="gap:10px">
+          ${mode==='fetch'?`
+            <label class="field"><span>公开书籍链接（支持起点 / 晋江 / 七猫 / 公开 .txt 直链）</span>
+              <input id="radarSendUrl" value="${esc(item.book_url||'')}" placeholder="https://...">
+            </label>
+            <label class="field"><span>最多抓取公开免费章节数（遇 VIP / 登录 / 字体加密立即停止，绝不绕过）</span>
+              <select id="radarSendMaxCh">
+                <option value="3">前 3 章（黄金三章快速拆解）</option>
+                <option value="5">前 5 章（开篇与首个小高潮）</option>
+                <option value="8" selected>前 8 章（推荐 · 覆盖开篇与早期钩子）</option>
+                <option value="12">前 12 章</option>
+                <option value="20">前 20 章</option>
+              </select>
+            </label>
+          `:mode==='file'?`
+            <label class="field"><span>选择本地小说文件（TXT / MD，自动绑定本书书名与映射类型）</span>
+              <input type="file" id="radarSendFile" accept=".txt,.md,text/plain,text/markdown">
+            </label>
+            <label class="field"><span>文件编码</span>
+              <select id="radarSendEnc"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select>
+            </label>
+          `:`
+            <label class="field"><span>粘贴本书公开试读正文（至少 1–3 章，自动补全书名信息与映射类型）</span>
+              <textarea id="radarSendText" rows="8" placeholder="第1章 ...&#10;粘贴试读正文内容..."></textarea>
+            </label>
+          `}
+        </div>
+        <div class="row wrap" style="gap:14px">
+          <label class="check-row" style="margin:0"><input type="checkbox" id="radarSendJump" checked> <span>入库后直接进入拆书页面</span></label>
+          <label class="check-row" style="margin:0"><input type="checkbox" id="radarSendAutoRun"> <span>入库后立即启动精准步骤拆解</span></label>
+        </div>
+        <div id="radarSendStatus" role="status" class="muted" style="font-size:12px"></div>
+      </div>`;
+      modal('送入预存库拆书',body,
+        `<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmRadarSend">${mode==='fetch'?'抓取公开试读并导入拆书':'导入预存库并去拆书'}</button>`);
+
+      $$('#radarSendTabs [data-send-mode]').forEach(b=>b.onclick=()=>{
+        mode=b.dataset.sendMode;
+        renderBody();
+      });
+
+      $('#radarSendFile')?.addEventListener('change',async e=>{
+        const f=e.target.files?.[0];
+        if(!f)return;
+        try{
+          if(f.size>12*1024*1024)throw new Error('文件超过 12 MiB');
+          const encName=$('#radarSendEnc')?.value||'utf-8';
+          localFileText=new TextDecoder(encName,{fatal:true}).decode(await f.arrayBuffer());
+          $('#radarSendStatus').textContent=`已读取「${f.name}」（约 ${localFileText.length} 字），点击右下角按钮即可导入拆书。`;
+        }catch(err){
+          localFileText='';
+          $('#radarSendStatus').textContent=`读取失败：${err.message}`;
+        }
+      });
+
+      $('#confirmRadarSend').onclick=ev=>busy(ev.currentTarget,async()=>{
+        const autoDecompose=Boolean($('#radarSendAutoRun')?.checked);
+        const jump=Boolean($('#radarSendJump')?.checked);
+        const payload={
+          title:item.title,
+          author:item.author||'',
+          platform:item.platform_id||item.platform||item.platform_name||'',
+          genre_raw:item.genre_raw||item.genre||'',
+          mapped_type_ids:typesList,
+          desc_text:item.desc_text||'',
+          book_url:(mode==='fetch'?($('#radarSendUrl')?.value||''):(item.book_url||'')).trim(),
+          auto_decompose:autoDecompose,
+        };
+        if(mode==='fetch'){
+          payload.mode='fetch';
+          payload.max_chapters=Number($('#radarSendMaxCh')?.value||8);
+        }else if(mode==='file'){
+          if(!localFileText.trim()){
+            const f=$('#radarSendFile')?.files?.[0];
+            if(!f)throw new Error('请先选择本地 TXT / MD 文件');
+            const encName=$('#radarSendEnc')?.value||'utf-8';
+            localFileText=new TextDecoder(encName,{fatal:true}).decode(await f.arrayBuffer());
+          }
+          payload.mode='text';
+          payload.text=localFileText;
+        }else{
+          const txt=String($('#radarSendText')?.value||'').trim();
+          if(!txt)throw new Error('请先粘贴要拆解的小说试读正文');
+          payload.mode='text';
+          payload.text=txt;
+        }
+
+        const res=await api.post('/radar/send-to-staging',payload);
+        if(!res.ok&&res.needs_manual_text){
+          fallbackNotice=res.reason||'未能直接抓取公开试读章节，已自动切换到手动导入模式。';
+          mode='paste';
+          renderBody();
+          return;
+        }
+        if($('#modalBackdrop')?.open)$('#modalBackdrop').close();
+        if($('#drawer')?.open)$('#drawer').close();
+        const chMsg=res.chapters_fetched>0?`（已抓取 ${res.chapters_fetched} 章公开试读${res.stopped_at_vip?'，遇 VIP 已自动停止':''}）`:'';
+        const jobMsg=res.job?'，已自动启动精准步骤拆解':(res.auto_decompose_error?`（自动拆解未启动：${res.auto_decompose_error}）`:'');
+        toast(`《${item.title}》已送入预存库${chMsg}${res.auto_typed?'，已自动确认类型':''}${jobMsg}`);
+        if(jump&&res.next_hash){
+          location.hash=res.next_hash;
+          return;
+        }
+        await load();
+      }).catch(fail);
+    };
+    renderBody();
+  }
 
   ctx.sidebar('扫榜雷达与选题决策',[
     ['radar?tab=collect','扫榜采集与导入','spark'],
@@ -244,18 +403,26 @@ export async function render(ctx){
     $$('[data-snap-detail]').forEach(btn=>btn.onclick=()=>busy(btn,async()=>{
       const snap=await api.get(`/radar/snapshots/${enc(btn.dataset.snapDetail)}`,ctx.signal);
       drawer(`${snap.platform_name} · ${snap.list_name}（${snap.captured_date}）`,
-        `<p class="muted">共 ${snap.entry_count} 条 · 来源 ${esc(snap.source_mode)} · ${esc(snap.quality_status)}</p>
+        `<p class="muted">共 ${snap.entry_count} 条 · 来源 ${esc(snap.source_mode)} · ${esc(snap.quality_status)} · 可直接将任意上榜书下载/导入预存库拆书</p>
         <div class="table-wrap"><table class="data-table">
-          <thead><tr><th>#</th><th>书名 / 作者</th><th>平台题材 / 映射类型</th><th>指标</th><th>字数</th><th>标签</th></tr></thead>
-          <tbody>${(snap.entries||[]).map(e=>`<tr>
-            <td>${e.rank}</td>
-            <td><strong>${esc(e.title)}</strong>${e.author?`<br><small class="muted">${esc(e.author)}</small>`:''}${e.desc_text?`<br><small class="faint">${esc(e.desc_text.slice(0,70))}</small>`:''}</td>
-            <td>${esc(e.genre_raw)}${(e.mapped_type_ids||[]).length?`<br><small class="muted">${esc(e.mapped_type_ids.join(', '))}</small>`:''}</td>
-            <td>${e.metric_name?`${esc(e.metric_name)} ${esc(String(e.metric_value??''))}`:'—'}</td>
-            <td>${e.words!=null?`${Math.round(e.words/10000*10)/10}万`:'—'}</td>
-            <td>${(e.tags||[]).slice(0,4).map(t=>`<span class="tag">${esc(t)}</span>`).join(' ')||'—'}</td>
-          </tr>`).join('')}</tbody>
+          <thead><tr><th>#</th><th>书名 / 作者</th><th>平台题材 / 映射类型</th><th>指标</th><th>字数</th><th>拆书联动</th></tr></thead>
+          <tbody>${(snap.entries||[]).map(e=>{
+            const bookItem={
+              title:e.title,author:e.author,platform:snap.platform,platform_name:snap.platform_name,
+              genre_raw:e.genre_raw,mapped_type_ids:e.mapped_type_ids||[],desc_text:e.desc_text||'',
+              book_url:e.book_url||'',staging:e.staging||null,
+            };
+            return `<tr>
+              <td>${e.rank}</td>
+              <td><strong>${esc(e.title)}</strong>${e.author?`<br><small class="muted">${esc(e.author)}</small>`:''}${e.desc_text?`<br><small class="faint">${esc(e.desc_text.slice(0,70))}</small>`:''}</td>
+              <td>${esc(e.genre_raw)}${(e.mapped_type_ids||[]).length?`<br><small class="muted">${esc(e.mapped_type_ids.join(', '))}</small>`:''}</td>
+              <td>${e.metric_name?`${esc(e.metric_name)} ${esc(String(e.metric_value??''))}`:'—'}</td>
+              <td>${e.words!=null?`${Math.round(e.words/10000*10)/10}万`:'—'}</td>
+              <td>${stagingActionHtml(bookItem,{label:'送去拆书',compact:true})}</td>
+            </tr>`;
+          }).join('')}</tbody>
         </table></div>`);
+      bindSendButtons($('#drawerBody')||document);
     }));
   }
 
@@ -288,7 +455,7 @@ export async function render(ctx){
             <td>${esc(g.heat_median_label)}</td>
             <td>${esc(g.words_median_label)}</td>
             <td>${(g.mapped_type_ids||[]).map(id=>`<a class="text-link" href="#/atlas/${enc(id)}">${esc(id)}</a>`).join(' ')||'—'}</td>
-            <td>${(g.representatives||[]).map(r=>`《${esc(r.title)}》${r.heat_label&&r.heat_label!=='—'?`(${esc(r.heat_label)})`:''}`).join(' · ')||'—'}</td>
+            <td>${(g.representatives||[]).map(r=>`<div class="row wrap" style="gap:6px;margin:2px 0"><span>《${esc(r.title)}》${r.heat_label&&r.heat_label!=='—'?`(${esc(r.heat_label)})`:''}</span>${stagingActionHtml({...r,platform:r.platform||p.platform,platform_name:r.platform_name||p.platform_name,genre_raw:r.genre_raw||g.genre,mapped_type_ids:r.mapped_type_ids||g.mapped_type_ids||[]},{label:'送去拆书',compact:true})}</div>`).join('')||'—'}</td>
           </tr>`).join('')}</tbody>
         </table></div>
 
@@ -301,7 +468,7 @@ export async function render(ctx){
           </div>
           <div>
             <h4>多榜重叠黑马（跨榜印证）</h4>
-            ${(p.multi_list_overlaps||[]).length?`<ul>${p.multi_list_overlaps.slice(0,8).map(o=>`<li><strong>《${esc(o.title)}》</strong>（${esc(o.genre)} · ${o.list_count} 榜：${esc(o.lists.join(' / '))}）${o.in_new_list?' <span class="tag green">新书</span>':''}</li>`).join('')}</ul>`:'<p class="muted">当前平台仅单榜或尚无跨榜重叠书目。多采一份新书榜可自动识别黑马。</p>'}
+            ${(p.multi_list_overlaps||[]).length?`<ul>${p.multi_list_overlaps.slice(0,8).map(o=>`<li style="margin:4px 0"><strong>《${esc(o.title)}》</strong>（${esc(o.genre)} · ${o.list_count} 榜：${esc(o.lists.join(' / '))}）${o.in_new_list?' <span class="tag green">新书</span>':''} ${stagingActionHtml({...o,platform:o.platform||p.platform,platform_name:o.platform_name||p.platform_name,genre_raw:o.genre},{label:'送去拆书',compact:true})}</li>`).join('')}</ul>`:'<p class="muted">当前平台仅单榜或尚无跨榜重叠书目。多采一份新书榜可自动识别黑马。</p>'}
             <h4 style="margin-top:12px">字数分布桶</h4>
             <div class="row wrap">${(p.words_distribution?.buckets||[]).filter(b=>b.count>0).map(b=>`<span class="tag">${esc(b.label)}：${b.count}</span>`).join('')||'<span class="muted">无字数字段</span>'}</div>
           </div>
@@ -342,6 +509,7 @@ export async function render(ctx){
         paintAggregate();
       });
     });
+    bindSendButtons($('#radarTabBody'));
   }
 
   function renderDiffHtml(res){
@@ -362,7 +530,7 @@ export async function render(ctx){
       </table></div>
       <div class="grid two">
         <div><strong>上升标签：</strong>${(d.rising_tags||[]).map(t=>`<span class="tag green">${esc(t.tag)} +${t.delta}</span>`).join(' ')||'<span class="muted">无明显上升</span>'}</div>
-        <div><strong>新晋上榜书：</strong>${(d.new_entrants||[]).slice(0,6).map(e=>`《${esc(e.title)}》(#${e.rank})`).join(' · ')||'<span class="muted">无新增</span>'}</div>
+        <div><strong>新晋上榜书：</strong>${(d.new_entrants||[]).slice(0,6).map(e=>`<span style="display:inline-flex;align-items:center;gap:4px;margin-right:8px">《${esc(e.title)}》(#${e.rank})${stagingActionHtml({...e,platform:e.platform||d.platform,platform_name:e.platform_name||d.platform_name,genre_raw:e.genre},{label:'拆书',compact:true})}</span>`).join('')||'<span class="muted">无新增</span>'}</div>
       </div>
     </div>`).join('');
   }
@@ -408,7 +576,7 @@ export async function render(ctx){
           </div>
           <div class="row wrap">
             <button type="button" class="button" data-new-novel="manual" ${t.primary_genre_id?`data-prefill="${esc(t.primary_genre_id)}"`:''}>以此方向新建小说</button>
-            <a class="secondary" href="#/staging">送对标书去拆解</a>
+            ${(t.benchmark_books||[]).length?stagingActionHtml({...(t.benchmark_books[0]),mapped_type_ids:t.benchmark_books[0].mapped_type_ids?.length?t.benchmark_books[0].mapped_type_ids:(t.genre_tags||[t.primary_genre_id].filter(Boolean))},{label:'一键送首本对标书去拆解'}):'<a class="secondary" href="#/staging">去预存库拆书</a>'}
           </div>
         </div>
         <p><strong>目标读者：</strong>${esc(t.target_reader)}</p>
@@ -417,7 +585,10 @@ export async function render(ctx){
         <p><strong>差异化切口：</strong>${esc(t.differentiation)}</p>
         <p class="muted"><strong>可行性依据：</strong>${esc(t.feasibility_reason)} ｜ <strong>主要风险：</strong>${esc(t.risks)}</p>
         <p class="muted"><strong>建议验证动作：</strong>${esc(t.validation_action)}</p>
-        ${(t.benchmark_books||[]).length?`<p class="muted"><strong>对标参考书：</strong>${t.benchmark_books.map(b=>`《${esc(b.title)}》${b.author?`(${esc(b.author)})`:''}${b.heat&&b.heat!=='—'?` · ${esc(b.heat)}`:''}`).join(' ｜ ')}</p>`:''}
+        ${(t.benchmark_books||[]).length?`<div class="stack" style="gap:6px"><strong class="muted">对标参考书（可直接下载公开免费章或导入预存库拆解）：</strong>${t.benchmark_books.map(b=>`<div class="row spread wrap" style="gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:8px">
+          <span><strong>《${esc(b.title)}》</strong>${b.author?` <small class="muted">${esc(b.author)}</small>`:''}${b.platform?` <span class="tag">${esc(b.platform)}</span>`:''}${b.heat&&b.heat!=='—'?` <small class="muted">· ${esc(b.heat)}</small>`:''}</span>
+          ${stagingActionHtml({...b,mapped_type_ids:b.mapped_type_ids?.length?b.mapped_type_ids:(t.genre_tags||[t.primary_genre_id].filter(Boolean))},{label:'下载 / 送去拆书',compact:true})}
+        </div>`).join('')}</div>`:''}
         ${t.verification_note?`<p class="notice">${esc(t.verification_note)}${t.verified_by_book_id?` <a class="text-link" href="#/staging/${enc(t.verified_by_book_id)}?view=structure&amp;tab=anatomy">查看拆解体检报告 →</a>`:''}</p>`:''}
       </section>`).join(''):empty('尚未生成选题方向','采集或导入榜单后，点击上方按钮即可生成基于真实市场数据的选题卡片。','','book')}
     </div>`;
@@ -435,6 +606,7 @@ export async function render(ctx){
     });
     $('#btnGenTopicsZero').onclick=e=>triggerGen(false,e.currentTarget);
     $('#btnGenTopicsLlm').onclick=e=>triggerGen(true,e.currentTarget);
+    bindSendButtons($('#radarTabBody'));
   }
 
   function paintPlaybooks(){
