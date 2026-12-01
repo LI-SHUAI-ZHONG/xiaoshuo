@@ -707,6 +707,9 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             loaded = load_all_craft_specs(store, wizard=wiz)
             style_ov = style_reference_overview(store, branch=novel.get('current_branch', 'main'))
         specs: dict[str, dict] = {}
+        sync_by_domain: dict[str, dict] = {}
+        total_avail = 0
+        newly_avail = 0
         for dom in CRAFT_DOMAINS:
             if isinstance(loaded.get(dom), dict):
                 specs[dom] = loaded[dom]
@@ -715,6 +718,16 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                 specs[dom] = compile_craft_spec(
                     dom, genre_ids, fingerprints=fps, enabled=False, target_words=target_words, wizard=wiz,
                 )
+            avail_ids = [fp['id'] for fp in (setup[dom].get('available_fingerprints') or ()) if fp.get('id')]
+            attached_ids = set(specs[dom].get('fingerprint_ids') or ())
+            new_ids = [fid for fid in avail_ids if fid not in attached_ids]
+            sync_by_domain[dom] = {
+                'attached': len(attached_ids),
+                'available': len(avail_ids),
+                'new_ids': new_ids,
+            }
+            total_avail += len(avail_ids)
+            newly_avail += len(new_ids)
         return {
             'novel_id': ident,
             'genre_ids': genre_ids,
@@ -722,8 +735,99 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             'domains': list(CRAFT_DOMAINS),
             'specs': specs,
             'setup': setup,
+            'corpus_sync_status': {
+                'total_available': total_avail,
+                'newly_available': newly_avail,
+                'by_domain': sync_by_domain,
+            },
             'style_reference': style_ov,
         }
+
+    def sync_craft_specs_from_corpus(self, ident: str, body: dict | None = None) -> dict:
+        """Absorb newly approved same-genre decomposed fingerprints into all 4 craft specs without losing author settings."""
+        from nw.craft_specs import compile_craft_spec, load_all_craft_specs, save_craft_spec as _save_spec
+        from nw.craft_specs_base import CRAFT_DOMAINS
+
+        opts = body if isinstance(body, dict) else {}
+        max_per_domain = int(opts.get('max_per_domain') or 2)
+        max_per_domain = max(1, min(5, max_per_domain))
+        target_domains = [d for d in (opts.get('domains') or CRAFT_DOMAINS) if d in CRAFT_DOMAINS]
+        if not target_domains:
+            target_domains = list(CRAFT_DOMAINS)
+
+        with self._lock:
+            novel = self.db.get(ident)
+            if novel['status'] == 'done':
+                raise ValueError('已完稿作品不能同步更新本书基座规范')
+            wiz = novel['wizard']
+            genre_ids = wiz.get('genre_ids') or []
+            target_words = wiz.get('target_words') if isinstance(wiz.get('target_words'), int) else None
+            synced_domains: list[str] = []
+            added_total = 0
+            with self.open_store(novel) as store:
+                loaded = load_all_craft_specs(store, wizard=wiz)
+                for dom in target_domains:
+                    avail = self.library.craft_fingerprints(domain=dom, types=genre_ids or None, status='approved')
+                    if not avail:
+                        continue
+                    prior = loaded.get(dom) if isinstance(loaded.get(dom), dict) else None
+                    existing_ids = list((prior or {}).get('fingerprint_ids') or ())
+                    desired_ids = list(existing_ids)
+                    for fp in avail:
+                        fid = fp.get('id')
+                        if fid and fid not in desired_ids and len(desired_ids) < max(max_per_domain, len(existing_ids)):
+                            desired_ids.append(fid)
+                        if len(desired_ids) >= 5:
+                            break
+                    # Also allow absorbing at least 1 new fingerprint if user explicitly clicked sync and has < 5
+                    if desired_ids == existing_ids and len(existing_ids) < 5:
+                        for fp in avail:
+                            fid = fp.get('id')
+                            if fid and fid not in desired_ids:
+                                desired_ids.append(fid)
+                                if len(desired_ids) >= min(5, len(existing_ids) + max_per_domain):
+                                    break
+                    if desired_ids == existing_ids and prior is not None:
+                        continue
+                    resolved_fps = self.library.craft_fingerprints_by_ids(desired_ids, domain=dom)
+                    spec = compile_craft_spec(
+                        dom,
+                        genre_ids,
+                        base_id=(prior.get('base_id') or prior.get('base_voice_id')) if prior else None,
+                        knobs=(prior.get('knobs') if isinstance((prior or {}).get('knobs'), dict) else None),
+                        fingerprints=resolved_fps,
+                        custom_notes=str((prior or {}).get('custom_notes') or ''),
+                        enabled=bool((prior or {}).get('enabled', True)),
+                        target_words=target_words,
+                        wizard=wiz,
+                    )
+                    if isinstance(prior, dict):
+                        if prior.get('learned_contrasts'):
+                            spec['learned_contrasts'] = list(prior['learned_contrasts'])
+                        if prior.get('learned_redlines'):
+                            spec['learned_redlines'] = list(prior['learned_redlines'])
+                            rl_key = 'drift_redlines' if dom == 'voice' else 'anti_drift_redlines'
+                            cur_rls = list(spec.get(rl_key) or [])
+                            for lr in prior['learned_redlines']:
+                                rtxt = lr.get('rule') if isinstance(lr, dict) else ''
+                                if rtxt and rtxt not in cur_rls:
+                                    cur_rls.append(rtxt)
+                            spec[rl_key] = cur_rls[:14]
+                    _save_spec(store, dom, spec)
+                    added_here = len(set(spec.get('fingerprint_ids') or ()) - set(existing_ids))
+                    if added_here > 0 or prior is None:
+                        synced_domains.append(dom)
+                        added_total += added_here
+            if synced_domains:
+                self.db.event(
+                    ident, 'craft_spec:sync_corpus',
+                    f'已从同题材拆解资料同步 {added_total} 项脱剧情指纹至 {len(synced_domains)} 个创作基座',
+                    {'synced_domains': synced_domains, 'added_fingerprints': added_total},
+                )
+            result = self.craft_specs(ident)
+            result['synced_domains'] = synced_domains
+            result['added_fingerprints'] = added_total
+            return result
 
     def save_craft_spec(self, ident: str, domain: str, body: dict) -> dict:
         from nw.craft_specs import compile_craft_spec, domain_base_map, save_craft_spec as _save_spec

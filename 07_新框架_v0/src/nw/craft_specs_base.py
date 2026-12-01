@@ -26,8 +26,8 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'short_name': '世界规则',
         'filename': 'world_spec.json',
         'track_id': 'genre_world_rules',
-        'stages': ('world_design', 'action_design', 'review'),
-        'stage_label': '第 2 步 · 世界卡 / 第 6 步 · 审稿',
+        'stages': ('story_cards', 'chapter_card', 'review_and_update'),
+        'stage_label': '第 2、4 步 · 世界卡与章节代价门槛 / 第 6 步 · 审稿',
         'max_prompt_chars': 900,
     },
     'cast': {
@@ -36,8 +36,8 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'short_name': '人物群像',
         'filename': 'cast_spec.json',
         'track_id': 'character_conflict',
-        'stages': ('character_design', 'static_relations', 'review'),
-        'stage_label': '第 2 步 · 人物卡 / 第 6 步 · 审稿与更新',
+        'stages': ('story_cards', 'review_and_update'),
+        'stage_label': '第 2 步 · 人物卡与关系 / 第 6 步 · 审稿与更新',
         'max_prompt_chars': 900,
     },
     'plot_pacing': {
@@ -46,8 +46,8 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'short_name': '剧情与节奏',
         'filename': 'plot_pacing_spec.json',
         'track_id': 'opening_plot_hooks',
-        'stages': ('plot_design', 'event_design', 'scene_design', 'writer', 'review'),
-        'stage_label': '第 1、3、4 步 · 书纲、卷纲、章节卡',
+        'stages': ('book_outline', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'),
+        'stage_label': '第 1、3、4 步 · 书纲、卷纲、章节卡 / 第 5、6 步',
         'max_prompt_chars': 1100,
     },
     'voice': {
@@ -56,7 +56,7 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'short_name': '语感规范',
         'filename': 'voice_spec.json',
         'track_id': 'scene_prose_craft',
-        'stages': ('expression_design', 'writer', 'review'),
+        'stages': ('draft_chapter', 'review_and_update'),
         'stage_label': '第 5 步 · 写正文 / 第 6 步 · 审稿',
         'max_prompt_chars': 1100,
     },
@@ -85,10 +85,12 @@ CREATE INDEX IF NOT EXISTS craft_fp_domain_book ON craft_fingerprints(domain, bo
 _GENRE_FIREWALL_FAMILIES: dict[str, frozenset[str]] = {
     'classical_fantastic': frozenset({
         'GENRE_XIANXIA', 'GENRE_WUXIA', 'GENRE_XUANHUAN', 'GENRE_LISHI', 'GENRE_QUANMOU',
+        'GENRE_GUDAI_YANQING', 'GENRE_GONGTING',
     }),
     'modern_realistic': frozenset({
         'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_SHANGZHAN',
         'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_QINGCHUN', 'GENRE_TIYU',
+        'GENRE_XIANDAI_YANQING', 'GENRE_JIATING', 'GENRE_NVXING', 'GENRE_SHEHUI', 'GENRE_JISHI',
     }),
     'speculative_dark': frozenset({
         'GENRE_QIHUAN', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI',
@@ -96,6 +98,7 @@ _GENRE_FIREWALL_FAMILIES: dict[str, frozenset[str]] = {
     }),
     'light_playful': frozenset({
         'GENRE_QINGXIAOSHUO', 'GENRE_ERCIYUAN', 'GENRE_YOUXI', 'GENRE_DIANJING', 'GENRE_TONGREN',
+        'GENRE_TONGHUA', 'GENRE_ERTONG',
     }),
 }
 

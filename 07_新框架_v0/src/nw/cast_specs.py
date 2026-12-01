@@ -185,7 +185,10 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'id': 'CAST_DUAL_TENSION',
         'name': '双强拉扯与关系镜像型',
         'tagline': '两位核心角色互为镜面与阻力，各自目标独立、立场碰撞张力拉满',
-        'recommended_genres': ('GENRE_YANQING', 'GENRE_QINGCHUN', 'GENRE_CHENGZHANG'),
+        'recommended_genres': (
+            'GENRE_YANQING', 'GENRE_QINGCHUN', 'GENRE_CHENGZHANG',
+            'GENRE_XIANDAI_YANQING', 'GENRE_GUDAI_YANQING', 'GENRE_NVXING',
+        ),
         'incompatible_genres': ('GENRE_KONGBU', 'GENRE_MOSHI'),
         'default_knobs': {
             'cast_density': 'tight_core',
@@ -234,7 +237,10 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'id': 'CAST_SQUAD_COMPLEMENT',
         'name': '小队互补与分工试错型',
         'tagline': '成员能力与性格短板严格互补，团队内有真实分歧与信任磨合代价',
-        'recommended_genres': ('GENRE_QIHUAN', 'GENRE_KEHUAN', 'GENRE_YOUXI', 'GENRE_DIANJING', 'GENRE_ZHUTIAN', 'GENRE_SAIBO', 'GENRE_WEILAI'),
+        'recommended_genres': (
+            'GENRE_QIHUAN', 'GENRE_KEHUAN', 'GENRE_YOUXI', 'GENRE_DIANJING',
+            'GENRE_ZHUTIAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_TONGHUA', 'GENRE_ERTONG',
+        ),
         'incompatible_genres': ('GENRE_YANQING',),
         'default_knobs': {
             'cast_density': 'layered_standard',
@@ -283,7 +289,7 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'id': 'CAST_POWER_ENSEMBLE',
         'name': '多方势力与群像博弈型',
         'tagline': '三方以上势力各有理性盘算与鲜明阶层声线，无人沦为脸谱配角',
-        'recommended_genres': ('GENRE_QUANMOU', 'GENRE_LISHI', 'GENRE_SHANGZHAN', 'GENRE_JUNSHI'),
+        'recommended_genres': ('GENRE_QUANMOU', 'GENRE_LISHI', 'GENRE_SHANGZHAN', 'GENRE_JUNSHI', 'GENRE_GONGTING'),
         'incompatible_genres': ('GENRE_GAOXIAO', 'GENRE_QINGCHUN'),
         'default_knobs': {
             'cast_density': 'broad_ensemble',
@@ -332,7 +338,11 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'id': 'CAST_SLICE_COMMUNITY',
         'name': '市井群像与活人烟火型',
         'tagline': '邻里/同僚/同行各有小算盘与怪癖，高频日常碰撞长出温暖与笑点',
-        'recommended_genres': ('GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_ZHONGDIAN', 'GENRE_QINGXIAOSHUO', 'GENRE_GAOXIAO', 'GENRE_ERCIYUAN', 'GENRE_TIYU'),
+        'recommended_genres': (
+            'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_ZHONGDIAN',
+            'GENRE_QINGXIAOSHUO', 'GENRE_GAOXIAO', 'GENRE_ERCIYUAN', 'GENRE_TIYU',
+            'GENRE_JIATING', 'GENRE_JISHI',
+        ),
         'incompatible_genres': ('GENRE_KONGBU', 'GENRE_MOSHI'),
         'default_knobs': {
             'cast_density': 'layered_standard',
@@ -381,7 +391,7 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'id': 'CAST_MYSTERY_SUSPECTS',
         'name': '封闭嫌疑网与信息博弈型',
         'tagline': '人人藏隐情与自保动机，台词带防线误导，暗身份物理严封',
-        'recommended_genres': ('GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_JINGSONG', 'GENRE_LINGYI', 'GENRE_KONGBU'),
+        'recommended_genres': ('GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_JINGSONG', 'GENRE_LINGYI', 'GENRE_KONGBU', 'GENRE_SHEHUI'),
         'incompatible_genres': ('GENRE_GAOXIAO', 'GENRE_ZHONGDIAN'),
         'default_knobs': {
             'cast_density': 'layered_standard',

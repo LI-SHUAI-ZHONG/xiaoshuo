@@ -231,7 +231,7 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         raise ValueError('四维基座配置 craft_profiles 必须是对象')
     if raw_voice is not None and not isinstance(raw_voice, dict):
         raise ValueError('语感规范配置必须是对象')
-    if raw_craft is not None or raw_voice is not None or wizard.get('creative_workflow'):
+    if six_step or raw_craft is not None or raw_voice is not None or wizard.get('creative_workflow'):
         from nw.craft_specs import compile_craft_spec, domain_base_map
         from nw.craft_specs_base import CRAFT_DOMAINS
 
@@ -253,15 +253,16 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
 
         compiled_specs: dict[str, dict[str, Any]] = {}
         for dom in CRAFT_DOMAINS:
-            # Compile all 4 domains when creative_workflow or craft_profiles is active;
-            # if ONLY legacy voice_profile was passed without creative_workflow, compile voice only.
-            if dom != 'voice' and raw_craft is None and not wizard.get('creative_workflow'):
+            # Compile all 4 domains for six-step workflow, creative_workflow, or explicit craft_profiles;
+            # if ONLY legacy voice_profile was passed without those, compile voice only.
+            if dom != 'voice' and not six_step and raw_craft is None and not wizard.get('creative_workflow'):
                 continue
             prof = merged_profiles.get(dom) or {}
             base_id = prof.get('base_voice_id') if dom == 'voice' and 'base_voice_id' in prof else prof.get('base_id')
             bmap = domain_base_map(dom)
             if base_id is not None and base_id != '' and base_id not in bmap:
                 raise ValueError(f'未知的{dom}基座: {base_id}')
+            explicit_fp_key = 'fingerprint_ids' in prof
             fp_ids = prof.get('fingerprint_ids') or []
             if not isinstance(fp_ids, list) or len(fp_ids) > 5:
                 raise ValueError(f'{dom} 指纹最多选择 5 项')
@@ -271,7 +272,7 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
                     resolved_fps = library.craft_fingerprints_by_ids(fp_ids, domain=dom)
                 elif dom == 'voice' and hasattr(library, 'voice_fingerprints_by_ids'):
                     resolved_fps = library.voice_fingerprints_by_ids(fp_ids)
-            elif auto_builtin_mode and not fp_ids and library is not None:
+            elif (auto_builtin_mode or not explicit_fp_key) and not fp_ids and library is not None and selected_types:
                 try:
                     if hasattr(library, 'craft_fingerprints'):
                         resolved_fps = library.craft_fingerprints(domain=dom, types=selected_types, status='approved')[:2]

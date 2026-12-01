@@ -197,7 +197,7 @@ PLOT_BASES: tuple[dict[str, Any], ...] = (
         'id': 'PLOT_CLUE_REVELATION',
         'name': '异常切入—线索博弈—反转重塑循环',
         'tagline': '具体异常抛钩→受限勘查与误导→物证对撞→真相颠覆前认知',
-        'recommended_genres': ('GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_JINGSONG', 'GENRE_LINGYI', 'GENRE_KONGBU'),
+        'recommended_genres': ('GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_JINGSONG', 'GENRE_LINGYI', 'GENRE_KONGBU', 'GENRE_SHEHUI'),
         'incompatible_genres': ('GENRE_GAOXIAO', 'GENRE_ZHONGDIAN'),
         'default_knobs': {
             'pacing_speed': 'steady_wave',
@@ -246,7 +246,7 @@ PLOT_BASES: tuple[dict[str, Any], ...] = (
         'id': 'PLOT_FACTION_CHESS',
         'name': '立局试探—借势掀桌—格局洗牌循环',
         'tagline': '多方利益僵局→暗中换筹码试探→当场掀桌破局→各方反制洗牌',
-        'recommended_genres': ('GENRE_QUANMOU', 'GENRE_LISHI', 'GENRE_SHANGZHAN', 'GENRE_JUNSHI'),
+        'recommended_genres': ('GENRE_QUANMOU', 'GENRE_LISHI', 'GENRE_SHANGZHAN', 'GENRE_JUNSHI', 'GENRE_GONGTING'),
         'incompatible_genres': ('GENRE_ERCIYUAN', 'GENRE_QINGXIAOSHUO'),
         'default_knobs': {
             'pacing_speed': 'layered_build',
@@ -393,7 +393,10 @@ PLOT_BASES: tuple[dict[str, Any], ...] = (
         'id': 'PLOT_EMOTION_ESCALATION',
         'name': '处境错位—并肩破局—信任裂变循环',
         'tagline': '现实事件锁死交集→偏爱与误解交替拉扯→共担代价→关系不可逆升级',
-        'recommended_genres': ('GENRE_YANQING', 'GENRE_QINGCHUN'),
+        'recommended_genres': (
+            'GENRE_YANQING', 'GENRE_QINGCHUN',
+            'GENRE_XIANDAI_YANQING', 'GENRE_GUDAI_YANQING', 'GENRE_NVXING',
+        ),
         'incompatible_genres': ('GENRE_KONGBU', 'GENRE_MOSHI', 'GENRE_JUNSHI'),
         'default_knobs': {
             'pacing_speed': 'steady_wave',
@@ -442,7 +445,11 @@ PLOT_BASES: tuple[dict[str, Any], ...] = (
         'id': 'PLOT_EPISODIC_ARC',
         'name': '单元闭环 + 暗藏主线暗流循环',
         'tagline': '每3–8章完成一个爽利可读的独立单元，同时悄然推动人物关系与主线暗流',
-        'recommended_genres': ('GENRE_QINGXIAOSHUO', 'GENRE_DUSHI', 'GENRE_ZHIYE', 'GENRE_XIANSHI', 'GENRE_GAOXIAO', 'GENRE_ERCIYUAN', 'GENRE_TONGREN', 'GENRE_TIYU'),
+        'recommended_genres': (
+            'GENRE_QINGXIAOSHUO', 'GENRE_DUSHI', 'GENRE_ZHIYE', 'GENRE_XIANSHI',
+            'GENRE_GAOXIAO', 'GENRE_ERCIYUAN', 'GENRE_TONGREN', 'GENRE_TIYU',
+            'GENRE_JIATING', 'GENRE_JISHI', 'GENRE_TONGHUA', 'GENRE_ERTONG',
+        ),
         'incompatible_genres': ('GENRE_QUANMOU',),
         'default_knobs': {
             'pacing_speed': 'fast_punchy',
@@ -848,19 +855,25 @@ def build_event_scene_pacing_packet(
     *,
     max_chars: int = 340,
 ) -> dict[str, Any] | None:
-    """Compact pacing & hook slice for 07 `event_design` and 09 `scene_design`."""
+    """Compact pacing & hook slice for Step 4 `chapter_card`."""
     if not isinstance(spec, dict) or not spec.get('enabled', True):
         return None
     dims = spec.get('dimensions') or {}
     lines = [
         f"【剧情与钩子标尺：{spec.get('base_name', '')}】",
-        f"- 推进循环：{dims.get('drive_loop', '')}",
-        f"- 钩子要求：{dims.get('hook_contract', '')}",
-        f"- 余波承接：{dims.get('aftermath_carry', '')}",
+        f"- 推进：{str(dims.get('drive_loop', ''))[:72]}",
+        f"- 钩子：{str(dims.get('hook_contract', ''))[:72]}",
+        f"- 余波：{str(dims.get('aftermath_carry', ''))[:64]}",
     ]
+    for fp in (spec.get('fingerprints') or ())[:1]:
+        techs = [str(t).strip() for t in (fp.get('techniques') or ()) if str(t).strip()]
+        if techs:
+            lines.append(f"- 拆解手法：{techs[0][:56]}")
+    if spec.get('custom_notes'):
+        lines.append(f"- 补充：{str(spec['custom_notes']).strip()[:48]}")
     if rls := (spec.get('anti_drift_redlines') or ())[:2]:
-        lines.append(f"- 禁忌：{'；'.join(rls)}")
-    lines.append('- 信号与剧透边界：普通场景卡只写角色当下可见的异常信号，不提前把后期大反转底牌剧透给写手。')
+        lines.append(f"- 禁忌：{'；'.join(str(r)[:40] for r in rls)}")
+    lines.append('- 剧透边界：只写角色当下可见异常，不提前剧透后期底牌。')
     return {
         'domain': 'plot_pacing',
         'base_id': spec.get('base_id', ''),

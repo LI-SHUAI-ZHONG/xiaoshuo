@@ -396,3 +396,145 @@ def test_http_craft_specs_endpoints_and_length_tier_auto_sync(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_all_35_main_genres_explicitly_covered_and_firewalled_across_4_pillars():
+    from nw.craft_specs_base import excluded_types_for_genres
+    from nw.voice_specs import VOICE_BASES, recommend_voice_bases
+
+    all_main = {g['id'] for g in catalog.genres()}
+    assert len(all_main) == 35
+    for name, bases in (
+        ('world', WORLD_BASES),
+        ('cast', CAST_BASES),
+        ('plot_pacing', PLOT_BASES),
+        ('voice', VOICE_BASES),
+    ):
+        covered = {gid for b in bases for gid in b.get('recommended_genres', ())}
+        missing = sorted(all_main - covered)
+        assert not missing, f'{name} missing main genres: {missing}'
+
+    # Spot-check newly covered main genres pick exact genre-fit bases rather than generic fallbacks
+    assert recommend_world_bases(['GENRE_GONGTING'])[0]['id'] == 'WORLD_GEOPOLITICAL_POWER'
+    assert recommend_cast_bases(['GENRE_GONGTING'])[0]['id'] == 'CAST_POWER_ENSEMBLE'
+    assert recommend_plot_bases(['GENRE_GONGTING'])[0]['id'] == 'PLOT_FACTION_CHESS'
+    assert recommend_voice_bases(['GENRE_GONGTING'])[0]['id'] == 'VOICE_STRATEGIC_GROUP'
+
+    assert recommend_world_bases(['GENRE_SHEHUI'])[0]['id'] == 'WORLD_REALISTIC_INSTITUTION'
+    assert recommend_cast_bases(['GENRE_SHEHUI'])[0]['id'] == 'CAST_MYSTERY_SUSPECTS'
+    assert recommend_plot_bases(['GENRE_SHEHUI'])[0]['id'] == 'PLOT_CLUE_REVELATION'
+    assert recommend_voice_bases(['GENRE_SHEHUI'])[0]['id'] == 'VOICE_HARD_REALISM'
+
+    assert recommend_cast_bases(['GENRE_XIANDAI_YANQING'])[0]['id'] == 'CAST_DUAL_TENSION'
+    assert recommend_plot_bases(['GENRE_GUDAI_YANQING'])[0]['id'] == 'PLOT_EMOTION_ESCALATION'
+
+    # Cross-genre firewall isolates ancient palace vs modern urban/romance
+    assert 'GENRE_XIANDAI_YANQING' in excluded_types_for_genres(['GENRE_GONGTING'])
+    assert 'GENRE_XIANXIA' in excluded_types_for_genres(['GENRE_SHEHUI'])
+
+
+def test_step4_world_gate_minimal_create_dynamic_sync_and_type_kb_counterexamples(tmp_path):
+    from nw.craft_specs_base import save_craft_fingerprint
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    # 1. Step 4 receives BOTH craft_pacing_spec (<=340) AND craft_world_gate_spec (<=260)
+    model = RecordingModel(book_replies() + chapter_replies())
+    book = DesktopBook(tmp_path / 'step4', model)
+    book.start(genre_ids=['GENRE_GONGTING'], length_mode='tiered', target_words=500000)
+    chapter_payload = user_json(model.calls[4])
+    assert len(chapter_payload['craft_pacing_spec']['prompt_block']) <= 340
+    assert 'craft_world_gate_spec' in chapter_payload
+    assert len(chapter_payload['craft_world_gate_spec']['prompt_block']) <= 260
+    assert '地缘势力与制度博弈底座' in chapter_payload['craft_world_gate_spec']['prompt_block']
+
+    # 2. Minimal 6-step create compiles all 4 pillars; later decomposed fingerprints can be synced live
+    #    via HTTP POST /api/novels/<id>/craft-specs/sync-corpus; and type_kb distills do_not_copy into counterexamples.
+    ws = tmp_path / 'ws_sync'
+    cfg_path = tmp_path / 'studio.config.toml'
+    cfg_path.write_text('[model]\nprovider="ollama"\nbase_url="http://127.0.0.1:11434"\nmodel="mock"\ntimeout=60\n', encoding='utf-8')
+    service = StudioService(ws, config_path=cfg_path)
+    server = create_studio_server(service, host='127.0.0.1', port=0)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    prod = server.production
+    lib = prod.library
+
+    def call(method: str, path: str, body: dict | None = None):
+        data = json.dumps(body, ensure_ascii=False).encode('utf-8') if body is not None else None
+        headers = {'Content-Type': 'application/json'} if data is not None else {}
+        req = Request(f'http://127.0.0.1:{port}{path}', data=data, headers=headers, method=method)
+        with urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode('utf-8'))
+
+    try:
+        created = prod.create({
+            'title': '宫墙暗算',
+            'idea': '庶女入宫凭借账册破局',
+            'genre_ids': ['GENRE_GONGTING'],
+        })
+        nid = created['novel']['id']
+        st, initial = call('GET', f'/api/novels/{nid}/craft-specs')
+        assert st == 200
+        assert set(initial['specs'].keys()) == {'world', 'cast', 'plot_pacing', 'voice'}
+        assert all(initial['specs'][d]['enabled'] is True for d in ('world', 'cast', 'plot_pacing', 'voice'))
+        assert initial['specs']['world']['base_id'] == 'WORLD_GEOPOLITICAL_POWER'
+        assert initial['corpus_sync_status']['newly_available'] == 0
+
+        # Author adds custom note before decomposing a reference book
+        st, _ = call('POST', f'/api/novels/{nid}/craft-specs/world', {
+            'enabled': True,
+            'base_id': 'WORLD_GEOPOLITICAL_POWER',
+            'custom_notes': '内务府开销必须按季对账。',
+        })
+        assert st == 200
+
+        # Now decompose / add approved fingerprints for GENRE_GONGTING AFTER novel creation
+        ref_book = lib.import_book({'title': '宫闱旧账', 'filename': 'gongwei.txt', 'text': '第1章 宫门\n宫灯未灭，账册已封。\n'})
+        lib.review_book(ref_book['id'], {'action': 'confirm', 'types': ['GENRE_GONGTING'], 'grade': 'A'})
+        with lib.connect() as conn:
+            for dom, bid in (
+                ('world', 'WORLD_GEOPOLITICAL_POWER'),
+                ('cast', 'CAST_POWER_ENSEMBLE'),
+                ('plot_pacing', 'PLOT_FACTION_CHESS'),
+                ('voice', 'VOICE_STRATEGIC_GROUP'),
+            ):
+                save_craft_fingerprint(
+                    conn,
+                    domain=dom,
+                    book_id=ref_book['id'],
+                    structure_version=1,
+                    title=f'{dom}-宫廷账本指纹',
+                    base_id=bid,
+                    type_tags=['GENRE_GONGTING'],
+                    target_functions=['rule_limit'],
+                    body={
+                        'techniques': [f'{dom}借礼制与账本形成双层压迫'],
+                        'drift_guards': [f'{dom}严禁无视后宫位份礼制硬怼'],
+                        'do_not_copy': ['不可照搬原作“翠微宫玉牒案”专名桥段'],
+                    },
+                )
+
+        st, before_sync = call('GET', f'/api/novels/{nid}/craft-specs')
+        assert st == 200 and before_sync['corpus_sync_status']['newly_available'] == 4
+
+        st, synced = call('POST', f'/api/novels/{nid}/craft-specs/sync-corpus', {})
+        assert st == 200
+        assert synced['added_fingerprints'] == 4
+        assert set(synced['synced_domains']) == {'world', 'cast', 'plot_pacing', 'voice'}
+        assert synced['specs']['world']['custom_notes'] == '内务府开销必须按季对账。'
+        assert all(len(synced['specs'][d]['fingerprint_ids']) == 1 for d in ('world', 'cast', 'plot_pacing', 'voice'))
+        assert synced['corpus_sync_status']['newly_available'] == 0
+
+        # Type KB binding distills do_not_copy into counterexamples (via HTTP & library)
+        bound = lib.type_corpus_bindings('GENRE_GONGTING')
+        assert any('翠微宫玉牒案' in item for item in bound['distilled']['counterexamples'])
+        st, _ = call('POST', '/api/kb/types/GENRE_GONGTING/sync-corpus', {})
+        assert st == 200
+        st, tk = call('GET', '/api/kb/types/GENRE_GONGTING')
+        assert st == 200
+        assert any('翠微宫玉牒案' in item for item in tk['counterexamples'])
+    finally:
+        server.shutdown()
+        server.server_close()
+

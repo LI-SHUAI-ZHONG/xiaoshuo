@@ -96,7 +96,7 @@ export function renderColdReadInspectorSection(coldRead, hasScene) {
 
 const DOMAIN_TABS = [
   {id:'plot_pacing', label:'剧情节奏与钩子', stages:'书纲、卷纲与章节卡 · 正文与审稿参考', contrastTitle:'脱剧情大纲/节奏正反微对照', badLabel:'❌ 注水/套路大纲', goodLabel:'✅ 强因果节奏大纲'},
-  {id:'world', label:'世界规则底座', stages:'第 2 步世界卡 · 第 6 步审稿', contrastTitle:'脱剧情世界卡正反微对照', badLabel:'❌ 空壳设定/说明书', goodLabel:'✅ 可运行硬边界卡'},
+  {id:'world', label:'世界规则底座', stages:'第 2 步世界卡 · 第 4 步章节代价门槛 · 第 6 步审稿', contrastTitle:'脱剧情世界卡正反微对照', badLabel:'❌ 空壳设定/说明书', goodLabel:'✅ 可运行硬边界卡'},
   {id:'cast', label:'人物群像力学', stages:'第 2 步人物卡 · 第 6 步审稿', contrastTitle:'脱剧情人物关系正反微对照', badLabel:'❌ 工具人/扁平卡', goodLabel:'✅ 带盲点与利害活人卡'},
   {id:'voice', label:'语感规范与参照', stages:'第 5 步正文 · 第 6 步审稿', contrastTitle:'脱剧情 50 字正反微对照', badLabel:'❌ 僵硬 AI 腔', goodLabel:'✅ 目标语感'},
 ];
@@ -200,12 +200,15 @@ export async function openCraftSpecsDrawer(novelId, {initialDomain = 'plot_pacin
       : '本书尚未接受第 1 章正文，默认以「本书语感规范卡」精准控腔即可，无需强求外部样章。';
 
     $('#drawerBody').innerHTML = `<div class="stack" style="gap:16px">
-      <div class="row wrap" style="gap:6px" id="craftSpecTabBar">
-        ${DOMAIN_TABS.map(t => {
-          const sp = (data.specs || {})[t.id];
-          const on = t.id === activeDomain;
-          return `<button type="button" class="${on ? 'button' : 'secondary'}" data-spec-tab="${esc(t.id)}">${esc(t.label)}${sp?.enabled ? ' · 启' : ''}</button>`;
-        }).join('')}
+      <div class="row spread wrap" style="gap:6px" id="craftSpecTabBar">
+        <div class="row wrap" style="gap:6px">
+          ${DOMAIN_TABS.map(t => {
+            const sp = (data.specs || {})[t.id];
+            const on = t.id === activeDomain;
+            return `<button type="button" class="${on ? 'button' : 'secondary'}" data-spec-tab="${esc(t.id)}">${esc(t.label)}${sp?.enabled ? ' · 启' : ''}</button>`;
+          }).join('')}
+        </div>
+        ${(data.corpus_sync_status?.total_available || 0) > 0 ? `<button type="button" class="${(data.corpus_sync_status?.newly_available || 0) > 0 ? 'button' : 'secondary'}" id="syncCraftCorpusBtn" style="font-size:12px">${(data.corpus_sync_status?.newly_available || 0) > 0 ? `吸取 ${data.corpus_sync_status.newly_available} 项新拆解指纹` : '已同步同题材拆解指纹'}</button>` : ''}
       </div>
       <div class="notice" style="margin:0;font-size:12px">
         <strong>生效步骤：</strong>${esc(tabMeta.stages)}。<br>
@@ -284,6 +287,17 @@ export async function openCraftSpecsDrawer(novelId, {initialDomain = 'plot_pacin
     $$('#craftSpecTabBar [data-spec-tab]').forEach(btn => {
       btn.onclick = () => { activeDomain = btn.dataset.specTab; paintTab(); };
     });
+    if ($('#syncCraftCorpusBtn')) {
+      $('#syncCraftCorpusBtn').onclick = e => {
+        busy(e.currentTarget, async () => {
+          data = await api.post(`/novels/${enc(novelId)}/craft-specs/sync-corpus`, {});
+          const n = data.added_fingerprints || 0;
+          toast(n > 0 ? `已将 ${n} 项同题材拆解指纹同步进四维基座` : '当前四维基座已吸收最新兼容拆解指纹');
+          paintTab();
+          if (onSaved) await onSaved();
+        }).catch(fail);
+      };
+    }
 
     const paintPreview = () => {
       const bid = $('#craftBaseSelect').value;
@@ -330,7 +344,7 @@ export async function openCraftSpecsDrawer(novelId, {initialDomain = 'plot_pacin
       };
       busy(e.target.querySelector('[type=submit]'), async () => {
         data = await api.post(`/novels/${enc(novelId)}/craft-specs/${enc(activeDomain)}`, payload);
-        toast(`「${tabMeta.label}」已编译保存，后续对应步骤与 16 步审稿将自动生效`);
+        toast(`「${tabMeta.label}」已编译保存，后续对应步骤与第 6 步审稿将自动生效`);
         paintTab();
         if (onSaved) await onSaved();
       }).catch(fail);

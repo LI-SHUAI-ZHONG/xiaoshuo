@@ -107,6 +107,7 @@ class KnowledgeMixin:
         suggested_features: list[str] = []
         suggested_excludes: list[str] = []
         suggested_examples: list[str] = []
+        suggested_counterexamples: list[str] = []
         ready_step_ids: set[str] = set()
 
         try:
@@ -144,6 +145,10 @@ class KnowledgeMixin:
                                 txt = str(guard).strip()[:200]
                                 if txt and txt not in suggested_excludes:
                                     suggested_excludes.append(txt)
+                            for bad in (body.get('do_not_copy') or ())[:2]:
+                                txt = str(bad).strip()[:200]
+                                if txt and txt not in suggested_counterexamples:
+                                    suggested_counterexamples.append(txt)
 
                 if 'voice_fingerprints' in tables:
                     seen_fp_ids = {f['id'] for f in fingerprints}
@@ -168,6 +173,10 @@ class KnowledgeMixin:
                                 txt = str(guard).strip()[:200]
                                 if txt and txt not in suggested_excludes:
                                     suggested_excludes.append(txt)
+                            for bad in (body.get('do_not_copy') or ())[:2]:
+                                txt = str(bad).strip()[:200]
+                                if txt and txt not in suggested_counterexamples:
+                                    suggested_counterexamples.append(txt)
 
                 if 'verified_corpus_excerpts' in tables:
                     for row in conn.execute(
@@ -196,6 +205,19 @@ class KnowledgeMixin:
                                     ex = f"情绪模块「{em['name']}」：{str(em.get('reader_want') or '')[:100]}"
                                     if ex not in suggested_examples:
                                         suggested_examples.append(ex)
+                                    raw_fails: list[Any] = []
+                                    for fkey in ('failure_conditions', 'do_not_copy'):
+                                        fval = em.get(fkey)
+                                        if isinstance(fval, str) and fval.strip():
+                                            raw_fails.append(fval)
+                                        elif isinstance(fval, (list, tuple)):
+                                            raw_fails.extend(fval)
+                                    for fail_item in raw_fails[:2]:
+                                        ftxt = str(fail_item).strip()[:180]
+                                        if ftxt:
+                                            ce = f"情绪模块「{em['name']}」失效反例：{ftxt}"
+                                            if ce not in suggested_counterexamples:
+                                                suggested_counterexamples.append(ce)
                             rhythm = json.loads(row['rhythm_registry_json'] or '{}')
                             xy = rhythm.get('xingyue_evidence') if isinstance(rhythm.get('xingyue_evidence'), dict) else {}
                             if xy.get('info_flows'):
@@ -252,6 +274,7 @@ class KnowledgeMixin:
                 'features': suggested_features[:12],
                 'excludes': suggested_excludes[:12],
                 'examples': suggested_examples[:12],
+                'counterexamples': suggested_counterexamples[:12],
             },
         }
 
@@ -262,7 +285,7 @@ class KnowledgeMixin:
         for tid in valid:
             bound = self.type_corpus_bindings(tid)
             dist = bound.get('distilled') or {}
-            if not any(dist.get(k) for k in ('includes', 'features', 'excludes', 'examples')):
+            if not any(dist.get(k) for k in ('includes', 'features', 'excludes', 'examples', 'counterexamples')):
                 continue
             current = self.get_type(tid)
             merged_body: dict = {'version': current['version'], 'definition': current['definition']}

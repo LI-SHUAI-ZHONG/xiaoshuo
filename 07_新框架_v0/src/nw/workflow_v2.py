@@ -1171,14 +1171,17 @@ def run_chapter_card(
     )
     usage_rules = step_usage_rules('chapter_card')
     from nw.craft_specs import build_stage_craft_spec_packet
+    from nw.world_specs import build_action_world_gate_packet
     craft_specs = _load_craft_specs(j)
     craft_pacing = build_stage_craft_spec_packet('chapter_card', 'chapter', craft_specs)
+    craft_world_gate = build_action_world_gate_packet(craft_specs.get('world'), max_chars=260)
 
     payload = {
         'chapter_index': ch_idx,
         'book_outline': book_outline['body'] if book_outline else {},
         'volume_outline': vol_body_for_prompt,
         **({'craft_pacing_spec': craft_pacing} if craft_pacing else {}),
+        **({'craft_world_gate_spec': craft_world_gate} if craft_world_gate else {}),
         **({'volume_pacing_window': pacing_window} if pacing_window else {}),
         'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds],
         'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],

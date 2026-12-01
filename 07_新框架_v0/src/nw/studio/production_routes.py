@@ -255,7 +255,10 @@ class ProductionRoutes:
                 elif action == 'finish':
                     data = app.finish(ident)
             elif len(segs) == 4 and action == 'craft-specs':
-                data = app.save_craft_spec(ident, segs[3], body)
+                if segs[3] == 'sync-corpus':
+                    data = app.sync_craft_specs_from_corpus(ident, body)
+                else:
+                    data = app.save_craft_spec(ident, segs[3], body)
             elif len(segs) == 4 and action == 'serial-health' and segs[3] == 'telemetry':
                 data = app.save_chapter_telemetry(ident, body)
             elif len(segs) == 4 and action == 'craft-evolution':

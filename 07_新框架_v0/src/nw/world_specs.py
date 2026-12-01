@@ -139,6 +139,7 @@ WORLD_BASES: tuple[dict[str, Any], ...] = (
         'recommended_genres': (
             'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_SHANGZHAN',
             'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_QINGCHUN', 'GENRE_TIYU',
+            'GENRE_XIANDAI_YANQING', 'GENRE_JIATING', 'GENRE_NVXING', 'GENRE_SHEHUI', 'GENRE_JISHI',
         ),
         'incompatible_genres': ('GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_QIHUAN'),
         'default_knobs': {
@@ -238,7 +239,10 @@ WORLD_BASES: tuple[dict[str, Any], ...] = (
         'name': '规则诡异与认知边界底座',
         'tagline': '日常秩序中的致命异常规则 + 不可逆代价 + 信息残缺制造压迫感',
         'recommended_genres': ('GENRE_LINGYI', 'GENRE_KONGBU', 'GENRE_JINGSONG', 'GENRE_MOSHI'),
-        'incompatible_genres': ('GENRE_GAOXIAO', 'GENRE_YANQING', 'GENRE_QINGCHUN'),
+        'incompatible_genres': (
+            'GENRE_GAOXIAO', 'GENRE_YANQING', 'GENRE_QINGCHUN',
+            'GENRE_XIANDAI_YANQING', 'GENRE_GUDAI_YANQING', 'GENRE_TONGHUA', 'GENRE_ERTONG',
+        ),
         'default_knobs': {
             'rule_hardness': 'discovery_unfolding',
             'cost_severity': 'high_irreversible',
@@ -286,7 +290,7 @@ WORLD_BASES: tuple[dict[str, Any], ...] = (
         'id': 'WORLD_GEOPOLITICAL_POWER',
         'name': '地缘势力与制度博弈底座',
         'tagline': '粮草、税赋、宗法、兵权与地理咽喉构成的硬核历史/权谋生态',
-        'recommended_genres': ('GENRE_LISHI', 'GENRE_QUANMOU', 'GENRE_JUNSHI'),
+        'recommended_genres': ('GENRE_LISHI', 'GENRE_QUANMOU', 'GENRE_JUNSHI', 'GENRE_GONGTING', 'GENRE_GUDAI_YANQING'),
         'incompatible_genres': ('GENRE_ERCIYUAN', 'GENRE_YOUXI', 'GENRE_SAIBO'),
         'default_knobs': {
             'rule_hardness': 'hard_conserved',
@@ -335,7 +339,7 @@ WORLD_BASES: tuple[dict[str, Any], ...] = (
         'id': 'WORLD_SPECULATIVE_ECOLOGY',
         'name': '宏阔异域与半透明渗入底座',
         'tagline': '强辨识异域物理/技术/生态自洽，靠日常物质细节半透明建立真实感',
-        'recommended_genres': ('GENRE_QIHUAN', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI'),
+        'recommended_genres': ('GENRE_QIHUAN', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_TONGHUA'),
         'incompatible_genres': ('GENRE_XIANSHI', 'GENRE_LISHI'),
         'default_knobs': {
             'rule_hardness': 'hard_conserved',
@@ -433,7 +437,7 @@ WORLD_BASES: tuple[dict[str, Any], ...] = (
         'id': 'WORLD_HYBRID_BALANCED',
         'name': '多题材融合稳健底座',
         'tagline': '主类型底层逻辑压阵、副类型机制限定边界，确保规则自洽与可读性',
-        'recommended_genres': ('GENRE_ZHONGDIAN', 'GENRE_QINGXIAOSHUO', 'GENRE_GAOXIAO', 'GENRE_YANQING', 'GENRE_CHENGZHANG'),
+        'recommended_genres': ('GENRE_ZHONGDIAN', 'GENRE_QINGXIAOSHUO', 'GENRE_GAOXIAO', 'GENRE_YANQING', 'GENRE_CHENGZHANG', 'GENRE_ERTONG'),
         'incompatible_genres': (),
         'default_knobs': {
             'rule_hardness': 'hard_conserved',
