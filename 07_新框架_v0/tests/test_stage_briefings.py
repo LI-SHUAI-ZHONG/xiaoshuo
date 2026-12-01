@@ -247,3 +247,137 @@ def test_step5_and_step6_receive_verified_excerpts_emotion_modules_and_genre_gui
     # 4. Six-step genre review guidance reaches Step 6!
     assert '16独立审稿·仙侠红线' in step6_sys
 
+
+def test_chapter_payoff_initial_mood_and_cross_chapter_mood_inheritance(tmp_path: Path) -> None:
+    """Verify end-to-end Step 4 -> Step 5 -> Step 6 -> Chapter 2 mood & payoff loop."""
+    from nw.card_updater import card_context_at
+    from nw.cards import read_card
+    from nw.story_models import CardRef
+    from nw.story_state import current_head, revision_state
+    from nw.studio.production import ProductionService
+    from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE, build_situation_card
+    from six_step_fixture import CHAPTER, FINAL_GATE, desktop_config, draft_operations
+
+    assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
+    assert '入场初始心情' in PRE_WRITE_CRAFT_GUIDE
+    assert '情绪波动与活人内心戏' in PRE_WRITE_CRAFT_GUIDE
+
+    ch1_card = {
+        **CHAPTER,
+        'chapter_payoff': '小任当众亮出旧账底单，反将老乔一军，老乔手抖差点打翻灯盏',
+        'reader_gains': '小任反客为主拿到账簿，并确认停航背后另有内情',
+        'chapter_hook': '老乔仓皇退场时掉出半块刻着远湾暗记的铜牌',
+        'character_initial_moods': {
+            '小任': '连日吃闭门羹，强压怒火、高度戒备并暗自盘算反击',
+            'qiao': '表面稳如老狗，实则心虚忌惮旧账外泄',
+        },
+    }
+    ch1_extract = draft_operations({
+        'entity_id': 'ren',
+        'holder': 'ren',
+        'predicate': 'mood',
+        'new_value': '拿到账簿后短暂解气，但见告示起疑更添冷冽警惕',
+        'quote': '老乔把账簿交给小任',
+    })
+    ch2_card = {
+        'title': '暗记铜牌',
+        'pov': 'ren',
+        'characters': ['ren', 'qiao'],
+        'text': '小任循着铜牌上的暗记追问老乔，逼出幕后传话人。',
+        'chapter_payoff': '小任借暗记拆穿老乔托辞，逼其松口吐出幕后姓名',
+        'chapter_hook': '远湾方向深夜亮起两盏禁航红灯',
+        'character_initial_moods': {
+            'ren': '延续上章拿到账簿后的冷冽警惕，决心今晚撕开口子',
+        },
+    }
+
+    replies = (
+        book_replies(chapter=ch1_card)
+        + chapter_replies(extract=ch1_extract)
+        + [ch2_card]
+        + chapter_replies()
+    )
+    model = RecordingModel(replies)
+    book = DesktopBook(tmp_path / 'mood_payoff_loop', model)
+
+    def nat_runtime():
+        cfg = desktop_config(book.studio.workspace)
+        object.__setattr__(cfg, 'natural_briefing', True)
+        return cfg, model
+
+    book.app = ProductionService(book.studio, book.library, test_mode=True, runtime_factory=nat_runtime)
+    book.start(genre_ids=['GENRE_XIANXIA'], length_mode='tiered', target_words=500000)
+
+    # Inspect Chapter 1 Step 5 & Step 6 briefings
+    step5_user = model.calls[5][-1]['content']
+    step6_sys = model.calls[6][0]['content']
+    step6_user = model.calls[6][-1]['content']
+    extract_sys = model.calls[7][0]['content']
+
+    # 1. Step 4 -> Step 5 carries chapter_payoff, reader_gains, chapter_hook, character_initial_moods
+    assert '本章爽点与看点兑现' in step5_user
+    assert '反将老乔一军' in step5_user
+    assert '读者本场收获' in step5_user
+    assert '章尾追读钩子目标' in step5_user
+    assert '远湾暗记的铜牌' in step5_user
+    assert '本场入场初始心情' in step5_user
+    assert '强压怒火、高度戒备' in step5_user
+    assert '表面稳如老狗' in step5_user
+
+    # 2. Step 6 review checks chapter_payoff & interactive emotional reactivity
+    assert 'chapter_payoff' in step6_sys
+    assert '情绪波动、活人内心戏' in step6_sys
+    assert '本章爽点落点' in step6_user
+    assert '人物本场入场初始心情' in step6_user
+
+    # 3. Approve Chapter 1 -> Step 6 state_extract mood op updates character card current_mood
+    #    and auto-advances into Chapter 2!
+    assert 'predicate="mood"' in extract_sys
+    ch2_start_idx = len(model.calls)
+    approved = book.decide(FINAL_GATE, 'accept')
+    assert approved['status'] == 'WAITING' and approved['job']['step'] == FINAL_GATE, approved
+
+    with book.open() as store:
+        snap = revision_state(store, current_head(store, 'main'))
+        ren_ref = next(s for s in snap['settings'] if s['card_id'] == 'ren')
+        ren_card = read_card(store, CardRef(ren_ref['card_id'], ren_ref['version']))
+        assert ren_card['body'].get('current_mood', '').startswith('第1章末：')
+        assert '拿到账簿后短暂解气' in ren_card['body']['current_mood']
+
+        # Time-isolation: card_context_at before/at Chapter 1 masks Chapter 1's mood update
+        masked = card_context_at(store, [ren_card], snap, 0, (0, 0, 0))
+        assert 'current_mood' not in masked[0]['body']
+        # At Chapter 2 (story_order=2), Chapter 1's end mood IS visible!
+        visible_ch2 = card_context_at(store, [ren_card], snap, 2, (2, 1, 1))
+        assert '拿到账簿后短暂解气' in visible_ch2[0]['body']['current_mood']
+
+    # 4. Verify Chapter 1's carried-over mood reached Chapter 2's Step 4 planning briefing!
+    ch2_step4_user = model.calls[ch2_start_idx][-1]['content']
+    assert '最新心情/情绪余波：第1章末：拿到账簿后短暂解气' in ch2_step4_user
+
+    # 5. Also verify build_situation_card carries initial_mood, chapter_payoff, chapter_hook
+    sit = build_situation_card(
+        {
+            'title': '对质',
+            'goal': '逼出账册',
+            'conflict': '老乔反咬一口',
+            'chapter_payoff': '当场打脸反杀',
+            'chapter_hook': '暗记铜牌落地',
+            'characters': ['ren', 'qiao'],
+            'character_initial_moods': {'ren': '冷冽警惕'},
+        },
+        'ren',
+        [
+            {'card_id': 'ren', 'kind': 'character', 'body': {'name': '小任', 'want': '查明真相', 'emotional_traits': '越受压越冷静'}},
+            {'card_id': 'qiao', 'kind': 'character', 'body': {'name': '老乔', 'role': '对手', 'current_mood': '心虚强装镇定', 'decision_and_bias': '轻视新人'}},
+        ],
+        [],
+    )
+    assert sit is not None
+    assert sit['pov_stance']['initial_mood'] == '冷冽警惕'
+    assert sit['present_characters'][0]['initial_mood'] == '心虚强装镇定'
+    assert sit['present_characters'][0]['cognition_bias'] == '轻视新人'
+    assert sit['chapter_payoff'] == '当场打脸反杀'
+    assert sit['chapter_hook'] == '暗记铜牌落地'
+
+

@@ -162,6 +162,7 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
     if mode == 'roster':
         fields = (
             ('want', '欲望'), ('fear_and_bottom_line', '底线'), ('situation', '处境'),
+            ('current_state', '当前状态'), ('current_mood', '当前心情'),
             ('arc_direction', '弧光方向'), ('knowledge_scope', '知情边界'), ('text', '概述'),
         )
         max_len = 130
@@ -169,7 +170,8 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
         fields = (
             ('identity_and_appearance', '身份外貌'), ('public_persona', '公开人设'),
             ('want', '欲望'), ('fear_and_bottom_line', '软肋与底线'), ('personality', '性格'),
-            ('decision_and_bias', '决策偏差'), ('situation', '当前处境'),
+            ('emotional_traits', '情绪特点'), ('decision_and_bias', '决策偏差'),
+            ('situation', '当前处境'), ('current_state', '当前状态'), ('current_mood', '最新心情/情绪余波'),
             ('knowledge_scope', '知情范围'), ('ability_limits', '能力与限制'),
             ('golden_finger', '特殊能力/金手指'), ('speech_and_habits', '言行习惯'),
             ('arc_start', '弧光起点'), ('arc_direction', '弧光走向'), ('text', '设定说明'),
@@ -595,11 +597,20 @@ def compile_review_or_revise_briefing(
         for k, lbl in (
             ('goal', '本场目标'), ('conflict', '核心冲突'), ('choice', '关键选择与代价'),
             ('planned_result', '预期后果'), ('chapter_synopsis', '本章梗概'),
+            ('chapter_payoff', '本章爽点落点'), ('reader_gains', '读者收获'), ('chapter_hook', '章尾追读钩子'),
             ('emotional_arc', '情绪走向'), ('arc_beat', '核心弧光落点'),
             ('allowed_disclosure', '允许披露与知情边界'),
         ):
             if val := _nonempty(scene_data.get(k)):
                 bench_lines.append(f'- {lbl}：{val[:260]}')
+        if isinstance(scene_data.get('character_initial_moods'), dict) and scene_data['character_initial_moods']:
+            mood_parts = [
+                f'{str(actor).strip()}={str(mood).strip()[:80]}'
+                for actor, mood in scene_data['character_initial_moods'].items()
+                if str(actor or '').strip() and str(mood or '').strip()
+            ]
+            if mood_parts:
+                bench_lines.append('- 人物本场入场初始心情：' + '；'.join(mood_parts))
     if brief_data and _nonempty(brief_data.get('constraints')):
         bench_lines.append(f"- 作者硬约束：{_nonempty(brief_data['constraints'])[:320]}")
     for cid, tb in taboo_cards[:4]:

@@ -188,6 +188,9 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         ' 伏笔/承诺变更须遵守：顺口提及不等于实质推进（可写 action_kind="mention"）；'
         '仅新增线索、升级风险或改变结论才算实质推进（action_kind="advance"）；'
         '数值资源变更须确保期初+正文增减=期末平账。'
+        ' 若正文明确写出主要人物经历事件后的情绪/心境显著转变或章末情绪余波，请额外提取一条 '
+        'predicate="mood"、entity_id 与 holder 均为该人物 ID、claim="fact" 的操作，'
+        '用简短中文概括其章末心情并附正文证据区间，供下一章继承初始心情。'
     )
     messages = [{'role': 'system', 'content': (
         '只输出 JSON {"operations":[]}。逐项提供 op、entity_id、predicate、holder、claim、story_order、'

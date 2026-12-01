@@ -40,7 +40,7 @@ _OPTIONAL = {
                   'decision_and_bias', 'moral_stance', 'physical_state', 'character_tier', 'arc_type', 'golden_finger',
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
                   'personality', 'emotional_traits',
-                  'arc_start', 'arc_direction', 'current_state'),
+                  'arc_start', 'arc_direction', 'current_state', 'current_mood'),
     'style': ('reference', 'pov', 'syntax', 'avoid'),
     'taboo': ('reason',),
     'plot': ('choice', 'resistance', 'ending_direction', 'central_question', 'payoff_window',
@@ -48,21 +48,22 @@ _OPTIONAL = {
              'core_selling_point', 'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger'),
     'scene': ('function', 'location', 'story_time', 'time_and_span', 'entering_state', 'conflict', 'choice',
               'planned_result', 'allowed_disclosure', 'length_flexibility', 'narrative_person',
-              'chapter_synopsis', 'emotional_arc', 'arc_beat', 'target_words_hint'),
+              'chapter_synopsis', 'emotional_arc', 'arc_beat', 'chapter_payoff', 'reader_gains',
+              'chapter_hook', 'target_words_hint'),
     'promise': ('due', 'introduced_at', 'misdirection', 'partial_payoff', 'invalidation_reason'),
     'rule': ('number',),
     'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift',
                'chapter_outline_summary', 'volume_antagonist', 'volume_promises'),
     'chapter': ('reader_promise', 'inherits_from', 'pov', 'time_and_span', 'location',
                 'core_event', 'key_choice_and_cost',
-                'reader_gains', 'chapter_hook', 'knowledge_boundary', 'cast_notes',
+                'chapter_payoff', 'reader_gains', 'chapter_hook', 'knowledge_boundary', 'cast_notes',
                 'chapter_synopsis', 'emotional_arc', 'arc_beat', 'actual_summary', 'target_words_hint'),
 }
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
           'scene': ('characters', 'plot_beats'), 'rule': ('effect_notes',),
           'volume': ('chapter_roadmap',),
           'chapter': ('characters', 'scene_splits', 'plot_beats')}
-_MAPS = {'scene': ('character_goals',)}
+_MAPS = {'scene': ('character_goals', 'character_initial_moods'), 'chapter': ('character_initial_moods',)}
 _READABLE_IDENTITIES = {
     'plot': 'title', 'volume': 'title', 'chapter': 'title', 'world': 'title', 'character': 'name',
 }

@@ -22,15 +22,17 @@ AUTO_BOOK_PROSE_LIMIT = 900
 
 _RICH_SCENE_FIELDS = frozenset({
     'conflict', 'allowed_disclosure', 'entering_state', 'planned_result',
-    'character_goals', 'ending_change', 'turning_point', 'beats',
+    'character_goals', 'character_initial_moods', 'chapter_payoff', 'chapter_hook', 'ending_change', 'turning_point', 'beats',
 })
 
 PRE_WRITE_CRAFT_GUIDE = (
     '叙事生命力原则（写前减负·按处境推演）：'
-    '1. 紧扣本场处境卡（谁在场、此刻要什么怕什么、知情差、必达结果与最值得展开的一场戏），'
+    '1. 紧扣本场处境卡（谁在场、此刻要什么怕什么、各自入场初始心情、知情差、本章爽点落点与最值得展开的一场戏），'
     '让人物按当下处境自然行动与接话，不要照着检查表逐步报点；工作包中的资料约束按情境自然融入，细碎打磨留给第 6 步审稿。'
     '2. 单章保持人物视角占比 ≥ 70%，所有情绪渲染必须在人物视角下完成，严禁频繁切上帝视角斩断代入（偶用旁白只交代客观局势，绝不替人物感受或做决定）；'
     '开场与困境戏优先从当下生理直觉与五感切入（渴、冷、疼、闷、刺耳声），禁用上帝视角空洞写景与大段背景科普；'
+    '每个出场人物都带着各自的入场初始心情与当下认知（含偏见、顾忌或误判）入戏——当他人的言行、挑衅、试探、利好或局势异动落到眼前时，'
+    '人物必须产生即时的情绪波动与活人内心戏（猜疑、暗怒、动摇、窃喜、憋火或自嘲），并让变化后的心绪与新认知真实牵引下一句台词的语气、反击力度与后续抉择，严禁照剧本无情绪念词；'
     '先写人物此刻最强烈的真实冲击与情绪反应，再写动作与台词，并用人物标志性小动作、口头禅与外在/内在反差立住角色，严禁用“高冷/病娇/疯批”等标签词贴脸概括；'
     '大事发生要像天塌了，小事不必人人如临大敌；'
     '关键交锋、核心转折与能力亮相给足一整拍当场展开，不挪到场外转述。'
@@ -38,7 +40,7 @@ PRE_WRITE_CRAFT_GUIDE = (
     '4. 保持真人网文语流与呼吸感：句子按意思一路说完整，保留有效的人物心里话、对白语气词与贴合题材的正常连接词，'
     '不刻意切碎成电报体，也严禁在正文出现方法名、锚点编号或内部检查术语。'
     '5. 写活戏味与追读张力：拒绝按章纲直线平推流水账——每场至少让主角目标遭遇一次眼前的意外受阻、信息错位或对手反制；'
-    '对白须带着各自算计、试探、锋芒或性格反差交锋，拒绝礼貌问答式传话；核心爽点与翻盘借旁人失态、具体筹码落袋或局势逆转当场演实，章尾留一个具体可追问的悬念落点。'
+    '对白须带着各自算计、试探、锋芒或性格反差交锋，拒绝礼貌问答式传话；紧扣本章爽点落点，借旁人失态、具体筹码落袋或局势逆转当场演实，章尾留一个具体可追问的悬念落点。'
     '6. 若附带写前语感参照（style-reference）或三检实文范例（verified-excerpts），只学习其行文呼吸、长短句节奏与对白脾气，严禁照搬其中人名、设定、事件或原句。'
 )
 
@@ -93,7 +95,12 @@ def build_situation_card(
     pov_card = cards_by_id.get(pov, {}).get('body', {}) if pov else {}
     pov_name = str(pov_card.get('name') or pov or '当前视角人物').strip()
 
+    initial_moods = scene_body.get('character_initial_moods') if isinstance(scene_body.get('character_initial_moods'), dict) else {}
+    pov_mood = initial_moods.get(pov) or initial_moods.get(pov_name) or pov_card.get('current_mood')
+
     pov_stance: dict[str, Any] = {'id': pov, 'name': pov_name}
+    if pov_mood:
+        pov_stance['initial_mood'] = _clip(pov_mood, 120)
     own_goal = None
     if isinstance(scene_body.get('character_goals'), dict):
         own_goal = scene_body['character_goals'].get(pov)
@@ -106,9 +113,11 @@ def build_situation_card(
         ('wound', 'fear_or_wound'),
         ('fear', 'fear_or_wound'),
         ('need', 'deep_need'),
+        ('emotional_traits', 'emotional_triggers'),
         ('decision_and_bias', 'decision_style'),
         ('moral_stance', 'moral_stance'),
         ('physical_state', 'physical_state'),
+        ('current_state', 'current_state'),
         ('flaw', 'pressure_point'),
         ('boundaries', 'bottom_line'),
         ('speech_and_habits', 'voice'),
@@ -124,6 +133,13 @@ def build_situation_card(
         entry: dict[str, str] = {'id': cid, 'name': str(body.get('name') or cid)}
         if body.get('role'):
             entry['role'] = _clip(body['role'], 60)
+        c_mood = initial_moods.get(cid) or initial_moods.get(entry['name']) or body.get('current_mood')
+        if c_mood:
+            entry['initial_mood'] = _clip(c_mood, 100)
+        if body.get('emotional_traits'):
+            entry['emotional_traits'] = _clip(body['emotional_traits'], 80)
+        if body.get('decision_and_bias'):
+            entry['cognition_bias'] = _clip(body['decision_and_bias'], 80)
         if body.get('voice'):
             entry['voice'] = _clip(body['voice'], 80)
         present_characters.append(entry)
@@ -177,6 +193,10 @@ def build_situation_card(
         }
     if scene_body.get('entering_state'):
         card['entering_state'] = _clip(scene_body['entering_state'], 160)
+    if scene_body.get('chapter_payoff'):
+        card['chapter_payoff'] = _clip(scene_body['chapter_payoff'], 180)
+    if scene_body.get('chapter_hook'):
+        card['chapter_hook'] = _clip(scene_body['chapter_hook'], 160)
     if scene_body.get('allowed_disclosure'):
         card['allowed_disclosure'] = _clip(scene_body['allowed_disclosure'], 180)
     if known_items:

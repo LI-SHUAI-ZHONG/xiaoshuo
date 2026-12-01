@@ -22,6 +22,7 @@ from nw.story_models import CardRef, StateDelta
 
 _RELATION_KEYS = ('relation', 'relationship', 'trust', 'attitude', '关系', '信任', '态度', '立场')
 _KNOWLEDGE_KEYS = ('know', 'knowledge', 'discover', 'suspect', 'belief', '知情', '知道', '发现', '怀疑', '察觉')
+_MOOD_KEYS = ('mood', 'emotion', 'mindset', '心情', '情绪', '心态', '心境')
 _PHYSICAL_KEYS = ('physical', 'injury', 'wound', 'health', 'fatigue', 'stamina', '伤', '体力', '精力', '身体', '中毒', '疲惫', '虚弱')
 
 
@@ -58,6 +59,11 @@ def _is_knowledge_op(predicate: str, claim: str) -> bool:
     return any(k in low for k in _KNOWLEDGE_KEYS)
 
 
+def _is_mood_op(predicate: str) -> bool:
+    low = predicate.casefold()
+    return any(k in low for k in _MOOD_KEYS)
+
+
 def _is_physical_op(predicate: str) -> bool:
     low = predicate.casefold()
     return any(k in low for k in _PHYSICAL_KEYS)
@@ -85,11 +91,16 @@ def card_context_at(store: Store, cards: list[dict], snapshot: dict,
                 field = 'asymmetric_relations'
             elif _is_knowledge_op(predicate, op['claim']):
                 field = 'knowledge_scope'
+            elif _is_mood_op(predicate):
+                field = 'current_mood'
             else:
                 field = 'physical_state' if _is_physical_op(predicate) else 'current_state'
             restricted.setdefault(actor, {'state_history'}).add(field)
         if entity_card.get('kind') == 'character' and actor == 'WORLD':
-            field = 'physical_state' if _is_physical_op(predicate) else 'current_state'
+            if _is_mood_op(predicate):
+                field = 'current_mood'
+            else:
+                field = 'physical_state' if _is_physical_op(predicate) else 'current_state'
             restricted.setdefault(entity, {'state_history'}).add(field)
         if entity_card.get('kind') == 'world':
             restricted.setdefault(entity, {'state_history'})
@@ -304,6 +315,10 @@ def apply_post_acceptance_card_updates(
                     note = f'第{ch_idx}章{prefix}{("关于" + target_lbl + "的") if target_lbl else ""}{predicate}：{new_val}'
                     body['knowledge_scope'] = _append_note(body.get('knowledge_scope'), note)
                     hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
+                elif _is_mood_op(predicate):
+                    note = f'第{ch_idx}章章末心情（{predicate}）：{new_val}'
+                    body['current_mood'] = f'第{ch_idx}章末：{new_val}'[:240]
+                    hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 elif _is_physical_op(predicate):
                     note = f'第{ch_idx}章（{predicate}）：{new_val}'
                     body['physical_state'] = _append_note(body.get('physical_state'), note)
@@ -320,7 +335,9 @@ def apply_post_acceptance_card_updates(
                 body['updated_at_chapter'] = ch_idx
                 hist = list(body.get('state_history') or [])
                 note = f'第{ch_idx}章（{predicate}）：{new_val}'
-                if _is_physical_op(predicate):
+                if _is_mood_op(predicate):
+                    body['current_mood'] = f'第{ch_idx}章末：{new_val}'[:240]
+                elif _is_physical_op(predicate):
                     body['physical_state'] = _append_note(body.get('physical_state'), note)
                 else:
                     body['current_state'] = _append_note(body.get('current_state'), note)

@@ -194,6 +194,9 @@ def compile_writer_briefing(
             ('choice', '关键抉择与代价'),
             ('planned_result', '预期推进后果'),
             ('chapter_synopsis', '本章模糊剧情梗概'),
+            ('chapter_payoff', '本章爽点与看点兑现（务必借对手反应、筹码落袋或局势反转当场演实）'),
+            ('reader_gains', '读者本场收获'),
+            ('chapter_hook', '章尾追读钩子目标'),
             ('emotional_arc', '本章情绪节奏走向'),
             ('arc_beat', '本章核心人物弧光落点（通过细节、犹豫与选择自然演出，禁旁白说教）'),
             ('allowed_disclosure', '允许披露边界'),
@@ -211,14 +214,18 @@ def compile_writer_briefing(
         director_parts = [
             f"把「{_format_value(scene_data.get('conflict'), 90)}」当场演透" if scene_data.get('conflict') else '',
             f"落到「{_format_value(scene_data.get('choice'), 90)}」的真实代价上" if scene_data.get('choice') else '',
+            f"兑现「{_format_value(scene_data.get('chapter_payoff'), 90)}」的爽点落点" if scene_data.get('chapter_payoff') else '',
             f"情绪按「{_format_value(scene_data.get('emotional_arc'), 70)}」递进" if scene_data.get('emotional_arc') else '',
         ]
         director_cue = '，'.join(p for p in director_parts if p)
         if director_cue:
-            s1.append(f'- 本场导演提示：{director_cue}；具体动作与对白在现场自然生长，不提前剧透未揭底牌。')
+            s1.append(f'- 本场导演提示：{director_cue}；人物须带着入场初始心情与自身认知入戏，对他人的言行刺激产生即时的情绪波动、活人内心戏与抉择转向，具体动作与对白在现场自然生长，不提前剧透未揭底牌。')
         if isinstance(scene_data.get('character_goals'), dict) and scene_data['character_goals']:
             for actor, goal in scene_data['character_goals'].items():
                 s1.append(f'- {_human_entity_label(actor, name_map)}当下意图：{_format_value(goal, 180)}')
+        if isinstance(scene_data.get('character_initial_moods'), dict) and scene_data['character_initial_moods']:
+            for actor, mood in scene_data['character_initial_moods'].items():
+                s1.append(f'- {_human_entity_label(actor, name_map)}本场入场初始心情：{_format_value(mood, 180)}')
         wb = scene_data.get('word_budget') or scene_data.get('scene_length_estimate')
         if isinstance(wb, dict):
             lo, hi = wb.get('min_words'), wb.get('max_words')
@@ -291,11 +298,19 @@ def compile_writer_briefing(
 
     # ── Section 3: 本场出场人物与世界规则 ──
     s3: list[str] = ['## 三、本场出场人物与世界规则']
+    scene_init_moods = (
+        scene_data.get('character_initial_moods')
+        if isinstance(scene_data, dict) and isinstance(scene_data.get('character_initial_moods'), dict)
+        else {}
+    )
     for cid, body in char_cards[:12]:
         nm = str(body.get('name') or cid)
         role = str(body.get('role') or '').strip()
         line = f'- 人物「{nm}」' + (f'（{role}）' if role else '')
         details = []
+        init_mood_val = _format_value(scene_init_moods.get(cid) or scene_init_moods.get(nm), 140)
+        if init_mood_val:
+            details.append(f'本场入场初始心情：{init_mood_val}')
         for field, lbl in (
             ('identity_and_appearance', '身份与外貌'),
             ('public_persona', '外在人设'),
@@ -310,6 +325,7 @@ def compile_writer_briefing(
             ('story_function', '剧情功能'),
             ('situation', '当前处境'),
             ('current_state', '当前状态'),
+            ('current_mood', '当前心情/情绪余波'),
             ('speech_and_habits', '说话与行为特点'),
             ('voice', '声线口吻'),
             ('ability_limits', '能力与权限限制'),
@@ -321,6 +337,8 @@ def compile_writer_briefing(
             if field == 'voice' and body.get('speech_and_habits'):
                 continue
             val = _format_value(body.get(field), 140)
+            if field == 'current_mood' and val and val == init_mood_val:
+                continue
             if val:
                 details.append(f'{lbl}：{val}')
         if details:

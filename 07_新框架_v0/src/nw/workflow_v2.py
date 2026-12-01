@@ -806,7 +806,8 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                     'world_binding', 'story_function',
                     'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
-                    'speech_and_habits', 'arc_start', 'arc_direction', 'voice', 'behavior', 'boundaries'):
+                    'speech_and_habits', 'arc_start', 'arc_direction', 'current_state', 'current_mood',
+                    'voice', 'behavior', 'boundaries'):
             if _nonempty(c.get(opt)):
                 body[opt] = _nonempty(c.get(opt))
         if not {'role', 'want'} <= body.keys():
@@ -1015,8 +1016,10 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 CHAPTER_CARD_PROMPT = (
     '沿书纲、本卷、相关设定、前文定稿和已确认事实，交付一张正文写手可以照着写的章节卡。'
     '写清这一章发生什么，怎样承接前情，人物遇到的选择和后果，以及读者通过当前视角新知道什么。'
+    '同时写清本章爽点/看点（chapter_payoff：具体让读者爽到、解气、反转或获得收益的落点）、章尾钩子（chapter_hook），'
+    '以及主要出场人物在本章开场时的初始心情与心绪状态（character_initial_moods，对象映射 {"人物ID或姓名":"承接前文后的入场心情、戒备/烦躁/期待等心绪与当下认知执念"}，需衔接人物卡里的最新心情状态）。'
     '按剧情需要交代时间、地点、伏笔、权限、信息差和章末去向。动作和对白让正文写手现场组织。'
-    '以 JSON 对象交付，可直接用 {"title":"章名","pov":"已有的人物卡 ID 或姓名","text":"本章安排"}。'
+    '以 JSON 对象交付，可直接用 {"title":"章名","pov":"已有的人物卡 ID 或姓名","text":"本章安排","chapter_payoff":"本章爽点落点","chapter_hook":"章尾钩子","character_initial_moods":{"人物ID":"入场心情"}}。'
     '视角必须能对应一张人物卡。本章确有同一视角下的时间或空间转场时，可用 scene_splits 文本列表交代各场推进。'
     '故事确实需要新增人物或世界规则时，可附 new_character_cards 或 new_world_cards，并沿用短设定卡的写法。'
 )
@@ -1060,6 +1063,36 @@ def _chapter_cast(data: dict, cards: list[dict], chapter_index: int) -> tuple[st
     if pov not in cast:
         cast.insert(0, pov)
     return pov, cast, additions
+
+
+def _normalize_initial_moods(
+    raw: Any,
+    cards: list[dict],
+    new_cast: list[tuple[str, dict]],
+) -> dict[str, str]:
+    """Normalize chapter-level character initial moods, resolving names to card IDs when unambiguous."""
+    if not isinstance(raw, dict):
+        return {}
+    names: dict[str, str] = {
+        str(card['card_id']): str(card['body'].get('name') or '').strip()
+        for card in cards
+        if card.get('card_id')
+    }
+    for cid, cbody in new_cast:
+        names[str(cid)] = str(cbody.get('name') or '').strip()
+    out: dict[str, str] = {}
+    for raw_k, raw_v in raw.items():
+        k = _nonempty(raw_k)
+        v = _nonempty(raw_v)
+        if not k or not v:
+            continue
+        if k in names:
+            resolved = k
+        else:
+            matches = [ident for ident, label in names.items() if label and label == k]
+            resolved = matches[0] if len(matches) == 1 else k
+        out[resolved] = v
+    return out
 
 
 def _previous_accepted_prose_tail(store: Store, snap: dict[str, Any], *, max_chars: int = 800) -> str:
@@ -1244,7 +1277,8 @@ def run_chapter_card(
         for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance',
                     'public_persona', 'fear_and_bottom_line', 'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'world_binding', 'story_function',
-                    'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits', 'arc_start', 'arc_direction', 'voice'):
+                    'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits', 'arc_start',
+                    'arc_direction', 'current_state', 'current_mood', 'voice'):
             if _nonempty(c.get(opt)):
                 cbody[opt] = _nonempty(c[opt])
         if not {'role', 'want'} <= cbody.keys():
@@ -1285,10 +1319,13 @@ def run_chapter_card(
         'updated_at_chapter': ch_idx,
     }
     for opt in ('text', 'consequence', 'inherits_from', 'time_and_span', 'location', 'core_event', 'chapter_synopsis',
-                'key_choice_and_cost', 'emotional_arc', 'arc_beat', 'knowledge_boundary', 'reader_gains',
-                'chapter_hook', 'reader_promise', 'cast_notes'):
+                'key_choice_and_cost', 'emotional_arc', 'arc_beat', 'chapter_payoff', 'knowledge_boundary',
+                'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes'):
         if _nonempty(parsed.get(opt)):
             ch_body[opt] = _nonempty(parsed.get(opt))
+    initial_moods = _normalize_initial_moods(parsed.get('character_initial_moods'), chars, new_cast)
+    if initial_moods:
+        ch_body['character_initial_moods'] = initial_moods
     if 'consequence' not in ch_body:
         ch_body['text'] = chapter_text
     if words_hint:
@@ -1334,6 +1371,14 @@ def run_chapter_card(
             sc_body['emotional_arc'] = ch_body['emotional_arc']
         if ch_body.get('arc_beat'):
             sc_body['arc_beat'] = ch_body['arc_beat']
+        if ch_body.get('chapter_payoff'):
+            sc_body['chapter_payoff'] = ch_body['chapter_payoff']
+        if ch_body.get('reader_gains'):
+            sc_body['reader_gains'] = ch_body['reader_gains']
+        if ch_body.get('chapter_hook'):
+            sc_body['chapter_hook'] = ch_body['chapter_hook']
+        if ch_body.get('character_initial_moods'):
+            sc_body['character_initial_moods'] = dict(ch_body['character_initial_moods'])
         if ch_body.get('target_words_hint'):
             sc_body['target_words_hint'] = ch_body['target_words_hint']
         card_specs.append((sc_card_id, 'scene', sc_body))
