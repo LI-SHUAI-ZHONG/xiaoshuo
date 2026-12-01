@@ -269,7 +269,7 @@ def test_real_next_chapter_plan_revise_write_and_explicit_promote(tmp_path: Path
     from nw.llm.base import GenResult
     from nw.novel_flow import resume_job
     from test_novel_flow import Model
-    from test_planning import propose, apply
+    from six_step_fixture import CHAPTER, book_replies, design_scope_in_store
 
     class NoFactsModel(Model):
         def generate(self, messages, **params):
@@ -282,10 +282,7 @@ def test_real_next_chapter_plan_revise_write_and_explicit_promote(tmp_path: Path
         store.init_project('[FAKE] 次章接线验收')
         store.add_brief('[FAKE] 追查封条，分两章')
         adopt_story(store, baseline(), {})
-        direction = propose(store, 'book')
-        apply(store, direction)
-        first = propose(store, 'chapter', parent=direction.id, chapter=1)
-        apply(store, first)
+        design_scope_in_store(store, 'book', book_replies()[1:])
         first_scene = store.list('scene')[0].id
         config = Config('fake', 'http://localhost', 'test', '', 5, {}, client.workspace, source_driven=False)
         model = NoFactsModel()
@@ -306,8 +303,7 @@ def test_real_next_chapter_plan_revise_write_and_explicit_promote(tmp_path: Path
         original = store.accepted(first_scene).draft_id
         client.db.add('novel', 'project', '测试第二章', {})
         client.fork_branch('novel', {'name': 'chapter-two'})
-        second = propose(store, 'chapter', parent=direction.id, chapter=2, branch='chapter-two')
-        apply(store, second)
+        design_scope_in_store(store, 'chapter', [{**CHAPTER, 'title': '追到保管室'}], branch='chapter-two')
         status = client.branch_status('novel')
         assert first_scene in status['needs_revalidation']
         assert current_head(store) == main_before

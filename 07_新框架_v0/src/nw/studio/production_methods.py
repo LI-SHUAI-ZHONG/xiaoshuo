@@ -70,34 +70,10 @@ class ProductionMethodMixin:
                     if str(check.get('id','')).startswith('method:'):reviews.append({'review_run_id':row['id'],**check})
         types=novel['wizard'].get('genre_ids',[])
         policy=novel['wizard'].get('production_methods',{})
-        handoff_audit=None
-        audited_by_id={}
-        try:
-            from nw.studio.downstream_handoff import audit_downstream_handoff
-            handoff_audit=audit_downstream_handoff(
-                self.library,
-                types=types,
-                planning_hierarchy=novel['wizard'].get('planning_hierarchy', False),
-                active_tasks=policy.get('tasks') if policy else None,
-            )
-            audited_by_id={m['id']:m for m in handoff_audit.get('methods',())}
-        except Exception:
-            handoff_audit=None
-        try:
-            available=[{
-                'id':r['id'],'version':r['version'],'title':r['body']['title'],'tasks':r['body']['tasks'],
-                'scopes':r['body']['scopes'],'type_tags':r['body']['type_tags'],
-                'stages':audited_by_id.get(r['id'],{}).get('output_stages',sorted({o['stage'] for o in r['body'].get('outputs',())})),
-                'receivable_stages':audited_by_id.get(r['id'],{}).get('receivable_stages',[]),
-                'handoff_status':audited_by_id.get(r['id'],{}).get('status','receivable'),
-                'block_reasons':audited_by_id.get(r['id'],{}).get('block_reasons',[]),
-            } for r,_ in matching_methods(MethodReader(self.studio.workspace),types)] if types else []
-        except ValueError:available=[]
         return {'policy':policy,'current_job_policy':current,
             'project_type_ids':novel['wizard'].get('genre_ids',[]),
             'method_references':novel['wizard'].get('method_references',[]),
-            'default_tasks':DEFAULT_TASKS,'available_methods':available,'uses':uses,'review_checks':reviews,
-            'handoff_audit':handoff_audit,
+            'uses':uses,'review_checks':reviews,
             'note':'送达、有效执行、作者批准设计和正文证据分别保存；出现记录不代表文学效果通过。'}
 
     def configure_methods(self,ident: str,body: dict) -> dict:

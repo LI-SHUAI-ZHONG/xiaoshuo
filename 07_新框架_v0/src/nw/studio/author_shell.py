@@ -194,6 +194,21 @@ _ERROR_CATALOG: tuple[tuple[str, dict[str, Any]], ...] = (
         'action_hint': '可在“模型与配置”切回原模型，或取消当前旧任务后重新启动。',
         'overridable': False,
     }),
+    ('DIRECTION_INPUT_REQUIRED', {
+        'code': 'DIRECTION_INPUT_REQUIRED',
+        'title': '等待方向制作内容',
+        'summary': '方向短案步骤还未收到可读内容。',
+        'action_label': '补充立项内容后继续',
+        'overridable': False,
+    }),
+    ('MODEL_GATEWAY_TIMEOUT', {
+        'code': 'MODEL_GATEWAY_TIMEOUT',
+        'title': '模型网关超时（HTTP 504）',
+        'summary': '网关等待上游模型回复超时，客户端没有收到当前步骤的结果。',
+        'action_label': '重试当前步骤',
+        'action_hint': '重试会重新向当前模型接口发起一次请求。',
+        'overridable': False,
+    }),
     ('PROVIDER_OUTCOME_UNKNOWN', {
         'code': 'PROVIDER_OUTCOME_UNKNOWN',
         'title': '模型网络请求中断，尚未收到完整回复',

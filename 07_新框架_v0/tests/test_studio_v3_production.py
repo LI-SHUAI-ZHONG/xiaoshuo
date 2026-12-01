@@ -1,5 +1,4 @@
 """Production v3 regressions: real HTTP, persistent author choices and workflow gates."""
-from dataclasses import asdict
 import http.client
 import json
 import threading
@@ -8,18 +7,13 @@ import time
 import pytest
 
 from nw.config import Config
-from nw.novel_flow import resume_job
-from nw.novel_store import JobRequest, Journal, JobPaused, show_job, start_job
-from nw.store import Store
-from nw.story_state import adopt_story
+from nw.llm.base import GenResult
+from nw.project_card import project_card_reference, save_project_card
 from nw.studio.api import StudioService
 from nw.studio.library import LibraryService
 from nw.studio.production import ProductionService
-from nw.studio.production_inputs import freeze_wizard, governance, SLOTS
+from nw.studio.production_inputs import freeze_wizard
 from nw.studio.server import create_studio_server
-from nw.task_models import Budget
-from story_fixture import baseline
-from test_novel_flow import Model
 
 
 @pytest.fixture
@@ -37,9 +31,9 @@ def wizard(app):
             'choices': [{'slot': 'tone', 'option_key': 'tone.TONE_SERIOUS'}]}
 
 
-def test_wizard_creates_real_brief_and_book_job_without_fake_output(app):
+def test_wizard_saves_brief_and_project_card_before_any_job(app):
     created = app.create(wizard(app))
-    assert created['run']['status'] == 'CONFIG_REQUIRED'
+    assert created['run']['status'] == 'PROJECT_CARD_SAVED'
     novel = app.db.get(created['novel']['id'])
     assert novel['status'] == 'paused'
     assert novel['wizard']['tone_ids'] == ['TONE_SERIOUS']
@@ -47,17 +41,39 @@ def test_wizard_creates_real_brief_and_book_job_without_fake_output(app):
     with app.open_store(novel) as store:
         assert '抄书员' in store.briefs()[0].text
         assert not store.list('draft')
-        row = store.connection.execute('SELECT request_json FROM novel_jobs').fetchone()
-        request = json.loads(row[0])
-        assert request['design_scope'] == 'book'
-        assert request['governance_inputs']['type_selection']['project_config']['genre_ids'] == wizard(app)['genre_ids']
+        assert store.connection.execute('SELECT COUNT(*) FROM novel_jobs').fetchone()[0] == 0
+        reference = project_card_reference(store)['card']
+        assert [row['id'] for row in reference['genres']] == wizard(app)['genre_ids']
+        assert reference['preferences'][0]['id'] == 'TONE_SERIOUS'
+    assert app.confirm_project_card(novel['id'], {'sha256': created['project_card']['sha256']})['status'] == 'CONFIG_REQUIRED'
     progress = app.progress(novel['id'])
     assert progress['status'] == 'CONFIG_REQUIRED'
-    assert len(progress['tree']) == 1
-    assert all(row['status'] == 'pending' for row in progress['tree'][0]['children'])
+    assert progress['current_stage'] == 'book_outline' and progress['job'] is None
     assert app.timeline(novel['id'])['events']
     with pytest.raises(ValueError, match='接受'):
         app.export(novel['id'])
+
+
+def test_workbench_reports_the_current_gateway_timeout(app):
+    class GatewayTimeout:
+        name = 'fake'
+
+        def generate(self, messages, **params):
+            return GenResult('', 'error', {}, None, {'http_status': 504})
+
+    config = Config('fake', '', 'test-gateway', '', 3, {}, app.studio.workspace)
+    app = ProductionService(app.studio, app.library, test_mode=True,
+                            runtime_factory=lambda: (config, GatewayTimeout()))
+    created = app.create({**wizard(app), 'direction_review': True})
+    ident = created['novel']['id']
+    app.confirm_project_card(ident, {'sha256': created['project_card']['sha256']})
+    app._workers[ident].join(timeout=5)
+    progress = app.progress(ident)
+    assert progress['status'] == 'BLOCKED'
+    assert progress['current_stage'] == 'book_outline'
+    assert progress['author_reason']['code'] == 'MODEL_GATEWAY_TIMEOUT'
+    assert progress['next_action']['kind'] == 'retry'
+    assert len(progress['job']['outputs']['steps']) == 1
 
 
 @pytest.mark.parametrize('change', [
@@ -89,23 +105,18 @@ def test_wizard_enforces_the_same_selection_limits_before_creating(app, change, 
 
 
 @pytest.mark.parametrize('mode',['manual','auto'])
-def test_wizard_starts_book_design_with_its_saved_mode_and_new_default_budget(app, mode):
+def test_wizard_keeps_its_saved_mode_and_default_budget(app, mode):
     created = app.create({**wizard(app), 'design_mode':mode})
     novel = app.db.get(created['novel']['id'])
     assert novel['wizard']['design_mode'] == mode
     assert novel['wizard']['tone_ids'] == ['TONE_SERIOUS']
-    with app.open_store(novel) as store:
-        job = show_job(store, novel['job_id'])
-        request = json.loads(store.connection.execute('SELECT request_json FROM novel_jobs').fetchone()[0])
-        assert job.outputs['budget']['context_char_limit'] == 150000
-        assert request['design_scope'] == 'book'
-        assert request['production_method_policy']['recommendation_mode'] == mode
-        assert request['production_method_policy']['tasks'] == ['world_rules']
+    assert app.budget(novel['wizard'].get('call_budget')).context_char_limit == 150000
+    assert novel['job_id'] is None
+    assert novel['wizard']['workflow_policy'] == 'readable-six-step-v1'
 
 
 def test_creation_and_concurrent_shelf_discovery_preserve_one_identity(app, monkeypatch):
-    real_start = start_job
-    def discover_during_creation(store, request):
+    def discover_during_creation(store, wizard):
         # This is after nw.db becomes readable, before create() returns.
         listing = app.list()['novels']
         assert len(listing) == 1
@@ -113,8 +124,8 @@ def test_creation_and_concurrent_shelf_discovery_preserve_one_identity(app, monk
         project = app.studio.list_projects()[0]
         # Another process may have captured an older list of registered dirs.
         assert app.db.add(project['id'], project['dir_name'], '旧快照的导入标题', {'imported': True}) is False
-        return real_start(store, request)
-    monkeypatch.setattr('nw.studio.production.start_job', discover_during_creation)
+        return save_project_card(store, wizard)
+    monkeypatch.setattr('nw.studio.production.save_project_card', discover_during_creation)
     created = app.create(wizard(app))
     novels = app.list()['novels']
     assert len(novels) == 1 and novels[0]['id'] == created['novel']['id']
@@ -122,44 +133,35 @@ def test_creation_and_concurrent_shelf_discovery_preserve_one_identity(app, monk
     assert novels[0]['wizard']['tone_ids'] == ['TONE_SERIOUS']
 
 
-def test_book_scope_stops_after_book_and_pause_is_checkpoint_safe(tmp_path):
-    with Store(tmp_path / 'isolated', create=True, test_mode=True) as store:
-        store.init_project('[FAKE] workflow acceptance fixture')
-        store.add_brief('[FAKE] 追查封条')
-        adopt_story(store, baseline(), {})
-        job = start_job(store, JobRequest('design', design_scope='book', budget=Budget(30, 45000, 2000)))
-        config = Config('fake', 'http://localhost', 'test', '', 5, {}, tmp_path, source_driven=False)
-        model = Model()
-        first = resume_job(store, job.id, model, config)
-        assert first.status == 'WAITING' and first.step == 'plan:book:confirm'
-        result = resume_job(store, job.id, model, config, lambda step, gate: {
-            'action': 'approve', 'reason': '[FAKE] isolated author approval',
-            'root': gate['candidates'][0]['root']['card_id']})
-        assert result.status == 'DONE' and result.step == 'plan:book:apply'
-        assert not store.list('chapter')
-        assert len(model.calls) == 1
-        next_job = start_job(store, JobRequest('design', design_scope='chapter',
-            parent_id=result.outputs['proposal_id'], budget=Budget(30, 45000, 2000)))
-        with store.connection:
-            store.connection.execute("UPDATE novel_jobs SET status='BLOCKED',reason='AUTHOR_PAUSED' WHERE id=?", (next_job.id,))
-        with pytest.raises(JobPaused, match='AUTHOR_PAUSED'):
-            Journal(store, next_job.id).check_active('test')
-        Journal(store, next_job.id).move('RUNNING', 'test')
-        assert show_job(store, next_job.id).reason == 'AUTHOR_PAUSED'
+def test_desktop_pause_keeps_finished_direction_checkpoint_without_starting_outline(tmp_path):
+    from six_step_fixture import DIRECTION_GATE, DesktopBook, RecordingModel, book_replies
+
+    model = RecordingModel(book_replies()[:1])
+    book = DesktopBook(tmp_path, model)
+    book.create()
+    waiting = book.confirm_card()
+    assert waiting['job']['step'] == DIRECTION_GATE
+    result = book.app.pause(book.ident)
+
+    assert result == {'job_id': waiting['job']['id'], 'status': 'PAUSED'}
+    book.reopen()
+    paused = book.progress()
+    assert paused['job']['id'] == waiting['job']['id']
+    assert paused['reason'] == 'AUTHOR_PAUSED'
+    assert not book.cards()
+    assert len(model.calls) == 1
 
 
-def test_source_governance_is_not_bypassed_by_offline_test_provider(tmp_path):
-    studio = StudioService(tmp_path / 'data', config_path=tmp_path / 'missing.toml')
-    library = LibraryService(studio.workspace)
-    model = Model()
-    cfg = Config('fake', 'http://localhost', 'test', '', 5, {}, studio.workspace, source_driven=False)
-    production = ProductionService(studio, library, test_mode=True, runtime_factory=lambda: (cfg, model))
-    created = production.create(wizard(production))
-    production._workers[created['novel']['id']].join(timeout=10)
-    state = production.progress(created['novel']['id'])
-    assert state['status'] == 'BLOCKED'
-    assert 'MATERIAL_CATALOG_REQUIRED' in state['reason']
+def test_optional_sources_can_be_absent_but_project_card_still_gates_offline_run(tmp_path):
+    from six_step_fixture import DIRECTION_GATE, DesktopBook, RecordingModel, book_replies
+
+    model = RecordingModel(book_replies()[:1])
+    book = DesktopBook(tmp_path, model)
+    book.create()
+    assert book.app.run(book.ident, {})['status'] == 'PROJECT_CARD_REQUIRED'
     assert not model.calls
+    assert book.confirm_card()['job']['step'] == DIRECTION_GATE
+    assert len(model.calls) == 1
 
 
 def test_existing_project_is_visible_and_manual_drafts_are_archived(app):
@@ -179,237 +181,27 @@ def test_existing_project_is_visible_and_manual_drafts_are_archived(app):
         app.studio.get_draft('existing', other['id'], draft['draft']['id'])
 
 
-def test_isolated_source_backed_book_chapter_scene_acceptance_and_export(tmp_path, monkeypatch):
-    """Real coordinator + 7/14 source stages; the LLM is visibly fake in an isolated store."""
-    from test_material_phase_flow import template_catalog, PhaseModel
-    from test_material_stage_roundtrip import StageModel
-    from nw.materials.phase_routes import phase_order
-    workspace = tmp_path / 'data'
-    workspace.mkdir()
-    template_catalog(workspace)
-    books = tmp_path / 'novels'
-    with Store(workspace / 'test-book', projects_root=books, create=True, test_mode=True) as store:
-        store.init_project('[FAKE] 端到端隔离验收')
-        store.add_brief('[FAKE] 调查封条和钥匙的来源')
-        adopt_story(store, baseline(), {})
-    class IsolatedStudio(StudioService):
-        def _open_store(self, project_name, *, create=False):
-            return Store(self.workspace / project_name, projects_root=self.projects_root, create=create, test_mode=True)
-    studio = IsolatedStudio(workspace, projects_root=books, config_path=tmp_path / 'absent.toml')
-    library = LibraryService(workspace)
-    from test_material_governance_runtime import runtime
-    from test_studio_cast_samples import add_reference
-    monkeypatch.setattr('nw.materials.governance_runtime.load_governance', lambda _: runtime())
-    add_reference(library, '两章渡口参考', ['GENRE_XUANYI'])
-    class ClientModel(PhaseModel, StageModel):
-        def generate(self, messages, **params):
-            result = super().generate(messages, **params)
-            payload = json.loads(messages[-1]['content'])
-            if '[MATERIAL_STEP]' in messages[0]['content']:
-                if payload['stage'] == 'type_selection':
-                    raw = json.loads(result.text)
-                    products = raw['products']
-                    [genre] = payload['governance']['selected_genre_ids']
-                    products['selection'][0]['id'] = genre
-                    products['concepts'][0]['type_refs'] = [genre]
-                    products['_governance'] = {'project_config': {
-                        'genre_ids': [genre], 'mechanism_ids': [], 'structure_ids': [], 'style_ids': [], 'tone_ids': []}}
-                    result.text = json.dumps(raw, ensure_ascii=False)
-                if context := payload.get('length_context'):
-                    raw = json.loads(result.text)
-                    products = raw['products']
-                    expected = context['policy'].get('target_words', 36)
-                    if payload['stage'] == 'plot_design':
-                        for direction in products['directions']:
-                            direction['length_plan'] = {'target_words': expected, 'chapter_count': 1,
-                                                        'reason': '[FAKE] 一章查明证据'}
-                    for member in products.get('members', []):
-                        if member['kind'] in ('chapter', 'scene'):
-                            member['body']['word_budget'] = {'target_words': expected, 'min_words': 25,
-                                                             'max_words': 48, 'reason': '[FAKE] 查清一项证据'}
-                    result.text = json.dumps(raw, ensure_ascii=False)
-            if 'material_review' in payload:
-                raw = json.loads(result.text)
-                checks = {c['id']: c for c in payload['material_review']['checks']}
-                for row in raw['material_checks']:
-                    if roster := checks[row['id']].get('roster'):
-                        row['people'] = [{'actor': actor, 'mode': 'action', 'span': 0, 'cue': '借灯查看封条',
-                                          'reason': f'{name}亲自借灯检查印痕。'} for actor, name in roster.items()]
-                result.text = json.dumps(raw, ensure_ascii=False)
-            if '{"operations"' in messages[0]['content']:
-                raw = json.loads(result.text)
-                for op in raw['operations']:
-                    op.setdefault('expected_old', None)
-                result.text = json.dumps(raw, ensure_ascii=False)
-            return result
-    model = ClientModel('client-fixture')
-    config = Config('fake', 'http://localhost', 'isolated-test', '', 5, {}, workspace, source_driven=True)
-    app = ProductionService(studio, library, test_mode=True, runtime_factory=lambda: (config, model))
-    novel = app.list()['novels'][0]
-    ident = novel['id']
-    with app.db.connect() as db:
-        wizard_values = {**novel['wizard'], 'auto_length': True, 'genre_ids': ['GENRE_XUANYI']}
-        db.execute('UPDATE novels SET wizard_json=? WHERE id=?', (json.dumps(wizard_values), ident))
-    def settled():
-        app._workers[ident].join(timeout=40)
-        assert not app._workers[ident].is_alive()
-        return app.progress(ident)
-    def approval_body(gate):
-        body = {'token': gate['token'], 'action': 'approve' if 'approve' in gate['actions'] else 'accept',
-                'reason': '[FAKE] 隔离测试作者确认'}
-        if gate['target'].get('candidates'):
-            body['root'] = gate['target']['candidates'][0]['root']['card_id']
-        return body
-    def approve(gate):
-        app.decide(ident, gate['id'], approval_body(gate))
-        return settled()
-    archive_started, archive_release = threading.Event(), threading.Event()
-    done_archive_started, done_archive_release = threading.Event(), threading.Event()
-    archive_calls = 0
-    original_sync = app.sync_history
-    def delayed_archive(novel_id):
-        nonlocal archive_calls
-        archive_calls += 1
-        if archive_calls == 1:
-            archive_started.set()
-            archive_release.wait(timeout=10)
-        elif archive_calls == 2:
-            done_archive_started.set()
-            done_archive_release.wait(timeout=10)
-        original_sync(novel_id)
-    app.sync_history = delayed_archive
-    app.run(ident, {'mode': 'design', 'scope': 'book'})
-    assert archive_started.wait(timeout=40)
-    book_waiting = app.progress(ident)
-    assert book_waiting['status'] == 'WAITING', book_waiting['reason']
-    assert len(book_waiting['tree'][0]['children']) == len(phase_order('book'))
-    assert all(node['status'] == 'done' for node in book_waiting['tree'][0]['children'])
-    calls_before = len(model.calls)
-    with pytest.raises(ValueError, match='未完成任务|仍在运行'):
-        app.run(ident, {'mode': 'write', 'scene_ids': ['not-yet-created']})
-    assert len(model.calls) == calls_before
-    assert app._workers[ident].is_alive()
-    release_timer = threading.Timer(0.2, archive_release.set)
-    release_timer.start()
-    app.decide(ident, book_waiting['gates'][0]['id'], approval_body(book_waiting['gates'][0]))
-    release_timer.join()
-    assert done_archive_started.wait(timeout=40)
-    book_done = app.progress(ident)
-    assert book_done['status'] == 'DONE'
-    assert app._workers[ident].is_alive()
-    assert app.db.get(ident)['status'] != 'done'
-    release_timer = threading.Timer(0.2, done_archive_release.set)
-    release_timer.start()
-    # A long book's approved direction can outlive the studio's recent-job display.
-    from unittest.mock import patch
-    with patch.object(app.studio, '_list_jobs', return_value=[]):
-        app.run(ident, {'mode': 'design', 'scope': 'chapter'})
-    with app.open_store(novel) as history:
-        job = history.connection.execute('SELECT request_json FROM novel_jobs WHERE id=?',
-                                         (app.db.get(ident)['job_id'],)).fetchone()
-        assert json.loads(job[0])['parent_id'] == book_done['job']['outputs']['proposal_id']
-    release_timer.join()
-    app.sync_history = original_sync
-    chapter_waiting = settled()
-    assert chapter_waiting['status'] == 'WAITING', chapter_waiting['reason']
-    chapter = next(node for node in chapter_waiting['tree'] if node.get('scope') == 'chapter')
-    assert len(chapter['children']) == 14
-    assert all(node['status'] == 'done' for node in chapter['children'])
-    approve(chapter_waiting['gates'][0])
-    app.run(ident, {})
-    written = settled()
-    with app.open_store(novel) as inspect:
-        invalid = [dict(row) for row in inspect.connection.execute('SELECT kind,reason FROM task_calls WHERE validation=\'INVALID\'')]
-    assert written['status'] == 'WAITING', (written['reason'], invalid)
-    with app.open_store(novel) as inspect:
-        from nw.length_plan import approved_book_plan, approved_length_budgets
-        from nw.story_state import current_head, revision_state
-        state = revision_state(inspect, current_head(inspect, 'main'))
-        assert approved_book_plan(inspect, state)['target_words'] == 36
-        assert [target['target_words'] for target in approved_length_budgets(inspect, state)['scenes'].values()] == [36]
-    accepted = approve(written['gates'][0])
-    assert accepted['status'] == 'DONE', accepted['reason']
-    text, filename = app.export(ident, 'md')
-    assert '[FAKE]' in text and filename.endswith('.md')
-    assert '第1章' in text
-    book_dir = books / novel['project_dir']
-    assert (book_dir / 'nw.db').is_file()
-    assert next((book_dir / '正文').glob('*.md'))
-    assert not (workspace / novel['project_dir']).exists()
-    assert (book_dir / '成品' / '全书.md').read_bytes() == text.encode('utf-8')
-    chapter_text, _ = app.export(ident, 'txt', 'chapter:1')
-    assert (book_dir / '成品' / '第1章.txt').read_bytes() == chapter_text.encode('utf-8')
-    assert app.detail(ident)['project']['data_directory'] == str(book_dir)
-    quality = app.quality(ident)
-    assert quality['review']['recommendation'] == 'pass'
-    plan = quality['cast']['plan']
-    assert plan['chapter'] == 1 and [p['name'] for p in plan['people']] == ['沈砚']
-    actual = quality['cast']['accepted']
-    assert actual['complete'] and [(p['presence'], p['name']) for p in actual['people']] == [('onstage','沈砚')]
-    assert actual['people'][0]['cue'] in text
-    # A frozen preference is not adoption. The passing review must accompany
-    # an actual selected product (or explicitly checked option).
-    from unittest.mock import patch
-    preferences = app.db.get(ident)['wizard']
-    preferences['choices'] = [{'slot': 'tone', 'option_key': 'tone.TONE_SERIOUS'}]
-    with app.db.connect() as db:
-        db.execute('UPDATE novels SET wizard_json=? WHERE id=?', (json.dumps(preferences), ident))
-    product = {'selection': [], '_governance': {'project_config': {'tone_ids': ['TONE_SERIOUS']}}}
-    scene_design = {'work_session': {'stages': [{'stage': 'type_selection', 'products': product}]}}
-    with patch('nw.materials.evidence.scene_materials', return_value=scene_design):
-        app.sync_adoptions(ident)
-        with library.connect() as db:
-            assert db.execute('SELECT COUNT(*) FROM reviewed_adoptions').fetchone()[0] == 0
-        product['selection'] = [{'id': 'TONE_SERIOUS'}]
-        app.sync_adoptions(ident)
-        app.sync_adoptions(ident)
-        with library.connect() as db:
-            assert db.execute('SELECT COUNT(*) FROM reviewed_adoptions').fetchone()[0] == 1
-    calls_before = len(model.calls)
-    with pytest.raises(ValueError, match='候选分支'):
-        app.run(ident, {'mode': 'design', 'scope': 'chapter'})
-    assert len(model.calls) == calls_before
-    app.studio.create_chapter(novel['project_dir'], 2, '[FAKE] 空章不能充数')
-    updated_wizard = app.db.get(ident)['wizard']
-    updated_wizard['chapter_count'] = 2
-    with app.db.connect() as db:
-        db.execute('UPDATE novels SET wizard_json=? WHERE id=?', (json.dumps(updated_wizard), ident))
-    with pytest.raises(ValueError, match='空章'):
-        app.finish(ident)
-    updated_wizard['chapter_count'] = 1
-    with app.db.connect() as db:
-        db.execute('UPDATE novels SET wizard_json=? WHERE id=?', (json.dumps(updated_wizard), ident))
-    # Completion compares only accepted main prose. An arbitrarily high target can't pass.
-    limits = app.configure_length(ident, {'target_words': 160000})['length_plan']
-    assert 0 < limits['accepted_words'] < 160000
-    with pytest.raises(ValueError, match='全书篇幅未达标'):
-        app.finish(ident)
-    assert app.db.get(ident)['status'] != 'done'
-    app.configure_length(ident, {'target_words': limits['accepted_words']})
-    # A failed final file cannot publish a completed project. The same job is retryable.
-    full_txt = book_dir / '成品' / '全书.txt'
-    full_md = book_dir / '成品' / '全书.md'
-    full_md.unlink()
-    full_txt.mkdir()
-    with pytest.raises(OSError):
-        app.finish(ident)
-    assert app.db.get(ident)['status'] != 'done'
-    full_txt.rmdir()
-    app.finish(ident)
-    assert full_txt.read_bytes() == chapter_text.encode('utf-8')
-    assert full_md.read_bytes() == text.encode('utf-8')
-    assert app.list('done')['novels'][0]['id'] == ident
-    assert any(event['kind'] == 'write' for event in app.timeline(ident)['events'])
-    with pytest.raises(ValueError, match='卷方案'):
-        app.export(ident, 'md', 'volume:unassigned')
-    scene = app.detail(ident)['project']['scenes'][0]
-    app.studio.save_manual_draft(novel['project_dir'], scene['id'], '[FAKE] 新增但尚未审稿的手动版本')
-    scene_node = next(child for node in app.progress(ident)['tree'] for child in node['children']
-                      if child.get('scene_id') == scene['id'])
-    assert scene_node['status'] == 'pending'
-    assert scene_node['segments'] == {'write': True, 'review': False, 'accept': False}
-    with pytest.raises(ValueError, match='较新草稿'):
-        app.finish(ident)
+def test_source_backed_current_book_accepts_and_exports_manuscript_beside_the_project_card(tmp_path, monkeypatch):
+    from six_step_fixture import DRAFT, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, seed_corpus_references, user_json
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    seed_corpus_references(book.library, monkeypatch)
+    book.start(chapter_count=1, genre_ids=['GENRE_XUANHUAN'])
+    fields = user_json(book.model.calls[2])
+    assert fields['corpus_method_references']
+    assert book.decide(FINAL_GATE, 'accept')['status'] == 'DONE'
+    book.reopen()
+
+    txt, _ = book.app.export(book.ident, 'txt')
+    md, _ = book.app.export(book.ident, 'md')
+    with book.open() as store:
+        card_file = store.data_file('成品', 'project_card.json')
+        identity = json.loads(card_file.read_text(encoding='utf-8'))['project_id']
+        assert identity == store.project().id
+        assert DRAFT in txt and DRAFT in md
+        assert card_file.with_name('全书.txt').read_text(encoding='utf-8') == txt
+        assert card_file.with_name('全书.md').read_text(encoding='utf-8') == md
+    assert book.app.finish(book.ident)['status'] == 'DONE'
 
 
 def test_quality_does_not_apply_previous_review_to_new_manual_draft(app):
@@ -453,10 +245,29 @@ def test_http_wizard_sse_and_mutation_origin(app):
         assert genres['selection_limits'] == dict(genre=3, tone=2, style=3, narration=30, world=30,
                                                    character=30, structure=2, hook=5)
         assert genres['default_budget']['context_char_limit'] == 150000
+        status, profile = call('GET', '/api/wizard/setup-profile?types=GENRE_DUSHI')
+        assert status == 200, profile
+        assert profile['sections']['tones'] and profile['sections']['viewpoint_choices']
+        assert all(row['stages'] == ['draft_chapter'] for row in profile['sections']['tones'])
+        status, blueprint = call('GET', '/api/kb/step-blueprint')
+        assert status == 200 and blueprint['summary']['total_steps'] == 6
         status, created = call('POST', '/api/novels', wizard(app))
         assert status == 201, created
         ident = created['novel']['id']
-        assert call('GET', f'/api/novels/{ident}/progress')[1]['status'] == 'CONFIG_REQUIRED'
+        progress = call('GET', f'/api/novels/{ident}/progress')[1]
+        assert progress['status'] == 'PROJECT_CARD_SAVED'
+        assert progress['current_stage'] is None and progress['job'] is None
+        assert call('POST', f'/api/novels/{ident}/run', {})[1]['status'] == 'PROJECT_CARD_REQUIRED'
+        legacy = created['novel']['project_dir']
+        status, response = call('POST', f'/api/projects/{legacy}/jobs', {'mode': 'design'})
+        assert status == 400 and 'PROJECT_CARD_REQUIRED' in response['error']
+        status, response = call('POST', f'/api/novels/{ident}/confirm-project-card',
+                                {'sha256': created['project_card']['sha256']})
+        assert status == 200 and response['status'] == 'CONFIG_REQUIRED'
+        progress = call('GET', f'/api/novels/{ident}/progress')[1]
+        assert progress['status'] == 'CONFIG_REQUIRED'
+        assert progress['current_stage'] == 'book_outline'
+        assert progress['next_action']['kind'] == 'configure'
         bad = {'Content-Type': 'application/json', 'Origin': 'https://untrusted.example'}
         assert call('POST', f'/api/novels/{ident}/cancel', {}, bad)[0] == 403
         assert call('POST', f'/api/novels/{ident}/cancel', {}, {'Content-Type': 'text/plain'})[0] == 415

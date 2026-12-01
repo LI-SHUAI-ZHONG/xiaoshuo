@@ -91,9 +91,8 @@ def _run(service: object, ident: str, text: str, config: object, provider: objec
             '拆结构或人物用法时，找出这次交流、发现或交接怎样改变具体的人，以及变化的前因；'
             '分清某人自称的身份、当场职责和在场人已获知的事实。局部摘录不证明全书初次登场或跨章收获已被用上。'
             '若无可靠条目则返回空 items。slot 只能是 ' + ','.join(catalog.SLOTS) + '。'
-            'stages 从 type_selection,type_adaptation,world_design,character_design,static_relations,plot_design,'
-            'event_design,action_design,scene_design,state_transition,state_propagation,anchor_design,'
-            'expression_design,bind_scope 中选取。每段最多 30 条。选项表：' + encode(options))
+            'stages 从 book_outline,story_cards,volume_outline,chapter_card,draft_chapter,'
+            'review_and_update 中选取。每段最多 30 条。选项表：' + encode(options))
         starts = list(range(0, len(text), 12000))
         for index, start in enumerate(starts):
             if service._staging_row(ident)['status'] != 'decomposing':

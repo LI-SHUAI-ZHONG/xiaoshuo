@@ -13,16 +13,18 @@ def upstream():
         'products':value,'sha256':content_sha256(value)}}
 
 
-def test_source_clause_reaches_its_actual_named_stage_with_original_input_value():
-    products=upstream();rows=handoffs_for('event_design',products)
-    assert rows[0]['actual_inputs'][0]['value']=='[FAKE] 查明封条被谁破坏'
-    assert 'character_design' in input_stages('event_design',products)
-    with pytest.raises(ValueError,match='disappeared'):
-        validate_handoffs('event_design',{'candidates':[]},products)
-    value={'candidates':[{'event':'[FAKE] 人物发现封条边缘仍有未干的胶水'}],
-        '_receipts':[{'id':rows[0]['id'],'operation':'[FAKE] 根据人物查封条的动机设计当前发现事件',
-                      'output_refs':['/candidates/0/event']}]}
-    validate_handoffs('event_design',value,products)
+def test_actual_chapter_reference_and_upstream_choice_are_delivered_together(tmp_path):
+    from six_step_fixture import BOOK_OUTLINE, DesktopBook, RecordingModel, book_replies, chapter_replies, material_row, seed_materials, user_json
+
+    row = material_row('clue', 'knowledge', '交班印章 知情范围', '只让亲眼核过印章的人说出缺角。')
+    outline = {**BOOK_OUTLINE, 'choice': '循交班印章找出亲眼核过封条的人。'}
+    book = DesktopBook(tmp_path, RecordingModel(book_replies(outline=outline) + chapter_replies()))
+    seed_materials(book.studio.workspace, row)
+    book.start(chapter_count=1)
+    chapter = user_json(book.model.calls[4])
+    assert chapter['book_outline']['choice'] == outline['choice']
+    assert all(row['meaning'] not in call[-1]['content'] for call in book.model.calls[:4])
+    assert row['meaning'] in book.model.calls[4][-1]['content']
 
 
 def test_handoff_cannot_be_satisfied_by_a_status_or_an_invented_receipt():

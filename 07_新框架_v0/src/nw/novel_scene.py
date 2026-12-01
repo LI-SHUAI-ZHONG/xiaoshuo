@@ -75,9 +75,12 @@ def _inputs(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...]) -> 
             dependency_refs=work.dependency_refs, candidate_delta_refs=chain, candidate_projection_sha256=digest,
             selection=work.selection, novel_job_id=j.id, material_design_sha256=work.material_design_sha256)
         genre_ids = design_genre_ids(scene_materials(j.store, scene))
+        material_prompts = {} if j.store.require_project_card else {
+            'writing_material': WRITING_MATERIAL, 'review_material': REVIEW_MATERIAL,
+        }
         row = j.reserve(key, {'package': work.package, 'manifest': asdict(manifest), 'messages': messages,
                               'natural_briefing': use_natural,
-                              'writing_material': WRITING_MATERIAL, 'review_material': REVIEW_MATERIAL,
+                              **material_prompts,
                               'writing_source_keys': list(work.writing_source_keys), 'capacity_preflight': capacity_report,
                               **({'genre_ids': genre_ids} if genre_ids else {})})
     frozen = row['input']
@@ -118,7 +121,9 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
     material = frozen.get('review_material' if purpose == 'review' else 'writing_material', '')
     live_specs = load_all_craft_specs(calls.journal.store)
     if purpose == 'review':
-        from nw.step_materials_reader import retrieve_step_materials
+        from nw.step_materials_reader import retrieve_step_materials, step_reading_prompt
+        if calls.journal.store.require_project_card:
+            pre_review_note += step_reading_prompt('review_and_update')
         rev_mats = retrieve_step_materials(
             calls.journal.store.directory.parent,
             'review_and_update',
@@ -127,6 +132,13 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
             limit=3,
             test_mode=calls.journal.store.test_mode,
         )
+        if calls.journal.store.require_project_card:
+            from nw.production_methods.sources import step_method_references
+            from nw.project_card import reference_genre_ids
+            reference = next((json.loads(item['text']) for item in package['items']
+                              if item['source'] == 'project_card_reference'), {})
+            rev_mats.extend(step_method_references(calls.journal.store.directory.parent, 'review_and_update',
+                                                  reference_genre_ids(reference), limit=1))
         if rev_mats:
             lines = ['\n【本步审稿参考资料（按需参考，无需交回执）】']
             for item in rev_mats:
@@ -177,8 +189,13 @@ def _spot_fix_revise(calls: JobCalls, step_key: str, scene: str, frozen: dict, d
         mode='spot-fix',
         voice_guidance=voice_guard,
     )
+    for item in frozen['package']['items']:
+        if item['source'] == 'project_card_reference':
+            spot_messages[-1]['content'] = '【本书项目卡】\n' + item['text'] + '\n\n' + spot_messages[-1]['content']
+            break
     verify()
-    params = dict(revise_calls.config.params)
+    settings = _settings(revise_calls, 'novel-revise-v1', spot_messages)
+    params = settings['params']
     live = revise_calls.provider.name != 'fake'
     gen = send_model(
         revise_calls.provider,
@@ -199,7 +216,6 @@ def _spot_fix_revise(calls: JobCalls, step_key: str, scene: str, frozen: dict, d
         step = j.reserve(step_key, {'source_draft_id': draft.id, 'mode': 'spot-fix', 'ranges': plan['ranges']})
     ident = call_id(j.id, step_key, step['attempt'])
     dependencies = [*frozen['manifest']['dependency_refs'], asdict(draft_ref(draft))]
-    settings = _settings(revise_calls, 'novel-revise-v1', spot_messages)
     manifest = replace(
         InputManifest(**frozen['manifest']),
         id=f'run:{ident}',

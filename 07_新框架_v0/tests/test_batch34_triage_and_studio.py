@@ -134,17 +134,16 @@ def test_api_ledger_cache_invalidation():
 
 # ── 管道结构完整性验证 ──────────────────────────────────────────
 
-def test_phase_routes_requires_all_14_steps():
-    """phase_routes.py REQUIRES 应包含全部 14 步。"""
-    from nw.materials.phase_routes import REQUIRES
-    expected_steps = [
-        'type_selection', 'type_adaptation', 'world_design', 'character_design',
-        'static_relations', 'plot_design', 'event_design', 'action_design',
-        'scene_design', 'state_transition', 'state_propagation', 'anchor_design',
-        'expression_design', 'bind_scope',
-    ]
-    for step in expected_steps:
-        assert step in REQUIRES, f'步骤 {step} 不在 REQUIRES 中'
+def test_phase_routes_matches_current_blueprint_and_scheduler():
+    from nw.materials.phase_routes import ORDER, REQUIRES, phase_order
+    from nw.materials.step_organizer import load_rules
+
+    rules = load_rules()
+    assert list(ORDER) == rules['workflow_execution_order']
+    assert set(REQUIRES) == set(ORDER)
+    assert phase_order('book') == list(ORDER[:4])
+    assert phase_order('volume') == ['volume_outline']
+    assert phase_order('chapter') == ['chapter_card']
 
 
 def test_step_guard_imports():
@@ -159,7 +158,9 @@ def test_step_guard_imports():
     assert callable(validate_cross_step_consistency)
 
 
-def test_write_prompt_starts_correctly():
-    """WRITE_PROMPT 保持向后兼容的开头。"""
+def test_write_prompt_has_chapter_handoff_viewpoint_and_optional_craft_guidance():
     from nw.context.story import WRITE_PROMPT
-    assert WRITE_PROMPT.startswith('按作者约束和本场任务写正文'), f'WRITE_PROMPT 开头已变更: {WRITE_PROMPT[:40]}'
+
+    for term in ('章节卡', '出场人物卡', '当前POV', '知情边界', '无需填写引用路径或使用回执'):
+        assert term in WRITE_PROMPT
+    assert 'kb_query' in WRITE_PROMPT

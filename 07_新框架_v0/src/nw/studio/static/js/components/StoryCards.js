@@ -23,13 +23,38 @@ const statusLabels = {
 };
 
 const kindTemplates = {
-  world: {title: '', rule: '', limits: '', visibility: 'public'},
-  character: {name: '', role: '', want: '', voice: '', visibility: 'public'},
-  plot: {title: '', conflict: '', consequence: '', visibility: 'public'},
-  promise: {title: '', setup: '', payoff: '', visibility: 'public'},
-  volume: {title: '', goal: '', turn: '', visibility: 'public'},
-  chapter: {title: '', goal: '', consequence: '', visibility: 'public'},
-  scene: {title: '', goal: '', pov: '', conflict: '', allowed_disclosure: '', characters: [], visibility: 'public'},
+  world: {
+    title: '', rule: '', limits: '', locations: '', resources: '', permissions: '',
+    factions_and_hierarchy: '', time_and_terminology: '', structural_tension: '', visibility: 'public',
+  },
+  character: {
+    character_tier: 'core', arc_type: 'positive', name: '', role: '',
+    identity_and_appearance: '', public_persona: '', want: '', fear_and_bottom_line: '',
+    personality: '', emotional_traits: '', decision_and_bias: '', moral_stance: '',
+    physical_state: '', speech_and_habits: '', ability_limits: '', knowledge_scope: '',
+    golden_finger: '', arc_start: '', arc_direction: '',
+    arc_milestones: [{stage: '起点执念', trigger: '', status: 'active'}],
+    asymmetric_relations: [], visibility: 'public',
+  },
+  plot: {
+    title: '', core_selling_point: '', reader_promise: '', protagonist_want: '',
+    conflict: '', antagonist_force: '', opening_hook: '', choice: '', cost: '',
+    consequence: '', ending_direction: '', golden_finger: '', single_volume: false, visibility: 'public',
+  },
+  promise: {title: '', setup: '', payoff: '', due: '', visibility: 'author_only'},
+  volume: {
+    title: '', opening_situation: '', goal: '', volume_antagonist: '',
+    key_choices: '', turn: '', ending_shift: '',
+    pacing_table: [{chapter_range: '第1章', tension_level: '中', beat_role: '破局立矛盾', promise_slot: '', hook_direction: '', status: 'planned'}],
+    visibility: 'public',
+  },
+  chapter: {
+    title: '', inherits_from: '', time_and_span: '', location: '', pov: '', characters: [],
+    core_event: '', chapter_synopsis: '', plot_beats: [], goal: '', key_choice_and_cost: '',
+    consequence: '', emotional_arc: '', arc_beat: '', knowledge_boundary: '',
+    reader_gains: '', chapter_hook: '', visibility: 'public',
+  },
+  scene: {title: '', time_and_span: '', location: '', goal: '', pov: '', conflict: '', allowed_disclosure: '', characters: [], visibility: 'public'},
   style: {title: '', guidance: '', check: '', visibility: 'public'},
   taboo: {title: '', constraint: '', check: '', visibility: 'public'},
 };

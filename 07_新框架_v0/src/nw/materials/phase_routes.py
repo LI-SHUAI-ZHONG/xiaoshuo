@@ -1,14 +1,15 @@
-"""Six-step readable-design-doc workflow routes.
-
-Replaces the legacy 14-stage action-design / action-selection / receipt-proof
-route table (archived in `旧步骤/materials/phase_routes.py`).
-"""
+"""Routes and model reading guidance for the six-step writing workflow."""
 from __future__ import annotations
 
 from nw.task_models import content_sha256
 
 POLICY = 'readable-six-step-v1'
 STAGED_POLICIES = {POLICY}
+REFERENCE_READING = (
+    '【本步必读资料】先读本书项目卡、已确认的上游产物、前文及随请求提供的本步资料说明。'
+    '上游事实和作者明确的硬约束需遵守。其他资料按本步内容选择合适的写法。'
+    '请把有用的方法用于本书的实际产物，无需列出引用回执。'
+)
 
 ORDER = (
     'book_outline',

@@ -108,60 +108,15 @@ def test_collision_requires_current_source_and_exact_relationship(dynamic_catalo
     assert current_rule_proofs(workspace, data) == proof
 
 
-def test_planning_governance_rechecks_the_frozen_dynamic_pin(dynamic_catalog: tuple[Path, Path],
-                                                        monkeypatch: pytest.MonkeyPatch) -> None:
-    from nw.call_budget import create_budget
-    from nw.materials import governance_runtime as governance
-    from nw.planning import prepare_plan_task
-    from nw.store import Store
-    from nw.story_state import adopt_story
-    from nw.task_models import Budget
-    from nw.tasks import read_input_manifest
-    from story_fixture import baseline
-    from test_material_governance_runtime import runtime
-    from test_novel_flow import Model, config
+def test_dynamic_as_a_review_reference_does_not_apply_itself_as_a_fact(tmp_path):
+    from nw.story_state import current_head, state_at
+    from six_step_fixture import FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, material_row, seed_materials
 
-    workspace, _ = dynamic_catalog
-    current = dynamic_reference(workspace, 'C00484')
-    stage = 'type_adaptation'
-    combination = {'combination_id': 'combo', 'combination_kind': '动态', 'dynamic_rule_ids': ['C00484'],
-                   'status': 'active', 'schema_version': 'H0D-1.0.0', 'evidence_type': 'normalized'}
-    approved = {**current, 'status': 'approved', 'subject_sha256s': [fingerprint(combination)]}
-    settings = {stage: {'registries': {'dynamic_rules': {'C00484': approved}}}}
-    with Store(workspace / 'story', create=True, test_mode=True) as store:
-        store.init_project('天气与路况')
-        store.add_brief('雨天调查')
-        adopt_story(store, baseline(), {})
-        budget = create_budget(store, 'governance', Budget(12, 45000, 3000))
-        request, package = prepare_plan_task(store, 1, 'book', Model(), config(store), budget, 'governance-test',
-                                             governance_inputs=settings)
-        assert read_input_manifest(store, request.manifest_id)[1]['governance_inputs'] == settings
-        assert 'governance_inputs' not in json.loads(request.payload['messages'][-1]['content'])
-
-    context = {'governance_inputs': package['governance_inputs'],
-               'verified_dynamic_rules': governance.verify_dynamic_registries(workspace, settings)}
-    source = {'source': {'id': 'combo'}, 'original_text': json.dumps(combination)}
-    products = {'_uses': [{'source_id': 'combo'}]}
-    checked = runtime()
-    monkeypatch.setattr(governance, 'load_governance', lambda _: checked)
-    report = governance.check_stage_governance(checked, stage, products, {}, [source], context)
-    assert _decisions(report)['COM-07'] == 'pass'
-    assert report['status'] == 'waiting'
-    session = {'sources': [source], 'context': context, 'governance': checked,
-               'stages': [{'stage': stage, 'source_ids': ['combo'], 'products': products,
-                           'governance': governance.freeze_report(report)}]}
-    governance.verify_session_governance(session, workspace)
-    entry = context['governance_inputs'][stage]['registries']['dynamic_rules']['C00484']
-    parameters = {'dynamic_rule_ids': ['C00484']}
-    entry['subject_sha256s'].append(fingerprint(parameters))
-    context['dynamic_reference_checks'] = True
-    actual = {'_uses': [], 'adaptations': [{'id': 'book-rules', 'parameters': {'rules': parameters}}]}
-    actual_report = governance.check_stage_governance(checked, stage, actual, {}, [], context)
-    assert _decisions(actual_report)['TDV_020'] == 'pass'
-    report_subject = next(r for r in actual_report['checks'] if r['rule_id']=='TDV_020')['checked_input']['subject']
-    assert report_subject['path'] == '/adaptations/0/parameters/rules'
-    assert report_subject['sha256'] == fingerprint(parameters)
-    entry['source_ref'] = {**entry['source_ref'], 'locator': 'line:99999'}
-    assert entry['source_ref'] != current['source_ref']
-    with pytest.raises(ValueError, match='pinned dynamic rule evidence changed'):
-        governance.verify_session_governance(session, workspace)
+    row = material_row('late-change', 'dynamic_relation', '剧情完成度', '本步状态更新须有实际正文证据。')
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    seed_materials(book.studio.workspace, row)
+    book.start(chapter_count=1)
+    assert row['meaning'] in book.model.calls[6][0]['content']
+    book.decide(FINAL_GATE, 'accept')
+    with book.open() as store:
+        assert not state_at(store, 'main', current_head(store).revision, 1, 'WORLD').facts

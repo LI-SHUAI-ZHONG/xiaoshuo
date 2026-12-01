@@ -212,41 +212,21 @@ def test_hybrid_ids_conditions_and_originals_work_without_upgrade_authority(tmp_
     validate_bindings({'material_bindings':{record['source']['id']:value}}, 'book', {}, {}, adopted)
 
 
-@pytest.mark.parametrize('omit', [False, True])
-def test_adjudicated_original_contract_reaches_normal_design_review_and_acceptance(tmp_path, monkeypatch, omit):
-    _, source, _ = compiled_source(tmp_path, monkeypatch)
-    pin = {key: source['source'][key] for key in ('id','file_sha256','sha256')}
-    pin.update(disposition='required', reason='按原始行动动机合同设计本场')
-    provider = AdjudicatedModel(omit_obligation=omit)
-    with Store(tmp_path / 'demo', create=True, test_mode=True) as store:
-        store.init_project('原合同执行')
-        store.add_brief('沈砚查封条并承担行动后果')
-        adopt_story(store, baseline(), {})
-        job = start_job(store, JobRequest('design', budget=Budget(32, 60000, 3000), materials=[pin])).id
-        assert resume_job(store, job, provider, config(store)).step == 'plan:book:confirm'
-        assert resume_job(store, job, provider, config(store), choose).step == 'plan:chapter:confirm'
-        designed = resume_job(store, job, provider, config(store), choose)
-        assert designed.status == 'DONE', designed.reason
-        scene = designed.outputs['application']['chapters'][0]['scenes'][0]['scene_id']
-        write = start_job(store, JobRequest('write', scene_ids=[scene], budget=Budget(8, 60000, 3000, 0))).id
-        # The independent original-source checks plus the reserved manuscript exceed 60k.
-        preflight = resume_job(store, write, provider, config(store), author())
-        assert preflight.status == 'BLOCKED' and 'CONTEXT_TOO_LARGE' in preflight.reason
-        assert not store.drafts(scene)
-        from nw.call_budget import raise_context_limits
-        raise_context_limits(store, write, context_char_limit=64000, output_limit=3000)
-        result = resume_job(store, write, provider, config(store), author())
-        review = next(json.loads(messages[-1]['content']) for messages in provider.calls
-                      if 'material_review' in json.loads(messages[-1]['content']))
-        duty = next(row for row in review['material_review']['checks'] if row['id'].startswith('work:cast-result:'))
-        from nw.materials.cast_fulfillment import performance
-        role = performance(duty, review['material_review']['checks'])
-        assert role['actor'] and role['action'] == '[FAKE] 将木片伸到纸角下方'
-        assert role['candidate_result'] == '[FAKE] 露出旧印的半枚字形' and duty['evidence_required']
-        if omit:
-            assert result.status == 'BLOCKED' and 'every original source obligation' in result.reason
-            assert not store.list('accepted')
-        else:
-            assert result.status == 'DONE', result.reason
-            assert len(store.list('accepted')) == 1
+@pytest.mark.parametrize('action', ['accept', 'reject'])
+def test_adjudicated_original_can_guide_current_design_without_a_receipt_gate(tmp_path, monkeypatch, action):
+    from six_step_fixture import BOOK_OUTLINE, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    outline = {**BOOK_OUTLINE, 'conflict': '核对行动动机、人物目标和选择代价。'}
+    model = RecordingModel(book_replies(outline=outline) + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    _, source, _ = compiled_source(book.studio.workspace, monkeypatch)
+    book.start(chapter_count=1)
+    packet = user_json(model.calls[2])
+    assert any(row['id'] == source['source']['id'] and '人物的关键行动必须由具体目标驱动' in row['excerpt']
+               for row in packet['step_materials'])
+    assert '_criteria' not in packet
+    assert 'material_review' not in user_json(model.calls[6])
+    book.decide(FINAL_GATE, action)
+    with book.open() as store:
+        assert len(store.list('accepted')) == int(action == 'accept')
 

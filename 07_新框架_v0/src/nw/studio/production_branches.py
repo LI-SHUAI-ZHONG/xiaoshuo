@@ -6,7 +6,7 @@ import json
 import re
 from uuid import uuid4
 
-from nw.acceptance import (_require_promotion_reviews, _snapshot_dependencies, _topological,
+from nw.acceptance import (_promotion_card_history, _require_promotion_reviews, _snapshot_dependencies, _topological,
                            promote_branch as apply_promotion, promotion_impacts, record_story_decision)
 from nw.novel_store import show_job
 from nw.story_delta import read_delta
@@ -63,16 +63,17 @@ def _promotion_preview(store: object, main: StateHead, candidate: StateHead) -> 
         needs.update(ident for ident in new['slots'] if ident in message)
         blockers.append(message)
     # Attribute failures with no scene ID in the core message to their scene.
+    card_history = _promotion_card_history(store, candidate) if updates else []
     for ident in updates:
         try:
-            _require_promotion_reviews(store, candidate.branch_id, old, new, [ident])
+            _require_promotion_reviews(store, candidate, old, new, [ident], card_history=card_history)
             slot = new['slots'][ident]
             store._check_acceptable(slot['draft_id'])
         except ValueError as exc:
             needs.add(ident)
             blockers.append(f'{ident}: {exc}')
     try:
-        _require_promotion_reviews(store, candidate.branch_id, old, new, updates)
+        _require_promotion_reviews(store, candidate, old, new, updates, card_history=card_history)
     except ValueError as exc:
         message = str(exc)
         needs.update(ident for ident in updates if ident in message)

@@ -2,14 +2,15 @@
 from dataclasses import asdict
 from difflib import SequenceMatcher
 from itertools import combinations
+import re
 from unicodedata import normalize
 
 from nw.call_budget import prepare_call
 from nw.call_control import model_settings
 from nw.novel_calls import JobCalls, call_id
-from nw.novel_store import Journal, job_row
+from nw.novel_store import JobPaused, Journal, job_row
 from nw.story_dependencies import legacy_ref
-from nw.task_models import InputManifest, Ref, TaskRequest, canonical, content_sha256
+from nw.task_models import BOOK_DIRECTION_TEXT_VERSION, InputManifest, Ref, TaskRequest, canonical, content_sha256
 from nw.tasks import freeze_manifest
 
 KIND = 'book_directions'
@@ -38,6 +39,11 @@ PROMPT = (
     '已发生的故事事实与作者约束以 Brief 为准。若有 previous_rejection，回应作者退回理由并提出新的方向。'
     '严格返回一个 JSON 对象，唯一字段为 candidates。每个候选的字段和字数上限由 contract 给出，'
     '全部填写短文本。禁止输出正文、世界规则卡、卷章纲或制作步骤的完成结论。'
+)
+
+TEXT_PROMPT = (
+    '根据收到的内容写供作者挑选的小说方向短案。结合其中的设定和作者要求，'
+    '自行判断适合的构思和写法，直接返回短案原文。若给出多个短案，可以用单独一行的 --- 分开。'
 )
 
 
@@ -84,8 +90,22 @@ def direction_options(raw: dict, *, creative: bool = False) -> list[dict]:
     return [{'id': 'direction-' + content_sha256(row)[:20], **row} for row in raw['candidates']]
 
 
+def uses_direction_text(journal: Journal) -> bool:
+    return 'direction_input' in (journal.request.get('governance_inputs') or {})
+
+
+def text_direction_options(text: str) -> list[dict]:
+    parts = re.split(r'\r?\n[ \t]*---[ \t]*\r?\n', text)
+    if any(not part.strip() for part in parts):
+        parts = [text]
+    return [{'id': 'direction-' + content_sha256([index, part])[:20], 'text': part}
+            for index, part in enumerate(parts)]
+
+
 def _creation_input(journal: Journal) -> dict:
     governance = journal.request.get('governance_inputs') or {}
+    if preferences := governance.get('wizard_preferences'):
+        return {'wizard_preferences': preferences}
     if isinstance(governance.get('book'), dict):
         governance = governance['book']
     types = governance.get('type_selection', {}).get('creation_plan', {}).get('types', [])
@@ -182,13 +202,16 @@ def _previous_rejection(journal: Journal) -> dict | None:
         raise ValueError('BOOK_DIRECTION: 重新生成须依据同一分支和立项版本已退回的方向短案')
     reason = record['output']['choice']['reason']
     result = {'job_id': old_id, 'reason': reason[:1600],
-              'candidates': [{'title': c['title'], 'premise': c['premise']} for c in record['input']['candidates']]}
+              'candidates': [{k: c[k] for k in ('title', 'premise', 'text') if k in c}
+                             for c in record['input']['candidates']]}
     if len(reason) > 1600:
         result['reason_chars_omitted'] = len(reason) - 1600
     return result
 
 
 def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
+    from nw.project_card import project_card_reference
+
     j = calls.journal
     j.check_active(key)
     store = j.store
@@ -197,14 +220,47 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
     pin = Ref(**j.request['brief_ref'])
     if pin != legacy_ref('brief', project, brief):
         raise ValueError('STALE_BRIEF: 方向短案所需的立项版本已经改变')
+    if uses_direction_text(j):
+        source = j.request['governance_inputs']['direction_input'].get('text')
+        if not isinstance(source, str) or not source.strip():
+            raise JobPaused('BLOCKED', key, 'DIRECTION_INPUT_REQUIRED: 尚未收到方向制作内容')
+        package = {'text': source, 'branch_head': asdict(j.head)}
+        messages = [{'role': 'system', 'content': TEXT_PROMPT}, {'role': 'user', 'content': source}]
+        if feedback := _previous_rejection(j):
+            package['previous_rejection'] = feedback
+            messages.append({'role': 'user', 'content': '请参考作者退回上一轮短案的理由。\n' + canonical(feedback)})
+        prompt_version = BOOK_DIRECTION_TEXT_VERSION
+    else:
+        package, messages = _structured_direction_messages(j, asdict(brief))
+        prompt_version = 'book-direction-shortlist-v1'
+    if reference := project_card_reference(store):
+        package['project_card_reference'] = reference
+        if prompt_version == BOOK_DIRECTION_TEXT_VERSION:
+            from nw.step_materials_reader import step_reading_prompt
+            messages[0]['content'] += step_reading_prompt('book_outline')
+            messages.insert(1, {'role': 'user', 'content': canonical({'project_card_reference': reference})})
+        else:
+            messages[-1]['content'] = canonical(package)
+    params, _ = prepare_call(store, j.id, calls.provider.name, calls.config.params, messages,
+                             context_window_tokens=calls.config.context_window_tokens)
+    ident = call_id(j.id, key, 1)
+    manifest_id = f'{KIND}:{ident}'
+    freeze_manifest(store, InputManifest(
+        manifest_id, KIND, model_settings(calls.provider, calls.config.model, params, prompt_version),
+        content_sha256(package), brief_ref=pin, novel_job_id=j.id), package)
+    return TaskRequest(ident, project, KIND, manifest_id, {'messages': messages}, j.id)
+
+
+def _structured_direction_messages(j: Journal, brief: dict) -> tuple[dict, list[dict]]:
+    from nw.craft_specs import build_direction_specs_summary, load_all_craft_specs
+
     creative = bool(j.request.get('creative_workflow'))
     active_fields = _fields_for(creative)
-    package = {'brief': asdict(brief), 'branch_head': asdict(j.head), **_creation_input(j),
+    package = {'brief': brief, 'branch_head': asdict(j.head), **_creation_input(j),
                'contract': {field: {'name': label, 'max_chars': limit} for field, (label, limit) in active_fields.items()}}
     if creative:
         package['creative_workflow'] = True
-    from nw.craft_specs import build_direction_specs_summary, load_all_craft_specs
-    specs_summary = build_direction_specs_summary(load_all_craft_specs(store))
+    specs_summary = build_direction_specs_summary(load_all_craft_specs(j.store))
     if specs_summary:
         package['craft_specs_summary'] = specs_summary
     if feedback := _previous_rejection(j):
@@ -215,12 +271,4 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
         '主角起点盲点→选择→代价→蜕变弧光（protagonist_arc），以及后续世界与人物步骤必须落实的设计条件（design_needs）。'
         if creative else ''
     ) + ('\n' + specs_summary if specs_summary else '')
-    messages = [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': canonical(package)}]
-    params, _ = prepare_call(store, j.id, calls.provider.name, calls.config.params, messages,
-                             context_window_tokens=calls.config.context_window_tokens)
-    ident = call_id(j.id, key, 1)
-    manifest_id = f'{KIND}:{ident}'
-    freeze_manifest(store, InputManifest(
-        manifest_id, KIND, model_settings(calls.provider, calls.config.model, params, 'book-direction-shortlist-v1'),
-        content_sha256(package), brief_ref=pin, novel_job_id=j.id), package)
-    return TaskRequest(ident, project, KIND, manifest_id, {'messages': messages}, j.id)
+    return package, [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': canonical(package)}]

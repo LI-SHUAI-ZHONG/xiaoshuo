@@ -8,13 +8,13 @@ export const phaseName={
 };
 
 const DEFAULT_TRACKS=[
-  {id:'genre_world_rules',name:'题材特色世界机制与代价边界（自动收录同题材世界规则指纹）',steps:'03 世界定稿 / 08 行动博弈 · 世界基座库'},
-  {id:'character_conflict',name:'核心人物弧光、反派阻力与关系张力（自动收录同题材人物群像指纹）',steps:'04 人物定稿 / 05 关系张力 · 人物基座库'},
-  {id:'opening_plot_hooks',name:'开篇承诺、主线推进与钩子伏笔（自动收录同题材剧情节奏指纹）',steps:'06 书卷章纲 / 07 事件链 · 剧情节奏库'},
-  {id:'scene_prose_craft',name:'受限视角、动作节拍与段落文风（自动收录同题材语感指纹）',steps:'09 场景 / 12 锚点 / 13 表达 / 15 写作 · 语感规范库'},
+  {id:'genre_world_rules',name:'题材特色世界机制与代价边界（自动收录同题材世界规则指纹）',steps:'世界卡与人物卡 / 章节卡 · 世界基座库'},
+  {id:'character_conflict',name:'核心人物弧光、反派阻力与关系张力（自动收录同题材人物群像指纹）',steps:'世界卡与人物卡 / 审稿与更新 · 人物基座库'},
+  {id:'opening_plot_hooks',name:'开篇承诺、主线推进与钩子伏笔（自动收录同题材剧情节奏指纹）',steps:'书纲 / 卷纲 / 章节卡 · 剧情节奏库'},
+  {id:'scene_prose_craft',name:'受限视角、动作节拍与段落文风（自动收录同题材语感指纹）',steps:'写正文 / 审稿与更新 · 语感规范库'},
 ];
 
-export function openCorpusRun({book,record,catalog,reload,kind='targeted'}){
+export function openCorpusRun({book,record,catalog,reload,kind='targeted',genres=[]}){
   const extent=record.body.source_extent;
   const threads=record.body.threads;
   const bindings=catalog.domain_bindings||{};
@@ -35,6 +35,11 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted'}){
   const defaultExtentNote=extent.note||(defaultExtentStatus==='complete'?'已导入正文章节文本，采用步骤定向精准拆解':'局部摘录文本');
 
   modal(titleMap[kind]||'参考小说拆解',`<form id="corpusRunForm" class="stack">
+    ${genres.length?`<label class="field"><span>小说类型（可多选，最多 8 项）</span>
+      <select name="types" multiple required size="6">${genres.map(genre=>`
+        <optgroup label="${esc(genre.name)}">${[genre,...(genre.children||[])].map(type=>
+          `<option value="${esc(type.id)}">${esc(type.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <small class="muted">按住 Ctrl 或 Command 可选择多个类型。</small></label>`:''}
     ${kind==='targeted'?`<div class="notice"><strong>新精准拆解工作流</strong>：自动跳过「书籍信息 / 简介 / 作者感言」等非正文段，按 4 大无重叠创作工作流轨道读取核心章节，<strong>一次任务直接产出带精确原文偏移铁证、程序化合同全检的可复用方法</strong>，无需数百次调用或反复手工二次审批！</div>
       <div class="form-grid">
         <label class="field"><span>抽样读取范围</span><select name="sample_mode">
@@ -51,7 +56,6 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted'}){
       <fieldset class="method-section"><legend>拆解维度（4 大非重叠工作流轨道，精准绑定下游步骤）</legend>
         ${tracks.map(t=>`<label class="check-row"><input name="tracks" type="checkbox" value="${esc(t.id)}" checked> <span><strong>${esc(t.name)}</strong> <small class="muted">→ ${esc(t.steps)}</small></span></label>`).join('')}
       </fieldset>
-      <label class="check-row"><input name="auto_approve" type="checkbox" checked> <strong>程序化核验通过后自动入库启用</strong>（自动核验原文偏移 + 下游步骤合同，免手工双重审批；随时可在资料库编辑或撤回）</label>
       <details class="details"><summary>高级参数 · 文本完整性、每章字符上限与调用预算</summary>
         <div class="stack" style="margin-top:8px">
           <label class="field"><span>参考文本完整性</span><select name="extent">${Object.entries(catalog.source_extents).map(([id,label])=>`<option value="${id}" ${defaultExtentStatus===id?'selected':''}>${esc(label)}</option>`).join('')}</select></label>
@@ -111,7 +115,7 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted'}){
         base.chapter_end=Number($('[name=chapter_end]',form).value)||base.chapter_start;
       }
       base.tracks=$$('[name=tracks]:checked',form).map(x=>x.value);
-      base.auto_approve=$('[name=auto_approve]',form).checked;
+      base.auto_approve=true;
     }
     return base;
   };
@@ -163,7 +167,15 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted'}){
     e.preventDefault();busy(e.target.querySelector('[type=submit]'),async()=>{
       const opts=options();
       if(kind==='targeted'&&!opts.tracks.length)throw new Error('请至少勾选 1 个精准拆解维度');
-      await api.post(`/staging/${enc(book.id)}/corpus/jobs`,{kind,options:opts});
+      const typeField=$('[name=types]',form);
+      const request={kind,options:opts};
+      if(typeField){
+        const types=Array.from(typeField.selectedOptions,option=>option.value);
+        if(!types.length||types.length>8)throw new Error('请选择 1–8 个小说类型');
+        request.types=types;
+      }
+      await api.post(`/staging/${enc(book.id)}/corpus/jobs`,request);
+      if(typeField)book.confirmed_types=request.types;
       $('#modalBackdrop').close();toast(kind==='targeted'?'精准步骤拆解已启动（自动跳过非正文并核验原文偏移）':'任务已启动，输入输出与检查点会逐次保存');await reload();
     });
   };

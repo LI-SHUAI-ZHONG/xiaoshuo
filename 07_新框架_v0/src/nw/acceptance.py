@@ -51,6 +51,12 @@ def _require_decision(store: Store, ident: str, action: str, targets: dict) -> N
         raise ValueError('Author decision does not match these exact versions')
 
 
+def _require_reviewed_delta(store: Store, delta: StateDelta) -> None:
+    blockers = [item.explanation for item in check_delta(store, delta, project=False) if item.severity == 'hard']
+    if blockers:
+        raise ValueError('Unresolved state review: ' + '; '.join(blockers))
+
+
 def _checked_deltas(store: Store, requests: list[AcceptanceRequest], expected_head: StateHead,
                     cast_index: dict) -> dict[str, StateDelta]:
     deltas = {}
@@ -66,10 +72,7 @@ def _checked_deltas(store: Store, requests: list[AcceptanceRequest], expected_he
             raise ValueError('Delta, manifest, draft and batch base must match')
         targets = {k: v for k, v in asdict(request).items() if k != 'decision_id'}
         _require_decision(store, request.decision_id, 'accept', targets)
-        blockers = [item.explanation for item in check_delta(store, delta, project=False)
-                    if item.severity == 'hard']
-        if blockers:
-            raise ValueError('Unresolved state review: ' + '; '.join(blockers))
+        _require_reviewed_delta(store, delta)
         checks = []
         from nw.materials.cast_appearances import ONSTAGE, PREFIX
         for check in checks:
@@ -128,15 +131,19 @@ def _write_events(store: Store, commit_id: str, scene_id: str, delta: StateDelta
                                   canonical({'delta_id': delta.id, 'operation': operation})))
 
 
-def _check_settings_for_delta(store: Store, snapshot: dict, delta: StateDelta) -> None:
+def _check_settings_for_delta(store: Store, snapshot: dict, delta: StateDelta,
+                              *, later_card_updates: list[tuple[int, tuple[int, int] | None]] | None = None) -> None:
     draft = store.get('draft', delta.draft_id)
     if draft.scene_id in snapshot.get('stale_plan_scenes', []):
         raise ValueError('STALE_PLAN: retired design cannot be accepted on this branch')
     manifest, _ = read_input_manifest(store, delta.manifest_id)
-    settings = {(card['card_id'], card['version']) for card in snapshot['settings']}
     baseline = revision_state(store, StateHead(delta.branch_id, delta.base_revision))
-    if settings != {(card['card_id'], card['version']) for card in baseline['settings']}:
-        raise ValueError('Scene must be revalidated against the changed branch settings')
+    settings = {(card['card_id'], card['version']) for card in baseline['settings']}
+    if settings != {(card['card_id'], card['version']) for card in snapshot['settings']}:
+        position = _scene_position(store, draft.scene_id)
+        later = [earliest for revision, earliest in (later_card_updates or ()) if revision > delta.base_revision]
+        if not later or any(earliest is None or earliest < position for earliest in later):
+            raise ValueError('Scene must be revalidated against the changed branch settings')
     for ref in manifest['card_refs']:
         if not isinstance(ref, dict) or (ref.get('card_id'), ref.get('version')) not in settings:
             raise ValueError('Frozen setting card is not pinned on this branch')
@@ -239,19 +246,49 @@ def promotion_impacts(store: Store, main: dict, candidate: dict) -> list[str]:
         earlier[key] == later[key] and (settings_changed or first is not None and _scene_position(store, key) > first))]
 
 
-def _require_promotion_reviews(store: Store, branch_id: str, main: dict, candidate: dict,
-                               updates: list[str]) -> None:
+def _promotion_card_history(store: Store, head: StateHead) -> list[tuple[int, tuple[int, int] | None]]:
+    """Identify version changes caused by accepting scenes in the same commit."""
+    result = []
+    previous = revision_state(store, StateHead(head.branch_id, 0))
+    for revision, state in store.connection.execute("""SELECT revision,state_json FROM story_commits
+            WHERE branch_id=? AND revision BETWEEN 1 AND ? ORDER BY revision""", (head.branch_id, head.revision)):
+        current = json.loads(state)
+        before = {row['card_id']: row['version'] for row in previous['settings']}
+        after = {row['card_id']: row['version'] for row in current['settings']}
+        if before != after:
+            changed = {(ident, before.get(ident), after.get(ident))
+                       for ident in before.keys() | after.keys() if before.get(ident) != after.get(ident)}
+            accepted = [_scene_position(store, scene_id) for scene_id, slot in current['slots'].items()
+                        if slot != previous['slots'].get(scene_id)]
+            accepted_chapters = {chapter for chapter, _ in accepted}
+            recorded = {(row['card_id'], row['old_version'], row['new_version'])
+                        for row in current.get('last_card_updates', [])
+                        if row['chapter_index'] in accepted_chapters}
+            # A saved report can be copied into later snapshots. Requiring the
+            # changed versions and newly accepted slots in this commit ties it
+            # to the actual acceptance, including for older candidate books.
+            earliest = min(accepted) if accepted and changed == recorded else None
+            result.append((revision, earliest))
+        previous = current
+    return result
+
+
+def _require_promotion_reviews(store: Store, head: StateHead, main: dict, candidate: dict,
+                               updates: list[str], *,
+                               card_history: list[tuple[int, tuple[int, int] | None]] | None = None) -> None:
     revisions = dict(store.connection.execute("""
         SELECT s.scene_id,c.revision FROM story_slots s JOIN story_commits c ON c.id=s.commit_id
         WHERE s.branch_id=?
-    """, (branch_id,)))
+    """, (head.branch_id,)))
+    if card_history is None:
+        card_history = _promotion_card_history(store, head)
     changed = {}
     for scene_id in updates:
         slot = candidate['slots'][scene_id]
         delta = read_delta(store, slot['delta_id']) if slot['delta_id'] else None
-        if delta is None or delta.branch_id != branch_id:
+        if delta is None or delta.branch_id != head.branch_id:
             raise ValueError(f'Promotion needs revalidated state on this branch for {scene_id}')
-        _check_settings_for_delta(store, candidate, delta)
+        _check_settings_for_delta(store, candidate, delta, later_card_updates=card_history)
         changed[scene_id] = delta
     for scene_id, delta in changed.items():
         if scene_id not in main['slots']:
@@ -296,11 +333,11 @@ def promote_branch(store: Store, branch_id: str, expected_main: StateHead,
         _topological(_snapshot_dependencies(store, new))
         replay(baseline_for(store, branch_id), selected_operations(store, new))
         updates = [key for key, slot in new['slots'].items() if old['slots'].get(key) != slot]
-        _require_promotion_reviews(store, branch_id, old, new, updates)
+        _require_promotion_reviews(store, candidate, old, new, updates)
         for key in updates:
             slot = new['slots'][key]
-            draft = store._check_acceptable(slot['draft_id'])
-            check_material_acceptance(store, draft, read_delta(store, slot['delta_id']))
+            store._check_acceptable(slot['draft_id'])
+            _require_reviewed_delta(store, read_delta(store, slot['delta_id']))
         result = StateHead('main', expected_main.revision + 1)
         write_revision(store, result, expected_main.revision, commit_id, digest, new)
         for key in updates:

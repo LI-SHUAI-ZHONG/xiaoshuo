@@ -13,7 +13,6 @@ from nw.store import Store
 from nw.story_state import adopt_story, current_head
 from nw.task_models import Budget
 from story_fixture import baseline
-from test_planning import Planner
 
 
 class Model(FakeProvider):
@@ -117,23 +116,32 @@ def job(store, scenes, calls=30, mode='write'):
     return start_job(store, JobRequest(mode, 'main', scenes, None, Budget(calls, 45000, 2000))).id
 
 
-def test_design_job_starts_from_brief_and_applies_selected_plan(tmp_path):
+def test_design_job_waits_for_approved_direction_then_delivers_first_chapter(tmp_path):
+    from nw.novel_store import JobRequest, start_job
+    from six_step_fixture import DIRECTION_GATE, DIRECTION, RecordingModel, book_replies, desktop_config
+
     with Store(tmp_path, create=True, test_mode=True) as store:
         store.init_project('暗井')
         store.add_brief('暗井调查')
         adopt_story(store, baseline(), {})
-        ident = job(store, [], mode='design')
-        provider = Model()
-        result = resume_job(store, ident, provider, config(store))
-        assert result.status == 'WAITING' and result.step == 'plan:book:confirm'
+        ident = start_job(store, JobRequest('design', design_scope='book', direction_review=True,
+                                          budget=Budget(5, 60000, 4096),
+                                          governance_inputs={'direction_input': {'text': '暗井调查'}})).id
+        provider = RecordingModel(book_replies())
+        settings = desktop_config(tmp_path)
+        waiting = resume_job(store, ident, provider, settings)
+        assert waiting.status == 'WAITING' and waiting.step == DIRECTION_GATE
+        assert not store.list('scene')
+        picked, = waiting.outputs['gate']['candidates']
+        assert picked['text'] == DIRECTION
+
         def choose(step, data):
-            return {'action': 'approve', 'root': data['candidates'][0]['root']['card_id'], 'reason': '采用'}
-        second = resume_job(store, ident, provider, config(store), choose)
-        assert second.step == 'plan:chapter:confirm'
-        final = resume_job(store, ident, provider, config(store), choose)
+            return {'action': 'approve', 'root': picked['id'], 'reason': '采用'}
+
+        final = resume_job(store, ident, provider, settings, choose)
         assert final.status == 'DONE', final.reason
-        assert len(provider.calls) == 2 and len(store.list('scene')) == 1
-        assert current_head(store).revision == 2
+        assert final.outputs['workflow'] == 'readable-six-step-v1'
+        assert len(provider.calls) == 5 and len(store.list('scene')) == 1
 
 
 def test_two_revisions_and_budget_stop(story):

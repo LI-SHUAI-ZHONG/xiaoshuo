@@ -2,7 +2,7 @@
 import pytest
 
 from nw.materials.world_trade_receipts import check_trade_claims
-from test_material_world_conversion_flow import SELECTED_GENRE, WorldRuleCase, assert_world_flow
+from six_step_fixture import DesktopBook, RecordingModel, user_json, work_items, world_replies
 from test_material_world_trade import CASH, CASH_LIMIT, CONSIGN, CONSIGN_LIMIT, SPOT, SPOT_LIMIT
 
 
@@ -79,17 +79,13 @@ def test_tender_refusal_and_exclusive_exchange_terms():
         check_trade_claims('C00544', rule, CASH_LIMIT, [SCOPE + claim])
 
 
-def test_reopened_plot_uses_the_approved_fee_from_its_world_handoff(tmp_path, monkeypatch):
-    case = WorldRuleCase(
-        kind='market', policy_key='world_market_policy', policy='world-market-prerequisites-v1',
-        dynamic_key='C00555', static_key='26.2_交易规则 / 26.3_交易成本 / 转化', condition='规则决定成本',
-        effect='当起点成立并满足转化条件时，将起点状态转为终点状态。',
-        rule=SPOT, limits=SPOT_LIMIT, waiting_reason='成本', title='北港盐市的交割费',
-        choice='[FAKE] ' + SCOPE + FEE + '。',
-        observable='[FAKE] 盐税房在交割单上列出买方实付的两枚青钱和出示的盐引。',
-        check='[FAKE] 对照北港现货交割单确认收费人、承担方及金额。',
-        changed_rule=SPOT.replace('两枚青钱', '九枚青钱'), changed_limits=SPOT_LIMIT.replace('开市钟响', '外船归港'),
-        expected_evidence=(('market', '北港盐市'), ('method', '现货买卖')),
-    )
-    assert_world_flow(tmp_path, monkeypatch, case, case.rule, SELECTED_GENRE, False,
-                      altered_plot=(case.choice.replace('两枚', '九枚'), 'C00555 下游交易费用'))
+def test_confirmed_fee_keeps_its_amount_payer_and_scope_after_reopen(tmp_path):
+    text = SCOPE + FEE + '。'
+    book = DesktopBook(tmp_path, RecordingModel(world_replies({'rule': SPOT, 'limits': SPOT_LIMIT, 'text': text})))
+    book.start(chapter_count=1)
+    book.reopen()
+
+    assert book.cards()['ferry']['body']['text'] == text
+    packet = user_json(book.model.calls[5])
+    source = work_items(packet)['card:ferry']
+    assert FEE in source and SCOPE in source and SPOT_LIMIT in source

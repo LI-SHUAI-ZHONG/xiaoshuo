@@ -100,7 +100,7 @@ def retire_unstarted_book(store, novel: dict, budget) -> None:
         frozen = json.loads(row[0])
         if frozen['mode'] != 'design' or frozen['design_scope'] != 'book' or frozen.get('parent_id'):
             return
-        policy = frozen.get('governance_inputs', {}).get('plot_design', {}).get('length_policy', {})
+        policy = frozen.get('governance_inputs', {}).get('length_preferences', {})
         fields = ('output_limit','context_char_limit','max_calls','max_revisions')
         if policy == length_fields(novel['wizard']) and all(
                 frozen['budget'].get(k) == getattr(budget, k) for k in fields):

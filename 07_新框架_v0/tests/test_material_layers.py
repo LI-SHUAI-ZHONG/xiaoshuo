@@ -117,54 +117,29 @@ def test_resolved_layers_require_specific_project_translation(tmp_path,monkeypat
         validate_bindings(candidate,'chapter',{'scene':{'kind':'scene','body':{}}},{},[material])
 
 
-@pytest.mark.parametrize('failure',['','omit_layer','unverified_layer'])
-def test_layer_translation_is_reviewed_before_acceptance_and_after_restart(tmp_path,monkeypatch,failure):
-    from test_material_adjudication import AdjudicatedModel
-    from test_material_workflow import design
-    from test_novel_flow import config,author
-    from story_fixture import baseline
-    from nw.store import Store
-    from nw.story_state import adopt_story
-    from nw.novel_flow import JobRequest,start_job,resume_job
-    from nw.task_models import Budget
-    class LayerModel(AdjudicatedModel):
-        def generate(self,messages,**params):
-            output=super().generate(messages,**params)
-            prompt=messages[0]['content']; package=json.loads(messages[-1]['content'])
-            if 'candidate_cards' in prompt and package['scope']!='book':
-                raw=json.loads(output.text)
-                for candidate in raw['candidate_cards']:
-                    for bindings in candidate['material_bindings'].values():
-                        for binding in bindings.values():
-                            binding['layer_application']={'trigger':'沈砚决定查看封条的这一刻',
-                                'operation':'让调查目标引出举灯检查的行动',
-                                'result':'看清旧印同时留下手背烧伤',
-                                'verification':'核对目标在前、举灯在中、烧伤与线索在后的因果'}
-                output.text=json.dumps(raw,ensure_ascii=False)
-            elif '{"recommendation"' in prompt and failure!='omit_layer':
-                raw=json.loads(output.text)
-                for check in raw['material_checks']:
-                    if check['id'].startswith('work:'):continue
-                    check['layer_check']={'status':'unverified' if failure else 'pass',
-                        'reason':'目标引发举灯行动，烧伤和新线索构成可定位后果',
-                        'evidence':check['evidence']}
-                output.text=json.dumps(raw,ensure_ascii=False)
-            return output
-    pin=compiled_layers(tmp_path,monkeypatch); model=LayerModel()
-    path=tmp_path/'layer_story'
-    with Store(path,create=True,test_mode=True) as store:
-        store.init_project('隔离转译核验'); store.add_brief('查看封条'); adopt_story(store,baseline(),{})
-        scene=design(store,pin,model)
-        job=start_job(store,JobRequest('write',scene_ids=[scene],budget=Budget(12,45000,2000))).id
-        result=resume_job(store,job,model,config(store))
-        if failure:
-            assert result.status=='BLOCKED' and not store.list('accepted')
-        else:
-            assert result.step=='batch:confirm',result.reason
-    if not failure:
-        with Store(path,test_mode=True) as store:
-            result=resume_job(store,job,model,config(store),author())
-            assert result.status=='DONE' and len(store.list('accepted'))==1
+@pytest.mark.parametrize('accept', [True, False])
+def test_original_and_translation_keep_separate_roles_during_current_writing(tmp_path, monkeypatch, accept):
+    from nw.materials.binding import resolve_materials
+    from six_step_fixture import (
+        BOOK_OUTLINE, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json,
+    )
+
+    outline = {**BOOK_OUTLINE, 'conflict': '交接时查清行动目标，分辨真实后果。'}
+    model = RecordingModel(book_replies(outline=outline) + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    pin = compiled_layers(book.studio.workspace, monkeypatch)
+    [material] = resolve_materials(book.studio.workspace, [pin])
+    assert material['review']['layer_contract']['pairs'][0]['binding_ids'] == ['TB-test']
+    book.start(chapter_count=1)
+    request = user_json(model.calls[2])
+    [reference] = [row for row in request['step_materials'] if row['id'] == pin['id']]
+    assert '关键行动必须有明确目标' in reference['excerpt']
+    assert 'runtime_calling_layer' not in reference['excerpt']
+    assert 'layer_check' not in user_json(model.calls[6])
+    book.reopen()
+    book.decide(FINAL_GATE, 'accept' if accept else 'reject')
+    with book.open() as store:
+        assert len(store.list('accepted')) == int(accept)
 
 
 def test_audit_counts_actual_pairing_and_refuses_stale_ledger(tmp_path,monkeypatch):

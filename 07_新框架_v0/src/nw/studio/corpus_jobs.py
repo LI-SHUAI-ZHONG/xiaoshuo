@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from nw.call_control import execution_lock
 from nw.config import ConfigRequired, load_config, make_provider, resolve_stage_runtime
+from nw.studio.catalog import canonical_types
 from nw.studio.corpus_calls import artifact
 from nw.studio.corpus_catalog import SCHEMA_VERSION, domains_for, require_current_schema
 from nw.studio.corpus_checks import graph_issues
@@ -153,9 +154,15 @@ class CorpusJobsMixin:
     def start_corpus_job(self,book_id: str,request: dict) -> dict:
         config,provider=self._corpus_runtime()
         kind=request.get('kind','structure')
-        if set(request)-{'kind','options'} or kind not in ('structure','methods','targeted'):raise ValueError('未知多层拆解任务')
+        if set(request)-{'kind','options','types'} or kind not in ('structure','methods','targeted'):raise ValueError('未知多层拆解任务')
         book=self._staging_row(book_id)
-        if book['status'] in ('pending_review','rejected','decomposing'):raise ValueError('请先确认作品类型、等待当前任务结束，且不要使用已撤回作品')
+        if book['status'] in ('rejected','decomposing'):raise ValueError('请等待当前任务结束，且不要使用已撤回作品')
+        types = canonical_types(request['types']) if 'types' in request else []
+        known_types = json.loads(book['confirmed_types_json'])
+        if not known_types and not types:
+            raise ValueError('请在开始拆解时选择小说类型')
+        if known_types and types and set(types) != set(known_types):
+            raise ValueError('请沿用本书已有的类型')
         current=self.get_corpus(book_id);raw=request.get('options',{})
         options=options_for(raw,extent=current['body']['source_extent'],minimum=0,kind=kind)
         content=self._book_text(book)
@@ -210,10 +217,17 @@ class CorpusJobsMixin:
             conn.execute('BEGIN IMMEDIATE')
             active=conn.execute("SELECT id FROM corpus_jobs WHERE book_id=? AND status IN ('pending','running','paused','failed')",(book_id,)).fetchone()
             if active:raise ValueError('该作品已有未结束任务，请续接或取消后再开始')
+            fresh=conn.execute('SELECT status,confirmed_types_json FROM staging_books WHERE id=?',(book_id,)).fetchone()
+            if fresh['status']!=book['status'] or fresh['confirmed_types_json']!=book['confirmed_types_json']:
+                raise ValueError('作品状态或类型已变化，请刷新后重试')
             now=timestamp()
+            original_status='queued' if book['status']=='pending_review' else book['status']
+            if not known_types or original_status!=book['status']:
+                conn.execute('UPDATE staging_books SET status=?,confirmed_types_json=?,decomposition_requested=1,updated_at=? WHERE id=?',
+                             (original_status,encode(known_types or types),now,book_id))
             conn.execute('INSERT INTO corpus_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (ident,book_id,kind,'pending','',initial_phase,book['sha256'],base,
-                 encode(options),encode(runtime_profile(config,state['document']['schema_version'])),encode(state),'',book['status'],now,now))
+                 encode(options),encode(runtime_profile(config,state['document']['schema_version'])),encode(state),'',original_status,now,now))
         try:self._launch_corpus(book_id,ident,config,provider)
         except Exception:
             with self.connect() as conn:conn.execute("UPDATE corpus_jobs SET status='failed',error=?,updated_at=? WHERE id=?",('任务未能启动，未请求模型',timestamp(),ident))

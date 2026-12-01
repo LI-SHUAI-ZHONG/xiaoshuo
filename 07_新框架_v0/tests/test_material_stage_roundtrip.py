@@ -83,100 +83,47 @@ class StageModel(Model):
         return row
 
 
-@pytest.mark.parametrize('profile',list(KEYS))
-def test_each_procedure_reaches_real_scope_review_acceptance_and_restart(tmp_path,monkeypatch,profile):
-    key=KEYS[profile]
-    pin=pins_for(tmp_path,monkeypatch,f'### {key}\n【定义】必须核对阶段输入和具体执行产物。\n【指令】必须独立核对正文和阶段记录。\n',[key])[0]
-    model=StageModel(profile); path=tmp_path/'story'
-    with Store(path,create=True,test_mode=True) as store:
-        store.init_project('阶段流程'); store.add_brief('在秋夜调查封条'); adopt_story(store,baseline(),{})
-        job=start_job(store,JobRequest('design',materials=[pin],budget=Budget(32,90000,4000))).id
-        assert resume_job(store,job,model,config(store)).step=='plan:book:confirm'
-        detail=resume_job(store,job,model,config(store),choose)
-        assert detail.step=='plan:chapter:confirm',detail.reason
-        done=resume_job(store,job,model,config(store),choose)
-        assert done.status=='DONE',done.reason
-        scene=done.outputs['application']['chapters'][0]['scenes'][0]['scene_id']
-        writing=start_job(store,JobRequest('write',scene_ids=[scene],budget=Budget(12,90000,4000))).id
-        result=resume_job(store,writing,model,config(store),author())
-        assert result.status=='DONE',result.reason
-        assert any('material_scope_review' in json.loads(call[-1]['content']) for call in model.calls)
-    with Store(path,test_mode=True) as store:
-        assert len(store.list('accepted'))==1
-        head=current_head(store)
-        facts=replay(baseline_for(store,'main'),selected_operations(store,revision_state(store,head)))
-        if profile=='timeline_process':
-            assert any(f.predicate=='timeline_span' and f.value['end']==1 for f in facts)
-        if profile=='promise_process':
-            assert any(f.predicate=='promise_stage' and f.value=='planted' for f in facts)
+@pytest.mark.parametrize(('profile', 'stage', 'words'), [
+    ('timeline_process', 'chapter_card', '知情范围 时间线'),
+    ('promise_process', 'chapter_card', '伏笔 收束'),
+    ('pov_process', 'chapter_card', '视角 知情范围'),
+    ('preflight_process', 'review_and_update', '审稿检查文字一致性'),
+    ('continuity', 'volume_outline', '分卷 节奏 推进'),
+])
+def test_process_material_is_looked_up_for_current_use_without_a_procedure_gate(tmp_path, profile, stage, words):
+    from nw.step_materials_reader import retrieve_step_materials
+    from six_step_fixture import material_row, seed_materials
+
+    row = material_row('process-example', profile, words, f'{words}：基于实际章节内容判断。')
+    seed_materials(tmp_path, row)
+    [matched] = retrieve_step_materials(tmp_path, stage, words, test_mode=True)
+    assert matched['excerpt'] == row['meaning'] and matched['profile'] == profile
 
 
-def test_missing_procedural_effect_review_blocks_the_acceptance_transaction(tmp_path,monkeypatch):
-    profile='timeline_process'; key=KEYS[profile]
-    pin=pins_for(tmp_path,monkeypatch,f'### {key}\n【定义】必须核对时间锚点和实际结果。\n【指令】必须独立核对正文时间。\n',[key])[0]
-    model=StageModel(profile,fail_scope=True)
-    with Store(tmp_path/'story',create=True,test_mode=True) as store:
-        store.init_project('阶段拦截'); store.add_brief('调查封条'); adopt_story(store,baseline(),{})
-        job=start_job(store,JobRequest('design',materials=[pin],budget=Budget(32,90000,4000))).id
-        resume_job(store,job,model,config(store)); resume_job(store,job,model,config(store),choose)
-        done=resume_job(store,job,model,config(store),choose)
-        scene=done.outputs['application']['chapters'][0]['scenes'][0]['scene_id']
-        job=start_job(store,JobRequest('write',scene_ids=[scene],budget=Budget(12,90000,4000,0))).id
-        result=resume_job(store,job,model,config(store),author())
-        assert result.status=='BLOCKED' and 'MATERIAL_SCOPE_REVIEW' in result.reason
+def test_missing_review_output_never_enters_the_batch_gate(tmp_path):
+    from six_step_fixture import DRAFT, DesktopBook, RecordingModel, book_replies
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + [DRAFT, {}]))
+    book.create(chapter_count=1)
+    book.confirm_card()
+    result = book.choose_direction()
+    assert result['status'] == 'BLOCKED'
+    assert ':review:' in result['job']['step']
+    with book.open() as store:
         assert not store.list('accepted')
 
 
-@pytest.mark.parametrize('correct_previous',[False,True])
-def test_cross_chapter_pov_switch_is_checked_against_the_real_previous_scene(tmp_path,monkeypatch,correct_previous):
-    profile='pov_process'; key=KEYS[profile]
-    pin=pins_for(tmp_path,monkeypatch,f'### {key}\n【定义】每次切换必须核对前后视角。\n【指令】必须明确新场实际观察者。\n',[key])[0]
-    model=StageModel(profile)
-    with Store(tmp_path/'story',create=True,test_mode=True) as store:
-        store.init_project('跨章视角'); store.add_brief('调查封条'); adopt_story(store,baseline(),{})
-        job=start_job(store,JobRequest('design',materials=[pin],budget=Budget(32,90000,4000))).id
-        resume_job(store,job,model,config(store)); resume_job(store,job,model,config(store),choose)
-        first=resume_job(store,job,model,config(store),choose)
-        scene=first.outputs['application']['chapters'][0]['scenes'][0]['scene_id']
-        writing=start_job(store,JobRequest('write',scene_ids=[scene],budget=Budget(12,90000,4000))).id
-        assert resume_job(store,writing,model,config(store),author()).status=='DONE'
-        from nw.cards import read_card
-        from nw.story_models import CardRef
-        previous_pov=read_card(store,CardRef(**first.outputs['application']['chapters'][0]['scenes'][0]['scene_ref']))['body']['pov']
-        class Later(StageModel):
-            def generate(self,messages,**params):
-                output=super().generate(messages,**params)
-                if 'candidate_cards' in messages[0]['content']:
-                    raw=json.loads(output.text)
-                    for candidate in raw['candidate_cards']:
-                        candidate['chapters'][0]['index']=2
-                        candidate['chapters'][0]['scenes'][0]['story_order']=2
-                        if correct_previous and pin['id'] in candidate['process_bindings']:
-                            candidate['process_bindings'][pin['id']]['switches'][0]['from_pov']=previous_pov
-                    output.text=json.dumps(raw,ensure_ascii=False)
-                elif correct_previous and 'material_scope_review' in json.loads(messages[-1]['content']):
-                    contract=json.loads(messages[-1]['content'])['material_scope_review']
-                    spans=[{**row['ref'],'start':0,'end':len(row['text']),'quote':row['text']} for row in contract['drafts']]
-                    assert {row['chapter_index'] for row in contract['drafts']}=={1,2}
-                    raw=json.loads(output.text)
-                    for check in raw['material_checks']:
-                        check['evidence']=spans
-                        for field in check.get('source_checks',[]):
-                            field['evidence']=spans
-                    output.text=json.dumps(raw,ensure_ascii=False)
-                return output
-        later=Later(profile)
-        from nw.story_state import fork_story
-        fork_story(store,current_head(store),'pov-candidate')
-        job=start_job(store,JobRequest('design',branch_id='pov-candidate',parent_id=first.outputs['proposal_id'],budget=Budget(32,90000,4000))).id
-        waiting=resume_job(store,job,later,config(store)); assert waiting.step=='plan:chapter:confirm',waiting.reason
-        second=resume_job(store,job,later,config(store),choose)
-        assert second.status=='DONE',second.reason
-        scene=second.outputs['application']['chapters'][0]['scenes'][0]['scene_id']
-        writing=start_job(store,JobRequest('write',branch_id='pov-candidate',scene_ids=[scene],budget=Budget(12,90000,4000,0))).id
-        result=resume_job(store,writing,later,config(store),author())
-        if correct_previous:
-            assert result.status=='DONE',result.reason
-        else:
-            assert result.status=='BLOCKED' and 'MATERIAL_SCOPE_REVIEW' in result.reason
-        assert len(store.list('accepted'))==1
+@pytest.mark.parametrize('second_pov', ['ren', 'qiao'])
+def test_same_pov_receives_predecessor_excerpt_while_other_pov_only_gets_own_context(tmp_path, second_pov):
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json, work_items
+
+    marker = '藏在窗格后面的那行小字'
+    first = f'[FAKE] 小任回头看清{marker}，没有同老乔说。'
+    replies = book_replies() + chapter_replies(text=first) + [{**CHAPTER, 'pov': second_pov}] + chapter_replies()
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    book.start(chapter_count=2)
+    book.decide(FINAL_GATE, 'accept')
+    writer = work_items(user_json(book.model.calls[10]))
+    assert f'pov:{second_pov}' in writer
+    excerpts = [text for name, text in writer.items() if name.startswith('previous:')]
+    assert any(marker in text for text in excerpts) == (second_pov == 'ren')

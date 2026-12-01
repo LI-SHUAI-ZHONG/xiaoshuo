@@ -79,7 +79,7 @@ class JobCalls:
         return run, draft, result
 
     def task(self, key: str, prepare: Callable[[], TaskRequest],
-             validate: Callable[[dict], None], *, verify: Callable[[], None] | None = None) -> TaskResult:
+             validate: Callable[[dict], None] | None, *, verify: Callable[[], None] | None = None) -> TaskResult:
         j = self.journal
         step = j.latest(key)
         if step is None:

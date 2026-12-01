@@ -29,13 +29,14 @@ def now() -> str:
 
 class Store:
     def __init__(self, directory: Path, *, create: bool = False, test_mode: bool = False,
-                 projects_root: Path | None = None) -> None:
+                 projects_root: Path | None = None, require_project_card: bool = False) -> None:
         # The logical workspace is also the immutable source of materials and methods.
         self.directory = Path(directory)
         root = projects_root_for(self.directory.parent, projects_root)
         self.data_directory = (self.directory.resolve() if projects_root is None and root == self.directory.parent.resolve()
                                else project_directory(root, self.directory.name))
         self.test_mode = test_mode
+        self.require_project_card = require_project_card
         if test_mode and (self.directory.resolve().is_relative_to(FORMAL_WORKSPACE.resolve())
                           or self.data_directory.is_relative_to(FORMAL_BOOKS_ROOT.resolve())
                           or 'projects' in [p.lower() for p in self.data_directory.parts]):

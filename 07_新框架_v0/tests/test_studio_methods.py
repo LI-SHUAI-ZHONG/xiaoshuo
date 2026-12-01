@@ -5,10 +5,10 @@ import sqlite3
 
 import pytest
 
-from nw.materials.phase_contract import FIELDS
 from nw.materials.phase_routes import ORDER
 from nw.studio import catalog
 from nw.studio.library import LibraryService
+from nw.studio.method_catalog import FIELDS
 from nw.studio.method_contract import SECTIONS
 from nw.studio.method_migration import migrate_legacy
 from nw.studio.production_inputs import STAGES
@@ -38,9 +38,9 @@ def method_body(library):
                            'requirement': '[FAKE] 核对其实际结果和人物所知'}],
         'operations': [{'key': 'operation_1', 'instruction': '[FAKE] 以实际结果明确新的未决问题',
                         'input_keys': ['input_1'], 'output_keys': ['output_1']}],
-        'outputs': [{'key': 'output_1', 'stage': 'plot_design', 'field': 'reader_plan',
-                     'artifact_kind': 'stage_product', 'description': '[FAKE] 读者问题与披露顺序'}],
-        'downstream': [{'output_key': 'output_1', 'consumer': 'scene_design', 'usage': '[FAKE] 交给场景确定允许披露'}],
+        'outputs': [{'key': 'output_1', 'stage': 'chapter_card', 'field': 'chapter_hook',
+                     'artifact_kind': 'chapter', 'description': '[FAKE] 读者可追问的章末问题'}],
+        'downstream': [{'output_key': 'output_1', 'consumer': 'draft_chapter', 'usage': '[FAKE] 供正文按视角呈现'}],
         'acceptance': [{'output_key': 'output_1', 'check': '[FAKE] 问题能追到具体事件和回应',
                         'evidence_required': '[FAKE] 场景安排与对应正文位置'}],
         'evidence': [evidence], 'non_applicability': ['[FAKE] 前章结果和问题尚未批准时返回补设计']}
@@ -55,22 +55,20 @@ def approve(library, row):
                                              'note': '[FAKE] 隔离测试，未进行文学评价'})
 
 
-def test_task_catalog_uses_real_stages_products_and_one_legacy_mapping(library):
+def test_task_catalog_exposes_only_six_step_outputs(library):
     result = library.method_catalog()
     assert len(result['tasks']) == 22
     narration = next(task for task in result['tasks'] if task['id'] == 'narration')
-    assert set(narration['stages']) == {'expression_design', 'scene_design'}
+    assert set(narration['stages']) == {'chapter_card', 'draft_chapter'}
+    assert [stage['id'] for stage in result['stages']] == list(ORDER)
     assert set().union(*(set(t['stages']) for t in result['tasks'])) == set(ORDER)
     assert set(result['scopes']) == {'book', 'volume', 'chapter', 'scene'}
     for stage in result['stages']:
-        extra = {'character_design': {'cast_assignments'}, 'plot_design': {'cast_events','continuations'},
-                 'scene_design': {'cast_payoffs','scene_progress'}}
-        assert set(stage['output_fields']) == set(FIELDS[stage['id']]) | extra.get(stage['id'],set())
-        assert set(stage['output_fields']) <= result['output_labels'].keys()
+        assert set(stage['output_fields']) == set(FIELDS[stage['id']])
+        assert not stage['conditional_output_fields']
     assert STAGES is catalog.SLOT_STAGES
-    assert STAGES['structure'] == ['plot_design', 'scene_design']
-    assert STAGES['hook'] == ['plot_design', 'event_design']
-    assert result['runtime_integration'] == 'project_design_and_review'
+    assert STAGES['structure'] == STAGES['hook'] == ('book_outline', 'volume_outline', 'chapter_card')
+    assert result['runtime_integration'] == 'six_step_optional_reference'
 
 
 @pytest.mark.parametrize('section', SECTIONS)
@@ -119,7 +117,7 @@ def test_review_is_once_per_version_and_rejection_requires_a_new_revision(librar
 @pytest.mark.parametrize('change,field', [
     (lambda b: b['operations'][0].update(input_keys=['unknown']), 'operations'),
     (lambda b: b['operations'][0].update(output_keys=['unknown']), 'operations'),
-    (lambda b: b['downstream'][0].update(consumer='type_selection'), 'downstream'),
+    (lambda b: b['downstream'][0].update(consumer='book_outline'), 'downstream'),
     (lambda b: b['acceptance'][0].update(output_key='unknown'), 'outputs'),
     (lambda b: b.update(tasks=['expression']), 'outputs'),
     (lambda b: b.update(tasks=['main_plot']), 'scopes'),
@@ -141,6 +139,7 @@ def test_methods_cannot_pass_with_broken_input_output_or_scope_links(library, ch
     lambda b: b['operations'][0].update(key='unsafe/path'),
     lambda b: b.update(scopes=['replan']),
     lambda b: b['outputs'][0].update(artifact_kind='character'),
+    lambda b: b['outputs'][0].update(stage='event_design', field='candidates'),
 ])
 def test_unknown_fields_and_invented_product_locations_are_rejected(library, change):
     body = method_body(library)
@@ -347,8 +346,9 @@ def test_concurrent_revision_has_one_winner_and_preserves_the_original(library):
 
 def test_book_method_cannot_claim_an_output_from_a_stage_book_never_executes(library):
     body = method_body(library)
-    body['scopes'] = ['book']
-    body['outputs'][0].update(stage='event_design', field='candidates')
+    body.update(scopes=['book'], tasks=['narration'])
+    body['outputs'][0].update(stage='draft_chapter', field='prose', artifact_kind='stage_product')
+    body['downstream'][0].update(consumer='review_and_update')
     row = save(library, body)
     assert any('范围不执行' in issue['message'] for issue in row['issues'])
     with pytest.raises(ValueError, match='范围不执行'):

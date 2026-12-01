@@ -255,6 +255,7 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                     if act == 'cards':
                         return self._send_json(200, service.save_author_card(proj, body))
                     if act == 'jobs':
+                        production.check_project_card_confirmation(proj)
                         return self._send_json(200, service.create_novel_job(proj, body))
                 if len(segs) == 4 and segs[0] == 'projects' and segs[2] == 'cards':
                     proj = segs[1]
@@ -286,7 +287,7 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                 if segs == ['pipeline', 'simulate']:
                     return self._send_json(200, service.simulate_step_materials(
                         scope=str(body.get('scope') or 'chapter'),
-                        stage=str(body.get('stage') or 'character_design'),
+                        stage=str(body.get('stage') or 'story_cards'),
                         brief_text=str(body.get('brief_text') or ''),
                         constraints=str(body.get('constraints') or ''),
                         project_name=body.get('project_name'),

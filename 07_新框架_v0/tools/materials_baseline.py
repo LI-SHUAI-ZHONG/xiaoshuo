@@ -153,12 +153,12 @@ def _snapshot(folder: Path, output: Path, build: Path) -> dict:
             'compressed_bytes': archive.stat().st_size}
 
 
-def verify(baseline: Path) -> dict:
+def verify(baseline: Path, *, require_current_core: bool = True) -> dict:
     baseline = baseline.resolve()
     data = json.loads((baseline / 'manifest.json').read_text(encoding='utf-8'))
     if data.get('format_version') != 1:
         raise ValueError('Unsupported baseline manifest')
-    if data['protected_core_sha256'] != core_hash():
+    if require_current_core and data['protected_core_sha256'] != core_hash():
         raise ValueError('Core adjudication code changed; rebuild the baseline instead of restoring stale adjudications')
     for entry in data['originals']:
         file = contained(REPOSITORY, entry['path'])
@@ -178,8 +178,8 @@ def verify(baseline: Path) -> dict:
     return data
 
 
-def restore(baseline: Path, workspace: Path) -> dict:
-    data = verify(baseline)
+def restore(baseline: Path, workspace: Path, *, require_current_core: bool = True) -> dict:
+    data = verify(baseline, require_current_core=require_current_core)
     workspace = workspace.resolve()
     # Preflight every destination before creating any runtime files.
     for entry in data['entries']:

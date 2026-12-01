@@ -10,64 +10,81 @@ are never missed.
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from pathlib import Path
 import re
+from threading import Lock
 from typing import Any
 
 from nw.materials.step_organizer import (
-    DEFAULT_BLOCKED_PROFILES,
     GENERAL_POOL_NAME,
     MANIFEST_NAME,
     RECONCILIATION_NAME,
+    blocked_profiles_from_rules,
     load_rules,
+    material_input_stamp,
     organize_workspace_materials,
 )
 from nw.selection import _keywords
+from nw.task_models import content_sha256
 
-STEP_DIR_BY_ID: dict[str, str] = {
-    'book_outline': '01_定方向写书纲',
-    'story_cards': '02_建世界卡和人物卡',
-    'volume_outline': '03_写卷纲',
-    'chapter_card': '04_写章节卡',
-    'draft_chapter': '05_写正文',
-    'review_and_update': '06_审稿与更新',
-}
+_build_lock = Lock()
 
-STEP_PROFILES: dict[str, frozenset[str]] = {
-    'book_outline': frozenset({'type_identity', 'type_combination', 'type_link', 'brief', 'plot', 'opening', 'promise_process', 'type_expression'}),
-    'story_cards': frozenset({'world', 'character', 'static_relation', 'static_binding', 'character_editor'}),
-    'volume_outline': frozenset({'plot', 'promise_process', 'continuity', 'type_transition'}),
-    'chapter_card': frozenset({'plot', 'scene', 'opening', 'knowledge', 'pov_process', 'timeline_process', 'promise_process', 'preflight_process', 'continuity', 'character'}),
-    'draft_chapter': frozenset({'anchor', 'expression', 'type_expression', 'scene', 'character', 'prose_review', 'preflight'}),
-    'review_and_update': frozenset({'editor', 'character_editor', 'prose_review', 'scope_review', 'continuity', 'pov_process', 'knowledge', 'dynamic_relation', 'dynamic_binding', 'type_transition', 'preflight', 'preflight_process'}),
-}
+
+def _current(root: Path, workspace: Path, rules: dict) -> bool:
+    try:
+        report = json.loads((root / RECONCILIATION_NAME).read_text(encoding='utf-8'))
+        if (report['policy'] != rules['policy'] or report['rules_sha256'] != content_sha256(rules)
+                or report.get('material_inputs') != material_input_stamp(workspace)
+                or not report['zero_loss_verified'] or not report['purity_audit']['all_passed']
+                or not (root / GENERAL_POOL_NAME).is_file()):
+            return False
+        for step in rules['steps']:
+            directory = root / step['dir_name']
+            manifest = json.loads((directory / MANIFEST_NAME).read_text(encoding='utf-8'))
+            if (manifest.get('step_id') != step['step_id'] or manifest.get('policy') != rules['policy']
+                    or manifest.get('usage_rules') != step['usage_rules']
+                    or [entry['filename'] for entry in manifest['functional_files']]
+                    != [entry['filename'] for entry in step['functional_files']]
+                    or not all((directory / entry['filename']).is_file() for entry in step['functional_files'])):
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def ensure_step_materials(workspace: Path, *, test_mode: bool = False) -> Path | None:
-    """Return `workspace/materials_by_step` (auto-building it once from catalog.db if needed)."""
+    """Return the material files generated from the current rules and input catalog."""
     out_root = workspace / 'materials_by_step'
-    if (out_root / RECONCILIATION_NAME).is_file():
-        return out_root
-    if (workspace / 'materials' / 'catalog.db').is_file():
-        try:
-            organize_workspace_materials(workspace, out_root, test_mode=test_mode)
+    rules = load_rules()
+    with _build_lock:
+        if _current(out_root, workspace, rules):
             return out_root
-        except Exception:
+        if not (workspace / 'materials' / 'catalog.db').is_file():
             return None
-    return out_root if out_root.is_dir() else None
+        organize_workspace_materials(workspace, out_root, test_mode=test_mode)
+        if not _current(out_root, workspace, rules):
+            raise ValueError('生成的六步资料清单与当前规则不一致')
+        return out_root
 
 
 def read_step_manifest(workspace: Path, step_id: str, *, test_mode: bool = False) -> dict[str, Any] | None:
+    rules = load_rules()
+    step = next((step for step in rules['steps'] if step['step_id'] == step_id), None)
+    if step is None:
+        return None
     root = ensure_step_materials(workspace, test_mode=test_mode)
-    if root is None:
-        return None
-    dir_name = STEP_DIR_BY_ID.get(step_id)
-    if not dir_name:
-        return None
-    mpath = root / dir_name / MANIFEST_NAME
-    if not mpath.is_file():
-        return None
-    return json.loads(mpath.read_text(encoding='utf-8'))
+    return json.loads((root / step['dir_name'] / MANIFEST_NAME).read_text(encoding='utf-8')) if root else None
+
+
+def step_usage_rules(step_id: str) -> list[str]:
+    step = next((row for row in load_rules()['steps'] if row['step_id'] == step_id), None)
+    return list(step['usage_rules']) if step else []
+
+
+def step_reading_prompt(step_id: str) -> str:
+    rules = step_usage_rules(step_id)
+    return '\n本步资料说明\n' + '\n'.join(rules) if rules else ''
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -123,12 +140,23 @@ def retrieve_step_materials(
     words = _keywords([q_clean, functional_hint]) if (q_clean or functional_hint) else set()
     hint_fold = (functional_hint or '').strip().casefold()
     excluded_fnames = set(exclude_filenames or ())
+    rules = load_rules()
+    step = next((step for step in rules['steps'] if step['step_id'] == step_id), None)
+    if step is None:
+        raise ValueError('未知的六步资料步骤：' + step_id)
+    allowed_profiles = {profile for file in step['functional_files'] if file['filename'] not in excluded_fnames
+                        for profile in file['profiles']}
+    blocked = blocked_profiles_from_rules(rules)
+    excluded_profiles = {profile for file in step['functional_files'] if file['filename'] in excluded_fnames
+                         for profile in file['profiles']} - allowed_profiles
+    known_profiles = {profile for spec in rules['steps'] for file in spec['functional_files']
+                      for profile in file['profiles']}
 
     picked: list[dict[str, str]] = []
     seen_ids: set[str] = set()
 
-    root = ensure_step_materials(workspace, test_mode=test_mode)
-    manifest = read_step_manifest(workspace, step_id, test_mode=test_mode) if root else None
+    manifest = read_step_manifest(workspace, step_id, test_mode=test_mode)
+    root = workspace / 'materials_by_step' if manifest else None
 
     # ── Stage 1: Current step's functional files (respecting retrieval_order) ──
     if root is not None and manifest is not None:
@@ -146,6 +174,8 @@ def retrieve_step_materials(
             r_order = int(fspec.get('retrieval_order', 99))
             hint_boost = 15 if (hint_fold and (hint_fold in fname.casefold() or hint_fold in ftitle.casefold())) else 0
             for row in _read_jsonl(step_dir / fname):
+                if row.get('profile') not in set(fspec['profiles']) - blocked:
+                    continue
                 sc = _score_row(row, q_fold, words, boost=hint_boost)
                 if sc > 0 or (not q_clean and hint_boost > 0):
                     scored.append((-sc, r_order, str(row.get('id') or row.get('key') or ''), ftitle, row))
@@ -176,7 +206,8 @@ def retrieve_step_materials(
         for row in _read_jsonl(pool_path):
             ident = str(row.get('id') or row.get('key') or '')
             pr = str(row.get('profile') or '')
-            if ident in seen_ids or pr in DEFAULT_BLOCKED_PROFILES:
+            if (ident in seen_ids or pr in blocked or pr in excluded_profiles
+                    or pr in known_profiles and pr not in allowed_profiles):
                 continue
             sc = _score_row(row, q_fold, words)
             if sc > 0:
@@ -199,27 +230,24 @@ def retrieve_step_materials(
             })
 
     # ── Stage 2B: Direct SourceDesk fallback with step profile filtering ──
-    if len(picked) < limit and q_clean and (workspace / 'materials' / 'catalog.db').is_file():
+    if len(picked) < limit and q_clean and root is not None and allowed_profiles and (workspace / 'materials' / 'catalog.db').is_file():
         try:
             from nw.materials.work_catalog import SourceDesk
             desk = SourceDesk(workspace, test_mode=test_mode)
-            profiles = set(STEP_PROFILES.get(step_id, ())) or None
-            res = desk.search(q_clean, cursor=0, limit=max(limit * 2, 8), profiles=profiles)
+            res = desk.search(q_clean, cursor=0, limit=max(limit * 2, 8), profiles=allowed_profiles - blocked)
             items = res.get('items') or []
-            if len(items) < limit and profiles is not None:
-                broad = desk.search(q_clean, cursor=0, limit=max(limit * 2, 8))
-                items = [*items, *(broad.get('items') or [])]
             for row in items:
                 if len(picked) >= limit:
                     break
                 ident = str(row.get('id') or '')
-                if not ident or ident in seen_ids:
+                if (not ident or ident in seen_ids or row.get('profile') not in allowed_profiles - blocked
+                        or row.get('state') not in ('design_ready', 'reference')):
                     continue
                 try:
                     full = desk.read(ident)
                     excerpt = _clean_text(full.get('original_text') or row.get('meaning') or '', max_chars)
-                except Exception:
-                    excerpt = _clean_text(row.get('meaning') or row.get('function_text') or '', max_chars)
+                except ValueError:
+                    continue
                 if not excerpt:
                     continue
                 seen_ids.add(ident)
@@ -231,10 +259,36 @@ def retrieve_step_materials(
                     'stage': 'desk_fallback',
                     'excerpt': excerpt,
                 })
-        except Exception:
+        except (OSError, ValueError):
             pass
 
     return picked
+
+
+def material_directory(workspace: Path) -> dict[str, dict]:
+    root = ensure_step_materials(workspace)
+    if root is None:
+        return {}
+    return _material_directory(root, (root / RECONCILIATION_NAME).stat().st_mtime_ns)
+
+
+@lru_cache(maxsize=4)
+def _material_directory(root: Path, manifest_generation: int) -> dict[str, dict]:
+    rules = load_rules()
+    blocked = blocked_profiles_from_rules(rules)
+    entries: dict[str, dict] = {}
+    for step in rules['steps']:
+        for file in step['functional_files']:
+            path = root / step['dir_name'] / file['filename']
+            for row in _read_jsonl(path):
+                if row['profile'] in blocked:
+                    continue
+                item = entries.setdefault(row['id'], {**row, 'files_by_step': {}})
+                item['files_by_step'].setdefault(step['step_id'], []).append(file['title'])
+    for row in _read_jsonl(root / GENERAL_POOL_NAME):
+        if row['profile'] not in blocked:
+            entries.setdefault(row['id'], {**row, 'files_by_step': {}})
+    return entries
 
 
 def step_reading_summary(workspace: Path, step_id: str, *, test_mode: bool = False) -> list[dict[str, Any]]:

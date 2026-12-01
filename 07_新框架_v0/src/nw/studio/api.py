@@ -19,39 +19,12 @@ from nw.chapter_records import chapter_index, chapter_review, chapter_summary
 from nw.chapter_state import chapter_state
 from nw.project_paths import project_directory, projects_root_for
 from nw.config import ConfigRequired, ROOT, configured_workspace, load_config, model_window
-from nw.context.story import StoryScope, WRITE_PROMPT, build_story_context, scene_scope
-from nw.studio.method_catalog import conditional_outputs
-from nw.materials.phase_routes import EXTERNAL_REQUIRES, ORDER, POLICY, REQUIRES, phase_order, route_method
-from nw.workflow_v2 import SIX_STEP_SPECS, STEP_LABELS_ZH
-from nw.materials.stage_input import STEP_SOURCE_POLICY, step_material_prompt
-
-FIELDS: dict[str, set[str]] = {
-    'book_outline': {'title', 'protagonist_want', 'conflict', 'key_turns', 'cost', 'ending_direction', 'ending_echo'},
-    'story_cards': {'world_cards', 'character_cards', 'asymmetric_relations'},
-    'volume_outline': {'title', 'opening_situation', 'goal', 'key_choices', 'turn', 'ending_shift'},
-    'chapter_card': {'title', 'inherits_from', 'pov', 'core_event', 'key_choice_and_cost', 'knowledge_boundary', 'reader_gains', 'chapter_hook'},
-    'draft_chapter': {'prose', 'kb_references'},
-    'review_and_update': {'recommendation', 'notes', 'card_updates'},
-}
-FUNCTION_QUERIES: dict[str, tuple[str, ...]] = {}
-SCHEMAS: dict[str, str] = {}
-STAGE_INSTRUCTIONS: dict[str, str] = {s['id']: s['detail'] for s in SIX_STEP_SPECS}
-STAGE_MATERIALS: dict[str, str] = {}
-STEP_PROMPT = ''
-STEP_SOURCE_PROMPT = ''
-from nw.materials.step_guard import (
-    PRIORITY_HIERARCHY,
-    build_continuity_ledger,
-    build_joint_material_plan,
-    build_multi_character_coordination,
-)
-from nw.materials.steps.review import MATERIAL as REVIEW_MATERIAL
-from nw.materials.steps.review_scope import MATERIAL as SCOPE_REVIEW_MATERIAL
-from nw.materials.steps.state_extract import MATERIAL as STATE_EXTRACT_MATERIAL
-from nw.materials.steps.writing import MATERIAL as WRITING_MATERIAL
+from nw.context.story import StoryScope, build_story_context, scene_scope
+from nw.materials.phase_routes import ORDER, POLICY, phase_order
+from nw.materials.step_guard import PRIORITY_HIERARCHY
+from nw.step_materials_reader import ensure_step_materials, material_directory, retrieve_step_materials
 from nw.llm.base import GenResult
 from nw.models import Run
-from nw.novel_scene import REVIEW_PROMPT, REVISE_PROMPT
 from nw.novel_store import JobRequest, cancel_job, show_job, start_job
 from nw.planning import show_plan
 from nw.store import Store, now
@@ -73,21 +46,20 @@ STAGE_LABELS: dict[str, dict[str, str]] = {
 
 RUNTIME_STAGE_LABELS: dict[str, dict[str, str]] = {
     'decompose': {'zh': '参考小说拆解与方法提炼 (decompose)', 'owner_hint': '长上下文强推理模型'},
-    'plan': {'zh': '设计总装冻结 (plan assembly)', 'owner_hint': 'Carbon 主力'},
+    'plan': {'zh': '方向、书纲、设定卡、卷纲与章节卡 (plan)', 'owner_hint': '规划模型'},
     'write': {'zh': '场景正文创作 (write)', 'owner_hint': 'Opus 5.5 主力'},
     'review': {'zh': '独立场景审稿与证据核验 (review)', 'owner_hint': 'Carbon 主力'},
     'cold_read': {'zh': '零背景陌生读者冷读 (cold_read)', 'owner_hint': '独立读者模型'},
     'revise': {'zh': '按审稿意见修订正文 (revise)', 'owner_hint': 'Opus 5.5 主力'},
     'state_extract': {'zh': '正文事实增量提取 (state_extract)', 'owner_hint': 'Carbon 主力'},
     'fact_review': {'zh': '独立事实证据复核 (fact_review)', 'owner_hint': 'Carbon 主力'},
-    'scope_review': {'zh': '整章/跨章资料范围独立审稿 (scope_review)', 'owner_hint': 'Carbon 主力'},
 }
 
 ROUTING_PRESETS: dict[str, dict[str, Any]] = {
     'offline_sandbox': {
         'id': 'offline_sandbox',
         'name': '暂不接 API · 离线沙盘与架构调校模式（当前默认）',
-        'description': '不发起任何外部大模型网络调用；完整开放项目管理、14步联合资料干跑预演、POV上下文检查、手工草稿与状态增量排练、2.29万条资料库及F2问题台账检视。',
+        'description': '不发起任何外部大模型网络调用；完整开放项目管理、六步资料检索预览、POV上下文检查、手工草稿与状态增量排练、2.29万条资料库及F2问题台账检视。',
         'live_api': False,
         'model': {
             'provider': 'ollama',
@@ -102,7 +74,7 @@ ROUTING_PRESETS: dict[str, dict[str, Any]] = {
     'carbon_opus_dual': {
         'id': 'carbon_opus_dual',
         'name': 'Gemini 4 Carbon + Claude Opus 5.5 黄金双模型分工模式',
-        'description': 'Carbon 负责严密因果、世界规则、状态迁移、独立审稿与事实核验；Opus 5.5 负责人物弧线、行动博弈、锚点细节、文学表达与正文写作修订。',
+        'description': 'Carbon 负责编写大纲和设定卡、审稿及事实核验。Opus 5.5 负责正文写作和修订。',
         'live_api': True,
         'model': {
             'provider': 'openai_compat',
@@ -113,10 +85,6 @@ ROUTING_PRESETS: dict[str, dict[str, Any]] = {
         },
         'params': {'temperature': 0.3, 'max_tokens': 8192},
         'stage_models': {
-            'character_design': {'model': 'claude-opus-5-5', 'params': {'temperature': 0.5, 'max_tokens': 8192}},
-            'action_design': {'model': 'claude-opus-5-5', 'params': {'temperature': 0.5, 'max_tokens': 8192}},
-            'anchor_design': {'model': 'claude-opus-5-5', 'params': {'temperature': 0.55, 'max_tokens': 8192}},
-            'expression_design': {'model': 'claude-opus-5-5', 'params': {'temperature': 0.6, 'max_tokens': 8192}},
             'write': {'model': 'claude-opus-5-5', 'params': {'temperature': 0.72, 'max_tokens': 8192}},
             'revise': {'model': 'claude-opus-5-5', 'params': {'temperature': 0.65, 'max_tokens': 8192}},
         },
@@ -172,34 +140,6 @@ def _default_ledger_path(workspace: Path | None = None) -> Path:
     return local
 
 
-def _anti_forgetting_notes(stage: str) -> list[str]:
-    deps = set(REQUIRES[stage])
-    notes: list[str] = []
-    if stage == 'type_selection':
-        return ['首步锚定主/副类型、核心标签与题材禁区，向后续全流程广播边界。']
-    if 'type_selection' not in deps or 'type_adaptation' not in deps:
-        notes.append('自动注入 type_guard：保留第1–2步已选类型ID与适配禁区，防中后段偏离题材承诺。')
-    if 'world_design' not in deps and stage not in ('type_selection', 'type_adaptation', 'world_design'):
-        notes.append('自动注入 world_guard：在未直连 world_design 的步骤仍保留世界硬规则、限制与待决未知项，防战力/设定崩塌。')
-    if 'plot_design' not in deps and stage in ('anchor_design', 'bind_scope'):
-        notes.append('自动注入 plot_guard：保留伏笔埋设/回收窗口与读者情绪转向目标，使锚点紧扣伏笔与情绪。')
-    if stage in ('event_design', 'scene_design', 'state_transition', 'anchor_design', 'expression_design'):
-        notes.append('自动注入 entity_guard：提醒非公开实体(visibility!=public)与不可行动实体(can_act=false)，防越权出场与视角泄密。')
-    if stage in ('event_design', 'action_design', 'scene_design', 'state_transition', 'anchor_design', 'expression_design', 'bind_scope'):
-        notes.append('自动注入 character_voice_guard：跨场锁定人物嗓音(voice)、性格基线(behavior)与知情边界，防OOC与性格无因漂移。')
-    if stage in ('scene_design', 'anchor_design', 'expression_design', 'bind_scope'):
-        notes.append('自动注入 foreshadow_reminder：伏笔三态(埋设/暗示/回收)追踪，自动提示本场到期回收项与超期滞后预警。')
-    if stage in ('event_design', 'action_design', 'scene_design', 'state_transition', 'anchor_design', 'expression_design', 'bind_scope'):
-        notes.append('自动注入 multi_char_guard：多角色群戏协同，隔离各角色知情差、声线与行动能力上限，防对白张冠李戴与知情交叉污染。')
-    if stage == 'plot_design':
-        notes.append('硬校验 validate_cross_step_consistency：拦截因果链未闭合、非行动实体充当actor、重复事件循环及伏笔同事件自埋自收矛盾。')
-    if stage == 'scene_design':
-        notes.append('硬校验 validate_cross_step_consistency：拦截同场 before_state 矛盾、场外幽灵角色事件、同刻异地分身及无过渡时间线跳跃。')
-    if stage == 'state_transition':
-        notes.append('硬校验 validate_cross_step_consistency：严禁冲突 after_state、占位幻觉及无驱动事件的人物性格突变。')
-    return notes
-
-
 class StudioService:
     """Thread-safe local service exposing the complete novel workflow to the Studio frontend."""
 
@@ -221,18 +161,8 @@ class StudioService:
         self.projects_root = projects_root_for(self.workspace, projects_root)
         self.ledger_path = (ledger_path or _default_ledger_path(self.workspace)).resolve()
         self._lock = threading.Lock()
-        self._desk = None
         self._ledger_cache: list[dict] | None = None
         self._ledger_mtime: float = 0.0
-
-    def _get_desk(self):
-        if not (self.workspace / 'materials/catalog.db').is_file():
-            return None
-        with self._lock:
-            if self._desk is None:
-                from nw.materials.work_catalog import SourceDesk
-                self._desk = SourceDesk(self.workspace)
-            return self._desk
 
     def _get_ledger(self) -> list[dict]:
         if not self.ledger_path.is_file():
@@ -266,18 +196,14 @@ class StudioService:
 
     def system_status(self) -> dict[str, Any]:
         cfg_state = self.get_routing_config()
-        desk = self._get_desk()
-        catalog_info: dict[str, Any] = {'available': desk is not None, 'total_sources': 0, 'by_state': {}, 'by_profile': {}}
-        if desk is not None:
-            by_state = Counter(row['state'] for row in desk.rows)
-            by_profile = Counter(row['profile'] for row in desk.rows)
-            catalog_info = {
-                'available': True,
-                'has_reviews': desk.has_reviews,
-                'total_sources': len(desk.rows),
-                'by_state': dict(sorted(by_state.items())),
-                'by_profile': dict(sorted(by_profile.items(), key=lambda kv: (-kv[1], kv[0]))),
-            }
+        available = ensure_step_materials(self.workspace) is not None
+        entries = material_directory(self.workspace) if available else {}
+        catalog_info = {
+            'available': available,
+            'total_sources': len(entries),
+            'by_state': dict(Counter(row['state'] for row in entries.values())),
+            'by_profile': dict(Counter(row['profile'] for row in entries.values())),
+        }
         ledger = self._get_ledger()
         ledger_summary = {
             'available': self.ledger_path.is_file(),
@@ -613,300 +539,61 @@ class StudioService:
                 'matrix': [rows_map[k] for k in sorted(rows_map)],
             }
 
-    # ---------- 4. 14-Step Pipeline Blueprint & Joint-Material Dry-Run ----------
+    # ---------- 4. Workflow materials and local preview ----------
 
     def pipeline_blueprint(self, scope: str = 'chapter', *, planning_hierarchy: bool = False) -> dict[str, Any]:
         from nw.studio.step_material_blueprint import build_step_blueprint
-        blueprint = build_step_blueprint()
-        by_step = {row['step_id']: row for row in blueprint['steps']}
-        stages = phase_order(scope, planning_hierarchy=planning_hierarchy)
-        steps: list[dict[str, Any]] = []
-        for idx, stage in enumerate(stages, start=1):
-            meta = STAGE_LABELS.get(stage, {'zh': stage, 'group': '', 'owner_hint': ''})
-            mat_text = STAGE_MATERIALS.get(stage, '')
-            need = by_step.get(stage, {})
-            from nw.step_materials_reader import step_reading_summary
-            functional_files = step_reading_summary(self.workspace, stage)
-            steps.append({
-                'step_no': idx,
-                'stage': stage,
-                'zh_title': meta['zh'],
-                'group': meta['group'],
-                'owner_hint': meta['owner_hint'],
-                'requires': list(REQUIRES.get(stage, ())),
-                'output_fields': sorted(FIELDS.get(stage, set())),
-                'conditional_output_fields': conditional_outputs(stage),
-                'function_queries': list(FUNCTION_QUERIES.get(stage, ())),
-                'functional_files': functional_files,
-                'need_categories': need.get('need_categories', []),
-                'material_natures': need.get('material_natures', []),
-                'corpus_domains': need.get('corpus_domains', []),
-                'decomposition_guide': need.get('decomposition_guide', {}),
-                'anti_forgetting_guards': _anti_forgetting_notes(stage),
-                'stage_instruction': STAGE_INSTRUCTIONS.get(stage, ''),
-                'schema_summary': SCHEMAS.get(stage, ''),
-                'stage_material_chars': len(mat_text),
-            })
-        runtime_steps = [
-            {'stage': 'write', **RUNTIME_STAGE_LABELS['write'], 'requires': list(EXTERNAL_REQUIRES['writer']),
-             'base_prompt': WRITE_PROMPT, 'material_chars': len(WRITING_MATERIAL)},
-            {'stage': 'review', **RUNTIME_STAGE_LABELS['review'], 'requires': list(EXTERNAL_REQUIRES['review']),
-             'base_prompt': REVIEW_PROMPT, 'material_chars': len(REVIEW_MATERIAL)},
-            {'stage': 'revise', **RUNTIME_STAGE_LABELS['revise'], 'requires': ['frozen_context', 'draft', 'review_notes'],
-             'base_prompt': REVISE_PROMPT, 'material_chars': len(WRITING_MATERIAL)},
-            {'stage': 'state_extract', **RUNTIME_STAGE_LABELS['state_extract'], 'requires': ['reviewed_draft', 'frozen_facts'],
-             'base_prompt': '从通过审稿的正文中提取含精确 Unicode 证据区间的状态变更。', 'material_chars': len(STATE_EXTRACT_MATERIAL)},
-            {'stage': 'fact_review', **RUNTIME_STAGE_LABELS['fact_review'], 'requires': ['draft', 'candidate_operations'],
-             'base_prompt': '独立核对候选事实变更与正文证据，拦截未发生计划或人物误信冒充 WORLD 事实。', 'material_chars': len(STATE_EXTRACT_MATERIAL)},
-            {'stage': 'scope_review', **RUNTIME_STAGE_LABELS['scope_review'], 'requires': ['complete_chapter_drafts', 'scoped_contracts'],
-             'base_prompt': '跨场/整章范围独立核验原始资料义务与实际落文证据。', 'material_chars': len(SCOPE_REVIEW_MATERIAL)},
-            {'stage': 'acceptance', 'zh': '批次原子提交与章总结复盘 (accept_batch + chapter_records)', 'owner_hint': '确定性状态机 + 作者确认',
-             'requires': list(EXTERNAL_REQUIRES['acceptance']), 'base_prompt': '无模型幻觉介入：SQLite 事务原子推进版本头并导出 Markdown。', 'material_chars': 0},
-        ]
-        from nw.materials.creative_workflow import step_label, workflow_overview
-        for row in steps:
-            row['creative_label'] = step_label(scope, row['stage'], fallback=row.get('zh', row['stage']))
+
+        blueprint = build_step_blueprint(workspace=self.workspace)
+        steps = {step['step_id']: {**step, 'stage': step['step_id'], 'zh_title': step['name']}
+                 for step in blueprint['steps']}
         return {
-            'scope': scope,
-            'policy': POLICY,
-            'priority_hierarchy': PRIORITY_HIERARCHY,
-            'creative_workflow': workflow_overview(),
-            'design_steps': steps,
-            'runtime_steps': runtime_steps,
+            **blueprint, 'scope': scope, 'policy': POLICY,
+            'design_steps': [steps[step] for step in phase_order(scope, planning_hierarchy=planning_hierarchy)
+                             if step not in ('draft_chapter', 'review_and_update')],
+            'runtime_steps': [steps['draft_chapter'], steps['review_and_update']],
         }
 
-    def simulate_step_materials(self, *, scope: str = 'chapter', stage: str = 'character_design',
+    def simulate_step_materials(self, *, scope: str = 'chapter', stage: str = 'story_cards',
                                 brief_text: str = '', constraints: str = '',
                                 project_name: str | None = None,
                                 simulate_prior_products: bool = True) -> dict[str, Any]:
-        if stage not in ORDER:
-            raise ValueError(f'Unknown planning stage: {stage}')
+        from nw.studio.step_material_blueprint import build_step_blueprint
+
+        blueprint = build_step_blueprint(workspace=self.workspace)
+        step = next((row for row in blueprint['steps'] if row['step_id'] == stage), None)
+        if step is None:
+            raise ValueError('请选择新版六步流程中的资料步骤')
         if project_name and not brief_text.strip():
             with self._open_store(project_name) as store:
                 briefs = store.briefs()
                 if briefs:
                     brief_text = briefs[-1].text
                     constraints = constraints or briefs[-1].constraints
-        brief_text = brief_text.strip() or '一部冷峻现实向悬疑长篇：基层刑警在滨海旧港追查十年前沉船旧案，线索与亲情互相撕扯。'
-        constraints = constraints.strip() or '单章单POV；严禁全知视角偷看他人心理；每一次试错必须付出真实社会关系或体力代价。'
-
-        desk = self._get_desk()
-        package: dict[str, Any] = {
-            'scope': scope,
-            'brief': {'text': brief_text, 'constraints': constraints, 'version': 1},
-            'action_template_priority_enabled': True,
-        }
-        if desk is not None:
-            from nw.materials.source_set import selection_status
-            selected = selection_status(self.workspace)
-            if selected:
-                package['current_source_set'] = selected['sha256']
-                package['stage_materials'] = {name: STAGE_MATERIALS.get(name, '')
-                                              for name in (*phase_order(scope), stage)}
-                package['stage_source_policy'] = STEP_SOURCE_POLICY
-        mock_products: dict[str, dict] = {}
-        if simulate_prior_products:
-            if stage != 'type_selection':
-                mock_products['type_selection'] = {
-                    'products': {
-                        'selection': [{'id': 'GENRE_XUANYI', 'label': '悬疑'}],
-                        'boundaries': ['单视角受限知情，禁止未铺垫的机械降神解谜'],
-                    }
-                }
-                if stage in ('type_adaptation', 'world_design'):
-                    choice = mock_products['type_selection']
-                    choice['products']['selection'][0]['basis'] = '演练样例已选悬疑，用于核对本步资料前置'
-                    choice.update(stage='type_selection', task_id='studio-rehearsal:type_selection',
-                                  sha256=content_sha256(choice['products']))
-            if stage not in ('type_selection', 'type_adaptation'):
-                mock_products['type_adaptation'] = {
-                    'products': {
-                        'boundaries': ['现实向硬逻辑约束，社会调查受程序与时间窗口限制'],
-                        'adaptations': [{'limits': ['非公开档案须经合法或高风险渠道获取']}],
-                    }
-                }
-            if stage not in ('type_selection', 'type_adaptation', 'world_design'):
-                mock_products['world_design'] = {
-                    'products': {
-                        'members': [{'key': 'world_harbor', 'body': {'rule': '旧港潮汐与档案封存制度固定', 'limits': '夜间涨潮封锁栈桥，越权调档留痕'}}],
-                        'limitations': ['体力与取证时效硬约束'],
-                        'unknowns': ['沉船当晚第三名目击者真实去向'],
-                    }
-                }
-            if stage in ('event_design', 'action_design', 'scene_design', 'state_transition', 'state_propagation', 'anchor_design', 'expression_design', 'bind_scope'):
-                mock_products['character_design'] = {
-                    'products': {
-                        'members': [
-                            {'key': 'char_lin', 'body': {
-                                'name': '林沉', 'visibility': 'public',
-                                'voice': '语速偏慢、克制简短', 'behavior': '高压下先观察物证再开口',
-                                'change_conditions': '唯有铁证推翻旧案定论才动摇',
-                            }},
-                            {'key': 'char_informant', 'body': {
-                                'name': '线人老周', 'visibility': 'holders', 'holders': ['char_lin'],
-                                'voice': '压低嗓音、多用港口暗语', 'behavior': '谨慎多疑、留退路',
-                            }},
-                        ],
-                        'capabilities': [{'entity': 'evidence_locker', 'can_act': False}],
-                    }
-                }
-            if stage in ('anchor_design', 'expression_design', 'bind_scope'):
-                mock_products['scene_design'] = {
-                    'products': {
-                        'members': [{
-                            'key': 'sc_dock_01',
-                            'kind': 'scene',
-                            'body': {
-                                'pov': 'char_lin',
-                                'characters': ['char_lin', 'char_informant'],
-                                'character_goals': {'char_lin': '核实停摆怀表来源', 'char_informant': '试探警方底牌'},
-                            },
-                        }],
-                        'selected_events': [{'scene': 'sc_dock_01', 'event': 'ev_4'}],
-                    }
-                }
-            if stage in ('scene_design', 'anchor_design', 'expression_design', 'bind_scope'):
-                mock_products['plot_design'] = {
-                    'products': {
-                        'promise_plan': [{'promise': 'promise_watch', 'plant_event': 'ev_1', 'payoff_event': 'ev_4', 'setup': '停摆怀表指向23:15'}],
-                        'reader_plan': [{'event': 'ev_2', 'before_emotion': '疑虑', 'after_emotion': '紧迫', 'trigger': '证词时间差暴露'}],
-                    }
-                }
-
-        world_supply = {}
-        if stage == 'world_design':
-            info = {'source': '已审核的参考小说世界规则拆解', 'status': 'waiting_for_upstream',
-                    'note': '实际制作依据本轮类型选择和适配需求。步骤内静网资料用于已有设定的辅助校对。'}
-            if simulate_prior_products:
-                from nw.production_methods.sources import MethodReader
-                from nw.production_methods.world_selection import build_world_target
-                adaptation = mock_products['type_adaptation']
-                adaptation['products']['adaptations'][0]['type_refs'] = ['GENRE_XUANYI']
-                adaptation.update(stage='type_adaptation', task_id='studio-rehearsal:type_adaptation',
-                                  sha256=content_sha256(adaptation['products']))
-                trial = {**package, 'brief': {**package['brief'], 'project_id': 'studio-rehearsal'},
-                         'production_method_policy': {'tasks': ['world_rules'], 'max_methods': 6}}
-                reader = MethodReader(self.workspace)
-                count = build_world_target(reader, trial, mock_products)['candidate_total'] if reader.db_path.exists() else 0
-                info.update(status='candidates_available' if count else 'needs_reference_method',
-                            sample_genre='悬疑', candidate_total=count)
-            world_supply['world_method_supply'] = info
-        deps = list(REQUIRES[stage])
-        continuity_ledger = build_continuity_ledger(stage, mock_products, deps, {'approved_cards': []})
-        multi_char = build_multi_character_coordination(stage, mock_products, {'approved_cards': []})
-        if desk is None:
-            return {
-                **world_supply,
-                'catalog_available': False,
-                'stage': stage,
-                'scope': scope,
-                'brief': package['brief'],
-                'requires': deps,
-                'continuity_ledger': continuity_ledger,
-                'multi_character_coordination': multi_char,
-                'joint_material_plan': None,
-                'sources': [],
-                'rendered_prompt': STEP_PROMPT + '\n' + STAGE_INSTRUCTIONS.get(stage, ''),
-            }
-
-        deferred: list[dict] = []
-        selection = {
-            'policy': 'task-block-subitem-selection-v1',
-            'before_stage': stage,
-            'queries': [],
-            'offered': [],
-            'selected': [],
-        }
-        prepared, network_waiting, network_context = {}, {}, None
-        if package.get('current_source_set') and stage in phase_order(scope):
-            from nw.materials.network_followup import POLICY as FOLLOWUP_POLICY
-            from nw.materials.network_workflow import EARLY_POLICY, POLICY as NETWORK_POLICY, early_waiting, resolve_type_scope, step_sources
-            selected_types = mock_products.get('type_selection', {}).get('products', {})
-            families = {} if stage == 'type_adaptation' else None
-            network_context = {'network_prerequisite_policy': NETWORK_POLICY,
-                               'early_network_policy': EARLY_POLICY,
-                               'same_stage_network_policy': FOLLOWUP_POLICY,
-                               'network_type_scope': resolve_type_scope(self.workspace, selected_types, families=families)}
-            authored, rules = network_materials(desk, package)
-            if stage in ('world_design', 'character_design'):
-                from nw.materials.design_network_catalog import POLICY as DESIGN_NETWORK_POLICY, load_catalog
-                network_context.update(design_network_policy=DESIGN_NETWORK_POLICY,
-                                       design_network_catalog=load_catalog(desk, authored, rules))
-            if stage == 'type_adaptation':
-                from nw.materials.type_network import POLICY as TYPE_NETWORK_POLICY
-                from nw.materials.type_network_catalog import load_type_network_bases
-
-                network_context.update(type_network_policy=TYPE_NETWORK_POLICY, type_network_families=families,
-                                       type_network_bases=load_type_network_bases(desk, authored, rules))
-            if stage == 'world_design':
-                from nw.materials.type_network_catalog import load_world_network_bases
-                from nw.materials.world_advancement import POLICY as WORLD_ADVANCEMENT_POLICY
-                from nw.materials.world_conversion import POLICY as WORLD_CONVERSION_POLICY
-                from nw.materials.world_resources import POLICY as WORLD_RESOURCE_POLICY
-                from nw.materials.world_market import POLICY as WORLD_MARKET_POLICY
-                from nw.materials.world_history import POLICY as WORLD_HISTORY_POLICY
-                from nw.materials.world_network import POLICY as WORLD_NETWORK_POLICY
-
-                network_context.update(world_network_policy=WORLD_NETWORK_POLICY,
-                                       world_advancement_policy=WORLD_ADVANCEMENT_POLICY,
-                                       world_conversion_policy=WORLD_CONVERSION_POLICY,
-                                       world_resource_policy=WORLD_RESOURCE_POLICY, world_market_policy=WORLD_MARKET_POLICY,
-                                       world_history_policy=WORLD_HISTORY_POLICY)
-                network_context['world_network_bases'] = load_world_network_bases(desk, authored, rules, network_context)
-            step_pool, prepared = step_sources(stage, authored, rules, mock_products, network_context, desk.by_id)
-            network_context['prepared_static_sources'] = sorted(prepared)
-            if stage == 'static_relations':
-                network_context['early_static_sources'] = sorted(prepared)
-            network_waiting = early_waiting(stage, authored, rules, mock_products, network_context, desk.by_id)
-        else:
-            step_pool = _step_source_pool(desk, stage, package)
-        sources = _sources(desk, stage, package, mock_products, [], reviewed_only=True, deferrals=deferred,
-                           trace=selection, step_pool=step_pool, prepared=prepared, network_context=network_context)
-        if step_pool is not None:
-            step_pool = {**step_pool, **prepared}
-        from nw.materials.design_network_catalog import audit as design_audit
-        design_rules = design_audit(stage, network_context or {})
-        joint_plan = build_joint_material_plan(stage, sources)
-        source_keys = [s['source']['key'] for s in sources] if step_pool is None else []
-        base_prompt = (STEP_PROMPT if step_pool is None else STEP_SOURCE_PROMPT) + '\n' + STAGE_INSTRUCTIONS.get(stage, '')
-        rendered_prompt = step_material_prompt(base_prompt, STAGE_MATERIALS.get(stage, ''), source_keys)
-
-        formatted_sources = []
-        for s in sources:
-            meta = s['source']
-            formatted_sources.append({
-                'id': meta['id'],
-                'key': meta['key'],
-                'profile': meta['profile'],
-                'source_state': s['source_state'],
-                'use_mode': s['use_mode'],
-                'meaning': s.get('meaning', ''),
-                'issues_count': sum(len(v) for v in s.get('source_issues', {}).values()),
-                **({'original_preview': str(s.get('original_text', ''))[:500]} if step_pool is None
-                   else {'step_use': step_pool.get(meta['id'], '')}),
-            })
+        query = ' '.join(value.strip() for value in (brief_text, constraints) if value.strip())
+        sources = retrieve_step_materials(self.workspace, stage, query, limit=12) if query else []
+        if query and len(sources) < 4:
+            # Story briefs often use plot nouns while step craft files use craft terms;
+            # append this step's core functional keywords as secondary recall cues.
+            step_kws = list(dict.fromkeys(
+                kw for f in step.get('functional_files', ()) for kw in (f.get('keywords') or ())[:4]
+            ))[:12]
+            if step_kws:
+                seen_ids = {row['id'] for row in sources}
+                extra = retrieve_step_materials(
+                    self.workspace, stage, f"{query} {' '.join(step_kws)}", limit=12,
+                )
+                for row in extra:
+                    if row['id'] not in seen_ids and len(sources) < 12:
+                        sources.append(row)
+                        seen_ids.add(row['id'])
         return {
-            **world_supply,
-            'catalog_available': True,
-            'stage': stage,
-            'zh_title': STAGE_LABELS.get(stage, {}).get('zh', stage),
-            'scope': scope,
-            'brief': package['brief'],
-            'requires': deps,
-            'anti_forgetting_guards': _anti_forgetting_notes(stage),
-            'continuity_ledger': continuity_ledger,
-            'multi_character_coordination': multi_char,
-            'joint_material_plan': joint_plan,
-            'sources_count': len(formatted_sources),
-            'sources': formatted_sources,
-            'stage_source_policy': package.get('stage_source_policy'),
-            **({'network_type_scope': network_context['network_type_scope']} if network_context is not None else {}),
-            **({'network_waiting': network_waiting} if network_waiting else {}),
-            **({'network_design_audit': design_rules} if design_rules else {}),
-            'deferred_reviews_count': len(deferred),
-            'queries_executed': selection.get('queries', []),
-            'rendered_prompt': rendered_prompt,
-            'rendered_prompt_chars': len(rendered_prompt),
+            'scope': scope, 'stage': stage, 'zh_title': step['name'], 'policy': POLICY,
+            'catalog_available': blueprint['material_index_ready'], 'requires': step['requires'],
+            'brief': {'text': brief_text, 'constraints': constraints},
+            'functional_files': step['functional_files'], 'usage_rules': step['usage_rules'],
+            'sources_count': len(sources), 'sources': [{**row, 'meaning': row['excerpt'],
+                                                         'source_state': 'reference'} for row in sources],
         }
 
     # ---------- 5. Scene Workbench, Live POV Context, Manual Rehearsal & Chapter Records ----------
@@ -1157,81 +844,55 @@ class StudioService:
 
     def search_materials(self, *, query: str = '', state: str = '', profile: str = '',
                          stage: str = '', limit: int = 40, offset: int = 0) -> dict[str, Any]:
-        desk = self._get_desk()
-        if desk is None:
+        if stage and stage not in ORDER:
+            raise ValueError('请选择新版六步流程中的资料步骤')
+        if ensure_step_materials(self.workspace) is None:
             return {'available': False, 'total': 0, 'items': []}
-        q = query.strip().lower()
+        q = query.strip().casefold()
         matched = []
-        for row in desk.rows:
-            if state and row['state'] != state:
+        for row in material_directory(self.workspace).values():
+            if state and row['state'] != state or profile and row['profile'] != profile:
                 continue
-            if profile and row['profile'] != profile:
+            if stage and stage not in row['files_by_step']:
                 continue
-            stages = route_method(row)['stages']
-            if stage and stage not in stages:
+            hay = f"{row['id']} {row['key']} {row['excerpt']} {row['path']}".casefold()
+            if q and q not in hay:
                 continue
-            if q:
-                hay = f"{row['id']} {row['key']} {row.get('meaning', '')} {row.get('path', '')}".lower()
-                if q not in hay:
-                    continue
-            matched.append((row, stages))
+            matched.append(row)
         offset = max(0, int(offset))
         limit = max(1, min(int(limit), 100))
-        total = len(matched)
-        page = matched[offset: offset + limit]
         return {
-            'available': True,
-            'total': total,
-            'offset': offset,
-            'limit': limit,
+            'available': True, 'total': len(matched), 'offset': offset, 'limit': limit,
             'items': [
-                {
-                    'id': r['id'],
-                    'key': r['key'],
-                    'profile': r['profile'],
-                    'state': r['state'],
-                    'path': r.get('path', ''),
-                    'meaning': r.get('meaning', ''),
-                    'stages': list(st),
-                }
-                for r, st in page
+                {'id': row['id'], 'key': row['key'], 'profile': row['profile'], 'state': row['state'],
+                 'path': row['path'], 'meaning': row['excerpt'], 'stages': list(row['files_by_step'])}
+                for row in matched[offset:offset + limit]
             ],
         }
 
     def get_material_detail(self, source_id: str) -> dict[str, Any]:
-        desk = self._get_desk()
-        if desk is None:
-            raise ValueError('当前工作区尚未构建资料目录数据库 materials/catalog.db')
-        full = desk.read(source_id)
-        row = desk.by_id[source_id]
-        stages = list(route_method(row)['stages'])
-        key = full['source']['key']
-        step_usages: dict[str, str] = {}
-        for st in stages:
-            mat = STAGE_MATERIALS.get(st, '')
-            if st == 'writer':
-                mat = WRITING_MATERIAL
-            elif st == 'review':
-                mat = REVIEW_MATERIAL
-            if mat:
-                rendered = step_material_prompt('BASE', mat, [key])
-                if rendered != 'BASE':
-                    step_usages[st] = rendered[len('BASE'):].strip()
-        semantics = None
-        try:
-            semantics = desk.semantic_contract(full)
-        except Exception:
-            semantics = None
+        from nw.materials.catalog import show_fragment
+        from nw.materials.step_organizer import load_rules
+        from nw.materials.work_catalog import original_text
+
+        row = material_directory(self.workspace).get(source_id)
+        if row is None:
+            raise FileNotFoundError('这条资料不在当前六步资料索引中')
+        fragment = show_fragment(self.workspace, source_id) if (self.workspace / 'materials/catalog.db').is_file() else None
+        if fragment is not None and fragment['sha256'] != row['sha256']:
+            raise ValueError('资料正文与当前索引不一致')
+        usages = {}
+        for step in load_rules()['steps']:
+            files = row['files_by_step'].get(step['step_id'], ())
+            if files:
+                usages[step['step_id']] = '\n'.join(file['when_to_read'] for file in step['functional_files']
+                                                       if file['title'] in files)
         return {
-            'source': full['source'],
-            'source_state': full['source_state'],
-            'use_mode': full['use_mode'],
-            'meaning': full.get('meaning', ''),
-            'original_text': full.get('original_text', ''),
-            'source_issues': full.get('source_issues', {}),
-            'routed_stages': stages,
-            'step_usages': step_usages,
-            'semantic_clauses_count': len(semantics.get('clauses', ())) if isinstance(semantics, dict) else 0,
+            'source': {key: row[key] for key in ('id', 'key', 'profile', 'path', 'sha256')},
+            'source_state': row['state'], 'use_mode': 'optional_on_demand_reference',
+            'meaning': row['excerpt'], 'original_text': original_text(fragment['text'])[0] if fragment else '',
+            'routed_stages': list(row['files_by_step']), 'step_usages': usages,
+            'functional_files': row['files_by_step'], 'source_issues': {},
         }
 
     def search_f2_ledger(self, *, query: str = '', disposition: str = '', corpus: str = '',

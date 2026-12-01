@@ -212,7 +212,8 @@ def start_job(store: Store, request: JobRequest) -> JobRef:
 def show_job(store: Store, ident: str) -> JobResult:
     job = job_row(store, ident)
     steps = store.connection.execute(
-        'SELECT step_key,attempt,status,output_json FROM novel_steps WHERE job_id=? ORDER BY rowid', (ident,))
+        """SELECT step_key,attempt,status,output_json FROM novel_steps
+        WHERE job_id=? AND instr(step_key, 'sixstep_saved:') != 1 ORDER BY rowid""", (ident,))
     outputs = json.loads(job['output_json'])
     request = json.loads(job['request_json'])
     outputs['scope'] = {key: request[key] for key in ('mode', 'head', 'scene_ids', 'brief_ref')}
@@ -222,6 +223,54 @@ def show_job(store: Store, ident: str) -> JobResult:
                         for row in steps]
     outputs['budget'] = asdict(read_budget(store, job['budget_id']))
     return JobResult(ident, job['status'], job['step_key'], outputs, job['reason'])
+
+
+def retire_legacy_design(store: Store, ident: str) -> bool:
+    """Close an unfinished old planning job while keeping its checkpoints and outputs."""
+    with store.connection:
+        store.connection.execute('BEGIN IMMEDIATE')
+        changed = store.connection.execute("""
+            UPDATE novel_jobs SET status='STALE', reason='WORKFLOW_UPGRADED'
+            WHERE id=? AND status IN ('READY','WAITING','BLOCKED') AND json_extract(request_json,'$.mode')='design'
+            AND (step_key LIKE 'plan:%' OR EXISTS (
+                SELECT 1 FROM novel_steps WHERE job_id=novel_jobs.id AND step_key LIKE 'plan:%'
+            ))
+        """, (ident,))
+        return changed.rowcount == 1
+
+
+def retire_unanswered_direction(store: Store, ident: str) -> bool:
+    """Refresh an unanswered direction task when its format or source has changed."""
+    from nw.call_control import execution_lock
+
+    with execution_lock(store, f'novel:{ident}') as acquired, store.connection:
+        if not acquired:
+            return False
+        briefs = store.briefs()
+        if not briefs:
+            return False
+        changed = store.connection.execute("""
+            UPDATE novel_jobs SET status='STALE', reason='WORKFLOW_UPGRADED'
+            WHERE id=? AND status IN ('READY', 'BLOCKED')
+              AND json_extract(request_json,'$.mode')='design'
+              AND json_extract(request_json,'$.design_scope')='book'
+              AND json_extract(request_json,'$.direction_review')=1
+              AND (
+                  json_type(request_json,'$.governance_inputs.direction_input') IS NULL
+                  OR (status='BLOCKED' AND reason LIKE 'DIRECTION_INPUT_REQUIRED:%'
+                      AND json_extract(request_json,'$.brief_ref.version') != ?)
+              )
+              AND (step_key IS NULL OR step_key='direction:book:propose')
+              AND NOT EXISTS (
+                  SELECT 1 FROM novel_steps WHERE job_id=novel_jobs.id
+                    AND (step_key!='direction:book:propose' OR status='DONE')
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM task_calls WHERE budget_id=novel_jobs.budget_id
+                    AND kind='book_directions' AND validation='VALID'
+              )
+        """, (ident, briefs[-1].version))
+        return changed.rowcount == 1
 
 
 def cancel_job(store: Store, ident: str) -> JobResult:

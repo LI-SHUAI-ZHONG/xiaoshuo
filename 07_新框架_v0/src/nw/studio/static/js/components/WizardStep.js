@@ -1,14 +1,10 @@
 import {esc,icon} from '../ui.js';
 
-// Streamlined 4-step Manual Creation Wizard aligned to creative-workflow-v1.
-// Mandatory universal craft foundations (protagonist/supporting cast, character relations,
-// world baseline, 3-act/golden-3/foreshadowing, event gates, POV/anchors/review redlines)
-// are enforced automatically by the built-in 15,375 rules and never clutter manual selection.
 export const STEPS = [
-  {id:'genre', slot:'genre', stage:'题材篇幅', name:'题材与篇幅'},
-  {id:'architecture', slot:'structure', stage:'架构卖点', name:'架构与卖点'},
-  {id:'craft', slot:'style', stage:'场景视角', name:'视角与文风'},
-  {id:'confirm', slot:'confirm', stage:'确认开写', name:'构想与开写'},
+  {id:'genre', slot:'genre', name:'题材与篇幅'},
+  {id:'architecture', slot:'structure', name:'架构与卖点'},
+  {id:'craft', slot:'style', name:'视角与文风'},
+  {id:'confirm', slot:'confirm', name:'构想与开写'},
 ];
 
 const SLOT_NAMES = {
@@ -19,7 +15,7 @@ const SLOT_NAMES = {
 export const slotName = slot => SLOT_NAMES[slot] || STEPS.find(x => x.slot === slot)?.name || slot;
 
 export function stepsBar(current) {
-  return `<div class="wizard-steps">${STEPS.map((s, i) => `<span class="wizard-step ${i === current ? 'current' : i < current ? 'done' : ''}" ${i === current ? 'aria-current="step"' : ''} title="对应工作流 ${esc(s.stage || '')}"><b>${i < current ? '✓' : i + 1}</b>${esc(s.name)}${s.stage ? `<small class="faint" style="margin-left:3px">${esc(s.stage)}</small>` : ''}</span>`).join('')}</div>`;
+  return `<div class="wizard-steps" aria-label="立项配置">${STEPS.map((s, i) => `<span class="wizard-step ${i === current ? 'current' : i < current ? 'done' : ''}" ${i === current ? 'aria-current="step"' : ''}>${esc(s.name)}</span>`).join('')}</div>`;
 }
 
 export function selectionLimit(count, max) {
@@ -55,9 +51,8 @@ export function autoCapabilitiesHtml(capabilities = [], genreScope = null) {
   const excluded = genreScope?.world_excluded_domains || [];
   const resources = genreScope?.world_resources?.preferred_resources || [];
   return `<details class="details" id="wizardAutoCapabilities" style="margin-top:14px">
-    <summary><strong>引擎自动保障的基础写作能力（已按所选题材自动生效，无需手动勾选 · ${capabilities.length} 大核心域）</strong></summary>
+    <summary><strong>各步怎么用资料</strong></summary>
     <div class="stack" style="margin-top:10px;gap:8px">
-      <p class="muted">主角/配角防工具化、人物关系网、基础世界观规则、黄金三章/伏笔回收、受限 POV 与审稿红线均属于小说写作必选底座，由内置 15,375 条工作流规则自动执行，不再占用你的手动勾选时间。</p>
       ${resources.length ? `<p class="muted"><strong>本类型自动激活资源口径</strong>：${esc(resources.join('、'))}${excluded.length ? ` ｜ <strong>自动隔离跨题材污染</strong>：${esc(excluded.join('、'))}` : ''}</p>` : ''}
       <div class="option-grid">${capabilities.map(cap => `<article class="card" style="padding:10px 12px">
         <div class="row spread wrap"><strong>${esc(cap.title)}</strong><span class="tag green">${esc(cap.stage_label || '自动生效')}</span></div>

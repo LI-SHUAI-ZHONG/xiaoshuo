@@ -50,3 +50,13 @@
 .direction-card dd{margin:2px 0 0;white-space:pre-line}
 .direction-decision fieldset{border:0;padding:0;margin:0;min-width:0}
 .direction-decision .direction-grid{grid-template-columns:minmax(0,1fr)}
+
+#stagingTabs a{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:2px solid transparent;color:var(--muted)}
+#stagingTabs a.active{border-color:var(--accent);color:var(--text)}
+#stagingTabs a span{font-size:11px;color:var(--muted)}
+.staging-book-list{max-height:min(62vh,620px);overflow-y:auto;overscroll-behavior:contain;list-style:none;margin:0;padding:0}
+.staging-book-list li+li{border-top:1px solid var(--border)}
+.staging-book-link strong,.staging-book-link small{display:block;overflow-wrap:anywhere}
+.staging-book-link .grow{min-width:0}
+.staging-book-link small{margin-top:4px}
+.staging-book-empty{padding:14px}

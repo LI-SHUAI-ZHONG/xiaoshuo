@@ -27,7 +27,7 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'filename': 'world_spec.json',
         'track_id': 'genre_world_rules',
         'stages': ('world_design', 'action_design', 'review'),
-        'stage_label': '03 世界定稿 / 08 行动门槛 / 16 规则审稿',
+        'stage_label': '第 2 步 · 世界卡 / 第 6 步 · 审稿',
         'max_prompt_chars': 900,
     },
     'cast': {
@@ -37,7 +37,7 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'filename': 'cast_spec.json',
         'track_id': 'character_conflict',
         'stages': ('character_design', 'static_relations', 'review'),
-        'stage_label': '04 人物定稿 / 05 关系张力 / 16 角色审稿',
+        'stage_label': '第 2 步 · 人物卡 / 第 6 步 · 审稿与更新',
         'max_prompt_chars': 900,
     },
     'plot_pacing': {
@@ -47,7 +47,7 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'filename': 'plot_pacing_spec.json',
         'track_id': 'opening_plot_hooks',
         'stages': ('plot_design', 'event_design', 'scene_design', 'writer', 'review'),
-        'stage_label': '06 书卷章纲 / 07 事件 / 09 场景 / 15 本场2行节拍 / 16 审稿',
+        'stage_label': '第 1、3、4 步 · 书纲、卷纲、章节卡',
         'max_prompt_chars': 1100,
     },
     'voice': {
@@ -57,7 +57,7 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'filename': 'voice_spec.json',
         'track_id': 'scene_prose_craft',
         'stages': ('expression_design', 'writer', 'review'),
-        'stage_label': '13 表达设计 / 15 正文写作 / 16 语感审稿',
+        'stage_label': '第 5 步 · 写正文 / 第 6 步 · 审稿',
         'max_prompt_chars': 1100,
     },
 }

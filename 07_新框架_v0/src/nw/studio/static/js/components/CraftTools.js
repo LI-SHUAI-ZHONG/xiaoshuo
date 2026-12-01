@@ -95,10 +95,10 @@ export function renderColdReadInspectorSection(coldRead, hasScene) {
 }
 
 const DOMAIN_TABS = [
-  {id:'plot_pacing', label:'剧情节奏与钩子', stages:'06 书卷章纲 / 07 事件 / 09 场景 / 15 本场2行节拍 / 16 审稿', contrastTitle:'脱剧情大纲/节奏正反微对照（校准 06 推演坐标）', badLabel:'❌ 注水/套路大纲', goodLabel:'✅ 强因果节奏大纲'},
-  {id:'world', label:'世界规则底座', stages:'03 世界定稿 / 08 行动门槛 / 16 规则审稿（不塞入 15 写手）', contrastTitle:'脱剧情世界卡正反微对照（校准 03 造卡边界）', badLabel:'❌ 空壳设定/说明书', goodLabel:'✅ 可运行硬边界卡'},
-  {id:'cast', label:'人物群像力学', stages:'04 人物定稿 / 05 关系张力 / 16 角色审稿（不塞入 15 写手）', contrastTitle:'脱剧情人物关系正反微对照（校准 04/05 造卡深度）', badLabel:'❌ 工具人/扁平卡', goodLabel:'✅ 带盲点与利害活人卡'},
-  {id:'voice', label:'语感规范与参照', stages:'13 表达设计 / 15 正文写作 / 16 语感审稿', contrastTitle:'脱剧情 50 字正反微对照（校准 15 写手采样坐标 · 0 抄袭风险）', badLabel:'❌ 僵硬 AI 腔', goodLabel:'✅ 目标语感'},
+  {id:'plot_pacing', label:'剧情节奏与钩子', stages:'书纲、卷纲与章节卡 · 正文与审稿参考', contrastTitle:'脱剧情大纲/节奏正反微对照', badLabel:'❌ 注水/套路大纲', goodLabel:'✅ 强因果节奏大纲'},
+  {id:'world', label:'世界规则底座', stages:'第 2 步世界卡 · 第 6 步审稿', contrastTitle:'脱剧情世界卡正反微对照', badLabel:'❌ 空壳设定/说明书', goodLabel:'✅ 可运行硬边界卡'},
+  {id:'cast', label:'人物群像力学', stages:'第 2 步人物卡 · 第 6 步审稿', contrastTitle:'脱剧情人物关系正反微对照', badLabel:'❌ 工具人/扁平卡', goodLabel:'✅ 带盲点与利害活人卡'},
+  {id:'voice', label:'语感规范与参照', stages:'第 5 步正文 · 第 6 步审稿', contrastTitle:'脱剧情 50 字正反微对照', badLabel:'❌ 僵硬 AI 腔', goodLabel:'✅ 目标语感'},
 ];
 
 const DOMAIN_DIM_LABELS = {

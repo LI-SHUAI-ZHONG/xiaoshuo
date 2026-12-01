@@ -7,15 +7,12 @@ import pytest
 from nw.acceptance import accept_batch
 from nw.cards import decide_card, save_card
 from nw.chapter_records import chapter_index, chapter_review, chapter_summary
-from nw.config import Config
-from nw.planning import propose_plan
 from nw.store import Store
 from nw.story_state import adopt_story, current_head, fork_story
-from nw.task_models import Budget
+from six_step_fixture import CHAPTER, book_replies, design_scope_in_store
 from story_fixture import baseline, draft_for, operation, proposal
 from test_chapter_state import prepare_story
 from test_cli import invoke
-from test_planning import Planner, apply, propose
 
 
 def test_summary_compares_the_approved_preview_and_reads_the_matching_accepted_version(tmp_path: Path) -> None:
@@ -71,14 +68,9 @@ def test_periodic_reviews_use_complete_accepted_windows_and_the_author_ending(tm
                                            'claim': 'fact', 'story_order': 0, 'disclosure_order': [0, 0, 0],
                                            'value': 10}], card_refs=[{'card_id': promise.card_id, 'version': promise.version,
                                                                     'decision_id': decision.id}]), {})
-        parent = propose(store)
-        apply(store, parent)
-        config = Config('fake', 'http://localhost', 'test', '', 5, {}, store.directory, source_driven=False)
-        for index in range(1, 11):
-            model = Planner('chapter', chapter=index)
-            for candidate in model.output['candidate_cards']:
-                candidate['chapters'][0]['scenes'][0]['story_order'] = index
-            apply(store, propose_plan(store, 1, 'chapter', model, config, Budget(1, 45000, 2000), parent_id=parent.id))
+        design_scope_in_store(store, 'book', book_replies()[1:])
+        for index in range(2, 11):
+            design_scope_in_store(store, 'chapter', [{**CHAPTER, 'title': f'第{index}章的调查'}])
         chapters = {row.id: row.index for row in store.list('chapter')}
         scene_ids = {chapters[row.chapter_id]: row.id for row in store.list('scene')}
         head = current_head(store)

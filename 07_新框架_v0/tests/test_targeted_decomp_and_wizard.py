@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from nw.llm.base import GenResult
-from nw.production_methods.sources import MethodReader
+from nw.production_methods.sources import MethodReader, step_method_references
 from nw.studio.api import StudioService
 from nw.studio.corpus_calls import _diagnose_raw_failure
 from nw.studio.corpus_direct import (
@@ -25,7 +25,7 @@ from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
 from nw.studio.downstream_handoff import audit_downstream_handoff
 from nw.studio.library import LibraryService
 from nw.studio.library_util import encode
-from nw.studio.production_inputs import freeze_wizard, governance
+from nw.studio.production_inputs import freeze_wizard
 from nw.studio.server import create_studio_server
 from nw.studio.wizard_setup import AUTO_ENFORCED_CAPABILITIES, auto_select_genre_preferences, setup_profile_for_types
 
@@ -164,7 +164,7 @@ class FakeTargetedProvider:
                     'applicability': ['开篇黄金三章及关键对峙章末制造强追读悬念'],
                     'non_applicability': ['需要彻底舒缓收尾的卷末休整轻章'],
                     'operation': '在章末对质高点不直接给出最终胜负，而是借前文伏笔器物触发客观异常，暴露对手更深一层隐秘作为下章开场问题。',
-                    'output_desc': '明确读者情绪转向与章末悬念问题的 reader_plan 节拍',
+                    'output_desc': '章节卡交代读者情绪转向和章末悬念',
                     'acceptance_check': '正文结尾须落在一个具体可追问的新发现上而非空喊悬念',
                     'evidence_required': '章末出现可引用的物证异常与暴露新疑点的正文原句',
                 },
@@ -292,7 +292,7 @@ def test_wizard_setup_profile_excludes_mandatory_character_and_world_basics(tmp_
     lib = LibraryService(tmp_path / 'ws')
     profile = setup_profile_for_types(['GENRE_DUSHI'], library=lib)
     assert len(profile['auto_enforced_capabilities']) == len(AUTO_ENFORCED_CAPABILITIES)
-    assert any('配角' in c['title'] for c in profile['auto_enforced_capabilities'])
+    assert any('人物关系' in c['title'] for c in profile['auto_enforced_capabilities'])
 
     all_keys = {item['key'] for items in profile['sections'].values() for item in items}
     # Mandatory universal character/supporting-cast/relation/world-foundation items MUST NOT appear as manual options
@@ -326,16 +326,14 @@ def test_ai_auto_and_manual_builtin_enhanced_launch_without_corpus_deadlock(tmp_
         'creative_workflow': True,
         'method_policy_mode': 'builtin_enhanced',
         'planning_hierarchy': True,
-    }, lib)
+    }, lib, six_step=True)
     assert auto_wizard['idea_origin'] == 'auto_brief'
-    assert auto_wizard['method_policy_mode'] == 'builtin_enhanced'
     assert auto_wizard['structure_ids'] and auto_wizard['mechanism_ids']
     assert auto_wizard['tone_ids'] and auto_wizard['style_ids']
     assert 'production_methods' not in auto_wizard  # No deadlocked world_selection='ai' forced!
     plan = auto_wizard['creation_plan']
     assert plan['creative_workflow'] is True and len(plan['preferences']) >= 4
-    gov = governance(auto_wizard, library=lib)
-    assert gov['world_design']['creation_plan']['genre_scope']['preferred_resources']
+    assert plan['types'][0]['id'] == 'GENRE_XUANHUAN'
 
     # 2) Manual creative_workflow with 0 corpus books MUST NOT force deadlocked world_selection='ai'
     manual_wizard = freeze_wizard({
@@ -349,21 +347,11 @@ def test_ai_auto_and_manual_builtin_enhanced_launch_without_corpus_deadlock(tmp_
         'mechanism_ids': ['PLOT_MECHANISM_UPGRADE'],
         'tone_ids': ['TONE_EPIC'],
         'style_ids': ['STYLE_ACTION'],
-    }, lib)
+    }, lib, six_step=True)
     assert 'production_methods' not in manual_wizard
     assert manual_wizard['creation_plan']['creative_workflow'] is True
 
-    # 3) Legacy strict_corpus auto mode STILL enforces AUTO_RECOMMENDATIONS_MISSING when 0 methods exist
-    with pytest.raises(ValueError, match='AUTO_RECOMMENDATIONS_MISSING'):
-        freeze_wizard({
-            'genre_ids': ['GENRE_XUANHUAN'],
-            'design_mode': 'auto',
-            'auto_recommendations': True,
-            'method_policy_mode': 'strict_corpus',
-        }, lib)
-
-
-def test_ai_auto_builtin_enhanced_auto_attaches_targeted_methods_when_available(tmp_path, monkeypatch):
+def test_targeted_methods_are_optional_references_at_their_current_steps(tmp_path, monkeypatch):
     lib = LibraryService(tmp_path / 'ws')
     book = lib.import_book({'title': '测试异骨录', 'filename': 'yigu.txt', 'text': WEB_NOVEL_WITH_BLURB})
     lib.review_book(book['id'], {'decision': 'approve', 'types': ['GENRE_XUANHUAN'], 'grade': 'A', 'decompose': True})
@@ -379,19 +367,14 @@ def test_ai_auto_builtin_enhanced_auto_attaches_targeted_methods_when_available(
     })
     assert _wait_corpus_job(lib, book['id'], job['id'])['status'] == 'completed'
 
-    # Now AI Auto automatically attaches those 5 verified targeted methods without failing on missing 2 boards!
-    auto_wizard = freeze_wizard({
-        'genre_ids': ['GENRE_XUANHUAN'],
-        'design_mode': 'auto',
-        'creative_workflow': True,
-        'method_policy_mode': 'builtin_enhanced',
-        'planning_hierarchy': True,
-    }, lib)
-    pm = auto_wizard['production_methods']
-    assert pm['recommendation_mode'] == 'auto'
-    assert pm['world_selection'] == 'ai'
-    assert len(pm['preferred_methods']) == 5
-    assert 'world_rules' in pm['tasks'] and 'hook' in pm['tasks']
+    types = ['GENRE_XUANHUAN']
+    assert len(step_method_references(lib.workspace, 'story_cards', types)) == 2
+    assert len(step_method_references(lib.workspace, 'chapter_card', types)) == 1
+    prose = step_method_references(lib.workspace, 'draft_chapter', types)
+    assert len(prose) == 2
+    assert all('原作示例' in row['excerpt'] for row in prose)
+    assert not step_method_references(lib.workspace, 'draft_chapter', ['GENRE_DUSHI'])
+    assert not step_method_references(lib.workspace, 'action_design', types)
 
 
 def test_http_endpoints_serve_setup_profile_and_targeted_estimate(tmp_path):

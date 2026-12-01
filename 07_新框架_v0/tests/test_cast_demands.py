@@ -13,13 +13,26 @@ def duty(**overrides):
             'reason': '持有库房两份凭据的人才能完成这次交接', 'assessments': [], **overrides}
 
 
-@pytest.mark.parametrize(('stage', 'field'), [('world_design', 'cast_demands'), ('character_design', 'cast_assignments')])
-def test_native_model_schema_and_older_manifests_use_their_own_contract(stage, field):
-    from nw.materials.phase_schema import schema
-    current = schema(stage, [], cast_demand=True, allow_requests=False)['properties']['products']
-    previous = schema(stage, [], allow_requests=False)['properties']['products']
-    assert field in current['required'] and field in current['properties']
-    assert field not in previous['properties']
+@pytest.mark.parametrize('include_relation', [True, False])
+def test_current_character_cards_record_plot_roles_and_optional_relations(tmp_path, include_relation):
+    from copy import deepcopy
+    from six_step_fixture import STORY_CARDS, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    cards = deepcopy(STORY_CARDS)
+    cards['character_cards'][0]['story_function'] = '唯一亲手收到撤航告示的人。'
+    relation = {'target_id': 'qiao', 'target_name': '老乔', 'attitude': '等待他交证。'}
+    if include_relation:
+        cards['character_cards'][0]['asymmetric_relations'] = [relation]
+    desktop = DesktopBook(tmp_path, RecordingModel(book_replies(cards=cards) + chapter_replies()))
+    desktop.start(chapter_count=1)
+    setting = desktop.cards()['ren']['body']
+    assert setting['story_function'] == cards['character_cards'][0]['story_function']
+    assert bool(setting.get('asymmetric_relations')) == include_relation
+    if include_relation:
+        assert setting['asymmetric_relations'][0]['target_id'] == 'qiao'
+    delivered = user_json(desktop.model.calls[4])['character_cards'][0]
+    assert delivered['story_function'] == setting['story_function']
+    assert 'cast_assignments' not in delivered
 
 
 def test_duties_derive_only_from_the_chosen_current_plot_and_handoff():
@@ -87,42 +100,17 @@ def test_assignments_tie_card_action_and_evidence_to_its_own_duty_and_keep_share
                                  {'world_design': {'products': {'cast_demands': []}}}, {})
 
 
-def test_approved_book_actor_is_reused_by_the_actual_chapter_desks(tmp_path):
-    import json
-    from nw.cards import read_card
-    from nw.novel_flow import JobRequest, resume_job, start_job
-    from nw.store import Store
-    from nw.story_models import CardRef
-    from nw.story_state import adopt_story
-    from nw.task_models import Budget
-    from nw.tasks import read_input_manifest
-    from story_fixture import baseline
-    from test_material_phase_flow import PhaseModel, template_catalog
-    from test_material_workflow import choose
-    from test_novel_flow import config
+def test_existing_character_id_is_reused_end_to_end_for_later_chapters(tmp_path):
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
 
-    template_catalog(tmp_path)
-    provider = PhaseModel()
-    with Store(tmp_path / 'reuse', create=True, test_mode=True) as store:
-        store.init_project('核验封条')
-        store.add_brief('由验印人借灯追查旧封条')
-        adopt_story(store, baseline(), {})
-        job = start_job(store, JobRequest('design', budget=Budget(32, 90000, 4000))).id
-        assert resume_job(store, job, provider, config(store)).step == 'plan:book:confirm'
-        waiting = resume_job(store, job, provider, config(store), choose)
-        assert waiting.step == 'plan:chapter:confirm', waiting.reason
-        packets = [json.loads(call[-1]['content']) for call in provider.calls]
-        book_card, chapter_card = [p for p in packets if p.get('stage') == 'character_design']
-        assert book_card['frozen_cast_demands'][0]['reuse_actor'] is None
-        actor = chapter_card['frozen_cast_demands'][0]['reuse_actor']
-        assert actor in {r['card_id'] for r in chapter_card['approved_cards']}
-        result = resume_job(store, job, provider, config(store), choose)
-        assert result.status == 'DONE', result.reason
-        manifest = store.connection.execute('SELECT manifest_id FROM task_calls WHERE id=?',
-                                            (result.outputs['proposal_id'],)).fetchone()[0]
-        _, package = read_input_manifest(store, manifest)
-        products = {r['stage']: r['products'] for r in package['material_work']['stages']}
-        assert not products['character_design']['members']
-        assert products['character_design']['cast_assignments'] == [{'demand': 'duty_0', 'actor': actor}]
-        scene = result.outputs['application']['chapters'][0]['scenes'][0]['scene_ref']
-        assert read_card(store, CardRef(**scene))['body']['pov'] == actor
+    next_card = {**CHAPTER, 'pov': '老乔', 'characters': ['qiao', 'ren']}
+    replies = book_replies() + chapter_replies() + [next_card] + chapter_replies()
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    book.start(chapter_count=2)
+    before = book.cards()['qiao']
+    book.decide(FINAL_GATE, 'accept')
+    incoming = user_json(book.model.calls[9])['character_cards']
+
+    assert [row['id'] for row in incoming if row['name'] == '老乔'] == ['qiao']
+    assert book.cards()['scene_ch2_1']['body']['pov'] == 'qiao'
+    assert book.cards()['qiao']['version'] == before['version']

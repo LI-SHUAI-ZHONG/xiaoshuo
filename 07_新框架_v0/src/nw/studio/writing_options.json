@@ -1,0 +1,197 @@
+{
+  "source": "02_原版资料/原始资料/类型系统.txt",
+  "source_sha256": "aa0ac0359d8fb51d35a95f76cc29a652bab7dbfdbdf283a3fcf7acedefb4e582",
+  "options": {
+    "tone": [
+      {
+        "id": "TONE_SERIOUS",
+        "name": "严肃语气",
+        "definition": "庄重、正式"
+      },
+      {
+        "id": "TONE_LIGHT",
+        "name": "轻松语气",
+        "definition": "轻快、随意"
+      },
+      {
+        "id": "TONE_HUMOROUS",
+        "name": "幽默语气",
+        "definition": "搞笑、诙谐"
+      },
+      {
+        "id": "TONE_DARK",
+        "name": "黑暗语气",
+        "definition": "压抑、沉重"
+      },
+      {
+        "id": "TONE_WARM",
+        "name": "温暖语气",
+        "definition": "温情、治愈"
+      },
+      {
+        "id": "TONE_COLD",
+        "name": "冷峻语气",
+        "definition": "冷静、疏离"
+      },
+      {
+        "id": "TONE_SATIRICAL",
+        "name": "讽刺语气",
+        "definition": "批判、嘲讽"
+      },
+      {
+        "id": "TONE_EPIC",
+        "name": "史诗语气",
+        "definition": "宏大、壮阔"
+      },
+      {
+        "id": "TONE_INTIMATE",
+        "name": "亲密语气",
+        "definition": "亲近、私密"
+      },
+      {
+        "id": "TONE_DISTANT",
+        "name": "疏离语气",
+        "definition": "客观、距离感"
+      }
+    ],
+    "style": [
+      {
+        "id": "STYLE_REALISTIC",
+        "name": "现实主义风格",
+        "definition": "以真实生活为基调"
+      },
+      {
+        "id": "STYLE_FANTASY",
+        "name": "幻想风格",
+        "definition": "以想象和超自然为基调"
+      },
+      {
+        "id": "STYLE_EPIC",
+        "name": "史诗风格",
+        "definition": "以宏大叙事和壮阔场面为基调"
+      },
+      {
+        "id": "STYLE_DARK",
+        "name": "黑暗风格",
+        "definition": "以阴暗、压抑和残酷为基调"
+      },
+      {
+        "id": "STYLE_LIGHT",
+        "name": "轻松风格",
+        "definition": "以轻松、幽默和愉快为基调"
+      },
+      {
+        "id": "STYLE_HUMOROUS",
+        "name": "幽默风格",
+        "definition": "以搞笑和讽刺为基调"
+      },
+      {
+        "id": "STYLE_SERIOUS",
+        "name": "严肃风格",
+        "definition": "以庄重和深刻为基调"
+      },
+      {
+        "id": "STYLE_GRITTY",
+        "name": "写实风格",
+        "definition": "以真实、粗粝和残酷为基调"
+      },
+      {
+        "id": "STYLE_POETIC",
+        "name": "诗意风格",
+        "definition": "以优美、抒情和意境为基调"
+      },
+      {
+        "id": "STYLE_ACTION",
+        "name": "动作风格",
+        "definition": "以激烈战斗和动作场面为基调"
+      },
+      {
+        "id": "STYLE_SUSPENSE",
+        "name": "悬疑风格",
+        "definition": "以悬念和紧张为基调"
+      },
+      {
+        "id": "STYLE_HORROR",
+        "name": "恐怖风格",
+        "definition": "以恐惧和惊悚为基调"
+      },
+      {
+        "id": "STYLE_ROMANTIC",
+        "name": "浪漫风格",
+        "definition": "以爱情和情感为基调"
+      },
+      {
+        "id": "STYLE_GROWTH",
+        "name": "成长风格",
+        "definition": "以角色成长和变化为基调"
+      },
+      {
+        "id": "STYLE_GROUP",
+        "name": "群像风格",
+        "definition": "以多角色群像为基调"
+      },
+      {
+        "id": "STYLE_STRATEGIC",
+        "name": "谋略风格",
+        "definition": "以智谋和策略为基调"
+      },
+      {
+        "id": "STYLE_WARM",
+        "name": "温暖风格",
+        "definition": "以温情和治愈为基调"
+      },
+      {
+        "id": "STYLE_COLD",
+        "name": "冷峻风格",
+        "definition": "以冷静和克制为基调"
+      },
+      {
+        "id": "STYLE_FAST",
+        "name": "快节奏风格",
+        "definition": "以快速推进和紧凑节奏为基调"
+      },
+      {
+        "id": "STYLE_SLOW",
+        "name": "慢节奏风格",
+        "definition": "以细腻描写和缓慢推进为基调"
+      }
+    ],
+    "crisis": [
+      {
+        "id": "PLOT_MECHANISM_DUNGEON",
+        "name": "副本机制",
+        "definition": "主角挑战副本获得奖励"
+      },
+      {
+        "id": "PLOT_MECHANISM_CONTAMINATION",
+        "name": "污染机制",
+        "definition": "主角面对污染和异变"
+      },
+      {
+        "id": "PLOT_MECHANISM_ALIEN",
+        "name": "外星文明机制",
+        "definition": "主角与外星文明接触"
+      },
+      {
+        "id": "PLOT_MECHANISM_DISASTER",
+        "name": "灾难机制",
+        "definition": "主角面对灾难事件"
+      },
+      {
+        "id": "PLOT_MECHANISM_BIOCHEMICAL",
+        "name": "生化机制",
+        "definition": "主角面对生化危机"
+      },
+      {
+        "id": "PLOT_MECHANISM_MAIN_GOD",
+        "name": "主神空间机制",
+        "definition": "主角在主神空间中完成任务"
+      },
+      {
+        "id": "PLOT_MECHANISM_RULE_TASK",
+        "name": "规则任务机制",
+        "definition": "主角在规则限制下完成任务"
+      }
+    ]
+  }
+}

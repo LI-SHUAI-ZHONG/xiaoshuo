@@ -69,10 +69,10 @@ def test_unique_people_and_genre_ranges_survive_review_and_reopen(tmp_path):
     assert sample['chapter_bands']['opening']['chapter_count'] == 1
     assert sample['position_labels']['protagonist']=='主角'
     wizard = freeze_wizard({'title':'空印','idea':'追查空印','genre_ids':genre},library)
-    frozen = governance(wizard)['world_design']['cast_sample_reference']
+    frozen = governance(wizard)['story_cards']['cast_sample_reference']
     assert frozen['book_range']==sample['book_range'] and len(frozen['sources'])==2
     library.review_book(whole, {'decision':'reject'})
-    refreshed = governance(wizard,library=library)['world_design']['cast_sample_reference']
+    refreshed = governance(wizard,library=library)['story_cards']['cast_sample_reference']
     assert refreshed['book_range'] is None and refreshed['sample_count']==1
     assert frozen['source_set_sha256'] != refreshed['source_set_sha256']
     assert genre_cast_samples(library,[])['chapter_ranges']['first'] is None
@@ -183,36 +183,14 @@ def test_unknown_standing_preserves_verified_headcount_without_zeroing_a_role(tm
     assert hint['chapter_bands']['opening']['category_sample_counts'] == {'positions':1,'functions':2}
 
 
-def test_real_design_calls_receive_only_the_anonymous_cast_reference(tmp_path):
-    from nw.call_budget import create_budget
-    from nw.materials.work_session import drive_plan
-    from nw.planning import prepare_plan_task
-    from nw.store import Store
-    from nw.story_state import adopt_story
-    from nw.task_models import Budget
-    from story_fixture import baseline
-    from test_material_phase_flow import PhaseModel, template_catalog
-    from test_novel_flow import config
+def test_cast_observations_do_not_copy_reference_characters_into_the_new_book(tmp_path):
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
 
-    lib = LibraryService(tmp_path)
-    add_reference(lib,'渡口证据',['GENRE_XUANYI'])
-    wizard = freeze_wizard({'title':'印','idea':'谁揭下旧封条','genre_ids':['GENRE_XUANYI']},lib)
-    governed = governance(wizard, library=lib)
-    template_catalog(tmp_path)
-    with Store(tmp_path/'story',create=True,test_mode=True) as store:
-        store.init_project('隔离验证');store.add_brief('调查封条时的动作与状态变化')
-        adopt_story(store,baseline(),{})
-        model = PhaseModel()
-        budget = create_budget(store,'cast-samples',Budget(32,90000,4000))
-        req,payload = prepare_plan_task(store,1,'book',model,config(store),budget,'cast-samples',
-                                        governance_inputs={'world_design':governed['world_design']})
-        drive_plan(store,req,{**payload,'scope':'chapter'},model,config(store))
-        packets = [json.loads(m[-1]['content']) for m in model.calls if '[MATERIAL_STEP]' in m[0]['content']]
-    seen = {p['stage'] for p in packets if 'cast_sample_reference' in p}
-    assert seen == {'world_design','character_design','plot_design','scene_design'}
-    for packet in packets:
-        if packet['stage'] in seen:
-            hint = packet['cast_sample_reference']
-            assert hint['book_range'] == {'min':2,'max':2}
-            assert hint['chapter_bands']['opening']['functions']['handoff'] == [1,1]
-            assert '阿霜' not in json.dumps(hint,ensure_ascii=False) and '渡口证据' not in str(hint)
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    add_reference(book.library, '渡口证据', ['GENRE_XUANYI'])
+    book.start(chapter_count=1, genre_ids=['GENRE_XUANYI'])
+
+    story_cards_request = book.model.calls[2][-1]['content']
+    assert '阿霜' not in story_cards_request and '渡口证据' not in story_cards_request
+    cast = user_json(book.model.calls[4])['character_cards']
+    assert [(row['id'], row['name']) for row in cast] == [('ren', '小任'), ('qiao', '老乔')]

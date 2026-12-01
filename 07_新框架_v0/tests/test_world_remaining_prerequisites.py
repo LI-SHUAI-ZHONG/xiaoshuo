@@ -1,24 +1,14 @@
-"""Frozen project evidence and original inputs for the previously unhandled world relationships."""
-from collections import Counter
-from pathlib import Path
+"""World relationships as scoped references and separate project cards."""
 
 import pytest
 
-from nw.materials import world_advancement, world_conversion, world_history, world_market, world_network, world_resources
-from nw.materials.world_prerequisites import SPECS, matches, relevant
-from nw.task_models import content_sha256
+from nw.materials.world_prerequisites import SPECS
 
 
-def card(rule, limit='仅在北港适用，超过该区须重新核验。', key='harbor'):
-    return {'key': key, 'kind': 'world', 'body': {'title': '北港规则', 'rule': rule, 'limits': limit}}
+def dynamic_example(key: str, text: str) -> dict:
+    from six_step_fixture import material_row
 
-
-def product(name, body):
-    return {'stage': name, 'products': body, 'sha256': content_sha256(body), 'task_id': 'test-' + name}
-
-
-def evidence(key, *cards, previous=None):
-    return matches(key, {'members': list(cards)}, products=previous or {}, context={})
+    return material_row(key, 'dynamic_relation', key, text)
 
 
 BASIC_EXAMPLES = [
@@ -109,120 +99,121 @@ ADDITIONAL_EXAMPLES = [
 ]
 
 
-@pytest.mark.parametrize(('key', 'rule'), BASIC_EXAMPLES + ADDITIONAL_EXAMPLES)
-def test_specialist_world_rule_matches_its_frozen_card(key, rule):
-    [match] = evidence(key, card(rule))
-    assert match['member'] == 'harbor'
-    assert match['paths'] == ['/members/0/body/rule', '/members/0/body/limits']
-    assert match['rule_excerpt'] in rule
+@pytest.mark.parametrize(('key', 'rule'), BASIC_EXAMPLES + ADDITIONAL_EXAMPLES, ids=[key for key, _ in BASIC_EXAMPLES + ADDITIONAL_EXAMPLES])
+def test_specialist_reference_reaches_six_step_review_as_unaltered_text(tmp_path, key, rule):
+    from nw.step_materials_reader import retrieve_step_materials
+    from six_step_fixture import seed_materials
+
+    seed_materials(tmp_path, dynamic_example(key, rule))
+    reference, = retrieve_step_materials(tmp_path, 'review_and_update', key, test_mode=True)
+    assert (reference['id'], reference['profile'], reference['excerpt']) == (key, 'dynamic_relation', rule)
+    assert not retrieve_step_materials(tmp_path, 'story_cards', key, test_mode=True)
 
 
-def test_similar_vocabulary_does_not_reverse_the_source_or_join_cards():
-    to_jobs = card('北港按门第决定可以任职的岗位，只有登记商户才有仓吏准入资格。')
-    to_class = card('北港仓吏任职后由巡署授予阶层地位，按其官职列入上户待遇。')
-    assert evidence('C00727', to_jobs) and not evidence('C00827', to_jobs)
-    assert evidence('C00827', to_class) and not evidence('C00727', to_class)
-    assert not evidence('C00121', card('北港能量潮汐决定每日夜间井口的浓度时间变化。'))
-    assert not evidence('C00738', card('港务官每旬签发双印令。'), card('守档人按双印执行放行。', key='vault'))
-    assert not evidence('C00738', card('港务官签发双印令，守档人放行。', '待定'))
-    assert not evidence('C00738', card('据说港务官能签发双印令，守档人会按号验印。'))
-    assert not evidence('C00738', card('港务官签发双印令，守档人按号验印才能开卷。',
-                                       '旧例已取消了港务官签发双印令和守档人验印的整套规则。'))
-    assert not evidence('C00738', card('权力结构与执行机制。'))
-    assert not evidence('C00676', card('行会把道具列在职业装备清单，花名册列出岗位职责。'))
-    assert relevant('C00738', '北港案卷授权和执行机制该如何影响调阅权？')
-    assert not relevant('C00738', '北港的天赋分档应如何用于晋升？')
+def test_distinct_world_rules_with_overlapping_vocabulary_keep_separate_card_ids(tmp_path):
+    from copy import deepcopy
+    from six_step_fixture import STORY_CARDS, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    cards = deepcopy(STORY_CARDS)
+    rules = {
+        'jobs': '北港按门第决定可以任职的岗位，只有登记商户才有仓吏准入资格。',
+        'class': '邻港仓吏任职后由巡署授予阶层地位，按其官职列入上户待遇。',
+    }
+    cards['world_cards'] = [{'id': ident, 'title': ident, 'text': text} for ident, text in rules.items()]
+    model = RecordingModel(book_replies(cards=cards) + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    book.start(chapter_count=1)
+    delivered = {c['id']: c['text'] for c in user_json(model.calls[4])['world_cards']}
+    assert delivered == rules
 
 
 @pytest.mark.parametrize(('forward', 'reverse', 'statement'), [
     ('C00051', 'C00115', '东井口的游离能量汇集后决定湾内浓度，渡工每日采集一管作比。'),
     ('C00115', 'C00051', '同井浓度从三格升到五格后，可吸收的游离能量才可以在封闭渠内汇集。'),
     ('C00751', 'C00776', '北港公设规定同一封闭井内盐印总数恒定，每夜须观测一次。'),
-    ('C00776', 'C00751', '各地点实测的盐印总量始终不变，这项观察印证了北港公设。')])
-def test_observation_and_reverse_cause_have_distinct_prerequisites(forward, reverse, statement):
-    assert evidence(forward, card(statement)) and not evidence(reverse, card(statement))
+    ('C00776', 'C00751', '各地点实测的盐印总量始终不变，这项观察印证了北港公设。'),
+], ids=['accumulation', 'concentration', 'world-rule', 'observation'])
+def test_each_direction_of_relationship_keeps_its_own_source(tmp_path, forward, reverse, statement):
+    from nw.step_materials_reader import retrieve_step_materials
+    from six_step_fixture import seed_materials
+
+    other = dict(BASIC_EXAMPLES + ADDITIONAL_EXAMPLES)[reverse]
+    assert other != statement
+    seed_materials(tmp_path, dynamic_example(forward, statement), dynamic_example(reverse, other))
+    [result] = retrieve_step_materials(tmp_path, 'review_and_update', forward, limit=1, test_mode=True)
+    assert result['id'] == forward
+    assert result['excerpt'] == statement
 
 
-def test_adjudicated_world_edges_enforce_explicit_mechanism_and_boundary_guards():
-    assert {k for k, r in SPECS.items() if r['status'] == 'unresolved'} == set()
-    for key in ('C00045', 'C00110'):
-        assert SPECS[key]['status'] == 'conditional'
-    # Arbitrary independent multiplier or unbounded universal flow claims remain rejected.
-    assert not evidence('C00045', card('天赋品质以五分计入港内力量公式，为独立变量。'))
-    assert not evidence('C00110', card('港内流动规律规定能量永远由高浓度扩散至低浓度。'))
-    assert evidence('C00045', card('北港潜工的天赋档位决定战力核算中的灵力纯度折算上限。'))
-    assert evidence('C00110', card('内湾灵雾流动在闸门开启时遵循梯度散逸的流动规律，遇矿核屏障才转为局部回流。'))
+def test_retrieved_dynamic_rules_do_not_become_approved_world_facts(tmp_path):
+    from nw.story_state import current_head, state_at
+    from six_step_fixture import (
+        FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, seed_materials,
+    )
+
+    text = '剧情完成度与状态更新参考：天赋档位只约束纯度折算上限。'
+    model = RecordingModel(book_replies() + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    seed_materials(book.studio.workspace, dynamic_example('C00045', text))
+    book.start(chapter_count=1)
+    assert text in model.calls[6][0]['content']
+    book.decide(FINAL_GATE, 'accept')
+    assert '天赋档位' not in book.cards()['ferry']['body']['text']
+    with book.open() as store:
+        assert not state_at(store, 'main', current_head(store).revision, 1, 'WORLD').facts
 
 
-@pytest.mark.parametrize(('key', 'ability_limit', 'rule'), [
-    ('C00025', '回声术每息耗两格灵力。', '回声术能量总量不足六格时，每息耗两格，只能维持两息。'),
-    ('C00032', '回声术的纯度会限制同招的回响时间。', '回声术使用同招时纯度越高，术式效果的回响延迟越久。'),
-])
-def test_cross_stage_static_source_requires_a_real_ability_and_event_for_the_same_actor(key, ability_limit, rule):
-    limit = '仅在旧港雾井旁能使用回声术。'
-    character = {'capabilities': [{'can_act': True, 'entity': 'keeper', 'abilities': ['回声术'], 'limits': [ability_limit]}]}
-    event = {'event_nodes': [{'actors': ['keeper'], 'goal': '在灯熄前用回声术核验井底石刻。'}]}
-    assert SPECS[key]['consumers'] == ('action_design',)
-    assert not evidence(key, card(rule, limit))
-    previous = {'character_design': product('character_design', character), 'plot_design': product('plot_design', event)}
-    [match] = evidence(key, card(rule, limit), previous=previous)
-    assert match['upstream_refs'] == ['input:character_design:/capabilities/0/abilities/0',
-                                      'input:character_design:/capabilities/0/limits/0',
-                                      'input:plot_design:/event_nodes/0/goal']
-    wrong = {'event_nodes': [{'actors': ['stranger'], 'goal': '在灯熄前用回声术核验井底石刻。'}]}
-    assert not evidence(key, card(rule, limit), previous={**previous, 'plot_design': product('plot_design', wrong)})
-    assert not evidence(key, card(rule.replace('回声术', '织影术'), limit.replace('回声术', '织影术')), previous=previous)
+@pytest.mark.parametrize(('ability_limit', 'rule'), [
+    ('回声术每息耗两格灵力。', '回声术能量总量不足六格时，每息耗两格，只能维持两息。'),
+    ('回声术的纯度会限制同招的回响时间。', '回声术使用同招时纯度越高，术式效果的回响延迟越久。'),
+], ids=['consumption', 'purity'])
+def test_writer_receives_actual_actor_and_world_ability_limits_in_separate_cards(tmp_path, ability_limit, rule):
+    from copy import deepcopy
+    from six_step_fixture import STORY_CARDS, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json, work_items
+
+    cards = deepcopy(STORY_CARDS)
+    cards['character_cards'][0]['ability_limits'] = ability_limit
+    cards['world_cards'][0]['rule'] = rule
+    model = RecordingModel(book_replies(cards=cards) + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    book.start(chapter_count=1)
+    visible = work_items(user_json(model.calls[5]))
+    assert ability_limit in visible['card:ren']
+    assert rule in visible['card:ferry']
+    assert ability_limit not in visible['card:qiao']
 
 
-@pytest.mark.parametrize(('key', 'rule'), [
-    ('C00702', '灰港冷峻的基调呼应本书悬疑类型的读者承诺，镜面线索只能由渡工观察。'),
-    ('C00782', '苇湾族群在夜汛中的回声感知呼应已选悬疑类型的读者承诺，只有触水的证人能辨别假铃声。')])
-def test_type_promise_comes_from_actual_type_selection(key, rule):
-    world = card(rule)
-    assert not evidence(key, world)
-    chosen = product('type_selection', {'selection': [{'label': '悬疑', 'basis': '基于证词重建渡船经过'}]})
-    assert evidence(key, world, previous={'type_selection': chosen})[0]['upstream_refs'] == [
-        'input:type_selection:/selection/0/label']
+@pytest.mark.parametrize('promise', [
+    '灰港冷峻的基调呼应本书悬疑类型的读者承诺，镜面线索只能由渡工观察。',
+    '苇湾族群在夜汛中的回声感知呼应已选悬疑类型的读者承诺，只有触水的证人能辨别假铃声。',
+], ids=['tone', 'witness'])
+def test_book_outline_delivers_reader_promise_with_confirmed_genre(tmp_path, promise):
+    from six_step_fixture import BOOK_OUTLINE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    outline = {**BOOK_OUTLINE, 'reader_promise': promise}
+    model = RecordingModel(book_replies(outline=outline) + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    book.start(chapter_count=1, genre_ids=['GENRE_XUANYI'])
+    packet = user_json(model.calls[2])
+    assert packet['project_card_reference']['card']['genres'][0]['id'] == 'GENRE_XUANYI'
+    assert packet['book_outline']['reader_promise'] == promise
 
 
-def test_specs_cover_all_formal_remaining_original_edges_in_the_mystery_sample():
-    from nw.materials.network_workflow import type_matches
-    from nw.materials.phase_flow import STAGE_MATERIALS, _step_source_pool
-    from nw.materials.stage_input import STEP_SOURCE_POLICY
-    from nw.materials.type_network_catalog import edge_proof
-    from nw.materials.work_catalog import SourceDesk
+def test_review_reference_inventory_reconciles_all_retained_world_relationship_ids(tmp_path):
+    from nw.materials.step_organizer import GENERAL_POOL_NAME, audit_step_materials
+    from nw.step_materials_reader import read_step_manifest
+    from six_step_fixture import seed_materials
+    import json
 
-    assert len(SPECS) == 86
-    specialized = {'C00025', 'C00032', 'C00702', 'C00782', 'C00727', 'C00827'}
-    assert {key for key, _ in BASIC_EXAMPLES + ADDITIONAL_EXAMPLES} | specialized == {
-        key for key, spec in SPECS.items() if spec['status'] == 'conditional'}
-    assert Counter(r['family'] for r in SPECS.values()) == {
-        '能量计量与转化': 7, '能量场与生态': 25, '例外与知情范围': 9,
-        '命名与类型承诺': 7, '群体与制度': 20, '道具、功能与技能': 18}
-    workspace = Path(__file__).resolve().parents[1] / 'workspace'
-    if not (workspace / 'materials/catalog.db').exists():
-        pytest.skip('正式资料目录不在此工作区')
-    desk = SourceDesk(workspace)
-    package = {'stage_source_policy': STEP_SOURCE_POLICY, 'stage_materials': STAGE_MATERIALS}
-    world = _step_source_pool(desk, 'world_design', package)
-    action = _step_source_pool(desk, 'action_design', package)
-    previous = world_network.enabled_rules({f'world_{name}_policy': module.POLICY for name, module in (
-        ('network', world_network), ('advancement', world_advancement), ('conversion', world_conversion),
-        ('resource', world_resources), ('market', world_market), ('history', world_history))})
-    rules = desk.dynamic_rules()
-    verified, in_action = set(), set()
-    for ident in world:
-        rule = rules.get(ident)
-        if (not rule or not rule['derived'] or desk.by_id[ident]['state'] != 'design_ready'
-                or rule['key'] in previous or not type_matches(rule['valid_types'], {'GENRE_XUANYI': ['悬疑']})):
-            continue
-        key = rule['key']
-        proof = edge_proof(desk.read(ident), desk.read(rule['static_id']))
-        assert proof and proof['edge'] == {k: SPECS[key]['relation' if k == 'type' else k]
-                                            for k in ('source', 'target', 'type', 'condition')}
-        if rule['static_id'] not in world:
-            assert rule['static_id'] in action
-            in_action.add(key)
-        verified.add(key)
-    assert verified == set(SPECS)
-    assert in_action == {'C00025', 'C00032'}
+    examples = dict(BASIC_EXAMPLES + ADDITIONAL_EXAMPLES)
+    originals = [dynamic_example(key, examples.get(key, spec['condition'])) for key, spec in SPECS.items()]
+    report = seed_materials(tmp_path, *originals)
+    root = tmp_path / 'materials_by_step'
+    review = read_step_manifest(tmp_path, 'review_and_update', test_mode=True)
+    files = [root / review['dir_name'] / file['filename'] for file in review['functional_files']]
+    files.append(root / GENERAL_POOL_NAME)
+    indexed = {json.loads(line)['id'] for file in files if file.is_file()
+               for line in file.read_text(encoding='utf-8').splitlines() if line.strip()}
+    assert indexed == set(SPECS)
+    assert report['total_source_rows'] == len(SPECS) and report['zero_loss_verified']
+    assert audit_step_materials(root)['all_passed']

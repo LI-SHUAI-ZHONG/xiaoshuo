@@ -5,6 +5,7 @@ from dataclasses import asdict
 from nw.materials.evidence import PROMPT as MATERIAL_REVIEW_PROMPT
 from nw.materials.network_layers import POLICY as NETWORK_LAYER_POLICY, REVIEW_INSTRUCTION as NETWORK_LAYER_REVIEW
 from nw.materials import narration_review
+from nw.materials.phase_routes import REFERENCE_READING
 from nw.materials.stage_input import check_source_keys, step_material_prompt
 from nw.models import Draft
 from nw.task_models import canonical
@@ -15,10 +16,11 @@ ACTION_REVIEW_PROMPT = ''
 
 REVIEW_PROMPT = (
     '你是独立审稿编辑。请基于章节卡、出场人物卡、世界卡、前文与本场正文，从以下 4 个核心维度审查：\n'
+    + REFERENCE_READING + '\n'
     '1. 剧情完成度：本章是否完成了章节卡的核心事件、关键选择、权限与代价？有无违背力量体系上限或越界滥用金手指？\n'
     '2. 人物合理性：出场人物的言行、反应和决策是否符合各自人物卡的欲望、习惯、反差与记忆点？有无扁平贴标签？在绝境或利益抉择时是否符合大众基本生存逻辑（无莫名装清高或强行降智）？若本章涉及核心人物弧光推进（arc_beat），转变是否有递进压力、两难选择与不可逆代价支撑（非廉价嘴遁或儿戏洗白）？\n'
     '3. 知情边界：人物是否越过了当前视角的知情范围（不能提前知道未获知的信息）？\n'
-    '4. 文字有效性：叙事是否保持主人物视角核心占比（≥70%）且情绪渲染在人物视角内完成（未频繁切上帝视角斩断代入），是否靠感官与具体现场自然代入（而非空洞写景或背景说教），读者能否看懂关键牺牲、权限边界与章末留下的疑点？\n'
+    '4. 文字有效性：叙事能否稳定支撑本章视角和代入，读者能否从具体场面看懂人物的选择、代价和章末变化？\n'
     '不要强求逐条动作清单或资料引用回执。只输出 JSON '
     '{"recommendation":"pass或revise","notes":"具体意见","core_changes":[]}；'
     '需要修订时可附带可选字段 "repair_scope":"local（局部修订正文）或structural（整章重写）或chapter_card（章节卡逻辑/动机根源问题，建议回第4步调整细纲）" '
@@ -27,7 +29,8 @@ REVIEW_PROMPT = (
 )
 REVISE_PROMPT = (
     '根据冻结的工作包、旧稿和审稿意见修订本场。保持作者已确认的设定与披露边界，只输出完整修订正文。'
-    '叙述节拍需要修订时，对照同号工作包和旧稿定位调整知情者、讲述次序或实际效果。'
+    '叙述节拍需要修订时，对照同号工作包和旧稿定位调整知情者、讲述次序或实际效果。\n'
+    + REFERENCE_READING
 )
 
 

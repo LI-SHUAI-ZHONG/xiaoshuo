@@ -21,13 +21,18 @@ def validate_choice(target: dict, choice: dict) -> None:
 
 
 def choose_direction(calls: JobCalls, decide: Callable) -> dict:
-    from nw.book_directions import direction_options, prepare_direction_task, validate_direction_options
+    from nw.book_directions import (direction_options, prepare_direction_task, text_direction_options,
+                                    uses_direction_text, validate_direction_options)
 
     journal = calls.journal
     creative = bool(journal.request.get('creative_workflow'))
-    result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE),
-                        lambda raw: validate_direction_options(raw, creative=creative))
-    candidates = direction_options(result.parsed, creative=creative)
+    if uses_direction_text(journal):
+        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE), None)
+        candidates = text_direction_options(result.parsed['text'])
+    else:
+        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE),
+                            lambda raw: validate_direction_options(raw, creative=creative))
+        candidates = direction_options(result.parsed, creative=creative)
     target = {'kind': GATE_KIND, 'task_id': result.id, 'candidates': candidates}
     actions = {'approve': 'novel_confirm', 'reject': 'novel_reject'}
     choice = journal.gate(CONFIRM, target, decide, actions, lambda item: validate_choice(target, item))

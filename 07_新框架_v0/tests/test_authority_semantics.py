@@ -1,14 +1,8 @@
 """C00738 keeps the grant, the working procedure and the actual decision in the same system."""
-import json
-from pathlib import Path
-
 import pytest
 
 from nw.materials.authority_semantics import check_conflict, eligible, validate_use
-from nw.materials.evidence import scene_checks, scene_materials, writer_checks
-import test_stage_network_design_flow as flow
-from test_world_method_creation_flow import finish_design, new_project, packets, policy
-from test_project_methods import start
+from six_step_fixture import DesktopBook, RecordingModel, user_json, work_items, world_replies
 
 
 SOURCE = '档官签发借卷令后，守档人比对两枚印章和库房回执才能开卷'
@@ -112,86 +106,10 @@ def test_unrelated_action_is_not_a_governed_decision():
     check_conflict(decision(), '灶房尚未收到青菜，厨师仍将白饭端上桌。', stage='scene_design')
 
 
-class AuthorityModel(flow.NetworkDesignModel):
-    def __init__(self, outcome: str, field: str) -> None:
-        super().__init__()
-        self.outcome = outcome
-        self.field = field
-
-    def generate(self, messages, **params):
-        result = super().generate(messages, **params)
-        stage = json.loads(messages[-1]['content']).get('stage')
-        if stage == 'scene_design':
-            raw = json.loads(result.text)
-            if 'products' in raw:
-                body = raw['products']['members'][0]['body']
-                if self.field in ('breach_with_consequence', 'breach_result_lost'):
-                    body['conflict'] = '[FAKE] 岸亭回执未送达，渡吏仍违令擅自开闸放船。'
-                    body['planned_result'] = '[FAKE] 渡吏因此被停职调查，港务官将放行案登记并追责。'
-                elif self.field == 'separate_fields':
-                    body['conflict'] = '[FAKE] 岸亭回执未送达，渡吏登记缺据，船工在闸前等候核验。'
-                    body['planned_result'] = '[FAKE] 守闸人依据港规，立即开闸放船。'
-                else:
-                    body[self.field] = self.outcome
-                result.text = json.dumps(raw, ensure_ascii=False)
-        elif stage == 'state_transition' and self.field == 'breach_with_consequence':
-            raw = json.loads(result.text)
-            if 'products' in raw and raw['products'].get('patches'):
-                raw['products']['patches'][0]['planned_result'] += '。渡吏因此被停职调查。'
-                result.text = json.dumps(raw, ensure_ascii=False)
-        return result
-
-
-@pytest.mark.parametrize('good,field', [(True,'conflict'), (True,'breach_with_consequence'), (False,'conflict'), (False,'planned_result'), (False,'separate_fields'), (False,'breach_result_lost')])
-def test_project_job_tests_the_scene_decision_against_the_independently_frozen_world(tmp_path: Path, monkeypatch, good, field):
-    flow.catalogue(tmp_path, monkeypatch)
-    flow.reference.available_method(tmp_path, monkeypatch, scopes=('book',))
-    monkeypatch.setattr(flow.test_planning, 'Planner', flow.TwoScenes)
-    outcome = ('[FAKE] 岸亭回执未送达，渡吏拒绝放行，给船工补开一份书面回执。' if good else
-               '[FAKE] 岸亭回执未送达、双印令也不齐，港规仍要求渡吏无条件立即放行，守闸人依据这条港规当场开闸放船。')
-    model = AuthorityModel(outcome,field)
-    with flow.Store(tmp_path/'[FAKE]-authorization', create=True, test_mode=True) as store:
-        new_project(store, flow.NEED)
-        book = finish_design(store,model)
-        if good:
-            chapter = finish_design(store,model,'chapter',book.outputs['proposal_id'])
-            app = chapter.outputs['application']
-            session = app['material_design']['work_session']
-            flow.verify_chain(session)
-            design = scene_materials(store,app['chapters'][0]['scenes'][0]['scene_id'])
-            [review] = [r for r in scene_checks(design) if r.get('network_design_key') == KEY]
-            [writing] = [r for r in writer_checks(design) if r['id'] == review['id']]
-            expected = '[FAKE] 岸亭回执未送达，渡吏仍违令擅自开闸放船。' if field == 'breach_with_consequence' else outcome
-            assert writing['observable'] == review['binding']['observable'] == expected
-        else:
-            _, result = start(store, model, 'chapter', book.outputs['proposal_id'], policy=policy())
-            assert result.status == 'BLOCKED' and '制度授权' in result.reason, result.reason
-            assert any(row['key'] == KEY and row['required'] for row in packets(model,'scene_design')[-1]['network_design_candidates'])
-            assert store.connection.execute('SELECT COUNT(*) FROM plan_applications').fetchone()[0] == 1
-
-
-def test_writing_job_receives_the_frozen_program_exception(tmp_path: Path, monkeypatch):
-    exception = '持有港务官紧急特许令时可先开闸并事后登记'
-    unrelated = '持有食堂餐券时可先享用晚饭'
-    base_limit = flow.LIMIT
-    monkeypatch.setattr(flow, 'LIMIT', base_limit + exception + '。' + unrelated + '。')
-    flow.catalogue(tmp_path, monkeypatch)
-    flow.reference.available_method(tmp_path, monkeypatch, scopes=('book',))
-    monkeypatch.setattr(flow.test_planning, 'Planner', flow.TwoScenes)
-    model = flow.NetworkDesignModel()
-    with flow.Store(tmp_path / '[FAKE]-exception-writing', create=True, test_mode=True) as store:
-        new_project(store, flow.NEED)
-        book = finish_design(store, model)
-        chapter = finish_design(store, model, 'chapter', book.outputs['proposal_id'])
-        scene_id = chapter.outputs['application']['chapters'][0]['scenes'][0]['scene_id']
-        [review] = [r for r in scene_checks(scene_materials(store, scene_id)) if r.get('network_design_key') == KEY]
-        assert exception not in review['method_artifact']['excerpts'][1]
-        job = flow.start_job(store, flow.JobRequest('write', scene_ids=[scene_id], budget=flow.Budget(20, 200000, 6000)))
-        result = flow.resume_job(store, job.id, model, flow.config(store))
-        assert result.status == 'WAITING', result.reason
-        [guide] = [json.loads(item['text']) for messages in model.calls
-                   for item in json.loads(messages[-1]['content']).get('items', [])
-                   if item['source'] == 'material:' + review['id']]
-        decision_limit = guide['check']
-        assert '岸亭回执未送达' in decision_limit and exception in decision_limit
-        assert unrelated not in decision_limit
+def test_confirmed_program_exception_reaches_writer_and_reviewer(tmp_path):
+    limits = LIMIT + '。' + EXEMPT
+    book = DesktopBook(tmp_path, RecordingModel(world_replies({'rule': SOURCE, 'limits': limits})))
+    book.start(chapter_count=1)
+    for call in book.model.calls[5:7]:
+        context = work_items(user_json(call))['card:ferry']
+        assert SOURCE in context and limits in context

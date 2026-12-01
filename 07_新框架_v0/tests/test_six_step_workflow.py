@@ -26,7 +26,7 @@ from nw.cards import read_card
 from nw.config import Config
 from nw.llm.base import GenResult
 from nw.novel_flow import resume_job
-from nw.novel_store import JobRequest, start_job
+from nw.novel_store import JobRequest, show_job, start_job
 from nw.store import Store
 from nw.story_models import CardRef
 from nw.story_state import adopt_story, current_head, revision_state
@@ -251,6 +251,7 @@ class SixStepWorkflowTests(unittest.TestCase):
                 by_id = {r['card_id']: read_card(store, CardRef(r['card_id'], r['version'])) for r in snap['settings']}
                 self.assertEqual(by_id['c_aqin']['version'], 1)
                 self.assertTrue(by_id['volume_1']['body']['reused_from_book'])
+                self.assertNotIn('pacing_table', by_id['volume_1']['body'])
                 self.assertNotEqual(
                     by_id['c_aqin']['body']['asymmetric_relations'][0]['trust'],
                     by_id['c_laozhou']['body']['asymmetric_relations'][0]['trust'],
@@ -274,11 +275,33 @@ class SixStepWorkflowTests(unittest.TestCase):
                     extract_json,
                     fact_review_json,
                 ])
-                write_job = start_job(store, JobRequest('write', scene_ids=[scene1.id], budget=budget))
+                from nw.studio.api import StudioService
+                from nw.studio.library import LibraryService
+                from nw.studio.production import ProductionService
+
+                studio = StudioService(pathlib.Path(tmp))
+                production = ProductionService(studio, LibraryService(studio.workspace), test_mode=True,
+                                               runtime_factory=lambda: (cfg, write_provider))
+                novel_id = store.project().id
+                self.assertTrue(production.db.add(novel_id, project_dir.name, store.project().name, {}))
+                legacy_job = start_job(store, JobRequest('design', design_scope='chapter', budget=budget))
+                with store.connection:
+                    store.connection.execute("UPDATE novel_jobs SET status='BLOCKED',step_key='plan:chapter:propose' WHERE id=?",
+                                             (legacy_job.id,))
+                production.db.update(novel_id, job_id=legacy_job.id)
+                progress = production.progress(novel_id)
+                self.assertEqual(progress['current_stage'], 'draft_chapter')
+                self.assertEqual(progress['next_action']['kind'], 'run')
+                self.assertTrue(any(node['status'] == 'archived' for node in progress['tree']))
+                write = production.run(novel_id, {})
+                write_job_id = write['job_id']
+                self.assertNotEqual(write_job_id, legacy_job.id)
+                self.assertEqual(show_job(store, legacy_job.id).status, 'STALE')
+                production._workers[novel_id].join(timeout=10)
 
                 # First run pauses at batch:confirm; cards must NOT be mutated yet!
-                paused = resume_job(store, write_job.id, write_provider, cfg)
-                self.assertEqual(paused.status, 'WAITING')
+                paused = show_job(store, write_job_id)
+                self.assertEqual(paused.status, 'WAITING', paused.reason)
                 snap_before_accept = revision_state(store, current_head(store, 'main'))
                 aqin_before = next(r for r in snap_before_accept['settings'] if r['card_id'] == 'c_aqin')
                 self.assertEqual(aqin_before['version'], 1)
@@ -287,7 +310,7 @@ class SixStepWorkflowTests(unittest.TestCase):
                 def approve_batch(step_key: str, target: dict) -> dict:
                     return {'action': 'accept', 'reason': '第1章审稿通过，确认定稿并更新卡片'}
 
-                accepted = resume_job(store, write_job.id, write_provider, cfg, decision=approve_batch)
+                accepted = resume_job(store, write_job_id, write_provider, cfg, decision=approve_batch)
                 self.assertEqual(accepted.status, 'DONE')
 
                 snap_after = revision_state(store, current_head(store, 'main'))
@@ -318,6 +341,290 @@ class SixStepWorkflowTests(unittest.TestCase):
                 self.assertIn('代', ch2_payload['previous_prose_tail'])
                 self.assertEqual(len(store.list('chapter')), 2)
                 self.assertEqual(len(store.list('scene')), 2)
+
+        # Exercise actual desktop entry points through both author gates. No
+        # manually created cards, explicit writer job, or candidate branch.
+        direction_text = (
+            '[FAKE] 阿琴从清理消防通道时发现的账本疑点着手。\n\n'
+            '她询问邻居，同时保留各自处理菜箱的决定权。  '
+        )
+        multi_volume_outline = '{"title":"[FAKE] 楼顶那块地","text":"阿琴清消防通道时发现账本疑点，查清代签权从何而来。"}'
+        volume_outline = '{"title":"[FAKE] 楼顶之争","text":"阿琴先清通道，再从公摊账入手查清谁有权搬箱。"}'
+        brief_cards = json.loads(story_cards_json)
+        world_note = '各箱主只有权搬自家的菜箱，楼顶的消防通道须当天清出。'
+        cast_note = '阿琴想按时交付这一茬菜，急的时候先低头干手上的活。'
+        brief_cards['world_cards'] = [{'id': 'w_rooftop', 'title': '楼顶通道', 'text': world_note}]
+        aqin = brief_cards['character_cards'][0]
+        for key in ('want', 'role'):
+            aqin.pop(key)
+        aqin['text'] = cast_note
+        chapter_one_card = json.loads(ch1_card_json)
+        chapter_note = '阿琴先撤自己的箱，再从收据上发现“代”字。'
+        for key in ('goal', 'consequence'):
+            chapter_one_card.pop(key)
+        chapter_one_card.update(text=chapter_note, pov='阿琴')
+        ch2_prose = '[FAKE] 阿琴摊开公摊账本，指了指收据边的代字，老周把桶朝自己那边挪了一下。'
+        provider = DynamicExtractProvider([
+            direction_text,
+            multi_volume_outline, json.dumps(brief_cards, ensure_ascii=False),
+            volume_outline, json.dumps(chapter_one_card, ensure_ascii=False),
+            writer_kb_lookup, ch1_prose, review_pass_json, extract_json, fact_review_json,
+            ch2_card_json, ch2_prose,
+            review_pass_json, '{"operations":[]}', fact_review_json,
+        ])
+
+        class IsolatedStudio(StudioService):
+            def _open_store(self, project_name: str, *, create: bool = False) -> Store:
+                return Store(self.workspace / project_name, projects_root=self.projects_root,
+                             create=create, test_mode=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            studio = IsolatedStudio(root / 'workspace', projects_root=root / 'books')
+            app = ProductionService(studio, LibraryService(studio.workspace), test_mode=True,
+                                    runtime_factory=lambda: (_make_config(), provider))
+            created = app.create({
+                'title': '[FAKE] 客户端六步验收', 'idea': '清理通道时发现账本疑点。',
+                'genre_ids': ['GENRE_DUSHI'], 'design_mode': 'auto', 'direction_review': True, 'chapter_count': 2,
+                'tone_ids': ['TONE_SERIOUS'], 'auto_recommendations': True, 'method_policy_mode': 'strict_corpus',
+            })
+            ident = created['novel']['id']
+            self.assertEqual(created['run'], {'status': 'PROJECT_CARD_SAVED', 'job_id': None})
+            self.assertEqual(app.progress(ident)['next_action']['kind'], 'project_card')
+            receipt = created['project_card']
+            card_path = pathlib.Path(receipt['path'])
+            self.assertEqual(card_path, root / 'books' / created['novel']['project_dir'] / '成品' / 'project_card.json')
+            with app.open_store(app.db.get(ident)) as store:
+                self.assertEqual(store.connection.execute('SELECT COUNT(*) FROM novel_jobs').fetchone()[0], 0)
+            self.assertIsNone(app.run(ident, {})['job_id'])
+            card_path.unlink()
+            with self.assertRaisesRegex(ValueError, 'PROJECT_CARD_REQUIRED'):
+                app.confirm_project_card(ident, {'sha256': receipt['sha256']})
+            self.assertEqual(app.run(ident, {}, retry=True)['status'], 'PROJECT_CARD_REQUIRED')
+            self.assertFalse(provider.calls)
+            self.assertEqual(app.save_pending_project_card(ident), receipt)
+            started = app.confirm_project_card(ident, {'sha256': receipt['sha256']})
+            with self.assertRaisesRegex(ValueError, '已经|已处理'):
+                app.confirm_project_card(ident, {'sha256': receipt['sha256']})
+
+            def snapshot() -> dict:
+                worker = app._workers[ident]
+                worker.join(timeout=10)
+                self.assertFalse(worker.is_alive())
+                return app.progress(ident)
+
+            direction = snapshot()
+            self.assertEqual(direction['current_stage'], 'book_outline', direction['reason'])
+            self.assertEqual(direction['next_action']['label'], '选择全书方向')
+            self.assertEqual(len(provider.calls), 1)
+            with app.open_store(app.db.get(ident)) as store:
+                card_path = store.data_file('成品', 'project_card.json')
+                self.assertTrue(card_path.is_file(), card_path)
+                stored_card = card_path.read_bytes()
+                card = json.loads(stored_card.decode('utf-8'))
+                self.assertEqual(card['project_id'], store.project().id)
+                self.assertEqual(card['author_idea'], '清理通道时发现账本疑点。')
+                self.assertTrue(any(genre['id'] == 'GENRE_DUSHI' and genre['definition']
+                                    for genre in card['genres']))
+                job = show_job(store, direction['job']['id'])
+                request_row = store.connection.execute(
+                    'SELECT request_json FROM novel_jobs WHERE id=?', (job.id,),
+                ).fetchone()
+                direction_input = json.loads(request_row[0])['governance_inputs']['direction_input']['text']
+            self.assertEqual(provider.calls[0][-1]['content'], direction_input)
+            self.assertIn('清理通道时发现账本疑点。', direction_input)
+            self.assertEqual(app.detail(ident)['project_card_path'], str(card_path))
+            reference = json.loads(provider.calls[0][-2]['content'])['project_card_reference']
+            self.assertEqual(reference['card'], card)
+            self.assertIn('参考', reference['instruction'])
+            gate = direction['gates'][0]
+            candidates = gate['target']['candidates']
+            self.assertEqual(len(candidates), 1)
+            self.assertEqual(candidates[0]['text'], direction_text)
+            app.decide(ident, gate['id'], {'token': gate['token'], 'action': 'approve', 'reason': '隔离测试确认',
+                                          'root': candidates[0]['id']})
+
+            chapter_one = snapshot()
+            approved = json.loads(provider.calls[1][-1]['content'])['approved_direction']
+            self.assertEqual(approved['candidate'], candidates[0])
+            self.assertEqual(chapter_one['status'], 'WAITING', chapter_one['reason'])
+            self.assertEqual(chapter_one['current_stage'], 'review_and_update')
+            self.assertEqual(chapter_one['next_action']['label'], '确认定稿并更新卡片')
+            self.assertNotEqual(chapter_one['job']['id'], started['job_id'])
+            self.assertEqual(chapter_one['job']['step'], 'batch:confirm')
+            self.assertTrue(chapter_one['tree'][0]['children'][-1]['output']['members'][0]['body']['title'])
+            from nw.context.briefing_compiler import compile_writer_briefing
+            context = json.loads(provider.calls[5][-1]['content'])
+            writer_input = compile_writer_briefing(context)
+            for received in (world_note, cast_note, chapter_note):
+                self.assertIn(received, writer_input)
+            gate = chapter_one['gates'][0]
+            app.decide(ident, gate['id'], {'token': gate['token'], 'action': 'accept', 'reason': '隔离测试定稿'})
+
+            chapter_two = snapshot()
+            self.assertEqual(chapter_two['status'], 'WAITING', chapter_two['reason'])
+            self.assertEqual(chapter_two['job']['step'], 'batch:confirm')
+            self.assertEqual(chapter_two['branch_id'], 'main')
+            self.assertFalse(chapter_two['continuation']['needs_candidate_branch'])
+            second_plan = json.loads(provider.calls[10][-1]['content'])
+            self.assertIn('代', second_plan['previous_prose_tail'])
+            aqin = next(row for row in second_plan['character_cards'] if row['id'] == 'c_aqin')
+            self.assertEqual(aqin['updated_at_chapter'], 1)
+
+            gate = chapter_two['gates'][0]
+            app.decide(ident, gate['id'], {'token': gate['token'], 'action': 'accept', 'reason': '隔离测试定稿'})
+            final = snapshot()
+            self.assertEqual(final['status'], 'DONE', final['reason'])
+            self.assertEqual(final['continuation']['latest_completed_chapter'], 2)
+            self.assertNotIn('scene_design', json.dumps(final['workflow_overview'], ensure_ascii=False))
+            old_card_path = card_path.parent.parent / card_path.name
+            card_path.rename(old_card_path)
+            exported, _ = app.export(ident, 'txt')
+            self.assertEqual((card_path.parent / '全书.txt').read_text(encoding='utf-8'), exported)
+            self.assertEqual(card_path.read_bytes(), stored_card)
+            self.assertFalse(old_card_path.exists())
+            self.assertEqual(app.finish(ident)['status'], 'DONE')
+            for manuscript in ('全书.txt', '全书.md'):
+                prose = (card_path.parent / manuscript).read_text(encoding='utf-8')
+                self.assertIn(ch1_prose, prose)
+                self.assertIn(ch2_prose, prose)
+            self.assertEqual(card_path.read_bytes(), stored_card)
+            self.assertEqual(len(provider.calls), 15)
+            for number, stage in ((1, '书纲'), (2, '设定卡'), (3, '卷纲'), (4, '第一章章卡'), (10, '第二章章卡')):
+                with self.subTest(stage=stage):
+                    payload = json.loads(provider.calls[number][-1]['content'])
+                    self.assertEqual(payload['project_card_reference'], reference)
+            for number, stage in ((5, '第一章正文'), (6, '第一章查库后正文'), (7, '第一章审稿'),
+                                  (11, '第二章正文'), (12, '第二章审稿')):
+                with self.subTest(stage=stage):
+                    messages = provider.calls[number]
+                    payload = json.loads(messages[1 if number == 6 else -1]['content'])
+                    items = payload.get('context', payload)['items']
+                    item = next(item for item in items if item['source'] == 'project_card_reference')
+                    self.assertEqual(json.loads(item['text']), reference)
+            for number, stage in ((8, '第一章状态提取'), (9, '第一章事实复核'),
+                                  (13, '第二章状态提取'), (14, '第二章事实复核')):
+                with self.subTest(stage=stage):
+                    payload = json.loads(provider.calls[number][-1]['content'])
+                    self.assertEqual(payload['context']['project_card_reference'], reference)
+
+    def test_directions_use_supplied_text_without_a_project_card(self) -> None:
+        input_text = '  旧照片上的站牌换过两次。\n\n把这个细节留到故事中段。  '
+        outputs = ('[FAKE] 从照片里的旅客入手。', '[FAKE] 从拆下来的站牌入手。')
+        provider = ScriptedProvider(['\n---\n'.join(outputs)])
+        with tempfile.TemporaryDirectory() as tmp:
+            with Store(pathlib.Path(tmp) / 'book', create=True, test_mode=True) as store:
+                store.init_project('[FAKE] 方向交接')
+                store.add_brief('该段立项文本与方向输入分开保存。', '')
+                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+                job = start_job(store, JobRequest(
+                    'design', design_scope='book', direction_review=True,
+                    budget=Budget(max_calls=5, context_char_limit=150000, output_limit=4096),
+                    governance_inputs={'direction_input': {'text': input_text}},
+                ))
+                result = resume_job(store, job.id, provider, _make_config())
+                self.assertEqual(result.status, 'WAITING', result.reason)
+                self.assertEqual(provider.calls[0][-1]['content'], input_text)
+                self.assertEqual(len(provider.calls), 1)
+                self.assertEqual([c['text'] for c in result.outputs['gate']['candidates']], list(outputs))
+
+    def test_directions_wait_for_nonblank_content_before_calling_model(self) -> None:
+        provider = ScriptedProvider([])
+        with tempfile.TemporaryDirectory() as tmp:
+            with Store(pathlib.Path(tmp) / 'book', create=True, test_mode=True) as store:
+                store.init_project('[FAKE] 无方向输入')
+                store.add_brief('立项信息不作为方向输入的兜底。', '')
+                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+                job = start_job(store, JobRequest(
+                    'design', design_scope='book', direction_review=True,
+                    budget=Budget(max_calls=5, context_char_limit=150000, output_limit=4096),
+                    governance_inputs={'direction_input': {'text': ' \n\t '}},
+                ))
+                result = resume_job(store, job.id, provider, _make_config())
+                self.assertEqual(result.status, 'BLOCKED', result.reason)
+                self.assertIn('DIRECTION_INPUT_REQUIRED', result.reason or '')
+                self.assertEqual(provider.calls, [])
+
+    def test_studio_retry_switches_failed_legacy_direction_to_plain_text(self) -> None:
+        from nw.studio.api import StudioService
+        from nw.studio.library import LibraryService
+        from nw.studio.production import ProductionService
+
+        input_text = '一页来历不明的测量笔记被夹在旧照片里。'
+        output_text = '[FAKE] 从拍照的时间与笔记记录的时间相互矛盾展开。'
+        provider = ScriptedProvider([output_text])
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = StudioService(pathlib.Path(tmp))
+            app = ProductionService(studio, LibraryService(studio.workspace), test_mode=True,
+                                    runtime_factory=lambda: (_make_config(), provider))
+            ident = 'direction-retry'
+            directory = 'book'
+            title = '[FAKE] 方向重试'
+            self.assertTrue(app.db.add(ident, directory, title, {'direction_review': True}))
+            with app.open_store({'project_dir': directory}, create=True) as store:
+                project = store.init_project(title)
+                app.db.update(ident, project_id=project.id)
+                store.add_brief(input_text, '')
+                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+                job = start_job(store, JobRequest(
+                    'design', design_scope='book', direction_review=True,
+                    budget=Budget(max_calls=5, context_char_limit=150000, output_limit=4096),
+                ))
+                old_provider = ScriptedProvider(['[FAKE] 无法按旧格式解析的响应。'])
+                failed = resume_job(store, job.id, old_provider, _make_config())
+                self.assertEqual(failed.status, 'BLOCKED', failed.reason)
+                self.assertEqual(failed.step, 'direction:book:propose')
+                app.db.update(ident, job_id=job.id)
+
+                restarted = app.run(ident, {}, retry=True)
+                worker = app._workers[ident]
+                worker.join(timeout=10)
+                self.assertFalse(worker.is_alive())
+                self.assertNotEqual(restarted['job_id'], job.id)
+                self.assertEqual(show_job(store, job.id).status, 'STALE')
+                recovered = show_job(store, restarted['job_id'])
+                self.assertEqual(recovered.status, 'WAITING', recovered.reason)
+                self.assertEqual(provider.calls[0][-1]['content'], input_text)
+                self.assertEqual(recovered.outputs['gate']['candidates'][0]['text'], output_text)
+
+    def test_studio_continues_waiting_direction_when_upstream_content_arrives(self) -> None:
+        from nw.studio.api import StudioService
+        from nw.studio.library import LibraryService
+        from nw.studio.production import ProductionService
+
+        provider = ScriptedProvider(['[FAKE] 从车票上的日期展开。'])
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = StudioService(pathlib.Path(tmp))
+            app = ProductionService(studio, LibraryService(studio.workspace), test_mode=True,
+                                    runtime_factory=lambda: (_make_config(), provider))
+            ident, directory = 'direction-waiting', 'book'
+            app.db.add(ident, directory, '[FAKE] 方向等待内容', {'direction_review': True})
+            with app.open_store({'project_dir': directory}, create=True) as store:
+                project = store.init_project('[FAKE] 方向等待内容')
+                app.db.update(ident, project_id=project.id)
+                store.add_brief('  ')
+                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+                job = start_job(store, JobRequest(
+                    'design', design_scope='book', direction_review=True,
+                    budget=Budget(max_calls=5, context_char_limit=150000, output_limit=4096),
+                    governance_inputs={'direction_input': {'text': '  '}},
+                ))
+                app.db.update(ident, job_id=job.id)
+                app.run(ident, {})
+                app._workers[ident].join(timeout=10)
+                self.assertEqual(provider.calls, [])
+                self.assertIn('DIRECTION_INPUT_REQUIRED', show_job(store, job.id).reason or '')
+
+                source_text = '车票日期是星期四，乘客都以为那天是星期五。'
+                store.add_brief(source_text)
+                retry = app.run(ident, {}, retry=True)
+                app._workers[ident].join(timeout=10)
+                self.assertEqual(show_job(store, retry['job_id']).status, 'WAITING')
+                self.assertEqual(provider.calls[0][-1]['content'], source_text)
 
     def test_step_organizer_zero_loss_two_stage_recall_and_blueprint(self) -> None:
         from nw.materials.step_organizer import organize_workspace_materials
@@ -397,22 +704,17 @@ class SixStepWorkflowTests(unittest.TestCase):
             self.assertEqual([s['stage'] for s in bp['design_steps']], ['book_outline', 'story_cards', 'volume_outline', 'chapter_card'])
             self.assertTrue(all('functional_files' in s for s in bp['design_steps']))
 
-    def test_all_legacy_profiles_bound_across_six_steps(self) -> None:
-        import ast
+    def test_catalog_stages_use_only_the_current_workflow(self) -> None:
+        from nw.materials.phase_routes import ORDER
+        from nw.studio import catalog
+
         root = pathlib.Path(__file__).resolve().parents[1]
-        old_routes = root / '旧步骤' / 'materials' / 'phase_routes.py'
-        tree = ast.parse(old_routes.read_text(encoding='utf-8'))
-        old_profiles = {
-            k.value
-            for n in tree.body
-            if isinstance(n, ast.Assign) and any(getattr(t, 'id', '') == 'ROUTES' for t in n.targets)
-            for k in n.value.keys
-        }
         rules = json.loads((root / 'step_material_rules.json').read_text(encoding='utf-8'))
-        active_mapped = {p for s in rules['steps'] for f in s['functional_files'] for p in f['profiles']}
-        legacy_mapped = set(rules.get('legacy_process_profiles', {}).get('profiles', []))
-        self.assertEqual(old_profiles - active_mapped - legacy_mapped, set())
-        self.assertEqual(len(rules['steps']), 6)
+        self.assertEqual(tuple(step['step_id'] for step in rules['steps']), ORDER)
+        for slot in catalog.SLOTS:
+            rows = catalog.option_map(slot)
+            self.assertTrue(rows, slot)
+            self.assertTrue(all(set(row.get('stages', ())) <= set(ORDER) for row in rows.values()), slot)
 
     def test_planning_step_on_demand_kb_lookup(self) -> None:
         from nw.materials.step_organizer import organize_workspace_materials
@@ -871,6 +1173,51 @@ class SixStepWorkflowTests(unittest.TestCase):
         self.assertIn('世界卡「门派规矩」', briefing)
         self.assertIn('势力与阶层：内门长老掌卷宗', briefing)
         self.assertIn('时代历法与术语：子时巡山换班', briefing)
+
+    def test_studio_six_step_connections_and_preview_recall(self) -> None:
+        from nw.materials.step_organizer import organize_workspace_materials
+        from nw.studio.api import StudioService
+        from nw.studio.production import ProductionService
+        from nw.workflow_v2 import _studio_signals
+
+        sample_rows = [
+            {'id': 'b_r1', 'key': '全书主线结构与开篇承诺', 'profile': 'plot', 'state': 'approved', 'sha256': 'br1',
+             'meaning': '搭建长篇主线结构、开篇黄金三章钩子与终局转折代价。'},
+            {'id': 'w_r1', 'key': '世界规则与权限边界', 'profile': 'world', 'state': 'approved', 'sha256': 'wr1',
+             'meaning': '设定影响故事选择的外部制度、资源与权限规则。'},
+            {'id': 'c_r1', 'key': '人物欲望与非对称关系', 'profile': 'character', 'state': 'approved', 'sha256': 'cr1',
+             'meaning': '建立角色核心欲望、性格特点与人物关系张力。'},
+            {'id': 'p_r1', 'key': '分卷节奏与章节冲突推进', 'profile': 'plot', 'state': 'approved', 'sha256': 'pr1',
+             'meaning': '规划分卷节奏轮换与单章冲突转折。'},
+            {'id': 'd_r1', 'key': '场景对话节奏与动作描写', 'profile': 'prose_craft', 'state': 'approved', 'sha256': 'dr1',
+             'meaning': '正文写作控制对话节奏、环境描写与动作镜头。'},
+            {'id': 'r_r1', 'key': '审稿一致性与人物合理性检查', 'profile': 'prose_review', 'state': 'approved', 'sha256': 'rr1',
+             'meaning': '审稿检查剧情完成度、人物合理性与文字有效性。'},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            organize_workspace_materials(ws, rows_override=sample_rows)
+            svc = StudioService(ws)
+            for st in ('book_outline', 'story_cards', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'):
+                sim = svc.simulate_step_materials(stage=st, brief_text='江湖门派旧案追凶')
+                self.assertGreater(sim['sources_count'], 0, f'Expected preview hits for {st}')
+
+            # Verify Studio _design_inputs bridges studio_signals cleanly and satisfies governance_inputs dict contract.
+            gov = ProductionService._design_inputs({'genre_ids': ['GENRE_WUXIA'], 'length_mode': 'tiered'}, scope='chapter')
+            self.assertTrue(all(isinstance(v, dict) for v in gov.values()))
+            self.assertIn('studio_signals', gov)
+            self.assertIn('genre_scope_by_step', gov['studio_signals'])
+
+            class _FakeJ:
+                def __init__(self, g: dict) -> None:
+                    self.request = {'governance_inputs': g}
+
+            gov['studio_signals']['serial_health_corrections'] = ['第4章节奏偏缓，建议拉升冲突']
+            gov['studio_signals']['adopted_forecast_plan'] = {'label': '暗线提前暴露', 'beats': ['门派长老介入']}
+            sig_ch = _studio_signals(_FakeJ(gov), 'chapter_card')
+            self.assertIn('genre_scope', sig_ch)
+            self.assertEqual(sig_ch['serial_health_corrections'], ['第4章节奏偏缓，建议拉升冲突'])
+            self.assertEqual(sig_ch['adopted_forecast_plan']['label'], '暗线提前暴露')
 
 
 if __name__ == '__main__':

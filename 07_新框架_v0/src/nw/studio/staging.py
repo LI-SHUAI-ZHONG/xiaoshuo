@@ -1,4 +1,4 @@
-"""Author-reviewed import and decomposition state machine."""
+"""Reference novel import and decomposition state."""
 from __future__ import annotations
 
 import hashlib
@@ -39,15 +39,44 @@ class StagingMixin:
         if status and status not in STATES:
             raise ValueError('未知预存状态')
         with self.connect() as conn:
-            rows = conn.execute('SELECT * FROM staging_books WHERE (?="" OR status=?) ORDER BY updated_at DESC',
-                                (status, status)).fetchall()
-        return {'books': [self._book(row) for row in rows], 'states': list(STATES)}
+            rows = conn.execute("""
+                SELECT b.*,
+                    (SELECT max(v.version) FROM corpus_structure_versions v WHERE v.book_id=b.id AND (
+                        json_array_length(v.body_json,'$.characters')>0
+                        OR json_array_length(v.body_json,'$.events')>0
+                        OR json_array_length(v.body_json,'$.threads')>0
+                        OR json_array_length(v.body_json,'$.links')>0
+                        OR json_array_length(v.body_json,'$.evidence')>0
+                        OR json_array_length(v.body_json,'$.domains')>0
+                        OR json_array_length(v.body_json,'$.uncertainties')>0
+                        OR EXISTS(SELECT 1 FROM json_each(v.body_json,'$.overview') o WHERE trim(o.value)!='')
+                        OR EXISTS(SELECT 1 FROM json_each(v.body_json,'$.units') u
+                                  WHERE json_extract(u.value,'$.level')='scene' OR
+                                        trim(json_extract(u.value,'$.summary'))!='')
+                    )) AS material_version,
+                    (EXISTS(SELECT 1 FROM decomp_items i WHERE i.book_id=b.id AND i.status!='discarded')
+                     OR EXISTS(SELECT 1 FROM book_deconstruct_artifacts a WHERE a.book_id=b.id)) AS other_materials,
+                    (SELECT j.status FROM corpus_jobs j WHERE j.book_id=b.id
+                     AND j.status IN ('pending','running','paused','failed')
+                     ORDER BY j.created_at DESC LIMIT 1) AS job_status
+                FROM staging_books b WHERE (?='' OR b.status=?) ORDER BY b.updated_at DESC,b.id
+            """, (status, status)).fetchall()
+        books = []
+        for row in rows:
+            book = self._book(row)
+            book['has_decomposition'] = bool(book.pop('other_materials') or book['material_version'])
+            books.append(book)
+        return {'books': books, 'states': list(STATES)}
 
-    def get_staging(self, ident: str) -> dict:
+    def get_staging(self, ident: str, *, include_text: bool = True) -> dict:
         row = self._staging_row(ident)
         with self.connect() as conn:
             items = conn.execute('SELECT * FROM decomp_items WHERE book_id=? ORDER BY created_at,id', (ident,)).fetchall()
-        return {**self._book(row), 'text': self._book_text(row), 'items': [self._item(r) for r in items]}
+            anatomy = conn.execute('SELECT 1 FROM book_deconstruct_artifacts WHERE book_id=?', (ident,)).fetchone()
+        result = {**self._book(row), 'items': [self._item(r) for r in items], 'has_anatomy': anatomy is not None}
+        if include_text:
+            result['text'] = self._book_text(row)
+        return result
 
     def _detect_types(self, title: str, text: str) -> list[dict]:
         """Report observed keyword matches, never invented probability estimates."""
@@ -65,7 +94,7 @@ class StagingMixin:
                                    'basis': '已维护识别特征的原文匹配；未经作者确认'})
         return sorted(candidates, key=lambda x: (-x['match_count'], x['id']))[:5]
 
-    def import_book(self, body: dict) -> dict:
+    def import_book(self, body: dict, *, queue_for_decomposition: bool = False) -> dict:
         text = body.get('text', '')
         filename = str(body.get('filename') or '导入小说.txt')
         if Path(filename).suffix.lower() not in ('.txt', '.md'):
@@ -99,7 +128,7 @@ class StagingMixin:
                          'status,created_at,updated_at,chapters_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                          (ident, title, str(target.relative_to(self.root)), digest,
                           len(re.sub(r'\s', '', text)), Path(filename).name, encode(detected),
-                          'pending_review', now, now, encode(chapters)))
+                          'queued' if queue_for_decomposition else 'pending_review', now, now, encode(chapters)))
         return self._book(self._staging_row(ident))
 
     def review_book(self, ident: str, body: dict) -> dict:
@@ -117,7 +146,9 @@ class StagingMixin:
                              (str(body.get('note', '')), timestamp(), ident))
             self._refresh_stats()
             return self._book(self._staging_row(ident))
-        if row['status'] != 'pending_review':
+        if row['status'] != 'pending_review' and not (
+            row['status'] == 'queued' and not json.loads(row['confirmed_types_json'])
+        ):
             raise ValueError('只有待审核书籍可以确认分类')
         types = catalog.canonical_types(body.get('types', body.get('confirmed_types', [])))
         if not types:
@@ -130,7 +161,10 @@ class StagingMixin:
             raise ValueError('是否拆解必须为布尔值')
         with self.connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            if conn.execute('SELECT status FROM staging_books WHERE id=?', (ident,)).fetchone()[0] != 'pending_review':
+            current = conn.execute('SELECT status,confirmed_types_json FROM staging_books WHERE id=?', (ident,)).fetchone()
+            if current['status'] != 'pending_review' and not (
+                current['status'] == 'queued' and not json.loads(current['confirmed_types_json'])
+            ):
                 raise ValueError('书籍已经审核，请刷新后查看当前状态')
             conn.execute('UPDATE staging_books SET status=?,confirmed_types_json=?,grade=?,note=?,updated_at=?,'
                          'decomposition_requested=?,progress=? WHERE id=?',
@@ -183,9 +217,9 @@ class StagingMixin:
         usage = item.get('usage_text', '')
         if not isinstance(usage, str) or not usage.strip() or len(usage) > 4000:
             raise ValueError('用法描述不能为空或超过 4000 字')
-        stages = item.get('stages', item.get('stage', catalog.SLOT_STAGES[slot]))
+        stages = item.get('stages', item.get('stage', list(option.get('stages') or catalog.SLOT_STAGES[slot])))
         if not isinstance(stages, list) or not stages or any(s not in ORDER for s in stages):
-            raise ValueError('拆解步骤必须来自现有 14 步')
+            raise ValueError('拆解步骤须对应新版六步流程')
         evidence = item.get('evidence')
         if not isinstance(evidence, dict):
             raise ValueError('拆解必须提供原文证据与定位')

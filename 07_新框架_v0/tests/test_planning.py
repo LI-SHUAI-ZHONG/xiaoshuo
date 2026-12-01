@@ -1,15 +1,11 @@
 
-from dataclasses import asdict
 import json
 
 import pytest
 
-from nw.cards import decide_card, read_card
-from nw.config import Config
 from nw.context.story import build_story_context, scene_scope
 from nw.llm.base import GenResult
 from nw.llm.fake import FakeProvider
-from nw.planning import apply_plan, propose_plan, show_plan
 from nw.store import Store
 from nw.story_state import adopt_story
 from nw.task_models import Budget
@@ -56,164 +52,201 @@ def book(tmp_path):
         yield store
 
 
-def propose(store, scope='book', parent=None, chapter=1, open_rule=False, branch='main'):
-    provider = Planner(scope, chapter=chapter, open_rule=open_rule)
-    config = Config('fake', 'http://localhost', 'test', '', 5, {}, store.directory,source_driven=False)
-    return propose_plan(store, 1, scope, provider, config, Budget(1, 45000, 2000),
-                        parent_id=parent, branch=branch)
+def test_brief_generates_distinct_proposals_without_scene_input(tmp_path):
+    from six_step_fixture import DesktopBook, RecordingModel
+
+    alternatives = ['追查封条，放弃一份旁证。', '和管井人结盟，先去追回旧账。']
+    book = DesktopBook(tmp_path, RecordingModel(['\n---\n'.join(alternatives)]))
+    book.create(idea='制度谜团，主角调查暗井。')
+    paused = book.confirm_card()
+    [gate] = paused['gates']
+    assert [row['text'] for row in gate['target']['candidates']] == alternatives
+    assert len({row['id'] for row in gate['target']['candidates']}) == 2
+    assert '制度谜团，主角调查暗井。' in book.model.calls[0][-1]['content']
+    with book.open() as store:
+        assert not store.list('scene')
+    book.reopen()
+    assert book.progress()['gates'] == paused['gates']
+    assert len(book.model.calls) == 1
 
 
-def apply(store, proposal):
-    ref = proposal.candidate_cards[0]
-    decision = decide_card(store, ref, 'approved', '选第一案')
-    return apply_plan(store, proposal.id, decision.id)
-
-
-def test_brief_generates_distinct_proposals_without_scene_input(book):
-    proposal = propose(book)
-    assert len(proposal.candidate_cards) == 2
-    roots = [read_card(book, ref)['body'] for ref in proposal.candidate_cards]
-    assert len({body['choice'] for body in roots}) == 2
-    assert show_plan(book, proposal.id) == proposal
-
-
-def test_proposal_does_not_mutate_canon(book):
+def test_direction_candidates_do_not_mutate_canon(tmp_path):
     from nw.story_state import current_head
-    before = current_head(book)
-    proposal = propose(book)
-    assert current_head(book) == before
-    assert not book.list('chapter') and not book.list('scene')
-    assert all(read_card(book, ref)['status'] == 'proposal' for ref in proposal.candidate_cards)
+    from six_step_fixture import DIRECTION, DesktopBook, RecordingModel
+
+    book = DesktopBook(tmp_path, RecordingModel([DIRECTION]))
+    book.create()
+    with book.open() as store:
+        before = current_head(store)
+    assert book.confirm_card()['status'] == 'WAITING'
+    with book.open() as store:
+        assert current_head(store) == before
+        assert not store.list('chapter') and not store.list('scene')
+    assert not book.cards()
 
 
-def test_plan_has_choice_cost_and_consequences(book):
-    proposal = propose(book)
-    for ref in proposal.candidate_cards:
-        root = read_card(book, ref)['body']
-        assert root['choice'] and root['cost'] and root['consequence']
+def test_book_outline_passes_story_choice_cost_and_consequences_to_world_and_cast(tmp_path):
+    from six_step_fixture import BOOK_OUTLINE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    choices = {'choice': '闯入库房', 'cost': '失去钥匙', 'consequence': '封锁开始'}
+    outline = {**BOOK_OUTLINE, 'conflict': '守井人阻挠', **choices}
+    book = DesktopBook(tmp_path, RecordingModel(book_replies(outline=outline) + chapter_replies()))
+    book.start(chapter_count=1)
+    received = user_json(book.model.calls[2])['book_outline']
+    assert all(received[key] == value for key, value in choices.items())
 
 
-def test_apply_requires_matching_author_decision(book):
-    a, b = propose(book), propose(book)
-    decision = decide_card(book, a.candidate_cards[0], 'approved', '仅选 A')
-    with pytest.raises(ValueError, match='decision'):
-        apply_plan(book, b.id, decision.id)
+def test_direction_confirmation_requires_an_id_from_this_job(tmp_path):
+    from six_step_fixture import DIRECTION_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    book.create()
+    book.confirm_card()
+    with pytest.raises(ValueError, match='本次生成'):
+        book.decide(DIRECTION_GATE, 'approve', root='direction-from-another-book')
+    assert book.progress()['status'] == 'WAITING' and len(book.model.calls) == 1
+    assert not book.cards()
+    assert book.choose_direction()['status'] == 'WAITING'
 
 
-def test_apply_twice_reuses_chapter_scene_ids(book):
-    direction = propose(book)
-    apply(book, direction)
-    chapter = propose(book, 'chapter', parent=direction.id)
-    ref = chapter.candidate_cards[0]
-    decision = decide_card(book, ref, 'approved', '采用')
-    first = apply_plan(book, chapter.id, decision.id)
-    assert first == apply_plan(book, chapter.id, decision.id)
-    assert len(book.list('chapter')) == len(book.list('scene')) == 1
+def test_resuming_after_persisting_book_design_reuses_its_chapter_scene_ids(book, monkeypatch):
+    from nw.novel_flow import JobRequest, resume_job, start_job
+    from nw.novel_store import Journal
+    from nw.story_state import current_head
+    from six_step_fixture import RecordingModel, book_replies, desktop_config
+
+    model = RecordingModel(book_replies()[1:])
+    request = JobRequest('design', design_scope='book', budget=Budget(8, 60000, 4096))
+    ident = start_job(book, request).id
+    cfg = desktop_config(book.directory)
+    original_move = Journal.move
+
+    def interrupt_final_status(journal, status, key, *args, **kwargs):
+        if status == 'DONE':
+            raise OSError('job status was not saved')
+        return original_move(journal, status, key, *args, **kwargs)
+
+    with monkeypatch.context() as interruption:
+        interruption.setattr(Journal, 'move', interrupt_final_status)
+        with pytest.raises(OSError, match='job status was not saved'):
+            resume_job(book, ident, model, cfg)
     [scene] = book.list('scene')
+    committed = current_head(book)
+
+    finished = resume_job(book, ident, model, cfg)
+    assert finished.status == 'DONE', finished.reason
+    assert current_head(book) == committed
+    assert finished.outputs['chapters'][0]['scenes'][0]['scene_id'] == scene.id
+    assert finished == resume_job(book, ident, model, cfg)
+    assert len(model.calls) == 4 and len(book.list('chapter')) == 1 and book.list('scene') == [scene]
     assert build_story_context(book, scene.id, scene_scope(book, scene.id), 10000).card_refs
 
 
-def test_missing_critical_world_rule_stays_open(book):
-    direction = propose(book)
-    apply(book, direction)
-    candidate = propose(book, 'chapter', parent=direction.id, open_rule=True)
-    assert candidate.findings[0]['status'] == 'OPEN'
-    assert candidate.findings[0]['severity'] == 'hard'
-    apply(book, candidate)
-    [scene] = book.list('scene')
-    with pytest.raises(ValueError, match='OPEN_DESIGN_QUESTIONS'):
-        build_story_context(book, scene.id, scene_scope(book, scene.id), 10000)
+def test_a_required_world_rule_needs_readable_content_and_retains_the_approved_outline(tmp_path):
+    from six_step_fixture import BOOK_OUTLINE, DesktopBook, RecordingModel, book_replies
+
+    outline = {**BOOK_OUTLINE, 'world_and_cast_needs': '写清开启旧封条须付的代价。'}
+    replies = book_replies(outline=outline, cards={'character_cards': [
+        {'id': 'ren', 'name': '小任', 'text': '追查封条。'}], 'world_cards': [{'title': '封条代价'}]})
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    book.create()
+    book.confirm_card()
+    failed = book.choose_direction()
+    assert failed['status'] == 'BLOCKED' and failed['job']['step'] == 'sixstep:story_cards'
+    assert '可保存的设定卡' in failed['reason']
+    assert book.cards()['book_outline']['body']['world_and_cast_needs'] == outline['world_and_cast_needs']
+    with book.open() as store:
+        assert not store.list('scene')
 
 
-def test_replan_marks_affected_descendants(book):
-    from nw.story_state import current_head, fork_story
-    direction = propose(book)
-    apply(book, direction)
-    chapter = propose(book, 'chapter', parent=direction.id)
-    apply(book, chapter)
-    [old] = book.list('scene')
-    fork_story(book, current_head(book), 'alternate')
-    replacement = propose(book, 'replan', parent=direction.id, chapter=2, branch='alternate')
-    apply(book, replacement)
-    assert show_plan(book, replacement.id).application['stale_scenes'] == [old.id]
-    with pytest.raises(ValueError, match='STALE_PLAN'):
-        build_story_context(book, old.id, scene_scope(book, old.id, 'alternate'), 10000)
-    assert build_story_context(book, old.id, scene_scope(book, old.id), 10000).package
+def test_candidate_chapter_does_not_replace_the_main_branch_design(book):
+    from nw.story_state import current_head, fork_story, revision_state
+    from six_step_fixture import CHAPTER, book_replies, design_scope_in_store
+
+    design_scope_in_store(book, 'book', book_replies()[1:])
+    original = current_head(book)
+    fork_story(book, original, 'alternate')
+    result = design_scope_in_store(book, 'chapter', [{**CHAPTER, 'title': '候选续章'}], branch='alternate')
+    [scene] = result.outputs['chapters'][0]['scenes']
+    assert current_head(book) == original
+    main_ids = {row['card_id'] for row in revision_state(book, original)['settings']}
+    candidate = revision_state(book, current_head(book, 'alternate'))
+    assert scene['scene_ref']['card_id'] not in main_ids
+    assert scene['scene_ref']['card_id'] in {row['card_id'] for row in candidate['settings']}
 
 
-def test_apply_rolls_back_member_decisions_on_scene_conflict(book):
-    direction = propose(book)
-    apply(book, direction)
-    with book.connection:
-        # Use an existing chapter and occupy the target scene number.
-        existing = book.add_chapter(1, '既有章')
-        book.add_scene(existing.id, 1, '{}')
-    provider = Planner('scene')
-    for candidate in provider.output['candidate_cards']:
-        candidate['members'] = [row for row in candidate['members'] if row['kind'] != 'chapter']
-        candidate['chapters'][0]['card'] = None
-    config = Config('fake', 'http://localhost', 'test', '', 5, {}, book.directory,source_driven=False)
-    candidate = propose_plan(book, 1, 'scene', provider, config, Budget(1, 45000, 2000),
-                             parent_id=direction.id)
-    decision = decide_card(book, candidate.candidate_cards[0], 'approved', '选定')
-    with pytest.raises(ValueError, match='PLAN_COORDINATE_CONFLICT'):
-        apply_plan(book, candidate.id, decision.id)
-    assert len(book.list('scene')) == 1
-    assert show_plan(book, candidate.id).application is None
-    for raw in candidate.materialization[0]['members'].values():
-        from nw.story_models import CardRef
-        assert read_card(book, CardRef(**raw))['status'] == 'proposal'
+def test_current_chapter_cards_and_scene_coordinates_commit_together(book):
+    import sqlite3
+
+    from nw.novel_flow import JobRequest, resume_job, start_job
+    from nw.story_state import current_head, revision_state
+    from six_step_fixture import CHAPTER, RecordingModel, book_replies, design_scope_in_store, desktop_config
+
+    design_scope_in_store(book, 'book', book_replies()[1:])
+    before = current_head(book)
+    existing = book.list('scene')
+    ident = start_job(book, JobRequest('design', design_scope='chapter', budget=Budget(6, 60000, 4096))).id
+    model = RecordingModel([CHAPTER])
+    cfg = desktop_config(book.directory)
+    book.connection.execute("""CREATE TRIGGER reject_scene BEFORE INSERT ON scenes
+                                BEGIN SELECT RAISE(ABORT, 'scene write failed'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match='scene write failed'):
+        resume_job(book, ident, model, cfg)
+    assert current_head(book) == before and book.list('scene') == existing
+    assert not book.connection.execute("SELECT 1 FROM cards WHERE card_id='chapter_2'").fetchone()
+    book.connection.execute('DROP TRIGGER reject_scene')
+    assert resume_job(book, ident, model, cfg).status == 'DONE'
+    assert len(model.calls) == 1 and len(book.list('scene')) == 2
 
 
-def test_plan_retry_keeps_frozen_messages_and_charges_budget(book):
+def test_story_cards_retry_keeps_frozen_messages_and_does_not_resave_outline(tmp_path):
     from nw.call_budget import read_budget
-    from nw.planning import plan_input, retry_plan
-    from nw.tasks import read_task
+    from nw.story_state import current_head
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies, chapter_replies
 
-    provider = Planner('book')
-    original_choice = provider.output['candidate_cards'][1]['body']['choice']
-    provider.output['candidate_cards'][1]['body']['choice'] = provider.output['candidate_cards'][0]['body']['choice']
-    config = Config('fake', 'http://localhost', 'test', '', 5, {}, book.directory,source_driven=False)
-    with pytest.raises(ValueError, match='INVALID') as failure:
-        propose_plan(book, 1, 'book', provider, config, Budget(2, 45000, 2000))
-    original = str(failure.value).rsplit(' ', 1)[-1]
-    assert read_task(book, original).validation == 'INVALID'
-    provider.output['candidate_cards'][1]['body']['choice'] = original_choice
-    recovered = retry_plan(book, original, provider, config)
-    assert provider.calls[0] == provider.calls[1]
-    assert recovered.id != original
-    assert plan_input(book, original) == plan_input(book, recovered.id)
-    assert read_budget(book, f'plan:{original}').used_calls == 2
-
-
-def test_child_design_preserves_unresolved_parent_rules(book):
-    direction = propose(book, open_rule=True)
-    apply(book, direction)
-    chapter = propose(book, 'chapter', parent=direction.id)
-    assert chapter.findings[0]['code'] == 'OPEN_WORLD_RULE'
-    apply(book, chapter)
-    [scene] = book.list('scene')
-    with pytest.raises(ValueError, match='OPEN_DESIGN_QUESTIONS'):
-        build_story_context(book, scene.id, scene_scope(book, scene.id), 10000)
+    good = book_replies()
+    book = DesktopBook(tmp_path, RecordingModel(good[:2] + [{'character_cards': []}] + good[2:] + chapter_replies()))
+    book.create(chapter_count=1)
+    book.confirm_card()
+    failed = book.choose_direction()
+    assert failed['status'] == 'BLOCKED' and failed['job']['step'] == 'sixstep:story_cards'
+    design = failed['job']['id']
+    original = book.cards()['book_outline']
+    book.reopen()
+    book.app.run(book.ident, {}, retry=True)
+    assert book.progress()['status'] == 'WAITING'
+    assert book.cards()['book_outline'] == original
+    assert book.model.calls[2] == book.model.calls[3]
+    with book.open() as store:
+        assert read_budget(store, design).used_calls == 6
+        assert current_head(store).revision == 4
 
 
-def test_replan_cannot_retire_an_accepted_descendant(book):
-    from nw.acceptance import accept_batch
-    from nw.story_state import current_head, fork_story
-    from story_fixture import draft_for, proposal
+def test_story_and_chapter_design_preserve_foundation_rules_in_current_packets(tmp_path):
+    from six_step_fixture import BOOK_OUTLINE, CHAPTER, STORY_CARDS, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
 
-    direction = propose(book)
-    apply(book, direction)
-    chapter = propose(book, 'chapter', parent=direction.id)
-    apply(book, chapter)
-    [old] = book.list('scene')
-    draft = draft_for(book, old.id)
-    head = current_head(book)
-    accepted = accept_batch(book, [proposal(book, head, draft, [])], head, 'accept-scene')
-    fork = fork_story(book, accepted, 'alternate')
-    replacement = propose(book, 'replan', parent=direction.id, chapter=2, branch='alternate')
-    with pytest.raises(ValueError, match='REPLAN_ACCEPTED_DESCENDANTS'):
-        apply(book, replacement)
-    assert show_plan(book, replacement.id).application is None
-    assert current_head(book, 'alternate') == fork
-    assert book.list('scene') == [old]
+    unresolved = '卷初尚未查到是谁给停航告示盖过章。'
+    outline = {**BOOK_OUTLINE, 'world_and_cast_needs': unresolved}
+    card = {'id': 'notice', 'name': '告示', 'title': '告示经手', 'text': unresolved}
+    cards = {**STORY_CARDS, 'world_cards': [card]}
+    book = DesktopBook(tmp_path, RecordingModel(book_replies(outline=outline, cards=cards,
+                                               chapter={**CHAPTER, 'knowledge_boundary': unresolved}) + chapter_replies()))
+    book.start(chapter_count=1)
+    assert user_json(book.model.calls[4])['world_cards'][0]['text'] == unresolved
+    assert book.cards()['scene_ch1_1']['body']['allowed_disclosure'] == unresolved
+
+
+def test_continuation_preserves_the_accepted_first_chapter(tmp_path):
+    from nw.story_state import current_head, revision_state
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies() + [CHAPTER] + chapter_replies()))
+    first_pending = book.start(chapter_count=2)
+    first = first_pending['gates'][0]['target']['scenes'][0]['draft']
+    assert book.decide(FINAL_GATE, 'accept')['status'] == 'WAITING'
+    with book.open() as store:
+        included = revision_state(store, current_head(store))
+        assert included['slots'][first['scene_id']]['draft_id'] == first['id']
+        assert len(store.list('accepted')) == 1
+    assert user_json(book.model.calls[9])['chapter_index'] == 2
+    assert book.cards()['chapter_1']['body']['text'] == CHAPTER['text']

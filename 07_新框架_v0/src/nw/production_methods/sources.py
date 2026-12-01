@@ -138,6 +138,42 @@ def matching_methods(reader: MethodReader, types: list[str]) -> list[tuple[dict,
     return methods
 
 
+def step_method_references(workspace: Path, stage: str, types: list[str], *, limit: int = 2) -> list[dict]:
+    """Offer verified methods as reading material directly to the step that uses them."""
+    reader = MethodReader(workspace)
+    if not reader.db_path.is_file():
+        return []
+    from nw.materials.phase_routes import ORDER
+    from nw.studio.method_catalog import FIELDS, method_scope_stages, output_artifacts
+
+    result = []
+    try:
+        for row, _match in matching_methods(reader, types):
+            body = row['body']
+            outputs = body['outputs']
+            if any(out['stage'] not in ORDER or out['field'] not in FIELDS[out['stage']]
+                   or out['artifact_kind'] not in output_artifacts(out['stage'], out['field']) for out in outputs):
+                continue
+            if not any(out['stage'] == stage for out in outputs):
+                continue
+            if not any(stage in method_scope_stages(scope) for scope in body['scopes']):
+                continue
+            operations = ' '.join(op['instruction'][:240] for op in body['operations'][:3])
+            applies = '、'.join(item[:120] for item in body['applicability'][:2])
+            boundary = '、'.join(item[:120] for item in body['non_applicability'][:2])
+            quote = next((e['quote'][:160] for e in body['evidence'] if e.get('quote')), '')
+            excerpt = f'适用范围：{applies}。做法：{operations}。边界：{boundary}。'
+            if quote:
+                excerpt += f' 原作示例（只看写法）：{quote}'
+            result.append({'key': body['title'], 'profile': 'corpus_method', 'excerpt': excerpt,
+                           'source_file': '已核验的小说拆解方法', 'method_id': row['id'], 'version': row['version']})
+            if len(result) >= limit:
+                break
+    except (OSError, sqlite3.Error, ValueError):
+        return []
+    return result
+
+
 def stage_tasks(body: dict, stage: str, scope: str) -> set[str]:
     scope = 'chapter' if scope == 'replan' else scope
     if scope not in body['scopes'] or not any(output['stage'] == stage for output in body['outputs']):

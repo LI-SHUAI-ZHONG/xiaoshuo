@@ -53,12 +53,10 @@ def check_story_method(service: object, structure: dict, body: dict, basis: dict
         if issue:
             raise ValueError(issue)
         stages={stage for task in target_tasks for stage in TASKS[task]['stages']}
-        targets={'members','event_nodes','directions','reader_plan','promise_plan','candidates','events','chapters',
-                 'guidance','patches','transitions','relations','requirements','beats'}
-        targets.update({'cast_assignments','cast_events','cast_payoffs'} if domain in ('cast_entry','cast_roster')
-                       else {'continuations','scene_progress'})
-        if not any(o['stage'] in stages and o['field'] in targets and
-                   (o['field']!='members' or o['artifact_kind']!='stage_product') for o in body['outputs']):
+        targets = {'core_event', 'plot_beats', 'inherits_from', 'key_choice_and_cost', 'card_updates',
+                   'chapter_synopsis', 'chapter_hook', 'knowledge_boundary', 'character_cards',
+                   'asymmetric_relations', 'cast_notes', 'prose'}
+        if not any(o['stage'] in stages and o['field'] in targets for o in body['outputs']):
             raise ValueError('章场方法须落到可交接的本项目设计卡、事件、信息或状态产物')
 
 
@@ -136,13 +134,14 @@ def check_world_method(service: object, structure: dict, body: dict, basis: dict
         if not any(link['thread_id']==thread['id'] and link['source'] in nodes and link['target'] in consequences
                    and cited.intersection(events[link['source']]['evidence_ids']) for link in causal_links):
             raise ValueError('世界方法须引用受规则影响的实际事件与结果，跨事件须有因果或约束关系及两端证据')
-    output_keys={out['key'] for out in body['outputs'] if (out['stage'],out['field'],out['artifact_kind'])
-                 ==('world_design','members','world')}
+    output_keys = {out['key'] for out in body['outputs']
+                   if (out['stage'], out['field'], out['artifact_kind'])
+                   in {('story_cards', 'world_cards', 'world'), ('chapter_card', 'key_choice_and_cost', 'chapter')}}
     if not any(row['output_key'] in output_keys and row['consumer'] in
-               ('character_design','static_relations','plot_design','event_design','action_design','scene_design')
+               ('volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update')
                for row in body['downstream']):
-        raise ValueError('世界方法须生成本项目世界卡，并说明人物、关系、剧情、事件、行动或场景步骤如何使用')
-    if not any(row['input_kind'] in ('brief','type_selection','type_adaptation','parent_outline','accepted_state')
+        raise ValueError('世界方法须说明怎样用于本书世界卡或本章的选择与代价')
+    if not any(row['input_kind'] in ('brief','book_outline','parent_outline','accepted_state')
                for row in body['prerequisites']):
         raise ValueError('世界方法须明确所需的本项目立项、类型、上层设计或已接受状态前置')
 

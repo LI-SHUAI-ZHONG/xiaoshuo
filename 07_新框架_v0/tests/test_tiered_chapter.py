@@ -10,37 +10,22 @@ from nw.context.story import build_story_context, scene_scope
 from nw.length_plan import approved_length_budgets, design_context, validate_direction
 from nw.llm.base import GenResult
 from nw.novel_flow import JobRequest, resume_job, start_job
-from nw.planning import propose_plan
 from nw.store import Store
 from nw.story_state import adopt_story, current_head, revision_state
 from nw.task_models import Budget
 from story_fixture import baseline, draft_for, proposal
-from test_length_plan import budget, plan
+from test_length_plan import budget, create_approved_length_scenes
 from test_novel_flow import Model, author, config
-from test_planning import apply
 
 
 def tiered_project(store):
     store.init_project('[FAKE] 自然分章')
     store.add_brief('找回丢失的钥匙')
     adopt_story(store, baseline(), {})
-    params = {'plot_design': {'length_policy': {'length_mode': 'tiered', 'target_words': 300000}}}
-    previous = None
-    for scope in ('book', 'chapter'):
-        planner = plan(scope, total=300000)
-        for candidate in planner.output['candidate_cards']:
-            # One hundred chapters is a preliminary estimate. The chapter step may refine it.
-            candidate['body']['length_plan']['chapter_count'] = 100 if scope == 'book' else 130
-            for member in candidate['members']:
-                if member['kind'] == 'chapter':
-                    member['body']['word_budget'] = budget(2200, 2000, 2500, '问话结束后留住下一条线索')
-                elif member['kind'] == 'scene':
-                    member['body']['word_budget'] = budget(500, 480, 520, '人物顺着线索行动')
-        result = propose_plan(store, 1, scope, planner, config(store), Budget(1, 60000, 3000),
-                              parent_id=previous, governance_inputs=params)
-        apply(store, result)
-        previous = result.id
-    return sorted(store.list('scene'), key=lambda s: s.index)
+    policy = {'length_mode': 'tiered', 'target_words': 300000}
+    chapter = budget(2200, 2000, 2500, '问话结束后留住下一条线索')
+    return create_approved_length_scenes(
+        store, policy, chapter, [budget(500, 480, 520, '人物顺着线索行动')] * 2)
 
 
 class ClosingModel(Model):
@@ -117,60 +102,35 @@ def test_manually_forcing_in_range_ending_requires_review_on_that_version(tmp_pa
         assert not break_is_natural({'status':'natural','quote':'她没能说完那句话，', 'reason':'打算留悬念'}, partial)
 
 
-def test_tiered_book_and_chapter_with_source_steps_and_material_review(tmp_path):
-    from test_material_phase_flow import PhaseModel, template_catalog
-    from test_material_stage_roundtrip import StageModel
-    from test_material_workflow import choose
+def test_tiered_book_keeps_its_whole_book_target_during_chapter_review_and_acceptance(tmp_path):
+    from nw.studio.production_length import verify_finish_length
+    from six_step_fixture import (
+        CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, material_row, seed_materials,
+        user_json,
+    )
+
     ending = '他将查过的案卷还了回去。'
+    text = '[FAKE] ' + '甲' * 2140 + '。\n' + ending
+    next_chapter = {**CHAPTER, 'title': '第二份案卷'}
+    replies = book_replies() + chapter_replies(text=text) + [next_chapter] + chapter_replies()
+    model = RecordingModel(replies)
+    book = DesktopBook(tmp_path, model)
+    guidance = material_row('shape', 'editor', '剧情完成度与人物合理性', '先核对人物选择，再检查当前结尾。')
+    seed_materials(book.studio.workspace, guidance)
+    book.start(length_mode='tiered', target_words=300000)
 
-    class SourceModel(PhaseModel, StageModel):
-        def generate(self, messages, **params):
-            result = super().generate(messages, **params)
-            payload = json.loads(messages[-1]['content'])
-            prompt = messages[0]['content']
-            if '[MATERIAL_STEP]' in prompt and 'length_context' in payload:
-                data = json.loads(result.text)
-                for item in data['products'].get('directions', ()):
-                    item['length_plan'] = {'target_words': 300000, 'chapter_count': 140, 'reason': '案情多次变化'}
-                for item in data['products'].get('members', ()):
-                    if item['kind'] == 'chapter':
-                        item['body']['word_budget'] = budget(2200, 2000, 2500, '验印完毕后归还案卷')
-                    elif item['kind'] == 'scene':
-                        item['body']['word_budget'] = budget(1500, 1400, 1600, '动作粗估')
-                result.text = json.dumps(data, ensure_ascii=False)
-            elif 'items' in payload:
-                result.text = result.text + '甲' * 1980 + '。\n' + ending
-            elif '章末状态：' in prompt:
-                data = json.loads(result.text)
-                assert payload['material_review']['checks']
-                data['notes'] += '\n章末状态：natural\n章末引句：' + ending + '\n章末理由：归还案卷完成了本章任务'
-                result.text = json.dumps(data, ensure_ascii=False)
-            elif '{"operations"' in prompt:
-                data = json.loads(result.text)
-                for op in data['operations']:
-                    op.setdefault('expected_old', None)
-                result.text = json.dumps(data, ensure_ascii=False)
-            return result
-
-    template_catalog(tmp_path)
-    with Store(tmp_path / 'staged', create=True, test_mode=True) as store:
-        store.init_project('[FAKE] 类型篇幅与原始资料合验')
-        store.add_brief('入井查封条')
-        adopt_story(store, baseline(), {})
-        model = SourceModel('fixture')
-        runtime = replace(config(store), source_driven=True)
-        prefs = {'plot_design': {'length_policy': {'length_mode':'tiered'}, 'length_auto': True}}
-        request = JobRequest('design', budget=Budget(40, 120000, 4000), governance_inputs=prefs)
-        job = start_job(store, request).id
-        assert resume_job(store, job, model, runtime).step == 'plan:book:confirm'
-        assert resume_job(store, job, model, runtime, choose).step == 'plan:chapter:confirm'
-        outcome = resume_job(store, job, model, runtime, choose)
-        assert outcome.status == 'DONE', outcome.reason
-        scene, = store.list('scene')
-        writer = start_job(store, JobRequest('write', scene_ids=[scene.id], budget=Budget(12, 120000, 4000, 0))).id
-        accepted = resume_job(store, writer, model, runtime, author())
-        assert accepted.status == 'DONE', accepted.reason
-        assert store.accepted(scene.id)
+    outline = user_json(model.calls[1])['project_card_reference']['card']['length_preferences']
+    assert outline == {'length_mode': 'tiered', 'target_words': 300000}
+    assert user_json(model.calls[6])['draft']['text'].endswith(ending)
+    assert guidance['meaning'] in model.calls[6][0]['content']
+    continuation = book.decide(FINAL_GATE, 'accept')
+    assert continuation['job']['step'] == FINAL_GATE
+    assert user_json(model.calls[9])['chapter_index'] == 2
+    length = book.app.detail(book.ident)['length_plan']
+    assert 2000 <= length['accepted_words'] <= 2500
+    assert length['minimum_words'] == 200000
+    with pytest.raises(ValueError, match='全书篇幅'):
+        verify_finish_length(length)
 
 
 def test_ai_selects_one_available_tier_without_inheriting_a_legacy_custom_target(tmp_path):

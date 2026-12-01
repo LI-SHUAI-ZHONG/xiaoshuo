@@ -98,25 +98,19 @@ def test_unaccepted_candidate_cannot_replace_lifecycle_and_local_event_does_not_
     assert 'foreshadow_reminder' not in (build_continuity_ledger('writing', products, [], context) or {})
 
 
-def test_private_payoff_is_not_given_to_prose_but_approved_scene_check_is():
-    from nw.materials.evidence import writer_checks
-    from test_material_stage_procedures import material, members, output
+def test_current_writer_only_gets_the_disclosed_part_of_a_payoff(tmp_path):
+    from six_step_fixture import CHAPTER, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json, work_items
 
-    procedure = output('promise_process')
-    procedure['observable'] = 'secret-future-payoff'
-    procedure['entries'][0]['observable'] = 'reader-visible-clue'
-    checks = writer_checks({'materials': [material('promise_process')], 'bindings': {},
-        'process_bindings': {'source-id': procedure}, 'material_key': 'scene', 'scene_card_id': 'scene-1',
-        'chapter_index': 1, 'scene_members': members()})
-    project = {'brief': None, 'holder': 'pov', 'facts': [], 'settings': [
-        {'card_id': 'sealed-door', 'kind': 'promise', 'body': {'title': 'Identity of the traitor',
-         'setup': 'author-side planting', 'payoff': 'secret-future-payoff', 'visibility': 'public'}},
-    ], 'material_checks': checks}
-    scene = {'card_id': 'scene-1', 'body': {'pov': 'pov', 'title': '查证'}}
-    result = {item.source: item.text for item in StoryProvider().build(project, scene).items}
-    assert 'card:sealed-door' not in result
-    assert 'reader-visible-clue' in str(result)
-    assert 'secret-future-payoff' not in str(result)
+    clue = '钥匙背后有半枚封条。'
+    hidden = '封条另一半在抄书员家中。'
+    chapter = {**CHAPTER, 'knowledge_boundary': clue,
+               'new_promises': [{'id': 'sealed-door', 'title': '封条', 'setup': clue, 'payoff': hidden}]}
+    book = DesktopBook(tmp_path, RecordingModel(book_replies(chapter=chapter) + chapter_replies()))
+    book.start(chapter_count=1)
+    assert book.cards()['sealed-door']['body']['payoff'] == hidden
+    items = work_items(user_json(book.model.calls[5]))
+    assert clue in str(items)
+    assert 'card:sealed-door' not in items and hidden not in str(items)
 
 
 def test_legacy_scene_links_pin_promise_but_write_only_approved_scene_disclosure(tmp_path):

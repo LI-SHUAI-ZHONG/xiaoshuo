@@ -12,13 +12,36 @@ from nw.book_direction_flow import (CONFIRM as DIRECTION_CONFIRM, GATE_KIND as D
                                     LABEL as DIRECTION_LABEL, PROPOSE as DIRECTION_PROPOSE)
 from nw.length_plan import count_words
 from nw.length_settings import saved_brief_length
-from nw.materials.phase_routes import phase_order
-from nw.materials.step_guard import build_continuity_ledger
-from nw.novel_flow import CHAPTER_OUTLINE_CONFIRM, TERMINAL
+from nw.materials.phase_routes import POLICY
+from nw.novel_flow import TERMINAL
 from nw.novel_store import show_job
+from nw.project_card import PENDING_PROJECT_CARD, project_card_receipt, save_project_card
+from nw.project_paths import BOOK_EXPORT_DIRECTORY
 from nw.studio.api import STAGE_LABELS
 from nw.studio.production_inputs import SLOTS
-from nw.studio.production_design import SCOPE_LABELS, next_design
+from nw.studio.production_design import next_design
+from nw.workflow_v2 import STEP_LABELS_ZH, six_step_overview
+
+
+def _legacy_planning(job: dict) -> bool:
+    return str(job.get('step') or '').startswith('plan:') or any(
+        row['step_key'].startswith('plan:') for row in job['outputs'].get('steps', ())
+    )
+
+
+def _workflow_step(key: str | None) -> str | None:
+    if key in (DIRECTION_PROPOSE, DIRECTION_CONFIRM):
+        return 'book_outline'
+    if not key:
+        return None
+    if key.startswith('sixstep:'):
+        stage = key.split(':')[1]
+        return stage if stage in STEP_LABELS_ZH else None
+    if key.startswith('batch:'):
+        return 'review_and_update'
+    if key.startswith('scene:'):
+        return 'draft_chapter' if key.split(':')[2:3] in (['freeze'], ['write']) else 'review_and_update'
+    return None
 
 
 class ProductionViews:
@@ -101,12 +124,10 @@ class ProductionViews:
             for row in rows:
                 job = show_job(store, row['id'])
                 gate = job.outputs.get('gate')
-                if gate:
-                    method_stage = STAGE_LABELS.get(gate.get('stage', ''), {}).get('zh', gate.get('stage', ''))
+                if gate and not _legacy_planning(asdict(job)):
                     summary = ('全书方向待选择' if gate.get('kind') == DIRECTION_GATE else
-                               '章节卡待确认' if gate.get('kind') in ('chapter_card_approval', 'chapter_outline_approval') else
+                               '章节卡待确认' if gate.get('kind') == 'chapter_card_approval' else
                                '卷纲待确认' if gate.get('scope') == 'volume' else
-                               '方案待选择' if str(job.step).startswith('plan:') else
                                '核心设定变化需确认' if 'core' in str(job.step) else '本章定稿与卡片更新待确认')
                     if type(index := gate.get('chapter_index')) is int:
                         summary = f'第 {index} 章 · {summary}'
@@ -115,39 +136,6 @@ class ProductionViews:
                                    'actions': gate['actions'], 'target': gate,
                                    'summary': summary})
         return {'gates': result}
-
-    @staticmethod
-    def _phase_rows(store: Any) -> list[dict]:
-        rows = store.connection.execute('''SELECT t.id,t.budget_id,t.status,t.validation,t.result_json,t.reason,
-            t.started_at,t.ended_at,json_extract(m.package_json,'$.study_input.stage') AS stage,
-            json_extract(m.package_json,'$.study_input.scope') AS scope,
-            json_extract(m.package_json,'$.study_input.continuity_ledger') AS continuity_ledger
-            FROM task_calls t JOIN input_manifests m ON t.manifest_id=m.id
-            WHERE t.kind='material_work' AND json_type(m.package_json,'$.study_input.stage')='text'
-            ORDER BY t.rowid''').fetchall()
-        return [dict(row) for row in rows]
-
-    @staticmethod
-    def _compiled_stages(store: Any) -> dict[tuple[str, str, str], dict]:
-        rows = store.connection.execute(
-            "SELECT package_json FROM input_manifests WHERE id LIKE 'plan:%:stages' ORDER BY rowid"
-        ).fetchall()
-        compiled: dict[tuple[str, str, str], dict] = {}
-        for row in rows:
-            try:
-                pkg = json.loads(row['package_json'])
-            except (ValueError, TypeError):
-                continue
-            budget_id = (pkg.get('plan_checkpoint') or {}).get('budget_id')
-            scope = pkg.get('scope')
-            session = pkg.get('material_work') or {}
-            if not budget_id or not scope:
-                continue
-            for record in session.get('stages') or []:
-                stage = record.get('stage')
-                if stage:
-                    compiled[(budget_id, scope, stage)] = record
-        return compiled
 
     @staticmethod
     def _direction_node(job: dict, row: dict | None) -> dict:
@@ -166,48 +154,53 @@ class ProductionViews:
                 'kind': 'book_direction', 'label': DIRECTION_LABEL, 'status': status,
                 'output': {'candidates': target.get('candidates', []), 'selected_id': selected}, 'children': []}
 
-    @staticmethod
-    def _chapter_outline_node(job: dict, row: dict | None) -> dict:
-        target = json.loads(row['input_json']) if row else {}
-        choice = json.loads(row['output_json']).get('choice', {}) if row else {}
-        state = {'approve': 'done', 'reject': 'rejected'}.get(choice.get('action'))
-        if state is None:
-            state = 'waiting' if job['status'] == 'WAITING' and target else 'pending'
-        label = f"第 {target['chapter_index']} 章 · 章纲确认" if 'chapter_index' in target else '章纲确认'
-        return {'id': f"{job['id']}:chapter:outline", 'job_id': job['id'], 'scope': 'chapter',
-                'stage': 'chapter_outline', 'label': label, 'status': state, 'children': [],
-                'output': {'members': [target['chapter']], 'event_nodes': target.get('event_nodes', [])}
-                if target else None}
-
     def progress(self, ident: str, *, include_logs: bool = True) -> dict:
         novel = self.db.get(ident)
         project = self.project(novel)
+        branch = novel.get('current_branch', 'main')
         upcoming = None
         can_plan_volume = False
+        route = None
+        gateway_timeout = False
+        awaiting_card = PENDING_PROJECT_CARD in novel['wizard']
+        card_receipt = None
+        card_error = None
         with self.open_store(novel) as store:
+            if awaiting_card and novel['wizard'][PENDING_PROJECT_CARD]:
+                try:
+                    receipt = project_card_receipt(store)
+                    if receipt['sha256'] != novel['wizard'][PENDING_PROJECT_CARD]:
+                        raise ValueError('PROJECT_CARD_REQUIRED: 项目卡已经变化，请重新保存')
+                    card_receipt = receipt
+                except ValueError as exc:
+                    card_error = str(exc)
             job = asdict(show_job(store, novel['job_id'])) if novel['job_id'] else None
-            phases = self._phase_rows(store)
-            compiled_stages = self._compiled_stages(store)
+            if job and job['status'] == 'BLOCKED' and (task_id := job['outputs'].get('task_id')):
+                response = store.connection.execute(
+                    """SELECT json_extract(raw_json,'$.http_status') FROM task_calls
+                       WHERE id=? AND budget_id=? AND finish_reason='error'""",
+                    (task_id, job['id']),
+                ).fetchone()
+                gateway_timeout = bool(response and response[0] == 504)
             model_logs = self.call_logs(store) if include_logs else []
             rows = store.connection.execute('SELECT id,request_json,status FROM novel_jobs ORDER BY rowid').fetchall()
             job_requests = {row['id']: json.loads(row['request_json']) for row in rows}
             checkpoints = {(row['job_id'], row['step_key']): dict(row) for row in store.connection.execute(
-                'SELECT job_id,step_key,input_json,output_json FROM novel_steps WHERE step_key IN (?,?)',
-                (DIRECTION_CONFIRM, CHAPTER_OUTLINE_CONFIRM))}
-            if include_logs and novel['wizard'].get('planning_hierarchy') and novel['status'] != 'done':
-                branch = novel.get('current_branch', 'main')
-                blocked_by_manuscript = branch == 'main' and any(s['accepted_draft_id'] for s in project['scenes'])
-                if not blocked_by_manuscript and (not job or job['status'] in TERMINAL):
-                    route = next_design(store, branch)
-                    can_plan_volume = route['scope'] != 'book'
-                    if not any(s['story_approved_on_branch'] and not s['accepted_draft_id'] for s in project['scenes']):
-                        upcoming = route
+                'SELECT job_id,step_key,input_json,output_json FROM novel_steps WHERE step_key=?',
+                (DIRECTION_CONFIRM,))}
+            if not awaiting_card and project['managed_story'] and novel['status'] != 'done' and (
+                not job or job['status'] in TERMINAL or _legacy_planning(job)
+            ):
+                route = self._job_route(novel, project, store, {})
+                if route['mode'] == 'design':
+                    upcoming = next_design(store, branch)
+                    can_plan_volume = upcoming['scope'] != 'book'
             continuation = None
             serial_health_summary = None
             evolution_alerts_count = 0
             if include_logs:
                 from nw.studio.continuation_views import continuation_signal
-                continuation = continuation_signal(self, novel, project, store, job, upcoming)
+                continuation = continuation_signal(novel, store, upcoming)
                 try:
                     from nw.craft_evolution import list_promotion_proposals
                     from nw.craft_specs import load_all_craft_specs
@@ -236,82 +229,62 @@ class ProductionViews:
             design_jobs = [jobs_by_id.get(row['id']) or asdict(show_job(store, row['id']))
                            for row in reversed(rows)
                            if job_requests.get(row['id'], {}).get('mode') == 'design']
+            plan_results = {
+                row['id']: json.loads(row['result_json']) for row in store.connection.execute('''
+                    SELECT t.id,t.result_json FROM task_calls t JOIN input_manifests m ON m.id=t.manifest_id
+                    WHERE t.validation='VALID' AND m.id LIKE 'sixstep:%'
+                ''')
+            }
         tree = []
         current_branch = novel.get('current_branch', 'main')
         visible_branches = {'main'} if current_branch == 'main' else {'main', current_branch}
-        from nw.materials.creative_workflow import step_label as creative_step_label, step_meta as creative_step_meta, workflow_overview
         for job_row in design_jobs:
             request = job_requests.get(job_row['id'], {})
             if (job_row.get('branch_id') or request.get('branch_id', 'main')) not in visible_branches:
                 continue
             scope = request.get('design_scope', 'chapter')
-            job_steps = {s['step_key']: s for s in job_row['outputs'].get('steps', [])}
+            group = {'book': '开书设计', 'volume': '卷纲设计', 'chapter': '章节卡设计'}
+            if _legacy_planning(job_row):
+                tree.append({'id': f"{job_row['id']}:archive", 'label': '旧版规划记录',
+                             'status': 'archived', 'children': []})
+                continue
+            stages = {
+                'book': ('book_outline', 'story_cards', 'volume_outline', 'chapter_card'),
+                'volume': ('volume_outline',), 'chapter': ('chapter_card',),
+            }.get(scope, ('chapter_card',))
             six_nodes = []
-            if scope == 'book':
-                if request.get('direction_review'):
-                    dir_node = self._direction_node(job_row, checkpoints.get((job_row['id'], DIRECTION_CONFIRM)))
-                    dir_node['label'] = '1. 定方向（选择书纲方向）'
-                    six_nodes.append(dir_node)
-                for step_key, label in (
-                    ('sixstep:book_outline', '1. 写书纲'),
-                    ('sixstep:story_cards', '2. 建世界卡和人物卡'),
-                    ('sixstep:volume_outline:1', '3. 写卷纲'),
-                    ('sixstep:chapter_card:1', '4. 写第 1 章章节卡'),
-                ):
-                    st = job_steps.get(step_key)
-                    status = 'done' if (st and st['status'] == 'DONE') else ('running' if (st and st['status'] == 'STARTED') else ('done' if job_row['status'] == 'DONE' else 'pending'))
-                    six_nodes.append({
-                        'id': f"{job_row['id']}:{step_key}",
-                        'stage': step_key,
-                        'label': label,
-                        'status': status,
-                        'scope': scope,
-                        'output': st.get('output') if st else None,
-                        'children': [],
-                    })
-                tree.append({
-                    'id': f"{job_row['id']}:book",
-                    'label': '开书设计稿（步骤 1–4）',
-                    'scope': 'book',
-                    'status': 'done' if job_row['status'] == 'DONE' else job_row['status'].lower(),
-                    'children': six_nodes,
-                })
-            elif scope == 'volume':
-                st = next((v for k, v in job_steps.items() if k.startswith('sixstep:volume_outline')), None)
-                six_nodes.append({
-                    'id': f"{job_row['id']}:volume_outline",
-                    'stage': 'volume_outline',
-                    'label': '3. 写卷纲',
-                    'status': 'done' if (job_row['status'] == 'DONE' or (st and st['status'] == 'DONE')) else job_row['status'].lower(),
-                    'scope': 'volume',
-                    'output': st.get('output') if st else None,
-                    'children': [],
-                })
-                tree.append({
-                    'id': f"{job_row['id']}:volume",
-                    'label': '卷纲设计（步骤 3）',
-                    'scope': 'volume',
-                    'status': 'done' if job_row['status'] == 'DONE' else job_row['status'].lower(),
-                    'children': six_nodes,
-                })
-            else:
-                st = next((v for k, v in job_steps.items() if k.startswith('sixstep:chapter_card')), None)
-                six_nodes.append({
-                    'id': f"{job_row['id']}:chapter_card",
-                    'stage': 'chapter_card',
-                    'label': '4. 写章节卡（通过后直进正文）',
-                    'status': 'done' if (job_row['status'] == 'DONE' or (st and st['status'] == 'DONE')) else job_row['status'].lower(),
-                    'scope': 'chapter',
-                    'output': st.get('output') if st else None,
-                    'children': [],
-                })
-                tree.append({
-                    'id': f"{job_row['id']}:chapter",
-                    'label': '章节卡设计（步骤 4）',
-                    'scope': 'chapter',
-                    'status': 'done' if job_row['status'] == 'DONE' else job_row['status'].lower(),
-                    'children': six_nodes,
-                })
+            if scope == 'book' and request.get('direction_review'):
+                dir_node = self._direction_node(job_row, checkpoints.get((job_row['id'], DIRECTION_CONFIRM)))
+                dir_node['label'] = '1. 选定全书方向'
+                six_nodes.append(dir_node)
+            for stage in stages:
+                stage_steps = [row for row in job_row['outputs'].get('steps', ())
+                               if _workflow_step(row['step_key']) == stage and row['step_key'].startswith('sixstep:')]
+                card = job_row['outputs'].get(stage)
+                output = {'members': [card]} if isinstance(card, dict) and 'kind' in card else None
+                if output is None:
+                    for row in reversed(stage_steps):
+                        parsed = plan_results.get(row['output'].get('task_id'))
+                        if not isinstance(parsed, dict) or 'kb_query' in parsed:
+                            continue
+                        if stage == 'story_cards':
+                            output = {'members': [{'kind': kind, 'body': body}
+                                                  for kind in ('world', 'character')
+                                                  for body in parsed.get(f'{kind}_cards', ())]}
+                        else:
+                            kind = {'book_outline': 'plot', 'volume_outline': 'volume', 'chapter_card': 'chapter'}[stage]
+                            output = {'members': [{'kind': kind, 'body': parsed}]}
+                        break
+                job_status = job_row['status']
+                state = 'done' if job_status == 'DONE' or output else 'pending'
+                if stage_steps and _workflow_step(job_row.get('step')) == stage and job_status in ('BLOCKED', 'WAITING'):
+                    state = job_status.lower()
+                elif stage_steps and stage_steps[-1]['status'] == 'STARTED' and job_status == 'RUNNING':
+                    state = 'running'
+                six_nodes.append({'id': f"{job_row['id']}:{stage}", 'stage': stage, 'label': STEP_LABELS_ZH[stage],
+                                  'status': state, 'scope': scope, 'output': output, 'children': []})
+            tree.append({'id': f"{job_row['id']}:{scope}", 'label': group.get(scope, '章节卡设计'),
+                         'scope': scope, 'status': job_row['status'].lower(), 'children': six_nodes})
         for chapter in project['chapters']:
             children = []
             chapter_scenes = [row for row in project['scenes'] if row['chapter_id'] == chapter['id']]
@@ -338,35 +311,58 @@ class ProductionViews:
         if novel['status'] != 'done':
             percentage = min(99, percentage)
         runtime = novel['runtime_status']
-        if job and runtime not in ('CONFIG_REQUIRED', 'PAUSED', 'PAUSING', 'BLOCKED'):
+        if job and runtime not in ('CONFIG_REQUIRED', 'PAUSED', 'PAUSING', 'BLOCKED') and not (
+            runtime == 'RUNNING' and job['status'] == 'READY'
+        ):
             runtime = job['status']
-        current_job_req = job_requests.get(job['id'], {}) if job else {}
-        current_creative = bool(current_job_req.get('creative_workflow'))
-        current_scope = current_job_req.get('design_scope', 'chapter')
-        current_step = job.get('step') if job else None
-        if current_step in (DIRECTION_PROPOSE, DIRECTION_CONFIRM):
-            current_step = '全书方向与故事大纲' if current_creative else DIRECTION_LABEL
-        elif current_step == CHAPTER_OUTLINE_CONFIRM:
-            current_step = '章纲确认'
-        active = next((row for row in reversed(phases) if job and row['budget_id'] == job['id']
-                       and row['status'] == 'STARTED'), None)
-        if active and runtime == 'RUNNING':
-            current_step = (creative_step_label(active.get('scope') or current_scope, active['stage'],
-                                                fallback=STAGE_LABELS[active['stage']]['zh'])
-                            if current_creative else STAGE_LABELS[active['stage']]['zh'])
-        blocked_design = None
-        if job and runtime == 'BLOCKED':
-            blocked = job['outputs'].get('blocked_design', {})
-            if blocked.get('stage') in STAGE_LABELS:
-                current_step = (creative_step_label(blocked.get('scope') or current_scope, blocked['stage'],
-                                                    fallback=STAGE_LABELS[blocked['stage']]['zh'])
-                                if current_creative else STAGE_LABELS[blocked['stage']]['zh'])
-                blocked_design = blocked
+        gates = [gate for gate in self.gates(ident)['gates'] if gate['branch_id'] == branch]
+        next_action = {'kind': 'run', 'label': '继续制作'}
+        active_key = job.get('step') if job else None
+        if job and runtime == 'RUNNING' and job['outputs'].get('steps'):
+            active_key = job['outputs']['steps'][-1]['step_key']
+        active_stage = _workflow_step(active_key)
+        if not active_stage and job and not route:
+            req = job_requests[job['id']]
+            active_stage = (
+                {'book': 'book_outline', 'volume': 'volume_outline', 'chapter': 'chapter_card'}.get(req.get('design_scope'))
+                if req['mode'] == 'design' else 'draft_chapter' if req['mode'] == 'write' else 'review_and_update'
+            )
+        if route:
+            active_stage = (
+                {'book': 'book_outline', 'volume': 'volume_outline', 'chapter': 'chapter_card'}[route['scope']]
+                if route['mode'] == 'design' else 'draft_chapter' if route['mode'] == 'write' else 'review_and_update'
+            )
+            label = upcoming['label'] if upcoming else (
+                '开始写正文' if route['mode'] == 'write' else '继续审稿'
+            )
+            next_action['label'] = label
+        if job and _legacy_planning(job):
+            next_action['label'] = '按六步流程继续'
+        active_gate = next((gate for gate in gates if job and gate['job_id'] == job['id']), None)
+        if awaiting_card:
+            runtime = 'PROJECT_CARD_SAVED' if card_receipt else 'PROJECT_CARD_REQUIRED'
+            next_action = {'kind': 'project_card', 'label': '查看项目卡保存结果' if card_receipt else '重新保存项目卡'}
+        elif novel['status'] == 'done':
+            next_action = {'kind': 'none', 'label': '已完稿'}
+        elif runtime in ('RUNNING', 'PAUSING'):
+            next_action = {'kind': 'none', 'label': '正在制作' if runtime == 'RUNNING' else '正在暂停'}
+        elif active_gate and runtime == 'WAITING':
+            kind = active_gate['target'].get('kind')
+            label = ('选择全书方向' if kind == DIRECTION_GATE else
+                     '确认章节卡' if kind == 'chapter_card_approval' else '确认定稿并更新卡片')
+            next_action = {'kind': 'confirm', 'label': label, 'gate_id': active_gate['id']}
+        elif runtime == 'CONFIG_REQUIRED':
+            next_action = {'kind': 'configure', 'label': '配置模型'}
+        elif runtime == 'BLOCKED' and not route:
+            next_action = {'kind': 'retry', 'label': '重试当前步骤'}
+        current_step = STEP_LABELS_ZH.get(active_stage)
         logs = self.db.timeline(ident)['events'][-100:] if include_logs else []
         if include_logs:
             logs.extend(model_logs)
             logs.sort(key=lambda row: row['ts'])
-        raw_reason = novel['reason'] or (job.get('reason') if job else None)
+        raw_reason = card_error or novel['reason'] or (job.get('reason') if job else None)
+        if gateway_timeout and runtime == 'BLOCKED':
+            raw_reason = 'MODEL_GATEWAY_TIMEOUT: HTTP 504'
         author_reason = None
         if raw_reason:
             from nw.studio.author_shell import translate_error
@@ -374,14 +370,15 @@ class ProductionViews:
         return {'novel_id': ident, 'status': runtime, 'novel_status': novel['status'], 'job': job,
                 'branch_id': novel.get('current_branch', 'main'),
                 'main_revision': next((row['head_revision'] for row in project['branches'] if row['id'] == 'main'), None),
-                'current_step': current_step, 'blocked_design': blocked_design, 'progress': percentage, 'tree': tree,
-                'creative_workflow': bool(novel['wizard'].get('creative_workflow')),
-                'workflow_overview': workflow_overview(),
+                'current_step': current_step, 'current_stage': active_stage, 'next_action': next_action,
+                **({'project_card': card_receipt} if awaiting_card else {}),
+                'progress': percentage, 'tree': tree,
+                'creative_workflow': True, 'workflow_policy': POLICY, 'workflow_overview': six_step_overview(),
                 'next_design': upcoming, 'can_plan_volume': can_plan_volume,
                 **({'continuation': continuation} if continuation is not None else {}),
                 **({'serial_health_summary': serial_health_summary} if serial_health_summary is not None else {}),
                 'evolution_alerts_count': evolution_alerts_count,
-                'gates': self.gates(ident)['gates'], 'words': words, 'connection': True,
+                'gates': gates, 'words': words, 'connection': True,
                 'reason': raw_reason,
                 **({'author_reason': author_reason} if author_reason is not None else {}),
                 'logs': logs[-100:]}
@@ -426,37 +423,8 @@ class ProductionViews:
     def timeline(self, ident: str) -> dict:
         if self._repo_writable():
             self.sync_history(ident)
-            self.sync_adoptions(ident)
             self._wake_repo()
         return self.db.timeline(ident)
-
-    def sync_adoptions(self, ident: str) -> None:
-        """Count only choices present in accepted design and its passing draft review."""
-        from nw.materials.evidence import scene_materials
-        from nw.studio import catalog
-        novel = self.db.get(ident)
-        project = self.studio.project_overview(novel['project_dir'])
-        selected = {row['option_key'] for row in novel['wizard'].get('choices', [])}
-        options = catalog.option_map()
-        with self.open_store(novel) as store:
-            for scene in project['scenes']:
-                if not scene['accepted_draft_id'] or not scene['story_approved_on_main']:
-                    continue
-                review = self.review_for_draft(store, scene['id'], scene['accepted_draft_id'])
-                if not review or review['result'].get('recommendation') != 'pass':
-                    continue
-                design = scene_materials(store, scene['id'])
-                stages = design.get('work_session', {}).get('stages', []) if design else []
-                type_product = next((row['products'] for row in stages if row['stage'] == 'type_selection'), {})
-                used = {row.get('id') for row in type_product.get('selection', []) if isinstance(row, dict)}
-                # project_config is the author's preference, not evidence of use.
-                # Only an actual selected product or an explicit passing material
-                # check can increment the reviewed adoption count.
-                keys = {key for key in selected if key in options and options[key]['id'] in used}
-                keys.update(check['option_key'] for check in review['result'].get('material_checks', [])
-                            if check.get('option_key') in selected and check.get('status') == 'pass')
-                if keys:
-                    self.library.record_adoption(ident, scene['id'], sorted(keys), review['run_id'])
 
     def quality(self, ident: str, scene: str = '') -> dict:
         novel = self.db.get(ident)
@@ -465,27 +433,11 @@ class ProductionViews:
             scene = next((row['id'] for row in project['scenes'] if row['in_branch_workbench']), '')
         result = {'scene_id': scene or None, 'review': None, 'guards': [], 'materials': [], 'metrics': {}}
         with self.open_store(novel) as store:
-            phases = self._phase_rows(store)
-            active_phases = [row for row in phases if not novel.get('job_id') or row['budget_id'] == novel['job_id']]
-            products = {row['stage']: {'products': (json.loads(row['result_json']) or {}).get('products', {})}
-                        for row in active_phases if row['validation'] == 'VALID'}
-            if scene:
-                from nw.materials.evidence import scene_materials
-                design = scene_materials(store, scene)
-                session = design.get('work_session', {}) if design else {}
-                products = {row['stage']: row for row in session.get('stages', [])}
-            if products:
-                ledger = build_continuity_ledger('expression_design', products, [], {}) or {}
-                for key in ('character_voice_guard', 'foreshadow_reminder', 'multi_char_guard'):
-                    if ledger.get(key):
-                        result['guards'].append({'kind': key, 'detail': ledger[key], 'severity': 'info'})
-            current_phases = {(row['scope'], row['stage']): row for row in phases if row['budget_id'] == novel['job_id']}
-            for row in current_phases.values() if not scene else ():
-                if row['reason'] and row['validation'] != 'VALID':
-                    result['guards'].append({'kind': 'step_guard', 'detail': row['reason'], 'severity': 'error'})
-            if scene and novel['job_id']:
+            if novel['job_id']:
                 job = show_job(store, novel['job_id'])
-                if job.status == 'BLOCKED' and scene in str(job.step) and job.reason != 'AUTHOR_PAUSED':
+                if (job.status == 'BLOCKED' and job.reason != 'AUTHOR_PAUSED'
+                        and (not scene or scene in str(job.step))
+                        and not _legacy_planning(asdict(job))):
                     result['guards'].append({'kind': 'step_guard', 'detail': job.reason, 'severity': 'error'})
             if scene:
                 store.get('scene', scene)
@@ -493,7 +445,7 @@ class ProductionViews:
                 drafts = store.drafts(scene)
                 scene_row = next(row for row in project['scenes'] if row['id'] == scene)
                 from nw.studio.cast_view import scene_cast_view
-                if cast := scene_cast_view(store, design, scene_row):
+                if cast := scene_cast_view(store, scene_row):
                     result['cast'] = cast
                 draft_id = scene_row['latest_draft_id']
                 accepted_id = scene_row['accepted_draft_id']
@@ -508,7 +460,7 @@ class ProductionViews:
                         result['length_feedback'] = review['result']['length_feedback']
                     if review['result'].get('chapter_break'):
                         result['chapter_break'] = review['result']['chapter_break']
-                # 17 State extraction & fact-review ledger for the active draft on current branch.
+                # State extraction and fact review for the active draft.
                 delta_info = None
                 fact_findings: list[dict] = []
                 if draft_id:
@@ -546,14 +498,6 @@ class ProductionViews:
                             card_body = {**card_body, **resolved['body']}
                     except Exception:
                         pass
-                mkey = design.get('material_key') if design else None
-                stages_by_name = {row['stage']: row.get('products', {}) for row in session.get('stages', [])} if design else {}
-                anchor_beats = [b for b in stages_by_name.get('anchor_design', {}).get('beats', ())
-                                if isinstance(b, dict) and (not mkey or b.get('scene') == mkey)]
-                expr_guidance = [g for g in stages_by_name.get('expression_design', {}).get('guidance', ())
-                                 if isinstance(g, dict) and (not mkey or g.get('scene') == mkey)]
-                bind_guidance = [g for g in stages_by_name.get('bind_scope', {}).get('method_guidance', ())
-                                 if isinstance(g, dict) and (not mkey or g.get('scene') == mkey)]
                 from nw.studio.craft_materials import craft_profile_for_types
                 try:
                     cprof = craft_profile_for_types(novel['wizard'].get('genre_ids') or ())
@@ -562,39 +506,38 @@ class ProductionViews:
                 result['writing_contract'] = {
                     'title': card_body.get('title', ''),
                     'pov': card_body.get('pov', ''),
+                    'time_and_span': card_body.get('time_and_span', ''),
+                    'location': card_body.get('location', ''),
                     'goal': card_body.get('goal', ''),
                     'conflict': card_body.get('conflict', ''),
+                    'chapter_synopsis': card_body.get('chapter_synopsis', ''),
+                    'plot_beats': list(card_body.get('plot_beats', ())) if isinstance(card_body.get('plot_beats'), list) else [],
+                    'arc_beat': card_body.get('arc_beat', ''),
                     'allowed_disclosure': card_body.get('allowed_disclosure', ''),
                     'characters': list(card_body.get('characters', ())) if isinstance(card_body.get('characters'), list) else [],
-                    'anchor_beats_count': len(anchor_beats),
-                    'expression_guidance_count': len(expr_guidance),
-                    'method_guidance_count': len(bind_guidance),
-                    'anchor_beats': list(anchor_beats[:8]),
-                    'expression_guidance': list(expr_guidance[:8]),
-                    'method_guidance': list(bind_guidance[:8]),
                     'writer_review_focus': cprof['craft_profile']['writer_review_focus'],
                     'acceptance_focus': cprof['craft_profile']['acceptance_focus'],
                 }
-                # 15–17 live execution status for this scene's current draft.
+                # Writing and review status for this scene.
                 rec = review['result'].get('recommendation') if review else None
                 hard_count = sum(1 for f in fact_findings if f.get('severity') == 'hard')
                 is_accepted = bool(draft_id and accepted_id == draft_id)
                 if not draft_id:
-                    stage_label = '15 待写作'
+                    stage_label = '待写正文'
                 elif is_accepted:
-                    stage_label = '17 已接受入库'
+                    stage_label = '已定稿入库'
                 elif is_manual and not review:
-                    stage_label = '15 手动修改待独立审稿'
+                    stage_label = '手动修改待审稿'
                 elif not review:
-                    stage_label = '16 待独立审稿'
+                    stage_label = '待独立审稿'
                 elif rec != 'pass':
-                    stage_label = '16 审稿未通过待修订'
+                    stage_label = '审稿要求修订'
                 elif not delta_info:
-                    stage_label = '17 审稿通过待提取状态'
+                    stage_label = '审稿通过，待更新状态'
                 elif hard_count:
-                    stage_label = f'17 事实复核受阻（{hard_count} 项硬问题）'
+                    stage_label = f'事实复核受阻（{hard_count} 项硬问题）'
                 else:
-                    stage_label = '17 已提取状态待批次接受'
+                    stage_label = '待确认定稿与状态更新'
                 result['draft_status'] = {
                     'draft_id': draft_id,
                     'accepted_draft_id': accepted_id,
@@ -733,7 +676,8 @@ class ProductionViews:
         branch = novel.get('current_branch', 'main')
         if branch != 'main':
             label += '-候选-' + self._export_label(branch)
-        path = store.data_file('成品', f'{label}.{fmt}')
+        save_project_card(store, novel['wizard'])
+        path = store.data_file(BOOK_EXPORT_DIRECTORY, f'{label}.{fmt}')
         path.parent.mkdir(exist_ok=True)
         # A download and its on-disk copy represent the same accepted set of scenes.
         staged = NamedTemporaryFile('w', encoding='utf-8', newline='', dir=path.parent,

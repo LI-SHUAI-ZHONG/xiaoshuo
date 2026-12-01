@@ -88,8 +88,11 @@ class ProductionStore:
         return True
 
     def update(self, ident: str, **fields: Any) -> None:
-        if not fields or set(fields) - {'status', 'job_id', 'runtime_status', 'reason', 'finished_at', 'current_branch', 'project_id'}:
+        if not fields or set(fields) - {'status', 'job_id', 'runtime_status', 'reason', 'finished_at',
+                                      'current_branch', 'project_id', 'wizard'}:
             raise ValueError('无效的制作状态更新')
+        if 'wizard' in fields:
+            fields['wizard_json'] = canonical(fields.pop('wizard'))
         fields['updated_at'] = now()
         with self.connect() as db:
             db.execute('UPDATE novels SET ' + ','.join(f'{key}=?' for key in fields) + ' WHERE id=?',

@@ -285,94 +285,32 @@ def test_targeted_decomp_all_4_tracks_auto_collect_isolated_craft_fingerprints(t
         assert pub_fps[dom]['id'] in wiz['craft_specs'][dom]['fingerprint_ids']
 
 
-def test_step_scoped_injection_budgets_and_lightweight_15_writer_16_review(tmp_path):
-    workspace = tmp_path / 'ws'
-    cfg_path = tmp_path / 'studio.config.toml'
-    cfg_path.write_text('[model]\nprovider="ollama"\nbase_url="http://127.0.0.1:11434"\nmodel="mock"\ntimeout=60\n', encoding='utf-8')
-    service = StudioService(workspace, config_path=cfg_path)
-    lib = LibraryService(workspace)
-    prod = ProductionService(service, lib)
-    ident = 'step-scoped-novel'
-    proj_dir = 'novel-scoped'
-    wiz = freeze_wizard({
-        'design_mode': 'auto',
-        'genre_ids': ['GENRE_XIANXIA'],
-        'length_mode': 'tiered',
-        'target_words': 500_000,
-        'creative_workflow': True,
-        'planning_hierarchy': True,
-    }, lib)
-    prod.db.add(ident, proj_dir, '问剑长阶', wiz)
-    with prod.open_store({'project_dir': proj_dir}, create=True) as store:
-        project = store.init_project('问剑长阶')
-        prod.db.update(ident, project_id=project.id)
-        for dom, sp in wiz['craft_specs'].items():
-            save_craft_spec(store, dom, sp)
+def test_current_design_prose_and_review_receive_scoped_craft_references(tmp_path):
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies, chapter_replies, user_json, work_items
 
-        specs = load_all_craft_specs(store)
-        dir_summary = build_direction_specs_summary(specs)
-        assert dir_summary and len(dir_summary) <= 300
-        assert all(k in dir_summary for k in ('世界：', '人物：', '剧情节奏：', '语感：'))
+    model = RecordingModel(book_replies() + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    book.start(genre_ids=['GENRE_XIANXIA'], length_mode='tiered', target_words=500000)
 
-        # Verify strict Step-Scoped Injection Matrix and hard char caps via governance()
-        gov = governance(wiz, library=lib, store=store, scope='book')
-        assert gov['world_design']['craft_spec']['domain'] == 'world'
-        assert len(gov['world_design']['craft_spec']['prompt_block']) <= 900
-        assert gov['action_design']['craft_spec']['domain'] == 'world'
-        assert len(gov['action_design']['craft_spec']['prompt_block']) <= 260
-        assert gov['character_design']['craft_spec']['domain'] == 'cast'
-        assert len(gov['character_design']['craft_spec']['prompt_block']) <= 900
-        assert gov['static_relations']['craft_spec']['domain'] == 'cast'
-        assert len(gov['static_relations']['craft_spec']['prompt_block']) <= 400
-        assert gov['plot_design']['craft_spec']['domain'] == 'plot_pacing'
-        assert len(gov['plot_design']['craft_spec']['prompt_block']) <= 1100
-        assert '50 万字中长篇档' in gov['plot_design']['craft_spec']['prompt_block']
-        assert gov['event_design']['craft_spec']['domain'] == 'plot_pacing'
-        assert len(gov['event_design']['craft_spec']['prompt_block']) <= 340
-        assert gov['scene_design']['craft_spec']['domain'] == 'plot_pacing'
-        assert len(gov['scene_design']['craft_spec']['prompt_block']) <= 340
-        # Zero cross-domain leakage into wrong stages
-        assert 'craft_spec' not in gov.get('type_selection', {})
+    outline, setting, volume, chapter = [user_json(call) for call in model.calls[1:5]]
+    summary = outline['craft_specs_summary']
+    assert len(summary) <= 300 and all(label in summary for label in ('世界：', '人物：', '剧情节奏：'))
+    assert len(outline['craft_plot_pacing_spec']['prompt_block']) <= 1100
+    assert '50 万字中长篇档' in outline['craft_plot_pacing_spec']['prompt_block']
+    assert len(volume['craft_plot_pacing_spec']['prompt_block']) <= 1100
+    assert len(setting['craft_world_spec']['prompt_block']) <= 900
+    assert len(setting['craft_cast_spec']['prompt_block']) <= 900
+    assert len(setting['craft_relations_spec']['prompt_block']) <= 400
+    assert len(chapter['craft_pacing_spec']['prompt_block']) <= 340
 
-        # Verify Step 15 Writer stays lightweight: ONLY voice-spec + compact 2-3 line scene-beat (<=150 chars), ZERO world/cast dumps!
-        store.add_brief('宗门查账', '受限POV')
-        ch = store.add_chapter(1, '雨夜山门')
-        sc_card = add_card(store, 'sc1', 'scene', {
-            'title': '雨夜试探对峙',
-            'goal': '陆清河试探执事口风',
-            'conflict': '执事拿门规压人',
-            'pov': 'lu', 'characters': ['lu'], 'story_time': '1', 'visibility': 'public',
-        })
-        lu_card = add_card(store, 'lu', 'character', {'name': '陆清河', 'role': '主角', 'want': '查账', 'visibility': 'public'})
-        d_sc = decide_card(store, sc_card, 'approved', 'ok')
-        d_lu = decide_card(store, lu_card, 'approved', 'ok')
-        adopt_story(store, baseline(card_refs=[
-            {**asdict(sc_card), 'decision_id': d_sc.id},
-            {**asdict(lu_card), 'decision_id': d_lu.id},
-        ]), {})
-        sc = store.add_scene(ch.id, 1, json.dumps({'story': {'scene_ref': {'card_id': 'sc1', 'version': 1}, 'story_order': 1}}))
-
-        work = build_story_context(store, sc.id, StoryScope('main', 0, 1, {'card_id': 'sc1', 'version': 1}), 120000)
-        sources = {item['source'] for item in work.package['items']}
-        assert 'voice-spec' in sources
-        assert 'scene-beat' in sources
-        assert 'world-spec' not in sources and 'cast-spec' not in sources
-        beat_item = next(item for item in work.package['items'] if item['source'] == 'scene-beat')
-        beat_payload = json.loads(beat_item['text'])
-        assert len(beat_payload['beat_hint']) <= 150
-        assert '章尾落点' in beat_payload['beat_hint']
-
-        # Verify Step 16 Review receives compact same-source redlines across pillars (<=450 chars guard)
-        guard_text = build_review_craft_guards(work.package, specs=specs, max_chars=450)
-        assert len(guard_text) <= 450
-        assert '本书语感防漂移验收' in guard_text
-        assert '剧情节奏防漂移' in guard_text
-        rev_msgs, _ = draft_messages(
-            work.package, 'review', draft_for(store, sc.id, '正文草稿'), None, None, '', (),
-            genre_ids=['GENRE_XIANXIA'], craft_specs=specs,
-        )
-        assert '本书语感防漂移验收' in rev_msgs[0]['content']
-        assert '剧情节奏防漂移' in rev_msgs[0]['content']
+    items = work_items(user_json(model.calls[5]))
+    assert {'voice-spec', 'scene-beat', 'card:ferry', 'card:ren'} <= set(items)
+    assert not {'world-spec', 'cast-spec'} & items.keys()
+    beat = json.loads(items['scene-beat'])
+    assert len(beat['beat_hint']) <= 150
+    review = model.calls[6][0]['content']
+    for focus in ('剧情节奏防漂移', '世界规则防漂移', '人物行为防漂移'):
+        assert focus in review
 
 
 def test_http_craft_specs_endpoints_and_length_tier_auto_sync(tmp_path):

@@ -99,32 +99,14 @@ def test_cannot_borrow_authority_from_other_cards_or_world_output() -> None:
     assert approved_advancement(_card(RULES_IN_USE['C00099'], '本作不采用这一规则。'), 'C00099') is None
 
 
-def test_adopted_gate_and_parallel_conditions_cannot_be_rewritten_on_handoff() -> None:
-    from nw.materials.semantic_handoff import handoffs_for
-    from nw.materials.world_network import validate_world_network_use
-    from test_material_world_network import _case, _record, _world
+def test_approved_threshold_and_parallel_conditions_stay_together_in_chapter_input(tmp_path):
+    from six_step_fixture import DesktopBook, RecordingModel, user_json, world_replies
 
-    source, _, value, products, context = _case()
-    edge = {'source': '12.10_临界值', 'target': '15.1_进阶条件', 'type': '约束', 'condition': '临界值是进阶条件'}
-    raw = {**edge, 'id': 'C00099', 'generated_from_static': True, 'valid_types': ['悬疑'],
-           'condition': edge['condition'] + '；且当前故事明确采用该静态关系'}
-    source['source']['key'] = raw['id']
     rule = '灵压达到 30 灵格才可进入凝印期。'
     limits = '还须通过验标，门槛只适用于持证衡灵者。'
-    context['world_advancement_policy'] = POLICY
-    context['approved_cards'] = [_world(rule, limits)]
-    context['world_network_bases']['dynamic-demo']['edge'] = edge
-    body = value['members'][0]['body']
-    body.update(rule=rule, limits=limits)
-
-    validate_world_network_use(source, raw, value, products, context)
-    [delivery] = handoffs_for('plot_design', {'world_design': _record('world_design', value)})
-    assert delivery['actual_inputs'] == [{'path': '/members/0/body/rule', 'value': rule},
-                                         {'path': '/members/0/body/limits', 'value': limits}]
-
-    body['rule'] = rule.replace('30', '20')
-    with pytest.raises(ValueError, match='complete approved requirements and applicability limits'):
-        validate_world_network_use(source, raw, value, products, context)
-    body.update(rule=rule, limits='门槛只适用于持证衡灵者。')
-    with pytest.raises(ValueError, match='complete approved requirements and applicability limits'):
-        validate_world_network_use(source, raw, value, products, context)
+    data = {'rule': rule, 'limits': limits}
+    model = RecordingModel(world_replies(data))
+    book = DesktopBook(tmp_path, model)
+    book.start(chapter_count=1)
+    [world] = user_json(model.calls[4])['world_cards']
+    assert {key: world[key] for key in data} == data

@@ -37,7 +37,8 @@ def test_unconfigured_api_honors_isolated_workspace_for_studio_and_cli(tmp_path)
     studio = StudioService(config_path=config)
     assert studio.workspace == studio.projects_root == tmp_path / 'isolated'
     assert studio.ledger_path == studio.workspace / 'materials' / 'F2_统一问题台账.jsonl'
-    assert studio._get_desk() is None and studio._get_ledger() == []
+    assert not studio.pipeline_blueprint()['material_index_ready']
+    assert studio._get_ledger() == []
     studio.ledger_path.parent.mkdir()
     studio.ledger_path.write_text('{"status":"open","source":"隔离资料"}\n', encoding='utf-8')
     assert studio._get_ledger()[0]['source'] == '隔离资料'

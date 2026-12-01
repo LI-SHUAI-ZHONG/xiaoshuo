@@ -4,16 +4,13 @@ import {lengthSummary} from './LengthPlan.js';
 import {slotName} from './WizardStep.js';
 
 const stageNames = {
-  type_selection:'立项类型契约（自动冻结）', type_adaptation:'多类型融合适配（单类型自动）', world_design:'世界规则定稿',
-  character_design:'核心人物定稿', static_relations:'人物关系张力', plot_design:'故事大纲与卷章切分',
-  event_design:'本章事件链', action_design:'行动博弈与代价', scene_design:'场景卡与POV',
-  state_transition:'场内状态变化', state_propagation:'状态连锁传播', anchor_design:'具象动作锚点',
-  expression_design:'叙述与表达指导', bind_scope:'可写场景工作包',
+  book_outline:'定方向、写书纲', story_cards:'建世界卡和人物卡',
+  volume_outline:'写卷纲', chapter_card:'写章节卡', draft_chapter:'写正文', review_and_update:'审稿、更新',
 };
 const scopeNames = {book:'全书', volume:'卷纲', chapter:'章场', scene:'场景'};
-const stages = keys => keys.map(key => stageNames[key] || key).join('、');
-const location = ({scope, stage, scope_name, stage_name}) =>
-  [scope_name || scopeNames[scope], stage_name || stageNames[stage] || stage].filter(Boolean).join(' · ');
+const stages = (keys = []) => keys.map(key => stageNames[key]).filter(Boolean).join('、');
+const location = ({scope, stage, scope_name}) =>
+  [scope_name || scopeNames[scope], stageNames[stage]].filter(Boolean).join(' · ');
 
 function methodLink(method) {
   const label = esc(method.title || method.id);
@@ -32,9 +29,8 @@ function preferenceDetails(row) {
   const locator = [source.file, source.section || (source.original_line ? `原行 ${source.original_line}` : '')]
     .filter(Boolean).join(' · ');
   return `<details class="details"><summary>${esc(slotName(row.slot))} · ${esc(row.name || row.id)}</summary>
-    <p class="muted">负责步骤　${esc(stages(row.stages))}</p>
+    <p class="muted">本书参考${stages(row.stages) ? ` · ${esc(stages(row.stages))}` : ''}</p>
     ${row.meaning ? `<p class="prose">${esc(row.meaning)}</p>` : ''}
-    ${row.step_use ? `<p class="prose">${esc(row.step_use)}</p>` : ''}
     ${locator ? `<p class="muted">来源　${esc(locator)}</p>` : ''}</details>`;
 }
 
@@ -64,7 +60,7 @@ export function creationPlan(plan, wizard) {
           ? location(use) + '（' + use.conditions.join('、') + '）' : location(use)).join('、'))}</p></div>`).join('')}
     </section>` : ''}
     ${recommendations.length ? `<section class="method-section stack"><h4>AI 自动推荐候选</h4>
-      <p class="muted">这里记录立项时核定的候选版本。采用结果以相应步骤的设计和使用回执为准。</p>
+      <p class="muted">这里记录立项时核定的候选版本。模型在相应步骤按需参考。</p>
       ${recommendations.map(row => `<div><p><strong>${esc(slotName(row.slot))}</strong> · ${esc(location(row))}</p>
         <p>${row.candidates.map(methodLink).join('、')}</p></div>`).join('')}
     </section>` : ''}`;

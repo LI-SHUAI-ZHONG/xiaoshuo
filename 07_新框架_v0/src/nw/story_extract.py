@@ -7,6 +7,8 @@ from nw.call_control import model_settings
 from nw.config import Config, resolve_stage_runtime
 from nw.llm.base import LLMProvider
 from nw.materials.steps.state_extract import MATERIAL as STATE_EXTRACT_MATERIAL
+from nw.materials.phase_routes import REFERENCE_READING
+from nw.step_materials_reader import step_reading_prompt
 from nw.materials.narration_review import check_state_audience
 
 from nw.store import Store
@@ -79,14 +81,21 @@ def freeze_delta_input(store: Store, draft_id: str, scope: dict, settings: dict,
                 dependency_refs.append(asdict(draft_ref(source)))
     package = {'draft_id': draft.id, 'draft_sha256': draft_digest(draft),
                'facts': [asdict(fact) for fact in facts], 'settings': view.settings}
+    existing = store.connection.execute(
+        'SELECT 1 FROM input_manifests WHERE id=?', (scope['id'],)).fetchone()
+    if existing:
+        _, previous = read_input_manifest(store, scope['id'])
+        if 'project_card_reference' in previous:
+            package['project_card_reference'] = previous['project_card_reference']
+    else:
+        from nw.project_card import project_card_reference
+        if reference := project_card_reference(store):
+            package['project_card_reference'] = reference
     if settings.get('prompt_version') == 'state-extract-v1':
-        existing = store.connection.execute(
-            'SELECT 1 FROM input_manifests WHERE id=?', (scope['id'],)).fetchone()
         if existing:
-            _, previous = read_input_manifest(store, scope['id'])
             if 'state_extract_material' in previous:
                 package['state_extract_material'] = previous['state_extract_material']
-        else:
+        elif not store.require_project_card:
             package['state_extract_material'] = STATE_EXTRACT_MATERIAL
     if material_review_run is not None:
         package['material_review_run'] = material_review_run
@@ -183,11 +192,12 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     messages = [{'role': 'system', 'content': (
         '只输出 JSON {"operations":[]}。逐项提供 op、entity_id、predicate、holder、claim、story_order、'
         'disclosure_order、expected_old、new_value、evidence。证据用正文 Unicode 半开区间。'
-        '未发生的计划、人物说辞和误信不得写成 WORLD 事实。' + promise_law_note +
+        '未发生的计划、人物说辞和误信不得写成 WORLD 事实。' + promise_law_note + '\n' + REFERENCE_READING +
         ('按 reader_only_spans 给定的受众核对正文原句。听见某人的说法只证明听到了这句话。'
          '私人判断、听者所信与已经证实的事实分别记录。'
          if any('holders' in span for span in package.get('reader_only_spans', [])) else '') +
-        material_note + genre_note + material_prompt + reconcile_note)},
+        material_note + genre_note + material_prompt + reconcile_note
+        + (step_reading_prompt('review_and_update') if store.require_project_card else ''))},
         {'role': 'user', 'content': canonical(frozen_input)}]
     suffix = f':{attempt_suffix}' if attempt_suffix else ''
     extraction_id = f'delta-extract:{manifest_id}{suffix}'
@@ -214,7 +224,8 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     review_package = {**frozen_input, 'candidate_operations': operations, 'extraction_task_id': result.id}
     review_messages = [{'role': 'system', 'content': (
         '独立核对正文与候选变更。只输出 JSON {"findings":[]}。问题需含 code、severity（hard/soft/info）、'
-        'target_ref、evidence、explanation、suggested_action、status。问题用 OPEN，正文未支持的事实用 hard。'
+        'target_ref、evidence、explanation、suggested_action、status。问题用 OPEN，正文未支持的事实用 hard。\n'
+        + REFERENCE_READING
         + (' 独立核对 material_hypotheses 中的目标和引用。方案、前次意见或标签均不能证明变化发生。'
            if material_note else '') + genre_note + material_prompt)},
         {'role': 'user', 'content': canonical(review_package)}]

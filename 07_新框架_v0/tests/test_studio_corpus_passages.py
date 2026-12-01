@@ -67,8 +67,11 @@ class SequenceModel(CorpusModel):
             assert 'passage_sequence' in messages[0]['content']
             body=raw['methods'][0]['body']
             body.update(title='按已知事件和注意线索安排连续段落',tasks=['narration'])
-            body['outputs'][0].update(stage='expression_design',field='guidance',description='用本项目实际事件和场景推进各拍')
-            body['downstream']=[{'output_key':'o1','consumer':c,'usage':'写出或核验前后两段怎样衔接'} for c in ('writer','review')]
+            body['prerequisites'][0]['input_kind']='chapter_card'
+            body['outputs'][0].update(stage='draft_chapter',field='prose',artifact_kind='stage_product',
+                                      description='用本项目实际事件和场景推进各拍')
+            body['downstream']=[{'output_key':'o1','consumer':'review_and_update',
+                                 'usage':'核验前后两段怎样衔接'}]
         result.text=json.dumps(raw,ensure_ascii=False)
         return result
 

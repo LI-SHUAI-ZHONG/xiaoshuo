@@ -153,18 +153,6 @@ def messages(phase: str, payload: dict, *, version: int = SCHEMA_VERSION, passag
         from nw.studio.step_material_blueprint import domain_prompt_guide
         if guide := domain_prompt_guide(payload['domain'], craft=craft):
             instruction += guide
-        if payload['domain'] == 'world_rules':
-            from nw.studio.world_materials import world_decomposition_prompt
-            instruction += world_decomposition_prompt(confirmed_types, phase='relations')
-        elif payload['domain'] in ('character_arc', 'cast_entry', 'cast_roster'):
-            from nw.studio.character_materials import character_decomposition_prompt
-            instruction += character_decomposition_prompt(confirmed_types, payload['domain'], phase='relations')
-        elif payload['domain'] in ('main_plot', 'subplot', 'hook', 'foreshadow', 'information', 'chapter_progress'):
-            from nw.studio.plot_materials import plot_event_decomposition_prompt
-            instruction += plot_event_decomposition_prompt(confirmed_types, payload['domain'], phase='relations')
-        elif payload['domain'] in ('narration', 'pacing'):
-            from nw.studio.craft_materials import craft_decomposition_prompt
-            instruction += craft_decomposition_prompt(confirmed_types, payload['domain'], phase='relations')
     return [{'role':'system','content':instruction},
             {'role':'user','content':encode({'phase':'relations' if phase=='relations' else phase,**payload})}]
 
@@ -188,10 +176,9 @@ def method_messages(payload: dict, *, version: int = SCHEMA_VERSION) -> list[dic
         'applicability/non_applicability 均为字符串数组。'
         '方法目录：'+encode(catalog))
     if payload['thread']['domain']=='narration':
-        instruction += ('从本次narration观察提炼章或场的narration方法（或专注文风表达呈现在expression_design.guidance时也可标注expression任务）。分别指定事实与出处、读者何时得知、叙述者或焦点人物权限及原作效果。'
-                        '把原作呈现方式换成本项目已有世界事实、人物经历或场景目标。至少生成expression_design.guidance表达指导，'
-                        '分别交给writer和review，按具体段落核对谁有理由知道、发生了什么变化。需要时另给scene_design.members场景卡（且scene_design产物在downstream必须交给consumer=expression_design）。'
-                        '摘录没写的判断或后果继续未决，只迁移可核的写法。没证据可返回空列表。')
+        instruction += ('依据原文区分事实、读者何时得知和视角人物能知道的内容。'
+                        '归纳可用于 draft_chapter.prose 的具体写法，交给 review_and_update 核对实际效果。'
+                        '摘录中的未知事实保持未决，只迁移有依据的叙述方法。')
         if sequence := payload['thread'].get('details',{}).get('passage_sequence'):
             instruction += ('按passage_sequence的condition和boundary说明适用与不适用需求，操作按原句顺序迁移各拍作用、'
                             '段间承接和读者所得。basis及body.evidence须覆盖每拍关联的事件和精确引文。'
@@ -200,33 +187,16 @@ def method_messages(payload: dict, *, version: int = SCHEMA_VERSION) -> list[dic
                 instruction += ('本项举证要求为'+_craft_roles(sequence['kind'])+'。操作只使用这条观察实际拿出的证据；'
                                 '一拍即可举证的写法可以独立提炼，验收时在本项目段落核对相同作用。')
     if payload['thread']['domain']=='world_rules':
-        from nw.studio.world_materials import world_decomposition_prompt
-        instruction += ('本次从world_rules原作观察提炼；证据须定位约束及其改变实际选择或后果的事件。'
-                        '单场足以证明时引用该事件，否则引用能解释前后因果的关系及两端原文。不能只转述通用世界观模板。'
-                        '依据本项目立项需求、已选类型或类型适配，将原作机制转成设计操作，原作设定仅作来源。'
-                        '输出含world_design.members的world世界卡，明确规则、条件及已知限制或未知，写明哪一步'
-                        '用它限制人物选择、剧情或场景，并给出核验依据。无法提炼时返回空列表。'
-                        + world_decomposition_prompt(payload.get('confirmed_types'), phase='methods'))
+        instruction += ('原文证据要能定位规则或限制怎样改变了人物的实际选择或后果。'
+                        '完整作品的方法用于 story_cards.world_cards。局部摘录的方法可用于 chapter_card.key_choice_and_cost。'
+                        '只归纳做法，原作具体世界设定保留为证据。没有可定位的依据时返回空列表。')
     if payload['thread']['domain'] in STORY_TASKS:
         tasks=STORY_TASKS[payload['thread']['domain']]
         instruction += ('此观察对应现有生产任务'+ '、'.join(tasks)+'。按本项目已批准的输入和实际任务落在'
                         '人物卡、章纲、剧情节点、信息披露安排、事件、场景或状态变化。'
-                        '人物出场也可落到cast_assignments、cast_events、cast_payoffs，复用受派角色并落实其剧情职责；'
-                        '章场进展可落到scene_progress，已有前章审稿遗留时可用continuations。写清下游怎样用及核对何处。'
+                        '人物出场按本章需要写进章节卡，定稿中真实发生的关系变化写回各自的人物卡。写清下游怎样参考。'
                         '逐个所选细拆事件引用原句；利用跨章收获或身份揭晓时须包含已观察关系及两端不同的原句。'
                         '仅有预告不能归纳已发生的后果，局部摘录不能断定某人是全书初次出场。')
-    if payload['thread']['domain'] in ('character_arc', 'cast_entry', 'cast_roster'):
-        from nw.studio.character_materials import character_decomposition_prompt
-        instruction += character_decomposition_prompt(payload.get('confirmed_types'), payload['thread']['domain'], phase='methods')
-    elif payload['thread']['domain'] in ('main_plot', 'subplot', 'hook', 'foreshadow', 'information', 'chapter_progress'):
-        from nw.studio.plot_materials import plot_event_decomposition_prompt
-        instruction += plot_event_decomposition_prompt(payload.get('confirmed_types'), payload['thread']['domain'], phase='methods')
-    if payload['thread']['domain'] in ('chapter_progress', 'information', 'character_arc', 'world_rules'):
-        from nw.studio.execution_materials import execution_decomposition_prompt
-        instruction += execution_decomposition_prompt(payload.get('confirmed_types'), payload['thread']['domain'], phase='methods')
-    if payload['thread']['domain'] in ('narration', 'pacing'):
-        from nw.studio.craft_materials import craft_decomposition_prompt
-        instruction += craft_decomposition_prompt(payload.get('confirmed_types'), payload['thread']['domain'], phase='methods')
     from nw.studio.step_material_blueprint import method_derivation_guide
     step_guide = method_derivation_guide(payload['thread']['domain'])
     if step_guide:

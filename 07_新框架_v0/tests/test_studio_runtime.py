@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from threading import Event, Thread
@@ -41,6 +42,22 @@ def test_open_page_assets_and_writes_match_its_backend(tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_workbench_javascript_modules_link(tmp_path):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is needed to check browser module imports')
+    scripts = tmp_path / 'js'
+    shutil.copytree(runtime.PROJECT / 'src/nw/studio/static/js', scripts)
+    (tmp_path / 'package.json').write_text('{"type":"module"}', encoding='utf-8')
+    workbench = (scripts / 'pages/studio.js').as_uri()
+    program = ('globalThis.innerWidth = 1024;'
+               f'const page = await import({json.dumps(workbench)});'
+               "if (typeof page.render !== 'function') process.exitCode = 1;")
+    result = subprocess.run([node, '--input-type=module', '--eval', program],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows desktop shortcut')

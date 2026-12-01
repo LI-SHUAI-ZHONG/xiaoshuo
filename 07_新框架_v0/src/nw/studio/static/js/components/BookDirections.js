@@ -18,16 +18,21 @@ const fields = [
 function cards(candidates, selectedId = null, choosing = false) {
   return `<div class="direction-grid">${candidates.map((candidate, index) => {
     const selected = candidate.id === selectedId;
-    const title = esc(candidate.title);
+    const plainText = typeof candidate.text === 'string';
+    const title = plainText ? '采用这份短案' : esc(candidate.title);
     const inputId = `direction-choice-${index}`;
+    const textId = `${inputId}-text`;
+    const badge = selected ? '<span class="tag green">已选定</span>' : '';
     const heading = choosing
       ? `<label class="row direction-choice" for="${inputId}"><input type="radio" name="root"
-          id="${inputId}" value="${esc(candidate.id)}" required><strong>${title}</strong></label>`
-      : `<div class="row spread direction-title"><h3>${title}</h3>${selected ? '<span class="tag green">已选定</span>' : ''}</div>`;
-    return `<article class="direction-card${selected ? ' selected' : ''}">${heading}
-      <p class="direction-premise">${esc(candidate.premise)}</p>
-      <dl>${fields.filter(([field]) => candidate[field]).map(([field, label]) =>
-        `<div><dt>${label}</dt><dd>${esc(candidate[field])}</dd></div>`).join('')}</dl></article>`;
+          id="${inputId}" value="${esc(candidate.id)}" ${plainText ? `aria-describedby="${textId}"` : ''} required><strong>${title}</strong></label>`
+      : (plainText ? badge : `<div class="row spread direction-title"><h3>${title}</h3>${badge}</div>`);
+    const content = plainText
+      ? `<div class="direction-premise" ${choosing ? `id="${textId}"` : ''} style="white-space:pre-wrap">${esc(candidate.text)}</div>`
+      : `<p class="direction-premise">${esc(candidate.premise)}</p>
+        <dl>${fields.filter(([field]) => candidate[field]).map(([field, label]) =>
+          `<div><dt>${label}</dt><dd>${esc(candidate[field])}</dd></div>`).join('')}</dl>`;
+    return `<article class="direction-card${selected ? ' selected' : ''}">${heading}${content}</article>`;
   }).join('')}</div>`;
 }
 
@@ -40,8 +45,8 @@ export function approvedBookDirection(direction) {
 export function renderBookDirections(editor, node, openDecision) {
   const {candidates = [], selected_id = null} = node.output || {};
   const guidance = {
-    pending: '制作开始后会生成几份方向短案，供你比较和选择。',
-    running: '正在根据类型、选材和立项要求生成方向短案。',
+    pending: '收到内容后会开始制作方向短案。',
+    running: '正在根据收到的内容制作方向短案。',
     waiting: '请选定一个方向，世界、人物和剧情设计会围绕它展开。',
     done: '世界、人物和剧情设计沿用你选定的方向。',
     rejected: '作者已退回这批方向。制作台可以重新生成方向。',
@@ -57,7 +62,7 @@ export function renderBookDirections(editor, node, openDecision) {
 
 export function showBookDirectionGate(gate, {novelId, onSaved}) {
   const dialog = drawer('选择全书方向', `<form id="bookDirectionDecision" class="direction-decision">
-    <fieldset><legend class="direction-intro">比较短案，选定接下来要深化的一个方向。</legend>
+    <fieldset><legend class="direction-intro">请选择后续制作要采用的短案。</legend>
       ${cards(gate.target.candidates, null, true)}
     </fieldset>
     <label class="field direction-intro"><span>决定理由（必填）</span>

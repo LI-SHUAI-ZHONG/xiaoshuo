@@ -2,9 +2,9 @@
 from copy import deepcopy
 import re
 
-from nw.materials.phase_routes import ORDER, phase_order
+from nw.materials.phase_routes import ORDER
 from nw.studio.catalog import canonical_types
-from nw.studio.method_catalog import ARTIFACTS, CONSUMERS, INPUTS, METHOD_FIELDS, SCOPES, TASKS, output_artifacts
+from nw.studio.method_catalog import ARTIFACTS, CONSUMERS, INPUTS, METHOD_FIELDS, SCOPES, TASKS, method_scope_stages, output_artifacts
 
 SECTIONS = ('applicability', 'prerequisites', 'operations', 'outputs', 'downstream',
             'acceptance', 'evidence', 'non_applicability')
@@ -91,6 +91,8 @@ def normalize(body: dict) -> dict:
 
 def completeness(body: dict) -> list[dict]:
     issues = []
+    if any(row['stage'] not in ORDER for row in body.get('outputs', ())):
+        return [{'field': 'outputs', 'message': '此方法沿用历史步骤，需按新版步骤重新提炼后才能选用。'}]
 
     def require(condition: bool, field: str, message: str) -> None:
         if not condition:
@@ -126,7 +128,7 @@ def completeness(body: dict) -> list[dict]:
     for row in body['outputs']:
         require(row['stage'] in allowed_stages, 'outputs', '产物所属步骤不服务于所选生产任务')
         for scope in body['scopes']:
-            require(row['stage'] in phase_order(scope), 'outputs',
+            require(row['stage'] in method_scope_stages(scope), 'outputs',
                     SCOPES[scope] + '范围不执行该产出步骤，请缩小层级或按层级拆分方法')
         require(any(d['output_key'] == row['key'] for d in body['downstream']), 'downstream', '每个产物须有指定下游')
         require(any(a['output_key'] == row['key'] for a in body['acceptance']), 'acceptance', '每个产物须有验收方法')
@@ -135,18 +137,9 @@ def completeness(body: dict) -> list[dict]:
     for row in body['downstream']:
         output = outputs.get(row['output_key'])
         if output and row['consumer'] in ORDER:
-            require(ORDER.index(row['consumer']) > ORDER.index(output['stage']), 'downstream', '下游必须在产物步骤之后')
-    if 'narration' in body['tasks']:
-        beats = {key for key, row in outputs.items()
-                 if row['stage'] == 'expression_design' and row['field'] == 'guidance'}
-        require(bool(beats), 'outputs', '叙述方法须把讲述安排落在表达设计的具体场景节拍')
-        for key in beats:
-            consumers = {row['consumer'] for row in body['downstream'] if row['output_key'] == key}
-            require({'writer', 'review'} <= consumers, 'downstream', '叙述节拍须交给正文写作和独立审稿')
-        for key, output in outputs.items():
-            if output['stage'] == 'scene_design':
-                require(any(d['output_key'] == key and d['consumer'] == 'expression_design' for d in body['downstream']),
-                        'downstream', '叙述方法的场景安排须交给表达设计，才能从本场实际节拍写审')
+            next_chapter = output['stage'] == 'review_and_update' and row['consumer'] == 'chapter_card'
+            require(next_chapter or ORDER.index(row['consumer']) > ORDER.index(output['stage']),
+                    'downstream', '下游必须在产物步骤之后')
     for row in body['evidence']:
         require(row['end'] > row['start'], 'evidence', '原作证据位置范围无效')
     return issues

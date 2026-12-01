@@ -120,7 +120,7 @@ def freeze_optional_policy(reader: MethodReader, types: list[str], settings: dic
             if task not in active_tasks:
                 active_tasks.append(task)
             if task == 'world_rules' and any(
-                (scope, stage) == ('book', 'world_design') and (ident, ver) in offers
+                (scope, stage) == ('book', 'story_cards') and (ident, ver) in offers
                 for (scope, stage), offers in candidates.items()
             ):
                 has_world_ready = True
@@ -200,7 +200,7 @@ def _launch_candidates(reader: MethodReader, types: list[str], matches: list[dic
                 tasks = stage_tasks(body, stage, scope)
                 observed = set(row['structure_origin'].get('observation_domains', ()))
                 boards = frozenset(slot for slot, allowed in AUTO_BASE_TASKS.items() if (
-                    (slot != 'world' or (scope, stage) == ('book', 'world_design'))
+                    (slot != 'world' or (scope, stage) == ('book', 'story_cards'))
                     and (tasks & allowed or any(domain in observed and tasks.intersection(STORY_TASKS[domain])
                                                  for domain in SLOT_OBSERVATIONS.get(slot, ())))))
                 if not boards:
@@ -331,7 +331,7 @@ def recommendations(reader: MethodReader, slot: str, types: list[str], selected:
     if slot == 'world':
         result['book_world_available'] = any(
             match['level'] != 'cross_type'
-            and any(route['scope'] == 'book' and route['stage'] == 'world_design'
+            and any(route['scope'] == 'book' and route['stage'] == 'story_cards'
                     for route in uses(row['body'], 'world', row['structure_origin'], planning_hierarchy=planning_hierarchy))
             and reader.world_source(row, types) is not None
             for row, match in matches)

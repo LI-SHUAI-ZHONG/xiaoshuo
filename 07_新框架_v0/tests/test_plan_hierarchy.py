@@ -1,15 +1,18 @@
-"""Use applied plans and exact branch approvals to resolve immediate ancestry."""
+"""Follow the current desktop's book, volume and chapter handoffs across branches."""
 import pytest
 
-from nw.cards import decide_card
-from nw.config import Config
-from nw.planning import propose_plan
+from nw.cards import card_input_ref, read_card
+from nw.novel_flow import JobRequest, resume_job, start_job
 from nw.store import Store
 from nw.story_models import CardRef
-from nw.story_state import adopt_story, apply_settings, current_head, fork_story
+from nw.story_state import adopt_story, current_head, fork_story, revision_state
+from nw.studio.production_design import design_route, next_design
 from nw.task_models import Budget
+from six_step_fixture import (
+    BOOK_OUTLINE, CHAPTER, STORY_CARDS, VOLUME, DesktopBook, RecordingModel, book_replies,
+    chapter_replies, design_scope_in_store, desktop_config, user_json,
+)
 from story_fixture import baseline
-from test_planning import Planner, apply, propose
 
 
 @pytest.fixture
@@ -21,112 +24,69 @@ def book(tmp_path):
         yield store
 
 
-def volume(store, parent, index=1, *, ending=None):
-    model = Planner('volume', chapter=index)
-    body = {'title': '[FAKE] 证据交接卷', 'goal': '追回登记', 'turn': '回执丢失'}
-    if ending:
-        body['ending_direction'] = ending
-    for item in model.output['candidate_cards']:
-        item['members'].append({'key': 'vol', 'kind': 'volume', 'body': body.copy()})
-    cfg = Config('fake', 'http://localhost', 'test', '', 5, {}, store.directory, source_driven=False)
-    result = propose_plan(store, 1, 'volume', model, cfg, Budget(1, 45000, 2000), parent_id=parent)
-    apply(store, result)
-    return result
+def test_immediate_parent_cards_reach_the_next_step_with_their_approved_contents(tmp_path):
+    desktop = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    desktop.start(chapter_count=1)
+    volume = user_json(desktop.model.calls[3])
+    chapter = user_json(desktop.model.calls[4])
+    assert volume['book_outline']['text'] == BOOK_OUTLINE['text']
+    assert chapter['volume_outline']['text'] == VOLUME['text']
+    assert [row['id'] for row in chapter['character_cards']] == ['ren', 'qiao']
+    with desktop.open() as store:
+        head = current_head(store)
+        snapshot = revision_state(store, head)
+        for ident in ('book_outline', 'volume_1', 'chapter_1'):
+            row = next(x for x in snapshot['settings'] if x['card_id'] == ident)
+            card = read_card(store, CardRef(ident, row['version']))
+            assert card['status'] == 'approved' and card['version'] == 1
+            assert len(card_input_ref(card).sha256) == 64
 
 
-def test_applied_immediate_parent_chain_retains_versions_and_approval(book):
-    from nw.plan_hierarchy import approved_parent, parent_chain
-
-    top = propose(book)
-    assert approved_parent(book, 'volume') is None
-    apply(book, top)
-    middle = volume(book, top.id)
-    chapter = propose(book, 'chapter', parent=middle.id, chapter=2)
-    apply(book, chapter)
-    start_count = book.connection.total_changes
-    assert approved_parent(book, 'volume') == top.id
-    assert approved_parent(book, 'chapter') == middle.id
-    assert approved_parent(book, 'scene') == chapter.id
-    captures = parent_chain(book, 'scene', chapter.id)
-    assert [(item['scope'], item['proposal_id']) for item in captures] == [
-        ('book', top.id), ('volume', middle.id), ('chapter', chapter.id)]
-    assert captures[1]['title'] == '[FAKE] 证据交接卷'
-    artifact = captures[1]['artifact']
-    assert artifact['kind'] == 'volume' and artifact['body'] == {
-        'title': '[FAKE] 证据交接卷', 'goal': '追回登记', 'turn': '回执丢失'}
-    assert artifact['ref']['card_id'] == middle.materialization[0]['members']['vol']['card_id']
-    assert len(artifact['ref']['sha256']) == 64
-    for proof in captures:
-        assert proof['root']['version'] == 1 and len(proof['root']['sha256']) == 64
-        row = book.connection.execute(
-            'SELECT decision_id FROM plan_applications WHERE proposal_id=?', (proof['proposal_id'],)).fetchone()
-        assert proof['decision_id'] == row['decision_id']
-    assert book.connection.total_changes == start_count
+def test_current_route_limits_supported_user_planning_levels(book):
+    assert next_design(book, 'main')['scope'] == 'book'
+    with pytest.raises(ValueError, match='书纲.*卷纲.*章节卡'):
+        design_route(book, 'main', 'scene')
+    model = RecordingModel([BOOK_OUTLINE, STORY_CARDS, VOLUME, CHAPTER])
+    job = start_job(book, JobRequest('design', design_scope='chapter', budget=Budget(8, 60000, 4096)))
+    result = resume_job(book, job.id, model, desktop_config(book.directory))
+    assert result.status == 'DONE', result.reason
+    assert user_json(model.calls[-1])['volume_outline']['text'] == VOLUME['text']
 
 
-def test_strict_handoff_rejects_wrong_scope_and_missing_ancestor(book):
-    from nw.plan_hierarchy import approved_parent, parent_chain
-
-    top = propose(book)
-    apply(book, top)
-    with pytest.raises(ValueError, match='PLAN_PARENT_REQUIRED.*卷'):
-        approved_parent(book, 'chapter', proposal_id=top.id)
-    direct = propose(book, 'chapter', parent=top.id)
-    apply(book, direct)
-    assert approved_parent(book, 'scene') is None
-    with pytest.raises(ValueError, match='PLAN_PARENT_REQUIRED.*卷'):
-        parent_chain(book, 'scene', direct.id)
-
-
-def test_only_active_branch_and_approved_ancestor_are_eligible(book):
-    from nw.plan_hierarchy import approved_parent, parent_chain
-
-    top = propose(book)
-    apply(book, top)
+def test_only_active_branch_has_access_to_its_newly_approved_volume(book):
+    design_scope_in_store(book, 'book', book_replies()[1:])
     fork_story(book, current_head(book), 'alternate')
-    middle = volume(book, top.id)
-    assert approved_parent(book, 'chapter', 'alternate') is None
-    with pytest.raises(ValueError, match='STALE_PLAN_PARENT'):
-        parent_chain(book, 'chapter', middle.id, branch='alternate')
-    decide_card(book, top.candidate_cards[0], 'disabled', '[FAKE] 已撤销全书方向')
-    assert approved_parent(book, 'chapter') is None
-    with pytest.raises(ValueError, match='STALE_PLAN_PARENT'):
-        parent_chain(book, 'chapter', middle.id)
+    result = design_scope_in_store(book, 'volume', [{**VOLUME, 'title': '续卷'}])
+    assert result.outputs['volume_outline']['card_id'] == 'volume_2'
+    assert design_route(book, 'main') == ('chapter', 'volume_2')
+    assert design_route(book, 'alternate') == ('chapter', 'volume_1')
 
 
-def test_automatic_routing_uses_the_latest_active_book_and_its_descendants(book):
-    from nw.plan_hierarchy import approved_parent, parent_chain
-
-    first = propose(book)
-    apply(book, first)
-    old_volume = volume(book, first.id)
-    assert approved_parent(book, 'chapter') == old_volume.id
-    current = propose(book)
-    apply(book, current)
-    assert approved_parent(book, 'volume') == current.id
-    assert approved_parent(book, 'chapter') is None
-    new_volume = volume(book, current.id, index=2, ending='从旧回执接出查印章的任务。')
-    assert approved_parent(book, 'chapter') == new_volume.id
-    assert parent_chain(book, 'chapter', new_volume.id)[-1]['artifact']['body']['ending_direction'] == (
-        '从旧回执接出查印章的任务。')
+def test_single_volume_book_routes_as_an_approved_volume_without_an_extra_call(book):
+    model = RecordingModel([{**BOOK_OUTLINE, 'single_volume': True}, STORY_CARDS, CHAPTER])
+    job = start_job(book, JobRequest('design', design_scope='book', budget=Budget(6, 60000, 4096)))
+    result = resume_job(book, job.id, model, desktop_config(book.directory))
+    assert result.status == 'DONE', result.reason
+    assert len(model.calls) == 3 and result.outputs['volume_outline']['body']['reused_from_book']
+    assert design_route(book, 'main') == ('chapter', 'volume_1')
+    assert user_json(model.calls[-1])['volume_outline']['text'] == BOOK_OUTLINE['text']
 
 
-def test_volume_member_and_exact_application_approval_remain_active(book):
-    from nw.plan_hierarchy import approved_parent, parent_chain
+def test_model_reads_the_volume_version_active_on_its_own_branch(book):
+    from nw.cards import decide_card, save_card
+    from nw.story_state import apply_settings
 
-    top = propose(book)
-    apply(book, top)
-    middle = volume(book, top.id)
-    refreshed = decide_card(book, middle.candidate_cards[0], 'approved', '[FAKE] 换用另一条批准记录')
-    apply_settings(book, current_head(book), [refreshed.id], 'volume-reapproved')
-    assert approved_parent(book, 'chapter') is None
-    with pytest.raises(ValueError, match='STALE_PLAN_PARENT'):
-        parent_chain(book, 'chapter', middle.id)
-
-    active = volume(book, top.id, index=2)
-    assert approved_parent(book, 'chapter') == active.id
-    plan = active.materialization[0]['members']['vol']
-    decide_card(book, CardRef(**plan), 'disabled', '[FAKE] 已撤销卷计划产物')
-    assert approved_parent(book, 'chapter') is None
-    with pytest.raises(ValueError, match='STALE_PLAN_PARENT.*卷'):
-        parent_chain(book, 'chapter', active.id)
+    design_scope_in_store(book, 'book', book_replies()[1:])
+    original = current_head(book)
+    fork = fork_story(book, original, 'alternate')
+    second = save_card(book, {'card_id': 'volume_1', 'kind': 'volume', 'origin': 'author',
+                              'body': {'title': '候选卷', 'text': '从票据缺页接出查章任务。'}}, 1)
+    approval = decide_card(book, second, 'approved', '仅候选分支采用')
+    apply_settings(book, fork, [approval.id], 'alternate-volume')
+    model = RecordingModel([CHAPTER])
+    job = start_job(book, JobRequest('design', branch_id='alternate', design_scope='chapter',
+                                     budget=Budget(6, 60000, 4096)))
+    result = resume_job(book, job.id, model, desktop_config(book.directory))
+    assert result.status == 'DONE', result.reason
+    assert user_json(model.calls[0])['volume_outline']['text'] == '从票据缺页接出查章任务。'
+    assert current_head(book) == original

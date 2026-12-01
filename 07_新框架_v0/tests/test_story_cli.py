@@ -72,7 +72,7 @@ def test_adoption_requires_legacy_flow_completion_or_abandonment(tmp_path: Path)
 
 
 def test_m8_cli_design_write_review_and_delta(tmp_path: Path, server) -> None:
-    from test_planning import Planner
+    from six_step_fixture import RecordingModel, book_replies
 
     endpoint, transport = server
     config = tmp_path / 'test.toml'
@@ -88,15 +88,6 @@ def test_m8_cli_design_write_review_and_delta(tmp_path: Path, server) -> None:
     def reply(text):
         transport['body'] = {'done': True, 'done_reason': 'stop', 'message': {'content': text}}
 
-    def design(scope, *extra):
-        reply(json.dumps(Planner(scope).output, ensure_ascii=False))
-        proposal = cli('plan', 'propose', '--scope', scope, '--brief-version', '1', '--budget', str(budget), *extra)
-        root = cli('plan', 'show', '--id', proposal['id'])['candidates'][0]['root']
-        assert root['body']['cost']
-        approval = cli('cards', 'decide', '--id', root['card_id'], '--version', '1',
-                       '--decision', 'approved', '--reason', '选择方案')
-        return proposal['id'], cli('plan', 'apply', '--id', proposal['id'], '--decision', approval['id'])
-
     cli('init', '--name', '暗井')
     cli('brief', '--text', '暗井线索', '--constraints', '受限视角')
     base = baseline()
@@ -104,11 +95,26 @@ def test_m8_cli_design_write_review_and_delta(tmp_path: Path, server) -> None:
     adoption.write_text(json.dumps({'baseline': base, 'expected_accepted': {}, 'baseline_sha256': content_sha256(base)}),
                         encoding='utf-8')
     cli('story', 'adopt', '--baseline', str(adoption))
-    direction, _ = design('book')
-    _, result = design('chapter', '--parent', direction)
-    scene = result['chapters'][0]['scenes'][0]['scene_id']
+    plan_replies = RecordingModel(book_replies()[1:])
+
+    def respond(body):
+        output = plan_replies.generate(body['messages'])
+        return {'done': True, 'done_reason': 'stop', 'message': {'content': output.text}}
+
+    transport['respond'] = respond
+    request = tmp_path / 'request.json'
+    request.write_text(json.dumps({'mode': 'design', 'budget': {
+        'max_calls': 4, 'context_char_limit': 45000, 'output_limit': 2000
+    }}), encoding='utf-8')
+    job = cli('novel', 'start', '--request', str(request))
+    result = cli('novel', 'resume', '--job', job['id'])
+    assert result['status'] == 'DONE', result.get('reason')
+    assert not plan_replies.replies
+    transport.pop('respond')
+    scene = result['outputs']['chapters'][0]['scenes'][0]['scene_id']
+    revision = result['outputs']['branch_head']['revision']
     work = cli('story', 'context', '--scene', scene, '--context-char-limit', '45000')
-    assert work['scope']['revision'] == 2
+    assert work['scope']['revision'] == revision
     reply('[FAKE] 沈砚低头查看封条。')
     written = cli('write', '--scene', scene, '--budget', str(budget))
     draft = written['draft']['id']
@@ -119,7 +125,7 @@ def test_m8_cli_design_write_review_and_delta(tmp_path: Path, server) -> None:
     data = tmp_path / 'delta.json'
     data.write_text(json.dumps({
         'id': 'empty-delta', 'draft_id': draft, 'operations': [],
-        'scope': {'id': 'delta-scope', 'branch_id': 'main', 'base_revision': 2, 'story_order': 1},
+        'scope': {'id': 'delta-scope', 'branch_id': 'main', 'base_revision': revision, 'story_order': 1},
     }), encoding='utf-8')
     cli('story', 'delta', '--file', str(data))
     assert cli('story', 'check', '--delta', 'empty-delta')['findings'] == []

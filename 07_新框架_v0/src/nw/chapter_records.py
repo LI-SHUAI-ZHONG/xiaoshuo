@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from nw.cards import card_input_ref, read_card
 from nw.chapter_state import _chapter_state
+from nw.materials.phase_routes import POLICY
 from nw.models import Chapter
 from nw.store import Store, now
 from nw.story_delta import story_write_manifest
@@ -20,8 +21,15 @@ def _chapters(store: Store, snapshot: dict, approved: dict[str, tuple[int, int]]
 
 
 def _preview(store: Store, chapter: Chapter, snapshot: dict, with_scenes: set[str]) -> dict | None:
-    """Find the chapter card from an applied plan with a scene in this branch."""
+    """Find the approved chapter card associated with the branch's scenes."""
     approved = {(row['card_id'], row['version']) for row in snapshot['settings']}
+    chapter_card_id = f'chapter_{chapter.index}'
+    for card_id, version in approved:
+        if card_id == chapter_card_id and any(
+                json.loads(store.get('scene', ident).card_json).get('workflow') == POLICY for ident in with_scenes):
+            card = read_card(store, CardRef(card_id, version))
+            if card['kind'] == 'chapter':
+                return {'ref': asdict(card_input_ref(card)), 'body': card['body']}
     previews = {}
     for row in store.connection.execute('''
         SELECT mapping_json, result_json FROM plan_applications JOIN task_calls ON task_calls.id=proposal_id

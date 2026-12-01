@@ -12,7 +12,7 @@ from nw.call_control import check_test_provider, execution_lock, model_settings,
 from nw.config import Config
 from nw.llm.base import LLMProvider
 from nw.store import Store, now
-from nw.task_models import (TASK_KINDS, InputManifest, TaskRequest, TaskResult, _sha256, canonical,
+from nw.task_models import (BOOK_DIRECTION_TEXT_VERSION, TASK_KINDS, InputManifest, TaskRequest, TaskResult, _sha256, canonical,
                             content_sha256, response_json, validate_task_output)
 
 __all__ = [
@@ -216,7 +216,8 @@ def _start_task(store: Store, request: TaskRequest, request_json: str, root: str
     status = outcome_for(result)
     if result.finish_reason == 'complete':
         try:
-            parsed = validate_task_output(request.kind, result.text)
+            prompt_version = manifest['settings']['prompt_version']
+            parsed = validate_task_output(request.kind, result.text, prompt_version=prompt_version)
             if validate is not None:
                 validate(parsed)
             validation = 'VALID'
@@ -229,8 +230,12 @@ def _start_task(store: Store, request: TaskRequest, request_json: str, root: str
                      'CASTING_EDITOR:','AUTO_RECOMMENDATIONS_MISSING:')):
                 reason = str(exc)
             if request.kind == 'book_directions':
-                reason = (str(exc) if str(exc).startswith('BOOK_DIRECTION:') else
-                          'BOOK_DIRECTION: 模型未返回可审核的候选 JSON')
+                if str(exc).startswith('BOOK_DIRECTION:'):
+                    reason = str(exc)
+                elif prompt_version == BOOK_DIRECTION_TEXT_VERSION:
+                    reason = 'BOOK_DIRECTION: 模型未返回可读的方向短案'
+                else:
+                    reason = 'BOOK_DIRECTION: 模型未返回可审核的候选 JSON'
     elif status == 'UNKNOWN':
         reason = 'PROVIDER_OUTCOME_UNKNOWN'
     with store.connection:

@@ -10,10 +10,12 @@ from nw.context.base import ContextItem, ContextPackage, package
 from nw.context.prior_prose import prior_prose
 from nw.materials.binding import verify_materials
 from nw.materials.evidence import comparison_draft, scene_checks, scene_materials, verify_preconditions, writer_checks
+from nw.materials.phase_routes import POLICY, REFERENCE_READING
 from nw.materials.stage_input import check_source_keys, step_material_prompt
 from nw.materials.steps.writing import MATERIAL as WRITING_MATERIAL
 from nw.selection import select_rules
 from nw.sources import read_span
+from nw.step_materials_reader import step_reading_prompt
 from nw.store import Store
 from nw.story_delta import candidate_snapshot, draft_ref
 from nw.story_dependencies import check_inputs_current, legacy_ref
@@ -23,6 +25,7 @@ from nw.task_models import Ref, canonical, content_sha256
 
 WRITE_PROMPT = (
     '你是小说正文写手。请依据章节卡、出场人物卡、世界卡、前文与当前POV可知信息，写出一章完整、自然的小说正文。\n'
+    + REFERENCE_READING + '\n'
     '创作原则：\n'
     '1. 严格守住章节卡定的决定、权限、代价与知情边界；人物只凭当前视角可知信息判断，误信可能有误。\n'
     '2. 普通动作、对白、句式、情绪、节奏与描写方法由你落笔时自行组织，无需按逐项清单或动作剧本机械照抄。\n'
@@ -112,6 +115,8 @@ class StoryProvider:
         items = []
         if project['brief'] is not None:
             items.append(ContextItem('brief', canonical(project['brief']), '作者需求与硬约束'))
+        if reference := project.get('project_card_reference'):
+            items.append(ContextItem('project_card_reference', canonical(reference), '本书项目卡参考'))
         pov = project['holder']
         scene_body = _pov_goals(scene['body'], pov)
         if 'chapter_word_budget' in scene_body or 'length_policy' in scene_body:
@@ -126,7 +131,8 @@ class StoryProvider:
         if progress:
             items.append(ContextItem('chapter:length', canonical(progress), '按已接受稿与其余场景分配的本场可写字数'))
         for card in _filter_settings_for_pov(project['settings'], scene_body, pov):
-            items.append(ContextItem('card:' + card['card_id'], canonical(card['body']), '本场确认设定'))
+            reason = '本场确认世界设定' if card['kind'] == 'world' else '本场确认设定'
+            items.append(ContextItem('card:' + card['card_id'], canonical(card['body']), reason))
         items.append(ContextItem('pov:' + project['holder'], canonical(project['facts']), '此时POV所知与误信'))
         if project.get('situation_card'):
             items.append(ContextItem('situation:' + scene['card_id'], canonical(project['situation_card']),
@@ -254,6 +260,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     chapter = store.get('chapter', scene.chapter_id)
     disclosure = position((chapter.index, scene.index, 0))
     scene_data = json.loads(scene.card_json)
+    six_step = store.require_project_card or scene_data.get('workflow') == POLICY
     binding = scene_data.get('story')
     if binding is not None and binding != {'scene_ref': scope.scene_ref, 'story_order': scope.story_order}:
         raise ValueError('Story scope does not match the materialized scene')
@@ -311,11 +318,28 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     if visible_brief and card['body'].get('narrative_person'):
         from nw.materials.cast_design import writer_brief
         visible_brief = writer_brief(visible_brief, cast_guards)
-    inputs = {'brief': visible_brief, 'settings': settings, 'holder': view.holder, 'facts': facts}
+    from nw.card_updater import card_context_at
+    model_cards = card_context_at(store, settings, snapshot, scope.story_order, disclosure)
+    inputs = {'brief': visible_brief, 'settings': model_cards, 'holder': view.holder, 'facts': facts}
+    from nw.project_card import project_card_reference, reference_genre_ids
+    reference = project_card_reference(store)
+    if reference:
+        if cast_guards and card['body'].get('narrative_person'):
+            from nw.materials.cast_design import writer_brief
+            book = reference['card']
+            visible = writer_brief({'text': book.get('author_idea', ''), 'constraints': book.get('author_constraints', '')},
+                                    cast_guards)
+            reference = {**reference, 'card': {**book, 'author_idea': visible['text'],
+                                              'author_constraints': visible['constraints']}}
+        inputs['project_card_reference'] = reference
+    if six_step:
+        base_prompt += step_reading_prompt('draft_chapter')
     from nw.writer_kb import pre_draft_reference_pack
     kb_refs = pre_draft_reference_pack(store.directory.parent, card['body'], test_mode=store.test_mode)
-    if kb_refs:
-        inputs['kb_references'] = kb_refs
+    if reference:
+        from nw.production_methods.sources import step_method_references
+        methods = step_method_references(store.directory.parent, 'draft_chapter', reference_genre_ids(reference), limit=1)
+        kb_refs = [*kb_refs[:3], *methods] if methods else kb_refs
     if 'chapter_word_budget' in card['body'] and 'word_budget' in card['body']:
         from nw.length_plan import approved_length_budgets, chapter_progress
         progress = chapter_progress(store, scene_id, snapshot, approved_length_budgets(store, snapshot))
@@ -334,13 +358,12 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             raise ValueError('MATERIAL_PRECONDITION: cross-chapter review requires a prior chapter draft')
         legacy_preconditions=any(check['profile'] in ('static_binding', 'dynamic_binding', 'static_relation', 'dynamic_relation',
                                    'anchor', 'character_editor') or check['profile']!='method_work' and check['binding'].get('state') for check in checks)
-        native_preconditions=any(check['profile']=='method_work' and check['binding'].get('state') for check in checks)
         from nw.materials.chapter_progress import verify_current, writing_preconditions
         progress_preconditions = writing_preconditions(checks, design.get('work_session', {}), design['material_key'])
         narration_states = {c['narration_state_sha256'] for c in checks if 'narration_state_sha256' in c}
         narration_states.update(sha for check in checks for sha in check.get('narration_state_refs', ()))
         narration_states.update(c['situated_known_sha256'] for c in checks if c.get('situated_known_sha256'))
-        if legacy_preconditions or native_preconditions or progress_preconditions or narration_states:
+        if legacy_preconditions or progress_preconditions or narration_states:
             author = state_at(store, scope.branch_id, scope.revision, scope.story_order, 'AUTHOR',
                               disclosure, before_scene=scene_id, snapshot=snapshot)
             if narration_states:
@@ -357,9 +380,6 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             if legacy_preconditions:
                 legacy_design={key:value for key,value in design.items() if key!='work_session'}
                 verify_preconditions(legacy_design, author.facts, {item['card_id'] for item in snapshot['settings']})
-            if native_preconditions:
-                from nw.materials.phase_projection import verify_current_state
-                verify_current_state(design['work_session'],design['material_key'],design.get('process_ids',{}),author.facts)
         inputs['ai_world_checks'] = {c['id'] for c in checks if c.get('selection_origin') == 'ai_world'}
         inputs['material_checks'] = writer_checks(design)
         ids = {row['id'] for row in inputs['material_checks']}
@@ -377,7 +397,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     )
 
     scene_body_filtered = _pov_goals(card['body'], view.holder)
-    filtered_settings = _filter_settings_for_pov(settings, scene_body_filtered, view.holder)
+    filtered_settings = _filter_settings_for_pov(model_cards, scene_body_filtered, view.holder)
     situation_card = build_situation_card(
         scene_body_filtered, view.holder, filtered_settings, facts, has_design=bool(design),
     )
@@ -427,7 +447,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             craft_guide_added = True
     if not craft_guide_added and (design or situation_card is not None or voice_packet is not None or style_cfg['enabled']):
         base_prompt += ' ' + PRE_WRITE_CRAFT_GUIDE
-    prompt = step_material_prompt(base_prompt, WRITING_MATERIAL, source_keys)
+    prompt = base_prompt if six_step else step_material_prompt(base_prompt, WRITING_MATERIAL, source_keys)
     provider = get_provider('story')
     assembled = asdict(provider.build(inputs, card))
     def fits(candidate: dict, *, mandatory: bool = False) -> bool:
@@ -499,6 +519,8 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         if style_cfg['enabled'] else None
     )
     optional_parts: list[tuple[str, Any]] = [('continuity', continuity), ('reader', already_disclosed)]
+    if kb_refs:
+        optional_parts.append(('kb_references', kb_refs))
     if style_ref is not None:
         optional_parts.insert(0, ('style_reference', style_ref))
     try:

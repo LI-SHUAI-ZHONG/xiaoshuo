@@ -1,9 +1,9 @@
 import {api, query, enc} from '../api.js';
 import {$, $$, esc, icon, modal, drawer, loading, fail, toast, busy, readable} from '../ui.js';
 import {STEPS, stepsBar, FlatOptionSection, autoCapabilitiesHtml, selectionLimit, slotName} from '../components/WizardStep.js';
-import {METHOD_PREFERENCE_LIMIT, methodChoices} from './wizard-methods.js';
 import {lengthFields, lengthSummary, readLengthFields, readTierRecommendation} from '../components/LengthPlan.js';
 import {renderCraftSpecPreview, renderVoiceSpecPreview} from '../components/CraftTools.js';
+import {showProjectCardSaved} from '../components/ProjectCardSaved.js';
 
 const fields = {tone:'tone_ids', style:'style_ids', narration:'narration_ids', world:'world_ids',
   character:'character_ids', structure:'structure_ids', hook:'mechanism_ids'};
@@ -11,13 +11,13 @@ let session = 0;
 
 function chooseMode(prefill) {
   modal('新建小说', `<div class="stack">
-    <p class="muted">本工具由 <strong>15,375 条内置工作流规则</strong> 自动保障基础写作能力（主角/配角防工具化、人物关系网、伏笔回收、受限 POV、独立审稿），立项只需决定本作的<strong>差异化题材边界与写法方向</strong>：</p>
+    <p class="muted">两个入口均使用六步写作流程。先选题材，也可以指定篇幅、视角和文风。</p>
     <div class="option-grid">
-      <article class="card"><h3>人工选择（4 步快速配置）</h3><p class="muted">选定题材篇幅 → 平铺直选架构与卖点 → 视角与文风（可选挂载参考拆解方法）→ 填写核心构想直接开写。</p></article>
-      <article class="card"><h3>AI 自动（一键直出方向）</h3><p class="muted">只需选定题材（可附篇幅与一句话方向），自动配齐本类型架构文风并挂载已有同类型参考方法，不因缺参考书卡死。</p></article>
+      <article class="card"><h3>手动配置创作偏好</h3><p class="muted">选择题材与篇幅，按需指定结构、视角与文风，再提交故事构想。</p></article>
+      <article class="card"><h3>AI 自动开写</h3><p class="muted">选定题材后，由模型提出全书方向。篇幅和故事灵感可选填。</p></article>
     </div>
   </div>`, `
-    <button class="secondary" data-wizard-mode="manual">人工选择（4 步）</button>
+    <button class="secondary" data-wizard-mode="manual">手动配置</button>
     <button class="button" data-wizard-mode="auto">AI 自动开写</button>`);
   $$('#modalFooter [data-wizard-mode]').forEach(button => {
     button.onclick = () => openWizard({mode:button.dataset.wizardMode, prefill});
@@ -28,15 +28,15 @@ export async function openWizard({mode, prefill} = {}) {
   const token = ++session;
   if (!mode) { chooseMode(prefill); return; }
   const auto = mode === 'auto';
-  const dialog = modal(auto ? '新建小说 · AI 自动' : '新建小说 · 4 步快速立项', loading(), '', true);
-  const known = new Map(), selectedMethods = new Map();
+  const dialog = modal(auto ? '新建小说 · AI 自动' : '新建小说 · 配置创作偏好', loading(), '', true);
+  const known = new Map();
   const chosen = {};
   let step = 0, revision = 0, selectedMain = '', selectedSub = '';
   let secondary = [], genres = [], combinations = [];
   let title = '', idea = '', constraints = '', lengthPlan = {length_mode:'tiered'};
-  let directionReview = true, strictCorpusAuto = false, submitting = false;
+  let directionReview = true, submitting = false;
   let limits = {}, defaultBudget = {}, tierRecommendation = null;
-  let setupProfile = null, handoffAudit = null, wizardPrefs = null, titleWorkshopRes = null, titlePlatform = 'fanqie';
+  let setupProfile = null, stepBlueprint = null, wizardPrefs = null, titleWorkshopRes = null, titlePlatform = 'fanqie';
   let selectedVoiceBase = '', voiceKnobs = null, selectedFingerprints = new Set(), voiceCustomNotes = '';
   const craftState = {world: null, cast: null, plot_pacing: null, voice: null};
 
@@ -115,7 +115,7 @@ export async function openWizard({mode, prefill} = {}) {
     $('#modalFooter').innerHTML = `<div class="wizard-selection">${isFirst ? '已选类型' : '已定创作配置'} <strong>${esc(isFirst ? names() : allPickedSummary())}</strong></div>
       ${step && !auto ? '<button class="secondary" id="wizardPrev">上一步</button>' : '<button class="secondary" data-close-modal>取消</button>'}
       ${!auto && !isFirst && !isLast ? '<button class="ghost" id="wizardSkip">跳过此步</button>' : ''}
-      ${auto || isLast ? `<button class="button" id="wizardNext" ${unavailable}>${auto ? '生成方向与故事大纲' : '确认并生成故事大纲'} ${icon('arrow')}</button>`
+      ${auto || isLast ? `<button class="button" id="wizardNext" ${unavailable}>保存项目卡 ${icon('arrow')}</button>`
         : `<button class="button" id="wizardNext" ${unavailable}>下一步：${STEPS[step + 1].name} ${icon('arrow')}</button>`}`;
     const move = delta => {
       if (submitting) return;
@@ -143,7 +143,6 @@ export async function openWizard({mode, prefill} = {}) {
     if ($('#wizardIdea')) idea = $('#wizardIdea').value.trim();
     if ($('#wizardConstraints')) constraints = $('#wizardConstraints').value.trim();
     if ($('#wizardDirectionReview')) directionReview = $('#wizardDirectionReview').checked;
-    if ($('#wizardStrictCorpusAuto')) strictCorpusAuto = $('#wizardStrictCorpusAuto').checked;
     if ($('#modalBody [data-tier-mode]')) lengthPlan = readLengthFields($('#modalBody'));
     if ($('#wizardVoiceBase')) selectedVoiceBase = $('#wizardVoiceBase').value;
     if ($('#wizardKnob_register')) {
@@ -187,7 +186,7 @@ export async function openWizard({mode, prefill} = {}) {
   async function paint() {
     const current = ++revision;
     const stepMeta = currentStep();
-    $('#modalTitle').textContent = auto ? '新建小说 · AI 自动开写' : `新建小说 · ${step + 1}/${STEPS.length} ${stepMeta.name}`;
+    $('#modalTitle').textContent = auto ? '新建小说 · AI 自动开写' : `立项配置 · ${stepMeta.name}`;
     $('#modalBody').innerHTML = (auto ? '' : stepsBar(step)) + loading();
     $('#modalBody').scrollTop = 0;
     footer(true);
@@ -197,13 +196,13 @@ export async function openWizard({mode, prefill} = {}) {
       const [profileData, tierData, auditData] = await Promise.all([
         selectedTypes.length ? api.get(`/wizard/setup-profile?${query(profileQuery)}`) : null,
         selectedTypes.length && (auto || stepMeta.id === 'genre') ? readTierRecommendation(selectedTypes).catch(() => null) : null,
-        selectedTypes.length && (auto || stepMeta.id === 'confirm') ? api.get(`/kb/handoff-audit?${query({types:selectedTypes, planning_hierarchy:1})}`).catch(() => null) : null,
+        selectedTypes.length && (auto || stepMeta.id === 'confirm') ? api.get('/kb/step-blueprint').catch(() => null) : null,
       ]);
       if (!alive() || current !== revision) return;
       setupProfile = profileData;
       rememberProfile(setupProfile);
       if (tierData) tierRecommendation = tierData;
-      handoffAudit = auditData;
+      stepBlueprint = auditData;
       render();
     } catch (error) {
       if (!alive() || current !== revision) return;
@@ -233,26 +232,6 @@ export async function openWizard({mode, prefill} = {}) {
       const slot = button.dataset.slot || known.get(key)?.slot || '';
       if (!slot) return;
       toggle(slot, key);
-      render();
-    });
-    $$('[data-wizard-method]').forEach(button => button.onclick = () => {
-      const pool = setupProfile?.available_corpus_methods || [];
-      const method = pool.find(row => row.id === button.dataset.wizardMethod);
-      if (!method) return;
-      capture();
-      if (selectedMethods.has(method.id)) selectedMethods.delete(method.id);
-      else {
-        if (selectedMethods.size >= METHOD_PREFERENCE_LIMIT) {
-          toast(`最多挂载 ${METHOD_PREFERENCE_LIMIT} 条参考拆解方法`, true);
-          return;
-        }
-        selectedMethods.set(method.id, {id:method.id, version:method.version, slot:method.slot, title:method.title, uses:method.uses || []});
-      }
-      render();
-    });
-    $$('[data-remove-wizard-method]').forEach(button => button.onclick = () => {
-      capture();
-      selectedMethods.delete(button.dataset.removeWizardMethod);
       render();
     });
     $$('[data-wizard-nav-link]').forEach(link => link.onclick = () => dialog.close());
@@ -327,11 +306,13 @@ export async function openWizard({mode, prefill} = {}) {
     $$('[data-genre-info]').forEach(button => button.onclick = () => showGenre(button.dataset.genreInfo));
   }
 
+  function workflowPreview() {
+    const steps = stepBlueprint?.steps || [];
+    return steps.length ? `<ol id="wizardWorkflowSteps" aria-label="六步写作流程">${steps.map(step =>
+      `<li>${esc((step.title || step.name || '').replace(/^\d+\.\s*/, ''))}</li>`).join('')}</ol>` : '';
+  }
+
   function paintAuto() {
-    const corpusCount = setupProfile?.available_corpus_methods?.length || 0;
-    const csetup = setupProfile?.craft_specs_setup || {};
-    const totalFps = ['world', 'cast', 'plot_pacing', 'voice']
-      .reduce((acc, d) => acc + (csetup[d]?.available_fingerprints?.length || 0), 0);
     const defaults = setupProfile?.ai_auto_defaults || {};
     const cp = defaults.craft_profiles || {};
     const pillarSummary = [
@@ -340,15 +321,13 @@ export async function openWizard({mode, prefill} = {}) {
       cp.cast?.base_name ? `人物：${cp.cast.base_name}` : '',
       (cp.voice?.base_name || defaults.voice_profile?.base_voice_name) ? `语感：${cp.voice?.base_name || defaults.voice_profile?.base_voice_name}` : '',
     ].filter(Boolean);
-    const ar = handoffAudit?.auto_readiness;
     const statusCard = selectedMain ? `<section class="card stack" id="wizardAutoReadiness" style="margin-bottom:14px">
       <div class="row spread wrap">
-        <strong>AI 自动运行引擎状态（四维可执行基座编译 + 内置工作流主驱 + 拆解自动增强）</strong>
-        <span class="tag green">立即可启动 · 内置 15,375 条规则已就绪</span>
+        <strong>六步写作流程与创作基座</strong>
+        <span class="tag ${stepBlueprint?.material_index_ready ? "green" : ""}">${stepBlueprint?.material_index_ready ? "六步资料已就绪" : "资料索引待核验"}</span>
       </div>
-      <p class="muted">AI 将按所选题材与篇幅档位自动编译<strong>四维创作基座卡</strong>${pillarSummary.length ? `（<strong>${esc(pillarSummary.join(' ｜ '))}</strong>）` : ''}，按步骤精准分流注入 03/04/05/06/15/16（15 步写手保持轻量），并自动叠加同类型已收录拆解方法（<strong>${corpusCount} 条</strong>）与四轨指纹（<strong>${totalFps} 条</strong>）。</p>
-      ${corpusCount === 0 ? '<p class="muted">提示：若希望吸收某本同题材参考书的世界/人物/节奏/语感手法，随时可前往 <a class="text-link" href="#/staging" data-wizard-nav-link>预存库 → 精准步骤拆解</a>（约 7–10 次调用，4 轨自动核验收录）。</p>' : ''}
-      ${ar?.checked && ar.ready ? `<p class="muted">同类型 7 大板块参考方法已齐备（${ar.ready_count}/${ar.total_boards}），将自动启用完整参考方法路线。</p>` : ''}
+      <p class="muted">AI 将按所选题材与篇幅档位自动编译<strong>四维创作基座卡</strong>${pillarSummary.length ? `（<strong>${esc(pillarSummary.join(' ｜ '))}</strong>）` : ''}。正文按章节需要查阅写作资料。</p>
+      ${workflowPreview()}
     </section>` : '';
 
     $('#modalBody').innerHTML = `
@@ -364,10 +343,7 @@ export async function openWizard({mode, prefill} = {}) {
           <label class="field"><span>硬约束（选填）</span><textarea id="wizardConstraints" rows="2" maxlength="12000" placeholder="如：单女主、不圣母、无后宫、严禁系统面板…">${esc(constraints)}</textarea></label>
         </section>
         ${autoCapabilitiesHtml(setupProfile?.auto_enforced_capabilities, setupProfile?.genre_scope)}
-        <details class="details" style="margin-top:12px">
-          <summary>高级 · 严格参考书模式（仅当要求 7 大板块全部来自参考书拆解时勾选）</summary>
-          <label class="check-row" style="margin-top:8px"><input type="checkbox" id="wizardStrictCorpusAuto" ${strictCorpusAuto ? 'checked' : ''}> 强制要求同类型全部 7 大板块均具备已批准拆解方法才允许启动（缺项则阻断提示补拆）</label>
-        </details>` : ''}`;
+` : ''}`;
     bindGenrePicker();
   }
 
@@ -450,12 +426,12 @@ export async function openWizard({mode, prefill} = {}) {
     const scope = setupProfile?.genre_scope || {};
     const plotFocus = scope.plot_focus || {};
     $('#modalBody').innerHTML = stepsBar(step) + `
-      <div class="row spread wrap"><h2>剧情节奏、世界规则与人物群像基座</h2><span class="tag blue">按步骤分流驱动 03 世界 / 04–05 人物 / 06–09 剧情节奏</span></div>
+      <div class="row spread wrap"><h2>剧情节奏、世界规则与人物群像基座</h2><span class="tag blue">用于书纲、设定卡、卷纲与章节卡</span></div>
       <p class="wizard-description">基于 <strong>${esc(names())}</strong> —— 已为你自动配齐 3 张可执行基座卡（只管力学边界与节奏标尺，绝不套路化具体桥段）。默认展开核心的<strong>剧情引擎与篇幅节奏基座</strong>，世界与人物基座点开即可微调。</p>
       ${plotFocus.arc_pattern ? `<div class="notice"><strong>本类型架构提示</strong>：${esc(plotFocus.arc_pattern)}${plotFocus.hook_foreshadow_pattern ? ` ｜ <strong>钩子重点</strong>：${esc(plotFocus.hook_foreshadow_pattern)}` : ''}</div>` : ''}
-      ${renderWizardSpecBlock('plot_pacing', {openByDefault:true, heading:'1. 剧情引擎、篇幅联动节奏与钩子基座（内置 8 套可执行引擎）', stageHint:'06 书卷章纲 / 07 事件 / 09 场景 / 15 本场2行节拍'})}
-      ${renderWizardSpecBlock('world', {openByDefault:false, heading:'2. 世界规则底座（内置 7 套运转力学）', stageHint:'03 世界定稿 / 08 行动门槛'})}
-      ${renderWizardSpecBlock('cast', {openByDefault:false, heading:'3. 人物群像力学底座（内置 7 套关系与阵容架构）', stageHint:'04 人物定稿 / 05 关系张力'})}
+      ${renderWizardSpecBlock('plot_pacing', {openByDefault:true, heading:'1. 剧情引擎、篇幅联动节奏与钩子基座（内置 8 套可执行引擎）', stageHint:'第 1、3、4 步 · 书纲、卷纲、章节卡'})}
+      ${renderWizardSpecBlock('world', {openByDefault:false, heading:'2. 世界规则底座（内置 7 套运转力学）', stageHint:'第 2 步 · 世界卡'})}
+      ${renderWizardSpecBlock('cast', {openByDefault:false, heading:'3. 人物群像力学底座（内置 7 套关系与阵容架构）', stageHint:'第 2 步 · 人物卡'})}
       <details class="details" style="margin-top:16px">
         <summary><strong>4. 进阶补充 · 传统叙事结构 / 核心卖点 / 特殊世界与危机标签（选填，已自动转译并入基座编译）</strong></summary>
         <div class="stack" style="margin-top:12px">
@@ -485,7 +461,6 @@ export async function openWizard({mode, prefill} = {}) {
   function paintCraftAndMethods() {
     const sections = setupProfile?.sections || {};
     const craftFocus = setupProfile?.genre_scope?.craft_focus || {};
-    const methods = setupProfile?.available_corpus_methods || [];
     const vs = setupProfile?.voice_setup || {};
     const voiceBases = vs.voice_bases || [];
     const knobsMeta = vs.knobs || {};
@@ -529,28 +504,12 @@ export async function openWizard({mode, prefill} = {}) {
       <label class="field"><span>补充语感细则（选填）</span><input id="wizardVoiceNotes" maxlength="800" value="${esc(voiceCustomNotes)}" placeholder="例如：主角在长辈面前克制有礼，独处时内心盘算更直白犀利…"></label>
     </section>` : '';
 
-    const methodsHtml = `<section class="method-section" style="margin-top:18px" aria-label="可选参考书拆解方法">
-      <div class="row spread wrap"><h3>3. 可选 · 挂载同类型参考书拆解方法</h3><span class="tag">${methods.length ? `${methods.length} 条可用` : '暂无（不影响开写）'}</span></div>
-      ${methods.length ? `<p class="muted">勾选后将把对应参考写法精准绑定到下游制作步骤（完全可选，最多 ${METHOD_PREFERENCE_LIMIT} 条）。</p>
-        <div class="rec-grid">${methods.map(m => {
-          const active = selectedMethods.has(m.id);
-          const targets = (m.uses || []).map(u => `${u.scope_name}·${u.stage_name}`).filter((v, i, a) => a.indexOf(v) === i).join('、');
-          return `<article class="rec-card ${active ? 'selected' : ''}">
-            <h4>${esc(m.title)} · v${m.version}</h4>
-            <p class="muted">${targets ? `绑定步骤：${esc(targets)}` : ''}</p>
-            <p>${(m.applicability || []).map(esc).join('。')}</p>
-            <button type="button" class="secondary" data-wizard-method="${esc(m.id)}" aria-pressed="${active}">${active ? '取消挂载' : '挂载此写法'}</button>
-          </article>`;
-        }).join('')}</div>`
-        : '<p class="muted">当前类型尚无已入库的参考书拆解方法。内置 15,375 条工作流规则已足以直接高质量创作；如需学习某本参考书写法，可随时在 <a class="text-link" href="#/staging" data-wizard-nav-link>预存库 → 精准步骤拆解</a> 一键拆解入库。</p>'}
-    </section>`;
-
     $('#modalBody').innerHTML = stepsBar(step) + `
-      <div class="row spread wrap"><h2>语感规范、叙事视角与参考写法</h2><span class="tag blue">直接驱动 09 场景 / 13 表达 / 15 写作 / 16 审稿</span></div>
-      <p class="wizard-description">基于 <strong>${esc(names())}</strong> —— 先选定精确有边界的<strong>本书语感规范卡</strong>（内置 6 维语言力学 + 50 字正反微对照），再按需微调视角与挂载参考拆解方法。</p>
+      <div class="row spread wrap"><h2>语感规范与叙事视角</h2><span class="tag blue">第 4–6 步 · 章节卡、正文、审稿</span></div>
+      <p class="wizard-description">基于 <strong>${esc(names())}</strong> —— 先选定精确有边界的<strong>本书语感规范卡</strong>（内置 6 维语言力学 + 50 字正反微对照），再按需微调叙事视角。</p>
       ${craftFocus.expression_focus ? `<div class="notice"><strong>本类型表达重点</strong>：${esc(craftFocus.expression_focus)}</div>` : ''}
       ${voiceSpecHtml}
-      ${methodsHtml}
+      <p class="muted">写正文时，模型会按当前章节需要读取动作、对白、情绪和其他相关写法。<a class="text-link" href="#/kb/prerequisites" data-wizard-nav-link>查看六步资料</a></p>
       <details class="details" style="margin-top:16px">
         <summary><strong>4. 进阶细项 · 叙事人称/时序与传统语气/文风标签（选填，已自动并入语感规范编译）</strong></summary>
         <div class="stack" style="margin-top:12px">
@@ -594,7 +553,6 @@ export async function openWizard({mode, prefill} = {}) {
     const voiceSummaryText = activeVoice
       ? `${activeVoice.name}${selectedFingerprints.size ? `（+${selectedFingerprints.size} 指纹）` : ''}`
       : '按本类型自动编译语感规范卡';
-    const currentVersions = Object.fromEntries((setupProfile?.available_corpus_methods || []).map(m => [m.id, m.version]));
     $('#modalBody').innerHTML = stepsBar(step) + `<div class="wizard-confirm">
       <h2>填写故事构想并确认开写</h2>
       <div class="card"><dl class="selection-summary">
@@ -605,9 +563,7 @@ export async function openWizard({mode, prefill} = {}) {
         <dt>人物群像基座</dt><dd><strong>${esc(pillarName('cast', '按题材自动编译'))}</strong></dd>
         <dt>本书语感规范卡</dt><dd><strong>${esc(voiceSummaryText)}</strong></dd>
         ${pickedRows}
-        <dt>基础写作能力</dt><dd>已自动启用（主角/配角防工具化、关系网、黄金三章/伏笔回收、受限 POV、独立审稿）</dd>
       </dl></div>
-      ${methodChoices(selectedMethods, currentVersions)}
       <div class="divider"></div>
       <div class="stack">
         <label class="field"><span>小说书名</span><input id="wizardTitle" maxlength="120" placeholder="给故事起一个暂定书名（或用下方商业标题工坊一键生成）" value="${esc(title)}"></label>
@@ -641,10 +597,12 @@ export async function openWizard({mode, prefill} = {}) {
         </details>
         <label class="field"><span>一句话故事构想 <span class="error">*</span></span><textarea id="wizardIdea" rows="4" maxlength="12000" required placeholder="谁，在什么处境下，为了什么目标，必须做出怎样的选择？">${esc(idea)}</textarea></label>
         <label class="field"><span>硬约束（选填${wizardPrefs?.taboos?.length ? ' · 已读取你的全局忌讳记忆' : ''}）</span><textarea id="wizardConstraints" rows="3" maxlength="12000" placeholder="必须保留的设定、不能发生的情节、阅读对象…">${esc(constraints)}</textarea></label>
-        <label class="check-row"><input type="checkbox" id="wizardDirectionReview" ${directionReview ? 'checked' : ''}> 先生成 2–3 份全书方向与故事大纲供对比选择（若已在构想中写明完整方向，取消勾选则直接展开设定与全书大纲）</label>
-        <div class="notice">
-          <p><strong>实际创作工作流（默认启用 · 内置规则主驱）</strong>：立项选定的题材边界与写法偏好由程序自动冻结并继承至卷纲与每一章，不再重复空转「类型判定 / 类型适配」；也不会因缺少参考书拆解而卡死，直接推进<strong>全书方向与故事大纲 → 世界与人物定稿 → 卷纲逐章切分 → 章细纲与场景包 → 正文写审接受</strong>。</p>
-        </div>
+        <label class="check-row"><input type="checkbox" id="wizardDirectionReview" ${directionReview ? 'checked' : ''}> 先生成方向短案，确认后写书纲</label>
+        <section class="notice">
+          <strong>开写后的六步流程</strong>
+          ${workflowPreview()}
+          <p>模型按确认的方向写到正文，等你确认定稿后更新相关卡片，再接着写。</p>
+        </section>
       </div>
     </div>`;
 
@@ -696,16 +654,17 @@ export async function openWizard({mode, prefill} = {}) {
 
   async function createNovel(payload) {
     const result = await api.post('/novels', {
-      direction_review:true, planning_hierarchy:true, creative_workflow:true,
-      method_policy_mode:'builtin_enhanced', ...payload,
+      direction_review:true, ...payload,
     });
     const novel = result.novel || result;
     if (!novel.id) throw new Error('项目创建结果没有返回作品标识');
     const active = alive();
-    if (active) dialog.close();
     document.dispatchEvent(new CustomEvent('studio:created', {bubbles:true}));
-    if (active) location.hash = `#/studio/${enc(novel.id)}`;
-    toast(result.run?.reason || '立项卡已保存');
+    if (active) {
+      const openWorkbench = () => { location.hash = `#/studio/${enc(novel.id)}`; };
+      if (result.project_card) openWorkbench();
+      showProjectCardSaved(novel.id, result.project_card, {reason:result.run?.reason,onStarted:openWorkbench});
+    }
   }
 
   async function submitAuto(button) {
@@ -728,17 +687,12 @@ export async function openWizard({mode, prefill} = {}) {
             ...(idea ? {idea} : {}),
             ...(constraints ? {constraints} : {}),
           };
-          if (strictCorpusAuto) {
-            Object.assign(payload, {auto_recommendations:true, method_policy_mode:'strict_corpus'});
-          } else {
-            Object.assign(payload, {auto_recommendations:false, method_policy_mode:'builtin_enhanced'});
-          }
           await createNovel(payload);
         } catch (error) {
           if (!alive()) return;
           if (errorMessage) {
             errorMessage.hidden = false;
-            errorMessage.textContent = error.message.replace(/^AUTO_RECOMMENDATIONS_MISSING[：:]\s*/, '');
+            errorMessage.textContent = error.message;
             errorMessage.focus();
           } else {
             fail(error);
@@ -780,9 +734,7 @@ export async function openWizard({mode, prefill} = {}) {
     const payload = {
       title:title || '未命名小说', idea, constraints, genre_ids:types(),
       design_mode:'manual',
-      method_policy_mode:'builtin_enhanced',
       direction_review: $('#wizardDirectionReview')?.checked ?? true,
-      method_preferences:[...selectedMethods.values()].map(({id, version, slot}) => ({id, version, slot})),
       ...(Object.keys(craftProfilesPayload).length ? {craft_profiles: craftProfilesPayload} : {}),
       ...(selectedVoiceBase ? {
         voice_profile: {

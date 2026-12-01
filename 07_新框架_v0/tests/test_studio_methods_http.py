@@ -46,9 +46,9 @@ def test_method_endpoints_preserve_complete_versions_and_require_real_evidence(c
     stages={s['id']:s for s in catalog['stages']}
     for step in blueprint['design_steps']:
         options=stages[step['stage']]
-        assert step['conditional_output_fields']==options['conditional_output_fields']
-        assert set(step['output_fields']) | options['conditional_output_fields'].keys()==set(options['output_fields'])
-    assert set(stages['scene_design']['conditional_output_fields'])=={'cast_payoffs','scene_progress'}
+        assert set(step['output_fields']) == set(options['output_fields'])
+    assert stages['draft_chapter']['output_fields'] == ['prose']
+    assert 'scene_design' not in stages
     status, empty = client('GET', '/api/kb/methods')
     assert status == 200 and empty['methods'] == []
     status, book = client('POST', '/api/staging', {'title': '[FAKE] HTTP证据', 'filename': 'http.md', 'text': SOURCE})
@@ -59,10 +59,10 @@ def test_method_endpoints_preserve_complete_versions_and_require_real_evidence(c
     assert status == 200 and evidence['start'] == SOURCE.index('测试选择与后果。')
     body = {'title': '[FAKE] HTTP方法', 'tasks': ['world_rules'], 'scopes': ['book'],
         'applicability': ['[FAKE] 有类型边界'],
-        'prerequisites': [{'key': 'i1', 'input_kind': 'type_adaptation', 'artifact': '[FAKE] 边界', 'requirement': '[FAKE] 已批准'}],
+        'prerequisites': [{'key': 'i1', 'input_kind': 'book_outline', 'artifact': '[FAKE] 边界', 'requirement': '[FAKE] 已批准'}],
         'operations': [{'key': 'p1', 'instruction': '[FAKE] 定义限制', 'input_keys': ['i1'], 'output_keys': ['o1']}],
-        'outputs': [{'key': 'o1', 'stage': 'world_design', 'field': 'members', 'artifact_kind': 'world', 'description': '[FAKE] 世界规则卡'}],
-        'downstream': [{'output_key': 'o1', 'consumer': 'character_design', 'usage': '[FAKE] 约束人物能力'}],
+        'outputs': [{'key': 'o1', 'stage': 'story_cards', 'field': 'world_cards', 'artifact_kind': 'world', 'description': '[FAKE] 世界规则卡'}],
+        'downstream': [{'output_key': 'o1', 'consumer': 'chapter_card', 'usage': '[FAKE] 约束人物能力'}],
         'acceptance': [{'output_key': 'o1', 'check': '[FAKE] 核对能力边界', 'evidence_required': '[FAKE] 实际世界与人物卡'}],
         'evidence': [evidence], 'non_applicability': ['[FAKE] 未批准适配时先补设计']}
     status, saved = client('POST', '/api/kb/methods', {'body': body, 'expected_version': 0})

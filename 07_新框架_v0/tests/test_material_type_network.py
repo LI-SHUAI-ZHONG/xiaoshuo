@@ -64,16 +64,20 @@ def _adopt(key='C00077'):
 
 
 @pytest.mark.parametrize('key', RULES)
-def test_each_source_category_needs_actual_premises_and_exact_outputs(key):
-    source, raw, value, products, context = _adopt(key)
-    validate_type_network_use(source, raw, value, products, context)
-    selection = products['type_selection']['products']
-    evidence = deepcopy(selection['adaptation_inputs'])
-    for field in RULES[key]:
-        selection['adaptation_inputs'] = {k: v for k, v in evidence.items() if k != field}
-        products['type_selection'] = _stage('type_selection', selection)
-        ready, missing = availability(key, raw['valid_types'], products, context)
-        assert ready is None and len(missing) == 1
+def test_type_choices_keep_original_author_text_before_book_outline(tmp_path, key):
+    from six_step_fixture import DIRECTION_GATE, DesktopBook, RecordingModel, book_replies, user_json
+
+    brief = '\n'.join(AUTHOR_WORDS[field] for field in RULES[key])
+    model = RecordingModel(book_replies()[:1])
+    book = DesktopBook(tmp_path, model)
+    book.create(idea=brief, genre_ids=['GENRE_XUANYI', 'GENRE_YANQING'])
+    page = book.confirm_card()
+
+    assert page['job']['step'] == DIRECTION_GATE
+    assert brief in model.calls[0][-1]['content']
+    project_card = user_json(model.calls[0][:-1])['project_card_reference']['card']
+    assert project_card['author_idea'] == brief
+    assert [row['id'] for row in project_card['genres']] == ['GENRE_XUANYI', 'GENRE_YANQING']
 
 
 @pytest.mark.parametrize(('field', 'quote', 'text'), [
@@ -165,58 +169,34 @@ def test_subtype_does_not_supply_a_second_independent_genre_and_unpermitted_type
     assert ready is None and '独立主类型' in missing[0]
 
 
-@pytest.mark.parametrize(('defect', 'message'), [
-    ('wrong_edge', 'unique pinned original static edge'),
-    ('wrong_condition', 'unique pinned original static edge'),
-    ('omitted_quote_input', 'omitted a required author premise'),
-    ('missing_type_input', 'cite its actual selected type'),
-    ('wrong_type', 'adaptation row must use and cite'),
-    ('broad_output', 'field of the adaptation'),
-    ('other_output', 'field of the adaptation'),
-    ('only_limit', 'every adopted adaptation needs an actual parameter'),
-    ('unavailable_consumer', 'later stage in scope'),
-])
-def test_rule_rejects_stale_basis_wrong_input_only_metadata_or_unreachable_output(defect, message):
-    source, raw, value, products, context = _adopt()
-    clause = value['_criteria'][0]['clauses'][0]
-    if defect == 'wrong_edge':
-        source['related_sources'] = ['other']
-    if defect == 'wrong_condition':
-        raw['condition'] = '偷换的条件；且当前故事明确采用该静态关系'
-    if defect == 'omitted_quote_input':
-        clause['input_refs'].pop()
-    if defect == 'missing_type_input':
-        clause['input_refs'] = [clause['input_refs'][-1]]
-    if defect == 'wrong_type':
-        value['adaptations'][0]['type_refs'] = ['G1']
-    if defect == 'broad_output':
-        clause['output_refs'] = ['/adaptations/0/parameters']
-    if defect == 'other_output':
-        value['adaptations'].append({'id': 'other', 'type_refs': ['G1', 'G2'], 'limits': [],
-                                    'parameters': {'clue': '独立的错误适配'}})
-        clause['output_refs'] = ['/adaptations/1/parameters/clue']
-    if defect == 'only_limit':
-        value['adaptations'][0]['limits'] = ['不可让证人预先说出全部实情']
-        clause['output_refs'] = ['/adaptations/0/limits/0']
-    if defect == 'unavailable_consumer':
-        clause['consumer'] = 'scene_design'
-    with pytest.raises(ValueError, match=message):
-        validate_type_network_use(source, raw, value, products, context)
+@pytest.mark.parametrize('profile', ['material_selection', 'material_conversion', 'metadata', 'usage_process'])
+def test_old_type_network_control_entries_are_preserved_in_index_excluded_from_requests(tmp_path, profile):
+    from nw.step_materials_reader import retrieve_step_materials
+    from six_step_fixture import material_row, seed_materials
+
+    topic = '类型组合与边界'
+    current = material_row('current', 'type_combination', topic, AUTHOR_WORDS['fusion_roles'])
+    former = material_row('former', profile, topic, '要求回填逐项引用和消费步骤。')
+    report = seed_materials(tmp_path, former, current)
+    assert report['total_source_rows'] == 2 and report['zero_loss_verified']
+    references = retrieve_step_materials(tmp_path, 'book_outline', topic, test_mode=True)
+    assert [(row['id'], row['excerpt']) for row in references] == [('current', AUTHOR_WORDS['fusion_roles'])]
 
 
-def test_adoption_delivers_concrete_parameter_and_needs_real_plot_receipt():
-    source, raw, value, products, context = _adopt()
-    validate_type_network_use(source, raw, value, products, context)
-    products['type_adaptation'] = _stage('type_adaptation', value)
-    [row] = handoffs_for('plot_design', products)
-    assert row['origin'] == product_ref(products['type_adaptation'])
-    assert row['actual_inputs'] == [{'path': '/adaptations/0/parameters/clue', 'value': '用不同笔迹将两份家谱串联'}]
-    downstream = {'directions': [{'choice': '比对两份家谱的笔迹并调查抄录先后'}]}
-    with pytest.raises(ValueError, match='disappeared'):
-        validate_handoffs('plot_design', downstream, products)
-    downstream['_receipts'] = [{'id': row['id'], 'operation': '使用家谱笔迹设置反证和调查方向',
-                                'output_refs': ['/directions/0/choice']}]
-    validate_handoffs('plot_design', downstream, products)
+def test_book_outline_hands_off_a_concrete_route_with_the_selected_reference_genres(tmp_path):
+    from six_step_fixture import BOOK_OUTLINE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    choice = '比对两份家谱的笔迹并调查抄录先后。'
+    outline = {**BOOK_OUTLINE, 'choice': choice, 'reader_promise': AUTHOR_WORDS['reader_promise']}
+    model = RecordingModel(book_replies(outline=outline) + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    book.start(chapter_count=1, genre_ids=['GENRE_XUANYI', 'GENRE_YANQING'])
+
+    for call in model.calls[2:5]:
+        packet = user_json(call)
+        assert packet['book_outline']['choice'] == choice
+        assert packet['book_outline']['reader_promise'] == AUTHOR_WORDS['reader_promise']
+        assert 'material_work' not in packet
 
 
 def test_previous_plan_shape_does_not_create_new_authority():

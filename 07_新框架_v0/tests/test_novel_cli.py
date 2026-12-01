@@ -1,42 +1,31 @@
-
 import json
 
 from nw.store import Store
 from nw.story_state import adopt_story
+from six_step_fixture import CHAPTER, DIRECTION_GATE, FINAL_GATE, RecordingModel, book_replies, chapter_replies, draft_operations
 from story_fixture import baseline
 from test_cli import invoke
-from test_novel_flow import Model
 from test_providers import server
 
 
 def test_cli_three_scene_story_roundtrip(tmp_path, server):
     endpoint, transport = server
     config = tmp_path / 'model.toml'
-    config.write_text(f'[model]\nprovider="ollama"\nbase_url="{endpoint}"\nmodel="test"\n[workflow]\nsource_driven=false\n', encoding='utf-8')
+    config.write_text(f'[model]\nprovider="ollama"\nbase_url="{endpoint}"\nmodel="test"\n', encoding='utf-8')
     with Store(tmp_path / 'book', create=True) as store:
         store.init_project('钥匙')
         store.add_brief('追查封条', '受限第三人称')
         adopt_story(store, baseline(), {})
-    model = Model()
+    split = {**CHAPTER, 'scene_splits': ['去门边找钥匙。', '查看封条。', '核对签名。', '返回保管室。']}
+    first = '门边的铁钩上挂着一把小钥匙'
+    facts = draft_operations({'quote': first, 'holder': 'ren', 'entity_id': 'key',
+                              'predicate': 'location', 'new_value': '小钥匙在门边铁钩上'})
+    model = RecordingModel(book_replies(chapter=split) + chapter_replies(text=f'[FAKE] {first}。', extract=facts)
+                           + chapter_replies() * 3)
 
     def respond(body):
-        messages = body['messages']
-        result = model.generate(messages)
-        payload = json.loads(messages[-1]['content'])
-        if 'candidate_cards' in messages[0]['content'] and payload['scope'] == 'chapter':
-            proposal = json.loads(result.text)
-            for candidate in proposal['candidate_cards']:
-                template = next(row for row in candidate['members'] if row['kind'] == 'scene')
-                for i in range(2, 5):
-                    candidate['members'].append({**template, 'key': f'scene{i}'})
-                    candidate['chapters'][0]['scenes'].append({'index': i, 'card': f'scene{i}', 'story_order': i})
-            result.text = json.dumps(proposal, ensure_ascii=False)
-        elif '{"operations"' in messages[0]['content'] and payload['disclosure_order'][:2] == [1, 1]:
-            candidate = json.loads(result.text)
-            character = next(card for card in payload['context']['settings'] if card['kind'] == 'character')
-            candidate['operations'][0]['holder'] = character['card_id']
-            result.text = json.dumps(candidate, ensure_ascii=False)
-        return {'done': True, 'done_reason': 'stop', 'message': {'content': result.text}}
+        reply = model.generate(body['messages'])
+        return {'done': True, 'done_reason': 'stop', 'message': {'content': reply.text}}
 
     transport['respond'] = respond
 
@@ -48,7 +37,8 @@ def test_cli_three_scene_story_roundtrip(tmp_path, server):
     def start(mode, limit, **fields):
         request = tmp_path / 'request.json'
         request.write_text(json.dumps({'mode': mode, **fields, 'budget': {
-            'max_calls': limit, 'context_char_limit': 45000, 'output_limit': 2000}}), encoding='utf-8')
+            'max_calls': limit, 'context_char_limit': 90000, 'output_limit': 4096
+        }}), encoding='utf-8')
         return cli('start', '--request', str(request))['id']
 
     def choose(pending, action, **fields):
@@ -57,30 +47,29 @@ def test_cli_three_scene_story_roundtrip(tmp_path, server):
                                       'action': action, 'reason': '逐场核对', **fields}), encoding='utf-8')
         return cli('resume', '--job', pending['id'], '--decision', str(choice))
 
-    design = start('design', 2)
-    pending = cli('resume', '--job', design)
-    for scope in ('book', 'chapter'):
-        assert pending['step'] == f'plan:{scope}:confirm'
-        root = pending['outputs']['gate']['candidates'][0]['root']['card_id']
-        pending = choose(pending, 'approve', root=root)
-    assert pending['status'] == 'DONE'
-    scenes = [item['scene_id'] for item in pending['outputs']['application']['chapters'][0]['scenes']]
+    design = start('design', 5, design_scope='book', direction_review=True,
+                   governance_inputs={'direction_input': {'text': '追查封条'}})
+    waiting = cli('resume', '--job', design)
+    assert waiting['status'] == 'WAITING' and waiting['step'] == DIRECTION_GATE
+    [direction] = waiting['outputs']['gate']['candidates']
+    delivered = choose(waiting, 'approve', root=direction['id'])
+    assert delivered['status'] == 'DONE'
+    scenes = [item['scene_id'] for item in delivered['outputs']['chapters'][0]['scenes']]
 
     job = start('write', 12, scene_ids=scenes[:3])
-    pending = cli('resume', '--job', job)
-    assert pending['status'] == 'WAITING'
-    assert len(model.calls) == 14
-    assert '小钥匙' in model.calls[6][-1]['content']
+    waiting = cli('resume', '--job', job)
+    assert waiting['status'] == 'WAITING' and waiting['step'] == FINAL_GATE
+    assert len(model.calls) == 17
+    assert '小钥匙在门边铁钩上' in model.calls[9][-1]['content']
     with Store(tmp_path / 'book') as store:
         assert not store.list('accepted')
-    assert choose(pending, 'accept')['status'] == 'DONE'
+    assert choose(waiting, 'accept')['status'] == 'DONE'
     assert cli('show', '--job', job)['status'] == 'DONE'
-    assert len(model.calls) == 14
+    assert len(model.calls) == 17
     with Store(tmp_path / 'book') as store:
         assert len(store.list('accepted')) == 3
     assert len(list((tmp_path / 'book' / '正文').glob('*.md'))) == 3
 
-    continuation = start('continue', 4)
-    resumed = cli('resume', '--job', continuation)
-    assert resumed['outputs']['scope']['scene_ids'] == [scenes[3]]
-    assert '小钥匙' in model.calls[14][-1]['content']
+    continued = cli('resume', '--job', start('continue', 4))
+    assert continued['outputs']['scope']['scene_ids'] == [scenes[3]]
+    assert '小钥匙在门边铁钩上' in model.calls[17][-1]['content']

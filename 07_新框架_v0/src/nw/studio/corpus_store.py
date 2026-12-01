@@ -3,6 +3,7 @@ from copy import deepcopy
 import hashlib
 import json
 
+from nw.craft_specs_base import get_craft_fingerprints_by_ids
 from nw.studio.corpus_catalog import FIELDS, SCHEMA_VERSION, corpus_catalog, require_current_schema
 from nw.studio.corpus_checks import graph_issues
 from nw.studio.corpus_contract import normalize_document
@@ -57,16 +58,35 @@ class CorpusMixin:
                     'FROM corpus_structure_versions v LEFT JOIN corpus_structure_reviews r ON r.book_id=v.book_id AND r.version=v.version '
                     'WHERE v.book_id=? ORDER BY v.version DESC',(book_id,))]
             derived=[]
-            for r in conn.execute('SELECT o.method_id,o.method_version,o.structure_version,o.basis_json '
-                'FROM corpus_method_origins o WHERE o.book_id=? ORDER BY o.created_at DESC',(book_id,)):
+            for r in conn.execute("SELECT o.method_id,o.method_version,o.structure_version,o.basis_json,"
+                "json_extract(v.body_json,'$.title') AS title "
+                "FROM corpus_method_origins o JOIN production_method_versions v "
+                "ON v.method_id=o.method_id AND v.version=o.method_version "
+                "WHERE o.book_id=? ORDER BY o.created_at DESC,o.method_version DESC",(book_id,)):
                 basis=json.loads(r['basis_json']) if r['basis_json'] else {}
                 derived.append({
                     'method_id':r['method_id'],
                     'method_version':r['method_version'],
                     'structure_version':r['structure_version'],
+                    'title':r['title'],
                     'thread_ids':list(basis.get('thread_ids',())) if isinstance(basis,dict) else [],
                 })
             result['derived_methods']=derived
+            fingerprints = {}
+            for r in conn.execute("SELECT json_extract(state_json,'$.published_craft_fingerprints') AS craft,"
+                " json_extract(state_json,'$.published_voice_fingerprint') AS voice FROM corpus_jobs "
+                "WHERE book_id=? AND status='completed' ORDER BY created_at DESC",(book_id,)):
+                cards = json.loads(r['craft'] or '{}')
+                if r['voice'] and 'voice' not in cards:
+                    cards['voice'] = json.loads(r['voice'])
+                for card in cards.values():
+                    if card and card.get('id'):
+                        fingerprints.setdefault(card['id'], card)
+            saved_fingerprints = get_craft_fingerprints_by_ids(conn, list(fingerprints))
+            result['fingerprints'] = [
+                {**fingerprints[card['id']], 'techniques': card['body'].get('techniques', [])}
+                for card in saved_fingerprints
+            ]
         result['jobs']=self.list_corpus_jobs(book_id)['jobs']
         from nw.studio.corpus_stats import corpus_statistics
         result['statistics']=corpus_statistics(result['body'],result['coverage'])

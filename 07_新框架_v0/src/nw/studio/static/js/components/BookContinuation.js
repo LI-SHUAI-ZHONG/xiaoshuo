@@ -29,9 +29,7 @@ function renderBranchBar(novel, guidance) {
     ? `<span class="tag amber">当前候选分支：${esc(guidance.branch_id)}</span>`
     : '<span class="tag green">当前正式主线（main）</span>';
   let hint = '所有章总结与阶段复盘都会随当前分支留档，并自动注入下一章设计。';
-  if (guidance?.needs_candidate_branch) {
-    hint = '当前主线已规划场景均已接受。如需续写下一章/下一卷，请先前往制作台建立候选分支，完成复核后再并入主线。';
-  } else if (isCand && guidance?.needs_revalidation?.length) {
+  if (isCand && guidance?.needs_revalidation?.length) {
     hint = `候选分支存在 ${guidance.needs_revalidation.length} 场需重新审稿复核的受影响旧稿，复核完成后方可合并回主线。`;
   } else if (isCand && guidance?.can_promote) {
     hint = `候选分支已通过全部检查（变更 ${guidance.changed_scenes_count || 0} 场），可在制作台「制作候选与主线」中审查并入主线。`;
@@ -80,7 +78,7 @@ function renderChaptersSection(data, readOnly) {
   return `<section id="chapterContinuationList" style="margin-bottom:24px">
     <div class="row spread wrap" style="margin-bottom:12px">
       <h3 style="margin:0">章总结与周期阶段复盘</h3>
-      <span class="muted" style="font-size:12px">已留档记录会自动进入下一章 plot_design 续章上下文</span>
+      <span class="muted" style="font-size:12px">已留档记录会自动进入下一章章节卡的参考资料</span>
     </div>
     ${chapters.map(ch => {
       const done = ch.summary_status === 'recorded';

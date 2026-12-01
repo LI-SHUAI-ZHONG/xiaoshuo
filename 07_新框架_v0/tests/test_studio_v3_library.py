@@ -25,7 +25,7 @@ def imported(library: LibraryService, label: str = '一', types: list[str] | Non
 
 def usage(key: str = 'tone.TONE_COLD', quote: str = '他一言不发。') -> dict:
     return {'slot': 'tone', 'option_key': key, 'usage_text': '以短句和沉默保持语气克制',
-            'stages': ['expression_design'], 'evidence': {'quote': quote}}
+            'stages': ['draft_chapter'], 'evidence': {'quote': quote}}
 
 
 def archived(library: LibraryService, label: str, keys: list[str], types: list[str] | None = None) -> dict:
@@ -47,7 +47,8 @@ def test_catalog_uses_real_counts_and_option_ids(library: LibraryService) -> Non
     assert groups[0]['selectable'] is False
     child = library.options('tone', groups[0]['key'])['options'][0]
     assert child['key'] == 'tone.TONE_SERIOUS'
-    assert child['source_ref']['original_line'] == 20151
+    assert child['source_ref'] == catalog.option_map('tone')[child['key']]['source_ref']
+    assert child['source_ref']['file']
 
 
 def test_no_corpus_has_three_blanks_even_with_original_materials(library: LibraryService) -> None:

@@ -212,24 +212,28 @@ def test_founding_premise_checks_mutually_exclusive_conditions_of_the_same_actio
 
 
 
-@pytest.mark.parametrize('wrong_first', [False, True], ids=['reopen-changed-quota', 'reject-in-production'])
-def test_unchanged_historical_rank_does_not_hide_an_invented_allotment(tmp_path, monkeypatch, wrong_first):
-    from dataclasses import replace
-    from test_material_world_conversion_flow import SELECTED_GENRE, assert_world_flow
-    from test_material_world_history_flow import ROUTE
+def test_historical_quota_is_in_the_review_input_and_the_corrected_version_is_accepted(tmp_path):
+    from six_step_fixture import FINAL_GATE, REVIEW, DesktopBook, RecordingModel, user_json, work_items, world_replies
 
     rule, limits = CASES['C00713']
-    choice = '[FAKE] 固化期，北港的持青印盐引的盐商被列为上户，按户取得每旬两袋配盐。'
-    wrong = choice.replace('两袋', '九袋')
-    case = replace(ROUTE, dynamic_key='C00713', static_key='32.4_固化期 / 33.1_阶层 / 转化',
-                   condition='固化期固化阶层', rule=rule, limits=limits, waiting_reason='固化期',
-                   title='北港上户的盐籍', choice=wrong if wrong_first else choice,
-                   observable='[FAKE] 盐商在上户栏指认青印盐引与配盐份额，簿上每旬实拨两袋。',
-                   check='[FAKE] 剧情核对青印盐引与上户盐籍规定的份额。',
-                   expected_evidence=(('region', '北港'), ('rank', '上户')),
-                   changed_rule=rule.replace('持青印盐引的', ''), changed_limits=limits.replace('北港', '南港'))
-    assert_world_flow(tmp_path, monkeypatch, case, rule, SELECTED_GENRE, False,
-                      rejection='C00713' if wrong_first else None, altered_plot=(wrong, 'C00713'))
+    good = '[FAKE] 北港上户的盐籍注明，每旬按户配盐两袋。'
+    wrong = good.replace('两袋', '九袋')
+    note = '按北港上户盐籍上的份额写两袋。'
+    replies = world_replies({'rule': rule, 'limits': limits})[:5]
+    replies += [wrong, {**REVIEW, 'recommendation': 'revise', 'notes': note},
+                good, REVIEW, {'operations': []}, {'findings': []}]
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    book.start(chapter_count=1)
+
+    review = user_json(book.model.calls[6])
+    assert review['draft']['text'] == wrong
+    assert rule in work_items(review)['card:ferry']
+    assert user_json(book.model.calls[7])['review']['notes'] == note
+    assert book.decide(FINAL_GATE, 'accept')['status'] == 'DONE'
+    with book.open() as store:
+        first, corrected = store.list('draft')
+        assert first.text == wrong and corrected.text == good
+        assert store.accepted(corrected.scene_id).draft_id == corrected.id
 
 
 

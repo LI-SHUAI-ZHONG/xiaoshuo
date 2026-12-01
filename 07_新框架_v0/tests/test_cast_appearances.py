@@ -4,9 +4,11 @@ from types import SimpleNamespace
 import pytest
 
 from nw.materials import cast_appearances
-from nw.materials.action_review import review_result
+from nw.materials.evidence import review_result
 from nw.models import Draft
 from test_material_action_review import review_run, span
+
+from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
 
 
 def reviewed():
@@ -31,21 +33,9 @@ def test_review_distinguishes_absence_mention_and_onstage_speech():
         assert draft.text[person['start']:person['end']] == person['quote']
 
 
-def test_missing_prior_census_does_not_force_existing_character_to_introduce_herself_again():
-    from nw.materials.cast_design import entry_bases
-    from test_cast_design import actor
-    scenes = {'members':[{'key':'desk', 'body':{'pov':'lin','characters':['lin']}}],
-              'chapters':[{'index':3, 'scenes':[{'card':'desk', 'index':1, 'story_order':3}]}]}
-    people = [('lin','character',actor())]
-    old = entry_bases(scenes, people, {}, unverified_chapters=[1])
-    assert 'cast:lin:entry' not in old['desk'] and 'cast:lin:reveal' in old['desk']
-    new = entry_bases(scenes, people, {}, unverified_chapters=[1], new_people={'lin'})
-    assert 'cast:lin:entry' in new['desk']
-
-
 @pytest.mark.parametrize('problem', ['missing','duplicate','name_only','reported_as_action','not_quoted','missing_promised',
                                      'after_revision','unplanned_actor','unknown_id'])
-def test_invalid_personal_receipts_cannot_pass(problem):
+def test_invalid_archived_cast_evidence_cannot_pass(problem):
     draft, rule, row = reviewed()
     yan, _, xu = row['people']
     if problem == 'missing':
@@ -94,3 +84,16 @@ def test_fork_replacement_and_retirement_use_only_the_slots_in_the_selected_revi
     fork = cast_appearances.planning_history(store, {'slots':replacement, 'stale_plan_scenes':['s2']})
     assert fork['first'] == ['lu','yan'] and not fork['returning'] and not fork['unverified_chapters']
     assert fork['first_positions'] == {'mei':[1,1], 'yan':[3,1], 'lu':[3,1]}
+
+
+def test_returning_character_uses_previous_prose_without_a_casting_step(tmp_path):
+    text = '[FAKE] 老乔接过钥匙，告诉小任下次直接进来。'
+    next_card = {**CHAPTER, 'title': '第二次登门'}
+    replies = book_replies() + chapter_replies(text=text) + [next_card] + chapter_replies()
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    book.start(chapter_count=2)
+    book.decide(FINAL_GATE, 'accept')
+    packet = user_json(book.model.calls[9])
+    assert '下次直接进来' in packet['previous_prose_tail']
+    previous_cast = {card['id']: card['name'] for card in packet['character_cards']}
+    assert previous_cast == {'ren': '小任', 'qiao': '老乔'}

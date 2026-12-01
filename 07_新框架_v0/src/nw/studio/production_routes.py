@@ -127,9 +127,9 @@ class ProductionRoutes:
         elif segs == ['staging']:
             data = lib.list_staging(first(query, 'status'))
         elif len(segs) == 2 and segs[0] == 'staging':
-            data = lib.get_staging(segs[1])
+            data = lib.get_staging(segs[1], include_text=first(query, 'include_text') != '0')
         elif len(segs) == 3 and segs[0] == 'staging' and segs[2] == 'anatomy':
-            data = lib.get_book_anatomy(segs[1])
+            data = lib.get_book_anatomy(segs[1], existing_only=first(query, 'existing_only') == '1')
         elif segs == ['radar']:
             data = lib.radar_overview(platform=first(query, 'platform'))
         elif segs == ['radar', 'playbooks']:
@@ -242,6 +242,10 @@ class ProductionRoutes:
                     data = app.save_calibration_anchor(ident, body)
                 elif action == 'run':
                     data = app.run(ident, body)
+                elif action == 'save-project-card':
+                    data = app.save_pending_project_card(ident)
+                elif action == 'confirm-project-card':
+                    data = app.confirm_project_card(ident, body)
                 elif action == 'retry':
                     data = app.run(ident, body, retry=True)
                 elif action == 'pause':
@@ -286,7 +290,7 @@ class ProductionRoutes:
             elif len(segs) == 6 and action == 'chapters' and segs[4] == 'reviews':
                 data = app.save_chapter_review(ident, int(segs[3]), segs[5], body)
         elif segs == ['staging']:
-            data, status = lib.import_book(body), 201
+            data, status = lib.import_book(body, queue_for_decomposition=True), 201
         elif len(segs) == 3 and segs[0] == 'staging':
             if segs[2] == 'anatomy':
                 if body.get('use_llm'):

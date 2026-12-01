@@ -14,7 +14,8 @@ PROJECT = Path(__file__).resolve().parents[3]
 def source_digest(project: Path) -> str:
     source = project / 'src'
     files = [p for p in source.rglob('*') if p.suffix in {'.py', '.js', '.css', '.html', '.json', '.jsonl', '.toml', '.ico', '.svg'}]
-    files.extend(path for path in (project / 'pyproject.toml', project / 'studio.repository.toml') if path.is_file())
+    files.extend(path for name in ('pyproject.toml', 'studio.repository.toml', 'step_material_rules.json',
+                                  'tools/materials_baseline.py') if (path := project / name).is_file())
     total = hashlib.sha256()
     for path in sorted(files):
         total.update(path.relative_to(project).as_posix().encode('utf-8') + b'\0')
@@ -23,11 +24,16 @@ def source_digest(project: Path) -> str:
 
 
 def identity(project: Path, service, digest: str) -> dict:
+    from nw.materials.phase_routes import POLICY
     from nw.materials.story_policies import current
+    from nw.materials.step_organizer import load_rules
     from nw.studio.corpus_catalog import DOMAINS, SCHEMA_VERSION
+    from nw.task_models import content_sha256
+
 
     return {'project': str(project.resolve()), 'workspace': str(service.workspace),
             'config_path': str(service.config_path), 'source_sha256': digest,
+            'workflow_policy': POLICY, 'material_rules_sha256': content_sha256(load_rules()),
             'corpus_schema': SCHEMA_VERSION, 'domains': sorted(DOMAINS), 'story_policies': current()}
 
 

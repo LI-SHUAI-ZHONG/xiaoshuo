@@ -163,7 +163,7 @@ class MethodMixin:
                      status: str = '', q: str = '', limit: int = 40, offset: int = 0) -> dict:
         from nw.materials.phase_routes import ORDER
         states = ('draft', 'approved', 'rejected', 'source_unavailable')
-        allowed_stages = (*ORDER, 'writer', 'review', 'acceptance')
+        allowed_stages = ORDER
         if (task and task not in TASKS or scope and scope not in SCOPES
                 or stage and stage not in allowed_stages or status and status not in states):
             raise ValueError('方法筛选条件无效')
@@ -187,12 +187,7 @@ class MethodMixin:
                     continue
                 if stage:
                     output_stages = {out['stage'] for out in method.get('outputs', ())}
-                    consumers = {d['consumer'] for d in method.get('downstream', ())}
-                    task_stages = {s for tid in method.get('tasks', ()) for s in TASKS.get(tid, {}).get('stages', ())}
-                    if stage in ('writer', 'review', 'acceptance'):
-                        if stage not in consumers:
-                            continue
-                    elif stage not in output_stages and stage not in task_stages:
+                    if stage not in output_stages:
                         continue
                 # Exact selected type tags must all be covered, unless explicitly cross-type.
                 if selected and method['type_tags'] and not selected <= set(method['type_tags']):

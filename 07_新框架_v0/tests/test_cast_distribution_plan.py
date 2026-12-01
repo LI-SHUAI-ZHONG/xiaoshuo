@@ -97,11 +97,19 @@ def test_historical_task_replays_but_frozen_sample_cannot_be_exchanged():
         story_policies.verify_session({'policy':POLICY,'context':current}, context)
 
 
-def test_transport_requests_and_completion_both_permit_sampled_chapter():
-    from nw.materials.phase_schema import schema
-    shape = schema('scene_design', [], cast_distribution=True)['anyOf'][0]['properties']['products']
-    assert 'cast_distribution_plan' in shape['required']
-    assert 'band' in shape['properties']['cast_distribution_plan']['items']['required']
+def test_current_chapter_choose_cast_by_the_plot_and_track_actual_appearances(tmp_path):
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    opening = {**CHAPTER, 'characters': ['ren'], 'cast_notes': '小任独自核验凭证。'}
+    replies = book_replies(chapter=opening) + chapter_replies() + [CHAPTER] + chapter_replies()
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    book.start(chapter_count=2)
+    book.decide(FINAL_GATE, 'accept')
+    payload = user_json(book.model.calls[9])
+    assert payload['previous_chapters'][0]['cast_notes'] == opening['cast_notes']
+    assert payload['previous_chapters'][0]['characters'] == ['ren']
+    assert payload['cast_appearance_recency']
+    assert book.cards()['chapter_2']['body']['characters'] == ['ren', 'qiao']
 
 
 def test_pending_opening_cannot_inherit_precise_counts_from_an_ending():

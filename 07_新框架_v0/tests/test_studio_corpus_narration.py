@@ -35,9 +35,11 @@ class PassageModel(CorpusModel):
         elif phase=='methods':
             body=raw['methods'][0]['body']
             body.update(title='先报已知，再呈现他人的疑问与回应',tasks=['narration'])
-            body['outputs'][0].update(stage='expression_design',field='guidance',description='当下人物如何听见、回应')
-            body['downstream']=[{'output_key':'o1','consumer':c,'usage':'按当场信息来源写出或核对他人的行动'}
-                                for c in ('writer','review')]
+            body['prerequisites'][0]['input_kind']='story_cards'
+            body['outputs'][0].update(stage='draft_chapter',field='prose',artifact_kind='stage_product',
+                                      description='当下人物如何听见、回应')
+            body['downstream']=[{'output_key':'o1','consumer':'review_and_update',
+                                 'usage':'按当场信息来源核对他人的行动'}]
         result.text=json.dumps(raw,ensure_ascii=False)
         return result
 

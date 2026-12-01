@@ -27,15 +27,15 @@ SLOT_LABELS = {
     'style': '文笔',
 }
 SLOT_STAGES = {
-    'genre': ['type_selection', 'type_adaptation'],
-    'world': ['world_design'],
-    'character': ['character_design'],
-    'structure': ['plot_design', 'scene_design'],
-    'hook': ['plot_design', 'event_design'],
-    'narration': ['scene_design', 'expression_design'],
-    'tone': ['expression_design'],
-    'style': ['expression_design'],
+    'genre': ('book_outline',),
+    'world': ('story_cards',), 'character': ('story_cards',),
+    'structure': ('book_outline', 'volume_outline', 'chapter_card'),
+    'hook': ('book_outline', 'volume_outline', 'chapter_card'),
+    'narration': ('chapter_card', 'draft_chapter'),
+    'tone': ('draft_chapter',), 'style': ('draft_chapter',),
 }
+
+SIX_STEP_SLOT_STAGES = SLOT_STAGES
 
 
 def wizard_selection_limits() -> dict[str, int]:
@@ -67,7 +67,8 @@ def _eval_string_node(node: ast.AST) -> str:
 
 @lru_cache(maxsize=256)
 def material(filename: str) -> str:
-    tree = ast.parse((STEPS / filename).read_text(encoding='utf-8'))
+    source = STEPS / filename
+    tree = ast.parse(source.read_text(encoding='utf-8'))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'MATERIAL' for t in node.targets):
             return _eval_string_node(node.value)
@@ -158,6 +159,21 @@ def canonical_types(values: list[str]) -> list[str]:
             if item not in result:
                 result.append(item)
     return result
+
+
+@lru_cache(maxsize=1)
+def _writing_options() -> dict:
+    return json.loads(Path(__file__).with_name('writing_options.json').read_text(encoding='utf-8'))
+
+
+def _classified_options(slot: str, group: str) -> list[dict]:
+    data = _writing_options()
+    return [
+        {**row, 'key': f"{slot}.{row['id']}", 'description': row['definition'],
+         'children': [], 'stages': list(SLOT_STAGES[slot]),
+         'source_ref': {'file': data['source'], 'type_id': row['id'], 'material_sha256': data['source_sha256']}}
+        for row in data['options'][group]
+    ]
 
 
 def _typed(slot: str, filename: str, *, stages: list[str] | None = None,
@@ -298,44 +314,44 @@ def _options(slot: str) -> list[dict]:
         return result
     if slot == 'character':
         char_groups = [
-            ('core_drive', '核心定位、属性、欲望执念与弧光', ['character_design'], [
+            ('core_drive', '核心定位、属性、欲望执念与弧光', ['story_cards'], [
                 ('sections', 'character_design.py', {'1', '2', '3', '4'}, None, ''),
             ]),
-            ('supporting_cast', '配角层级、反派逻辑、人格外化与背景身份', ['character_design'], [
+            ('supporting_cast', '配角层级、反派逻辑、人格外化与背景身份', ['story_cards'], [
                 ('sections', 'character_design_supporting.py', None, {'126.12'}, ''),
                 ('blocks', 'character_design_supporting.py', None, None, ''),
                 ('typed', 'character_design_plot_mechanisms.py', {'PLOT_MECHANISM_TEAM'}, None, ''),
             ]),
-            ('cognition_ethics', '认知偏差、心智模型、意志与道德立场', ['character_design'], [
+            ('cognition_ethics', '认知偏差、心智模型、意志与道德立场', ['story_cards'], [
                 ('blocks', 'character_design_cognition.py', None, None, ''),
                 ('blocks', 'character_design_ethics.py', None, None, ''),
             ]),
-            ('status_profession', '初始状态、职业定位与技能边界', ['character_design'], [
+            ('status_profession', '初始状态、职业定位与技能边界', ['story_cards'], [
                 ('sections', 'character_design.py', {'8', '39', '40'}, None, ''),
             ]),
-            ('fate_attitude', '命运态度（抗争/接受/逃避/利用/超越）', ['character_design'], [
+            ('fate_attitude', '命运态度（抗争/接受/逃避/利用/超越）', ['story_cards'], [
                 ('blocks', 'character_design_fate.py', None, None, ''),
             ]),
-            ('supernatural_ability', '超凡能量、种族构造与血脉/天赋/基因机制', ['character_design'], [
+            ('supernatural_ability', '超凡能量、种族构造与血脉/天赋/基因机制', ['story_cards'], [
                 ('sections', 'character_design.py', {'10', '12', '13', '36', '37', '38'}, None, ''),
                 ('typed', 'character_design_plot_mechanisms.py',
                  {'PLOT_MECHANISM_BLOODLINE', 'PLOT_MECHANISM_TALENT', 'PLOT_MECHANISM_INVINCIBLE', 'PLOT_MECHANISM_GENE'}, None, ''),
             ]),
-            ('relation_network', '亲缘/社会/情感关系网与配角独立互动', ['static_relations'], [
+            ('relation_network', '亲缘/社会/情感关系网与配角独立互动', ['story_cards'], [
                 ('sections', 'static_relations.py', {'1', '5', '8'}, {'5.6', '5.7', '5.8', '5.9', '5.10', '5.11'}, 'rel.'),
                 ('blocks', 'static_relations.py', None, None, 'rel.'),
                 ('sections', 'static_relations_supporting.py', None, None, 'rel.'),
             ]),
-            ('relation_tension', '不对称权力/信息、情感债务、光谱与对立错位', ['static_relations'], [
+            ('relation_tension', '不对称权力/信息、情感债务、光谱与对立错位', ['story_cards'], [
                 ('sections', 'static_relations.py', {'5'}, {'5.1', '5.2', '5.3'}, 'rel.'),
                 ('sections', 'static_relations_misalignment.py', None, None, 'rel.'),
                 ('blocks', 'static_relations_supporting.py', None, None, 'rel.'),
             ]),
-            ('faction_hierarchy', '势力互动、阶层权力、资源依赖与空间权限', ['static_relations'], [
+            ('faction_hierarchy', '势力互动、阶层权力、资源依赖与空间权限', ['story_cards'], [
                 ('sections', 'static_relations.py', {'20', '22', '27', '33', '39'}, None, 'rel.'),
                 ('sections', 'static_relations_space.py', {'115'}, None, 'rel.'),
             ]),
-            ('racial_relation', '种族社会嵌入与种族间结构性张力', ['static_relations'], [
+            ('racial_relation', '种族社会嵌入与种族间结构性张力', ['story_cards'], [
                 ('sections', 'static_relations.py', {'36'}, None, 'rel.'),
             ]),
         ]
@@ -358,29 +374,29 @@ def _options(slot: str) -> list[dict]:
         return result
     if slot == 'structure':
         structure_groups = [
-            ('types', '叙事结构与视角框架（15 类标准结构）', ['plot_design', 'scene_design'], [
+            ('types', '叙事结构与视角框架（15 类标准结构）', ['book_outline', 'volume_outline', 'chapter_card'], [
                 ('typed', 'plot_design_narrative_structures.py', None, None, ''),
             ]),
-            ('plot_design_structure', '三幕/起承转合骨架、主支线、冲突类型与高潮余波', ['plot_design'], [
+            ('plot_design_structure', '三幕/起承转合骨架、主支线、冲突类型与高潮余波', ['book_outline', 'volume_outline'], [
                 ('sections', 'plot_design_structure.py', {'41', '42', '43', '44'}, None, ''),
                 ('blocks', 'plot_design_structure.py', None, None, ''),
             ]),
-            ('opening_ending', '开篇承诺、终章收束、首尾呼应与连续性底线', ['plot_design'], [
+            ('opening_ending', '开篇承诺、终章收束、首尾呼应与连续性底线', ['book_outline', 'volume_outline'], [
                 ('sections', 'plot_design_opening_ending.py', None, None, ''),
                 ('sections', 'plot_design_type_expectations.py', None, None, ''),
                 ('blocks', 'plot_design_type_expectations.py', None, None, ''),
                 ('sections', 'plot_design_continuity.py', None, None, ''),
             ]),
-            ('chapter_rhythm', '推进动力、重/中/轻/空章节奏轮换与章内结构', ['plot_design'], [
+            ('chapter_rhythm', '推进动力、重/中/轻/空章节奏轮换与章内结构', ['book_outline', 'volume_outline'], [
                 ('sections', 'plot_design_progression.py', None, None, ''),
                 ('blocks', 'plot_design_chapters.py', None, None, ''),
                 ('blocks', 'plot_design_reader.py', None, None, ''),
             ]),
-            ('subplot_resource', '配角支线交汇、退场弧光与资源剧情绑定', ['plot_design'], [
+            ('subplot_resource', '配角支线交汇、退场弧光与资源剧情绑定', ['book_outline', 'volume_outline'], [
                 ('sections', 'plot_design_supporting.py', None, None, ''),
                 ('sections', 'plot_design_resources.py', None, None, ''),
             ]),
-            ('multi_viewpoint', '多角色视角切换与交错编排', ['plot_design', 'scene_design'], [
+            ('multi_viewpoint', '多角色视角切换与交错编排', ['book_outline', 'volume_outline', 'chapter_card'], [
                 ('sections', 'plot_design_multi_viewpoint.py', None, None, ''),
             ]),
         ]
@@ -403,31 +419,26 @@ def _options(slot: str) -> list[dict]:
         return result
     if slot == 'hook':
         hook_groups = [
-            ('types', '核心情节推进机制（23 类标准机制）', ['plot_design', 'event_design'], [
+            ('types', '核心情节推进机制（23 类标准机制）', ['book_outline', 'volume_outline', 'chapter_card'], [
                 ('typed', 'plot_design_plot_mechanisms.py', None, None, ''),
             ]),
-            ('plot_design_reader_engagement', '黄金三章、追读钩子、情绪波形与读者承诺', ['plot_design'], [
+            ('plot_design_reader_engagement', '黄金三章、追读钩子、情绪波形与读者承诺', ['book_outline', 'volume_outline'], [
                 ('sections', 'plot_design_reader_engagement.py', None, None, ''),
             ]),
-            ('foreshadow_twist', '伏笔埋设、休眠延迟解码、回收率与反转联动', ['plot_design'], [
+            ('foreshadow_twist', '伏笔埋设、休眠延迟解码、回收率与反转联动', ['book_outline', 'volume_outline'], [
                 ('blocks', 'plot_design_foreshadowing.py', None, None, ''),
                 ('sections', 'plot_design_foreshadowing.py', {'120'}, None, ''),
                 ('sections', 'plot_design_promise_workflow.py', None, None, ''),
             ]),
-            ('disclosure_suspense', '信息差设计、延迟信息释放与认知错位悬念', ['plot_design'], [
+            ('disclosure_suspense', '信息差设计、延迟信息释放与认知错位悬念', ['book_outline', 'volume_outline'], [
                 ('sections', 'plot_design_disclosure.py', {'116'}, None, ''),
                 ('blocks', 'plot_design_disclosure.py', None, None, ''),
                 ('sections', 'plot_design_misalignment.py', None, None, ''),
                 ('sections', 'plot_design_symbolism.py', None, None, ''),
             ]),
-            ('event_chain_triggers', '前驱完成门、因果顺序、决策连锁与自动运转事件', ['event_design'], [
-                ('sections', 'event_design.py', None, None, 'ev.'),
-                ('blocks', 'event_design.py', None, None, 'ev.'),
-                ('sections', 'event_design_progression.py', None, None, 'ev.'),
-                ('sections', 'event_design_supporting.py', None, None, 'ev.'),
-            ]),
-            ('event_crisis_mechanisms', '特殊事件危机机制（副本/污染/外星/灾难/生化/主神/规则任务）', ['event_design'], [
-                ('typed', 'event_design_plot_mechanisms.py', None, None, ''),
+            ('event_chain_triggers', '选择、后果与剧情推进', ['chapter_card'], [
+                ('sections', 'plot_design_progression.py', {'122'}, None, 'ev.'),
+                ('blocks', 'plot_design_decisions.py', None, None, 'ev.'),
             ]),
         ]
         seen_hook: set[str] = set()
@@ -446,41 +457,30 @@ def _options(slot: str) -> list[dict]:
                         seen_hook.add(row['key'])
             if children:
                 result.append(_group(slot, group_key, label, children))
+        result.append(_group(slot, 'event_crisis_mechanisms', '特殊危机机制', _classified_options(slot, 'crisis')))
         return result
-    typed = {'tone': ('expression_design_type_tones.py', '语气与情绪（10 类标准语气）'),
-             'style': ('expression_design_type_styles.py', '文风与语言质感（20 类标准风格）')}
-    if slot in typed:
-        filename, label = typed[slot]
-        result.append(_group(slot, 'types', label, _typed(slot, filename)))
-        return result
+    if slot in ('tone', 'style'):
+        label = '语气与情绪' if slot == 'tone' else '文风与语言质感'
+        return [_group(slot, 'types', label, _classified_options(slot, slot))]
     if slot == 'narration':
         narration_groups = [
-            ('expression_design_narrator', '叙述声音、可信度与距离', ['scene_design', 'expression_design'], [
-                ('sections', 'expression_design_narrator.py', None, ''),
+            ('narrator_voice', '叙述声音、可信度与距离', ['draft_chapter'], [
+                ('sections', 'writing_narrator_atmosphere.py', {'109'}, ''),
+                ('sections', 'plot_design_narrator.py', {'109'}, ''),
             ]),
-            ('scene_design_narrator', '视角形态与叙述知识边界', ['scene_design', 'expression_design'], [
-                ('sections', 'scene_design_narrator.py', None, ''),
+            ('viewpoint', '视角形态与知情边界', ['chapter_card', 'draft_chapter'], [
+                ('blocks', 'writing_viewpoint.py', None, ''),
+                ('sections', 'writing_multi_viewpoint.py', {'120'}, ''),
             ]),
-            ('expression_design_timeline', '叙述时序、速度与回忆', ['scene_design', 'expression_design'], [
-                ('sections', 'expression_design_timeline.py', None, ''),
+            ('narrative_time', '叙述时序、速度与回忆', ['chapter_card', 'draft_chapter'], [
+                ('sections', 'writing_chapter_continuity.py', {'113', '122'}, ''),
             ]),
-            ('expression_design_disclosure', '信息释放方式', ['scene_design', 'expression_design'], [
-                ('sections', 'expression_design_disclosure.py', None, ''),
+            ('disclosure', '信息释放方式', ['chapter_card', 'draft_chapter'], [
+                ('sections', 'writing_disclosure_costs.py', {'116', '117'}, ''),
             ]),
-            ('anchor_beats', '具象锚点、镜头聚焦与脉搏/呼吸点', ['anchor_design'], [
-                ('blocks', 'anchor_design_viewpoint.py', None, 'anc.'),
-                ('blocks', 'anchor_design_scene.py', None, 'anc.'),
-                ('sections', 'anchor_design_atmosphere.py', None, 'anc.'),
-                ('sections', 'anchor_design_timeline.py', None, 'anc.'),
-                ('sections', 'anchor_design_multi_viewpoint.py', None, 'anc.'),
-            ]),
-            ('dialogue_subtext', '对白目的、潜台词与非直接回答技术', ['expression_design'], [
-                ('blocks', 'expression_design_dialogue.py', None, 'expr.'),
-            ]),
-            ('sensory_atmosphere', '五感距离、语言质感轮换、氛围与语体统一', ['expression_design'], [
-                ('blocks', 'expression_design_sensory.py', None, 'expr.'),
-                ('sections', 'expression_design_atmosphere.py', None, 'expr.'),
-                ('sections', 'expression_design_continuity.py', None, 'expr.'),
+            ('sensory_atmosphere', '感官、距离与氛围', ['draft_chapter'], [
+                ('blocks', 'writing_sensory.py', None, ''),
+                ('sections', 'writing_narrator_atmosphere.py', {'110'}, ''),
             ]),
         ]
         seen_nar: set[str] = set()

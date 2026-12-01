@@ -38,10 +38,15 @@ def check_reference(budget: dict, policy: dict, kind: str) -> None:
         raise ValueError(f'{kind} 篇幅的 reference_words 必须与本项目给定的参考字数一致')
 
 
-def check_book(value: Any) -> None:
-    if (not isinstance(value, dict) or set(value) != {'chapter_count', 'target_words', 'reason'}
-            or not _positive(value['chapter_count']) or not _positive(value['target_words'])
-            or not isinstance(value['reason'], str) or not value['reason'].strip()):
+def check_book(value: Any, *, allow_estimates: bool = False) -> None:
+    fields = {'chapter_count', 'target_words', 'reason'}
+    required = {'target_words'} if allow_estimates else fields
+    if (not isinstance(value, dict) or not required <= value.keys() <= fields
+            or not _positive(value['target_words'])
+            or 'chapter_count' in value and not _positive(value['chapter_count'])
+            or 'reason' in value and (not isinstance(value['reason'], str) or not value['reason'].strip())):
+        if allow_estimates:
+            raise ValueError('全书篇幅需要有效的 target_words，可附估计章数和理由')
         raise ValueError('全书篇幅方案 length_plan 需要正整数 target_words、chapter_count 和规划理由 reason')
 
 
@@ -107,6 +112,15 @@ def approved_book_application(store: Store, state: dict, *, tiered_only: bool = 
 
 
 def approved_book_plan(store: Store, state: dict, *, tiered_only: bool = False) -> dict:
+    from nw.cards import read_card
+    from nw.story_models import CardRef
+
+    for row in state['settings']:
+        if row['card_id'] == 'book_outline':
+            card = read_card(store, CardRef('book_outline', row['version']))
+            plan = card['body'].get('length_plan', {})
+            if card['kind'] == 'plot' and isinstance(plan, dict):
+                return plan if not tiered_only or plan.get('target_words') in WORD_TIERS else {}
     return approved_book_application(store, state, tiered_only=tiered_only)[1]
 
 

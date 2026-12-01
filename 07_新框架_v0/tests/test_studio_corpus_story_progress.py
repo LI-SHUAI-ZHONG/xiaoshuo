@@ -5,18 +5,12 @@ import json
 import pytest
 
 from corpus_fixture import CorpusModel, make_book, runtime, wait_job
-from nw.production_methods.contracts import validate
-from nw.production_methods.inputs import binding
-from nw.production_methods.runtime import prompt
-from nw.production_methods.sources import MethodReader, enabled_outputs, task_routes
-from nw.production_methods.selection import build_target
-from nw.materials import cast_demands, chapter_progress
+from nw.production_methods.sources import MethodReader, step_method_references
 from nw.task_models import content_sha256
 from nw.studio import corpus_jobs
 from nw.studio.corpus_checks import graph_issues
 from nw.studio.corpus_methods import prepare_method
 from nw.studio.library import LibraryService
-from nw.studio.method_recommendations import freeze_preferences, recommendations
 
 
 FIRST='沈禾递给我一块铜牌，说：“我跑腿的，你替我送到北门，误班要扣钱。”我收下了牌。'
@@ -58,11 +52,11 @@ class EncounterModel(CorpusModel):
             assert {p['name'] for p in payload['participants']}=={'我','沈禾'}
             chapter=payload['thread']['domain']=='chapter_progress'
             task='chapter_outline' if chapter else 'character_arc'
-            stage='plot_design' if chapter else 'character_design'
+            stage='chapter_card'
             body.update(tasks=[task],title='前章所得怎样成为行动条件' if chapter else '一次交接怎样引入有隐情的角色')
-            body['prerequisites'][0].update(input_kind='parent_outline' if chapter else 'world_design',
+            body['prerequisites'][0].update(input_kind='parent_outline' if chapter else 'accepted_state',
                                             artifact='已批准的章前问题' if chapter else '已批准的职务和约束')
-            body['outputs'][0].update(stage=stage,field='members',artifact_kind='chapter' if chapter else 'character',
+            body['outputs'][0].update(stage=stage,field='chapter_synopsis' if chapter else 'cast_notes',artifact_kind='chapter',
                                       description='章首章末实际变化' if chapter else '角色自己的目的与当场职责')
         result.text=json.dumps(raw,ensure_ascii=False)
         return result
@@ -130,9 +124,6 @@ def test_encounter_and_progress_become_distinct_evidenced_design_methods(tmp_pat
     for method in methods:
         body=method['body']
         chapter=body['tasks']==['chapter_outline']
-        slot,stage=('structure','plot_design') if chapter else ('character','character_design')
-        result=recommendations(reader,slot,['GENRE_XUANYI'],[])['recommendations']
-        assert [m['id'] for m in result]==[method['id']]
         pin=reader.snapshot(reader.get_method(method['id']))
         reader.verify(pin)
         context=pin['instance']['source_context']
@@ -147,22 +138,6 @@ def test_encounter_and_progress_become_distinct_evidenced_design_methods(tmp_pat
         reader.verify(legacy_pin)
         if not chapter:
             assert pin['instance']['threads'][0]['details']['claim_status']=='attributed'
-        kind=body['prerequisites'][0]['input_kind']
-        assert binding(pin,stage,{})['missing']
-        spec=binding(pin,stage,{kind:{'status':'approved','kind':kind,'value':'[FAKE] 本项目批准需求'}})
-        assert not spec['missing']
-        plan={'target':{'stage':stage},'selected':[spec]}
-        assert '角色承担的工作' in prompt(plan)
-        card={'key':'ferry','kind':'chapter' if chapter else 'character','body':{'goal':'[FAKE] 帮人把还船的单子送去销账'}}
-        place={'path':['members',0,'body','goal'],'value':card['body']['goal']}
-        output={'key':'o1','placements':[place],'scene_guidance':[]}
-        application={'method_id':pin['id'],'operations':[{'key':'p1','explanation':'[FAKE] 从本书销账需要设计愿意帮忙的船工和凭据'}],
-                     'outputs':[output]}
-        products={'members':[card],'_method_applications':[application],'_method_receipts':[]}
-        validate(products,stage,plan,[],set())
-        output['placements']=[{'path':['members',0,'key'],'value':'ferry'}]
-        with pytest.raises(ValueError,match='卡片设计内容'):
-            validate(products,stage,plan,[],set())
         assert {e['quote'] for e in body['evidence']}=={FIRST,SECOND}
         basis=method['structure_origin']['basis']
         with pytest.raises(ValueError,match='承接关系|揭示关系'):
@@ -172,99 +147,27 @@ def test_encounter_and_progress_become_distinct_evidenced_design_methods(tmp_pat
         if not chapter:
             with pytest.raises(ValueError,match='摘录'):
                 prepare_method(library,structure,{'body':{**body,'scopes':['chapter','book']},'basis':basis})
-            # An identity disclosure may belong to plot_design.information even when chosen in the character slot.
-            disclosure=deepcopy(body)
-            disclosure['tasks']=['information']
-            disclosure['outputs'][0].update(stage='plot_design',field='reader_plan',artifact_kind='stage_product')
-            changed=library.save_method({'body':disclosure,'expected_version':1},method['id'])
-            library.review_method(changed['id'],{'version':2,'decision':'approve','note':'[FAKE] 仍依据出场原句'})
-            choices=recommendations(reader,'character',['GENRE_XUANYI'],[])['recommendations']
-            assert choices[0]['uses'][0]['stage']=='plot_design'
-            pins=freeze_preferences(reader,[{'slot':'character','id':changed['id'],'version':2}],['GENRE_XUANYI'])
-            assert pins[0]['structure_origin']['observation_domains']==['cast_entry']
-
-        scene={'key':'dock','kind':'scene','body':{'goal':'归还失单'}}
-        receipt={'id':'handoff','operation':'[FAKE] 让收到船单的渡工当着领班的面决定核实凭据',
-                 'placements':[{'path':['members',0,'body','goal'],'value':'归还失单'}],
-                 'scene_guidance':[{'scene':'dock','observable':'[FAKE] 渡工看到船单后收起手中的锁链',
-                                    'check':'[FAKE] 读者能指出谁见过凭据及怎样回应'}]}
-        incoming=[{'id':'handoff','method':pin,'output':{'scene_guidance':[]}}]
-        delivered={'members':[scene],'_method_receipts':[receipt]}
-        validate(delivered,'scene_design',{'target':{},'selected':[]},incoming,{'dock','inn'})
-        receipt['scene_guidance'][0]['scene']='inn'
-        with pytest.raises(ValueError,match='实际采用'):
-            validate(delivered,'scene_design',{'target':{},'selected':[]},incoming,{'dock','inn'})
+    refs = step_method_references(tmp_path, 'chapter_card', ['GENRE_XUANYI'])
+    assert {row['method_id'] for row in refs} == {row['id'] for row in methods}
+    assert {row['body']['outputs'][0]['field'] for row in methods} == {'chapter_synopsis', 'cast_notes'}
+    assert not step_method_references(tmp_path, 'story_cards', ['GENRE_XUANYI'])
+    assert all('原作示例（只看写法）' in row['excerpt'] for row in refs)
 
 
-        verify_workflow_output(library,reader,method,chapter)
+def test_continuation_model_receives_the_accepted_prose_not_unverified_review_speculation(tmp_path):
+    from six_step_fixture import CHAPTER, FINAL_GATE, REVIEW, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
 
-
-def verify_workflow_output(library,reader,method,chapter):
-    updated=deepcopy(method['body'])
-    stage='scene_design' if chapter else 'character_design'
-    field='scene_progress' if chapter else 'cast_assignments'
-    updated['outputs'][0].update(stage=stage,field=field,artifact_kind='stage_product')
-    updated['downstream'][0]['consumer']='writer' if chapter else 'plot_design'
-    version=library.get_method(method['id'])['latest_version']
-    saved=library.save_method({'body':updated,'expected_version':version},method['id'])
-    library.review_method(method['id'],{'version':saved['version'],'decision':'approve','note':'[FAKE] 核验制作落点'})
-    package={'scope':'chapter','brief':{'project_id':'project','version':1},'parent':{'card_id':'outline','version':1},
-             'production_method_policy':{'tasks':updated['tasks'],'type_ids':['GENRE_XUANYI'],'max_methods':2,
-                                         'preferred_methods':{method['id']:saved['version']}}}
-    world={'members':[]}
-    products={'world_design':{'stage':'world_design','task_id':'world','products':world,'sha256':content_sha256(world)}}
-    assert not build_target(reader,package,stage,products)['candidates']
-    package.update(cast_demand_policy=cast_demands.POLICY,chapter_progress_policy=chapter_progress.POLICY)
-    package['method_task_stages']=task_routes(reader,package)
-    target=build_target(reader,package,stage,products)
-    assert target['required_tasks']==updated['tasks'] and not target['missing_tasks']
-    if chapter:
-        assert not build_target(reader,package,'plot_design',products)['required_tasks']
-    candidate=target['candidates'][0]
-    assert candidate['preferred'] and not candidate['missing']
-    row=({'scene':'dock','basis_ref':'event:e1','basis_quote':'送出凭据','origin':'conversation',
-          'connection':'causal','stimulus':'渡工出示了凭据','change':'decision','next_pressure':'领班要求核验'}
-         if chapter else {'demand':'d1','actor':'approved_ferryman'})
-    guide=([{'scene':'dock','observable':'[FAKE] 渡工把领班签过名的凭据交给账房',
-             'check':'[FAKE] 能从领班的回应读出他接受了这张凭据'}] if chapter else [])
-    place={'path':[field,0],'value':row}
-    output={'key':'o1','placements':[place],'scene_guidance':guide}
-    applied={'method_id':method['id'],'operations':[{'key':'p1','explanation':'[FAKE] 让旧人物接下送归凭据的任务并由领班核验'}],
-             'outputs':[output]}
-    book={field:[row],'members':[],'_method_applications':[applied]}
-    plan={'target':target,'selected':[candidate]}
-    scenes={'dock','inn'} if chapter else set()
-    validate(book,stage,plan,[],scenes)
-    if chapter:
-        guide[0]['scene']='inn'
-        with pytest.raises(ValueError,match='实际采用'):
-            validate(book,stage,plan,[],scenes)
-        guide[0]['scene']='dock'
-    else:
-        incoming=[{'id':'assignment','method':candidate['method'],'output':output}]
-        events=[{'demand':'d1','event':'dock'},{'demand':'d2','event':'ledger'}]
-        receipt={'id':'assignment','placements':[{'path':['cast_events',0],'value':events[0]}],
-                 'scene_guidance':[],'operation':'[FAKE] 交给原来承接此职责的人在对应事件履行'}
-        plot={'cast_events':events,'_method_receipts':[receipt]}
-        validate(plot,'plot_design',{'target':{},'selected':[]},incoming,set())
-        receipt['placements']=[{'path':['cast_events',1],'value':events[1]}]
-        with pytest.raises(ValueError,match='同一批'):
-            validate(plot,'plot_design',{'target':{},'selected':[]},incoming,set())
-    column='scene' if chapter else 'actor'
-    output['placements']=[{'path':[field,0,column],'value':row[column]}]
-    with pytest.raises(ValueError,match='完整'):
-        validate(book,stage,plan,[],scenes)
-
-
-def test_continuation_method_uses_the_frozen_review_contract():
-    body={'outputs':[{'stage':'plot_design','field':'continuations'}]}
-    reviewed={'possible_next_pressure':'是谁收下了凭据','draft_ref':{'id':'d','version':1},
-              'delta_id':'delta','review_run_id':'review','disclosure_order':[1,1,0],'evidence':[{'id':'d'}]}
-    package={'chapter_progress_policy':chapter_progress.POLICY,'chapter_handoff':{'reviewed_progress':[reviewed]}}
-    assert not enabled_outputs(body,'plot_design',package)
-    assert enabled_outputs(body,'plot_design',{**package,'chapter_progress_policy':chapter_progress.LEGACY_POLICY})
-    reviewed['pressure_evidence']=[{'id':'d','quote':'收据上怎么是我的名字？'}]
-    assert enabled_outputs(body,'plot_design',package)
+    actual = '小任收下了渡口的原收据。'
+    review = {**REVIEW, 'notes': '编辑推测：另有人把原收据换掉。'}
+    model = RecordingModel(book_replies() + chapter_replies(text=actual, review=review) + [CHAPTER] + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    book.start(chapter_count=2)
+    assert len(model.calls) == 9
+    book.decide(FINAL_GATE, 'accept')
+    continuation = user_json(model.calls[9])
+    assert continuation['chapter_index'] == 2
+    assert actual in continuation['previous_prose_tail']
+    assert review['notes'] not in json.dumps(continuation, ensure_ascii=False)
 
 
 def test_v3_job_keeps_its_original_domains_and_budget(tmp_path,monkeypatch):

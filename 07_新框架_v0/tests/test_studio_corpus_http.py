@@ -8,7 +8,7 @@ import pytest
 
 from nw.studio.api import StudioService
 from nw.studio.server import create_studio_server
-from corpus_fixture import CorpusModel,make_book,runtime,wait_job
+from corpus_fixture import SOURCE,CorpusModel,make_book,runtime,wait_job
 
 
 @pytest.fixture
@@ -26,6 +26,35 @@ def client(tmp_path):
     try:yield request,server.library
     finally:
         server.shutdown();server.server_close();worker.join(timeout=5)
+
+
+def test_staging_lists_only_saved_materials_and_starts_without_review(client, monkeypatch):
+    request, library = client
+    status, book = request('POST', '/api/staging', {'text': SOURCE, 'filename': '[FAKE] 一.md'})
+    assert status == 201 and book['status'] == 'queued'
+    endpoint = f'/api/staging/{book["id"]}'
+    status, other = request('POST', '/api/staging', {'text': SOURCE + '另一本', 'filename': '[FAKE] 二.md'})
+    assert status == 201
+    assert request('POST', endpoint + '/corpus/initialize', {})[0] == 200
+    listed = request('GET', '/api/staging')[1]['books']
+    assert not any(row['has_decomposition'] for row in listed)
+    assert request('GET', endpoint + '/anatomy?existing_only=1') == (200, {})
+    assert 'text' not in request('GET', endpoint + '?include_text=0')[1]
+
+    model = CorpusModel()
+    monkeypatch.setattr(library, '_corpus_runtime', lambda: (runtime(), model))
+    options = {'extent': 'complete', 'note': '[FAKE] 两章测试文本'}
+    assert request('POST', endpoint + '/corpus/jobs', {'options': options})[0] == 400
+    status, job = request('POST', endpoint + '/corpus/jobs', {'options': options, 'types': ['GENRE_XUANYI']})
+    assert status == 200
+    assert wait_job(library, book['id'], job['id'])['status'] == 'completed'
+    listed = {row['id']: row for row in request('GET', '/api/staging')[1]['books']}
+    result = listed[book['id']]
+    assert result['status'] == 'pending_verify'
+    assert result['has_decomposition'] and result['confirmed_types'] == ['GENRE_XUANYI']
+    assert not listed[other['id']]['has_decomposition']
+    structure = request('GET', endpoint + f'/corpus?version={result["material_version"]}')[1]
+    assert structure['body']['evidence'] and structure['body']['events']
 
 
 def test_http_pipeline_review_methods_and_immutable_input_output(client,monkeypatch):
@@ -53,8 +82,9 @@ def test_http_pipeline_review_methods_and_immutable_input_output(client,monkeypa
     assert request('GET',root+f'/jobs/{job["id"]}')[1]['calls_used']==18
     legacy=root.removesuffix('/corpus')
     assert request('GET',legacy)[1]['status']=='pending_verify'
-    for body in ({},{'approve_all':True}):
-        assert request('POST',legacy+'/verify',body)[0]==400
+    for body in ({}, {'approve_all': True}):
+        status, retired = request('POST', legacy + '/verify', body)
+        assert status == 400 and '历史局部条目只读' in retired['error']
     assert request('POST',legacy+'/decompose',{'items':[]})[0]==400
     assert request('GET',legacy)[1]['status']=='pending_verify'
     assert request('POST',root+'/review',{'version':1,'decision':'approve','note':'[FAKE] 逐项核对'})[1]['available']
@@ -113,7 +143,7 @@ def test_legacy_requests_cannot_replace_an_active_job_or_archive_its_unreviewed_
     key=book['id']
     library.review_book(key,{'types':['GENRE_XUANYI']})
     short={'slot':'tone','option_key':'tone.TONE_COLD','usage_text':'[FAKE] 局部冷调',
-           'stages':['expression_design'],'evidence':{'quote':'甲提出问题'}}
+           'stages':['draft_chapter'],'evidence':{'quote':'甲提出问题'}}
     library._insert_items(key,[short])
     endpoint=f'/api/staging/{key}'
     entered,release=threading.Event(),threading.Event()
@@ -145,5 +175,5 @@ def test_new_modules_are_served_by_the_existing_client(client):
         status,code=request('GET',f'/js/pages/{module}.js')
         assert status==200 and 'export ' in code
     status,code=request('GET','/js/pages/staging.js')
-    assert status==200 and 'renderCorpus' in code and 'analysisCatalogHtml(catalog)' in code
+    assert status==200 and 'renderCorpus' in code and '小说拆解资料' in code
     assert 'autoDecompose' not in code and 'manualDecompose' not in code

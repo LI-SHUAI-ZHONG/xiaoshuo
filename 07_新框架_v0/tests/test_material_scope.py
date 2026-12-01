@@ -188,153 +188,113 @@ def designed_story(tmp_path, pin, provider):
     return store, scenes
 
 
-@pytest.mark.parametrize('failure', ['', 'omit', 'old_hash', 'failed'])
-def test_scope_review_gates_normal_batch_acceptance(tmp_path, monkeypatch, failure):
-    pin = source_pin(tmp_path, monkeypatch)
-    provider = ScopeModel(failure)
-    store, scenes = designed_story(tmp_path, pin, provider)
-    with store:
-        job = start_job(store, JobRequest('write', scene_ids=scenes, budget=Budget(16, 90000, 4000, 0))).id
-        result = resume_job(store, job, provider, config(store), author())
-        if failure:
-            assert result.status == 'BLOCKED', result
-            assert not store.list('accepted')
-        else:
-            assert result.status == 'DONE', result.reason
-            assert len(store.list('accepted')) == 2
-            assert any('material_scope_review' in call[-1]['content'] for call in provider.calls)
-            calls = len(provider.calls)
-            assert resume_job(store, job, provider, config(store)).status == 'DONE'
-            assert len(provider.calls) == calls
+@pytest.mark.parametrize('finish_reason', ['truncated', 'refused', 'error'])
+def test_second_scene_model_failure_prevents_partial_chapter_acceptance(tmp_path, finish_reason):
+    from six_step_fixture import CHAPTER, DesktopBook, RecordingModel, book_replies, chapter_replies
 
+    split = {**CHAPTER, 'scene_splits': ['在岸边问清收条。', '到值班室核对签名。']}
+    reply = GenResult('', finish_reason, {}, None, {})
+    model = RecordingModel(book_replies(chapter=split) + chapter_replies() + [reply])
+    book = DesktopBook(tmp_path, model)
+    book.create(chapter_count=1)
+    book.confirm_card()
+    result = book.choose_direction()
 
-def test_selected_chapter_ending_check_reaches_a_complete_chapter_review(tmp_path, monkeypatch):
-    from nw.materials.work_catalog import SourceDesk
-
-    key = '板块96 结尾规则检查#全章结尾'
-    text = ('## 板块96 结尾规则检查\n\n### 全章结尾\n\n'
-            '【定义】全章结尾是否以新威胁出现或旧威胁升级结束。\n'
-            '【指令】全章结尾是否以新威胁出现或旧威胁升级结束。\n'
-            '【判定标准】章节最后一句话是否制造了“接下来会发生什么”的冲动。\n')
-    source_root = tmp_path / 'sources'
-    content = text.encode()
-    monkeypatch.setitem(library_adjudication._PINNED, 'library', sha256(content).hexdigest())
-    build_catalog(tmp_path, source_root, _manifest(source_root, tmp_path, [('library.txt', 'library', content)]))
-    index_units(tmp_path, None)
-    build_adjudications(tmp_path)
-    from fake_binding_reviews import install_review_fixtures
-    install_review_fixtures(tmp_path)
-    item = next(row for row in SourceDesk(tmp_path).rows if row['key'] == key)
-    assert item['profile'] == 'scope_review'
-    pin = {name: item[name] for name in ('id','file_sha256','sha256')}
-    pin.update(disposition='required', reason='检查整章章末留下的实际问题')
-
-    provider = ScopeModel()
-    store, scenes = designed_story(tmp_path, pin, provider)
-    with store:
-        job = start_job(store, JobRequest('write', scene_ids=scenes, budget=Budget(16, 90000, 4000, 0))).id
-        assert resume_job(store, job, provider, config(store), author()).status == 'DONE'
-        review, = [call for call in provider.calls if 'material_scope_review' in json.loads(call[-1]['content'])]
-        assert review[0]['content'].splitlines().count(f'### {key}') == 1
-        assert '引用完整章稿的末句和实际变化' in review[0]['content']
-        contract = json.loads(review[-1]['content'])['material_scope_review']
-        assert [draft['scene_index'] for draft in contract['drafts']] == [1,2]
-        assert all(draft['ref']['sha256'] for draft in contract['drafts'])
-        assert contract['checks'][0]['source_contract']['key'] == key
-        assert len(store.list('accepted')) == 2
-
-
-def test_selected_sensory_scope_rule_sends_its_writing_guidance_to_the_bound_scene(tmp_path, monkeypatch):
-    from nw.materials.work_catalog import SourceDesk
-
-    key = '板块52 感官描写#五感规则'
-    content = ('## 板块52 感官描写\n\n### 五感规则\n\n'
-               '【定义】每章至少使用3种感官描写。\n'
-               '【指令】每章至少包含视觉、听觉和触觉三种基础感官。\n'
-               '【判定标准】逐处核对本章的可感段落。\n').encode()
-    root = tmp_path / 'sources'
-    monkeypatch.setitem(library_adjudication._PINNED, 'library', sha256(content).hexdigest())
-    build_catalog(tmp_path, root, _manifest(root, tmp_path, [('library.txt', 'library', content)]))
-    index_units(tmp_path, None)
-    build_adjudications(tmp_path)
-    from fake_binding_reviews import install_review_fixtures
-    install_review_fixtures(tmp_path)
-    item = next(row for row in SourceDesk(tmp_path).rows if row['key'] == key)
-    assert item['profile'] == 'scope_review'
-    pin = {name: item[name] for name in ('id', 'file_sha256', 'sha256')}
-    pin.update(disposition='required', reason='检查本章感官描写')
-
-    provider = ScopeModel()
-    store, scenes = designed_story(tmp_path, pin, provider)
-    with store:
-        job = start_job(store, JobRequest('write', scene_ids=scenes, budget=Budget(16, 90000, 4000, 0))).id
-        written = resume_job(store, job, provider, config(store), author())
-        assert written.status == 'DONE', written.reason
-        first, bound = [call for call in provider.calls if call[0]['content'].startswith('按作者约束和本场任务写正文')]
-        for call in (first, bound):
-            assert call[0]['content'].splitlines().count(f'### {key}') == 1
-            assert '视、听、触安排到相应稿段' in call[0]['content']
-            assert 'material_scope_review' not in json.loads(call[-1]['content'])
-        assert len(store.list('accepted')) == 2
-
-
-def test_a_single_scene_cannot_prove_a_whole_chapter(tmp_path, monkeypatch):
-    pin = source_pin(tmp_path, monkeypatch)
-    provider = ScopeModel()
-    store, scenes = designed_story(tmp_path, pin, provider)
-    with store:
-        job = start_job(store, JobRequest('write', scene_ids=[scenes[1]], budget=Budget(10, 90000, 4000, 0))).id
-        result = resume_job(store, job, provider, config(store), author())
-        assert result.status == 'BLOCKED' and 'MATERIAL_SCOPE_INCOMPLETE' in result.reason
-        assert not store.list('accepted')
-        assert not any('只输出正文' in call[0]['content'] for call in provider.calls)
-
-
-@pytest.mark.parametrize('kind,failure', [('cross_chapter', ''), ('cross_chapter', 'one_chapter'), ('book', '')])
-def test_cross_chapter_and_full_book_need_all_declared_chapters(tmp_path, monkeypatch, kind, failure):
-    pin = source_pin(tmp_path, monkeypatch, kind)
-    provider = ScopeModel(failure, kind)
-    store, scenes = designed_story(tmp_path, pin, provider)
-    with store:
-        job = start_job(store, JobRequest('write', scene_ids=scenes, budget=Budget(16, 90000, 4000, 0))).id
-        result = resume_job(store, job, provider, config(store), author())
-        assert result.status == ('BLOCKED' if failure else 'DONE'), result.reason
-        assert len(store.list('accepted')) == (0 if failure else 2)
-
-
-def test_acceptance_revalidates_scope_review_instead_of_trusting_cached_pass(tmp_path, monkeypatch):
-    pin = source_pin(tmp_path, monkeypatch)
-    provider = ScopeModel()
-    store, scenes = designed_story(tmp_path, pin, provider)
-    with store:
-        job = start_job(store, JobRequest('write', scene_ids=scenes, budget=Budget(16, 90000, 4000, 0))).id
-        def tamper(step, payload):
-            assert step == 'batch:confirm'
-            run_id = payload['material_scope_review']['run_id']
-            row = store.get('run', run_id)
-            changed = json.loads(row.output_text)
-            changed['material_checks'][0]['source_checks'][0]['status'] = 'failed'
-            with store.connection:
-                store.connection.execute('UPDATE runs SET output_text=? WHERE id=?', (json.dumps(changed), run_id))
-            return {'action': 'accept', 'reason': '核对范围'}
-        result = resume_job(store, job, provider, config(store), tamper)
-        assert result.status == 'BLOCKED' and 'every required scope check' in result.reason
+    assert result['status'] == 'BLOCKED' and not result['gates']
+    with book.open() as store:
+        assert len(store.list('scene')) == 2
         assert not store.list('accepted')
 
 
-@pytest.mark.parametrize('third_scene_chars,status', [(24, 'BLOCKED'), (25, 'DONE')])
-def test_scene_length_reviews_only_three_required_drafts(tmp_path, monkeypatch, third_scene_chars, status):
-    pin = source_pin(tmp_path, monkeypatch, scene_length=True)
-    provider = ScopeModel(third_scene_chars=third_scene_chars)
-    store, scenes = designed_story(tmp_path, pin, provider)
-    with store:
-        assert len(scenes) == 4
-        job = start_job(store, JobRequest('write', scene_ids=scenes[:3], budget=Budget(18, 90000, 4000, 0))).id
-        result = resume_job(store, job, provider, config(store), author())
-        assert result.status == status, result.reason
-        assert len(store.list('accepted')) == (3 if status == 'DONE' else 0)
-        if status == 'BLOCKED':
-            assert 'MATERIAL_SCOPE_REVIEW' in result.reason
+def test_each_scene_review_receives_its_exact_draft_before_chapter_confirmation(tmp_path):
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    split = {**CHAPTER, 'scene_splits': ['在岸边问清收条。', '到值班室核对签名。']}
+    first = '[FAKE] 小任借到了收条。'
+    last = '[FAKE] 她辨认过签字，这才把收条还回去。'
+    replies = book_replies(chapter=split) + chapter_replies(text=first) + chapter_replies(text=last)
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    result = book.start(chapter_count=1)
+    assert [user_json(book.model.calls[index])['draft']['text'] for index in (6, 10)] == [first, last]
+    assert result['job']['step'] == FINAL_GATE
+    assert book.decide(FINAL_GATE, 'accept')['status'] == 'DONE'
+    with book.open() as store:
+        assert len(store.list('accepted')) == 2
+
+
+def test_sensory_guidance_is_optional_reading_in_the_request_for_that_scene(tmp_path):
+    from six_step_fixture import CHAPTER, DesktopBook, RecordingModel, book_replies, chapter_replies, material_row, seed_materials
+
+    term = '听见钥匙落地'
+    chapter = {**CHAPTER, 'title': term, 'text': '小任听见钥匙落地，然后停下手。'}
+    first = material_row('sense', 'anchor', term, '听觉只保留撞击声和与视角的距离。')
+    model = RecordingModel(book_replies(chapter=chapter) + chapter_replies())
+    book = DesktopBook(tmp_path, model)
+    seed_materials(book.studio.workspace, first)
+    book.start(chapter_count=1)
+    assert first['meaning'] in model.calls[5][-1]['content']
+    assert first['meaning'] not in model.calls[1][-1]['content']
+
+
+def test_a_passing_scene_does_not_mark_unwritten_second_scene_accepted(tmp_path):
+    from six_step_fixture import CHAPTER, DesktopBook, RecordingModel, book_replies, chapter_replies
+
+    split = {**CHAPTER, 'scene_splits': ['先对照收条。', '转去查值班记录。']}
+    replies = book_replies(chapter=split) + chapter_replies()
+    book = DesktopBook(tmp_path, RecordingModel(replies + [GenResult('', 'truncated', {}, None, {})]))
+    book.create(chapter_count=1)
+    book.confirm_card()
+    assert book.choose_direction()['status'] == 'BLOCKED'
+    with pytest.raises(ValueError, match='场景通过审稿'):
+        book.app.finish(book.ident)
+
+
+@pytest.mark.parametrize('second_choice', ['accept', 'reject'])
+def test_full_book_finish_requires_acceptance_of_every_planned_chapter(tmp_path, second_choice):
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies
+
+    replies = book_replies() + chapter_replies() + [{**CHAPTER, 'title': '再验一次印'}] + chapter_replies()
+    book = DesktopBook(tmp_path, RecordingModel(replies))
+    book.start(chapter_count=2)
+    assert book.decide(FINAL_GATE, 'accept')['job']['step'] == FINAL_GATE
+    book.decide(FINAL_GATE, second_choice)
+
+    if second_choice == 'accept':
+        assert book.app.finish(book.ident)['status'] == 'DONE'
+    else:
+        with pytest.raises(ValueError, match='场景通过审稿'):
+            book.app.finish(book.ident)
+
+
+def test_acceptance_rechecks_the_independent_fact_review_record(tmp_path):
+    from six_step_fixture import FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    book.start(chapter_count=1)
+    with book.open() as store, store.connection:
+        store.connection.execute("UPDATE task_calls SET result_json=? WHERE kind='fact_review'", (
+            json.dumps({'findings': [{'code': 'changed'}]}, ensure_ascii=False),
+        ))
+    page = book.decide(FINAL_GATE, 'accept')
+    assert page['status'] == 'BLOCKED', page.get('reason')
+    with book.open() as store:
+        assert not store.list('accepted')
+
+
+@pytest.mark.parametrize(('text', 'valid'), [('[FAKE] 甲' * 25, False), ('[FAKE] 甲' * 30, True)])
+def test_finish_uses_written_and_accepted_text_for_explicit_word_target(tmp_path, text, valid):
+    from nw.length_plan import count_words
+    from nw.studio.production_length import verify_finish_length
+
+    actual = count_words(text)
+    expected = count_words('[FAKE] 甲' * 30)
+    summary = {'accepted_words': actual, 'minimum_words': expected, 'effective_target_words': expected,
+               'chapters': []}
+    if valid:
+        verify_finish_length(summary)
+    else:
+        with pytest.raises(ValueError, match='全书篇幅未达标'):
+            verify_finish_length(summary)
 
 
 @pytest.mark.parametrize('title,bad,good', [

@@ -2,6 +2,7 @@
 from dataclasses import asdict
 import json
 from pathlib import Path
+import sqlite3
 import threading
 from typing import Any, Callable
 from uuid import uuid4
@@ -9,13 +10,19 @@ from uuid import uuid4
 from nw.book_direction_flow import CONFIRM as DIRECTION_CONFIRM, GATE_KIND as DIRECTION_GATE, validate_choice
 from nw.chapter_break import require_break_review
 from nw.config import ConfigRequired, load_config, make_provider
+from nw.length_settings import length_fields
+from nw.materials.phase_routes import POLICY
 from nw.novel_flow import resume_job
-from nw.novel_store import JobRequest, cancel_job, show_job, start_job
+from nw.novel_store import (
+    JobRequest, JobResult, cancel_job, job_row, retire_legacy_design, retire_unanswered_direction, show_job, start_job,
+)
+from nw.project_card import PENDING_PROJECT_CARD, project_card_path, project_card_receipt, save_project_card
 from nw.store import Store, now
 from nw.project_paths import project_directory
-from nw.story_state import adopt_story
+from nw.story_models import StateHead
+from nw.story_state import adopt_story, revision_state
 from nw.task_models import Budget
-from nw.studio.production_inputs import brief_text, freeze_wizard, governance
+from nw.studio.production_inputs import brief_text, freeze_wizard
 from nw.studio.production_design import design_route
 from nw.studio.production_store import ProductionStore
 from nw.story_delta import read_delta
@@ -39,7 +46,99 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
 
     def open_store(self, novel: dict, *, create: bool = False) -> Store:
         directory = project_directory(self.studio.workspace, novel['project_dir'])
-        return Store(directory, test_mode=self.test_mode, create=create, projects_root=self.studio.projects_root)
+        return Store(directory, test_mode=self.test_mode, create=create, projects_root=self.studio.projects_root,
+                     require_project_card=True)
+
+    @staticmethod
+    def _design_inputs(
+        wizard: dict,
+        *,
+        direction_input: str | None = None,
+        store: Store | None = None,
+        scope: str = 'book',
+    ) -> dict:
+        preferences = {
+            key: wizard[key] for key in (
+                'genre_ids', 'tone_ids', 'style_ids', 'narration_ids',
+                'world_ids', 'character_ids', 'structure_ids', 'mechanism_ids',
+                'length_mode', 'target_words', 'target_chapters',
+            ) if wizard.get(key)
+        }
+        if wizard.get('chapter_count'):
+            preferences['target_chapters'] = wizard['chapter_count']
+        options = wizard.get('creation_plan', {}).get('preferences', [])
+        if options:
+            preferences['chosen_options'] = [
+                {key: entry[key] for key in ('slot', 'id', 'name', 'meaning') if key in entry}
+                for entry in options
+            ]
+        inputs = {'wizard_preferences': preferences} if preferences else {}
+        inputs['length_preferences'] = length_fields(wizard)
+        if wizard.get('length_mode') == 'tiered' and not wizard.get('target_words') and wizard.get('length_recommendation'):
+            inputs['length_recommendation'] = wizard['length_recommendation']
+        if direction_input is not None:
+            inputs['direction_input'] = {'text': direction_input}
+        # Bridge Studio v3 genre scope, Serial Health corrections, foreshadowing hints, and adopted Forecast plans
+        # directly into the 6-step workflow (`workflow_v2.py`), nested under a single dict key so
+        # `novel_store.start_job`'s governance_inputs dict-value contract is strictly preserved.
+        studio_signals: dict = {}
+        genre_ids = list(wizard.get('genre_ids') or ())
+        if genre_ids:
+            try:
+                from nw.studio.wizard_setup import genre_scope_for_stage
+                scopes_by_step = {
+                    st: g
+                    for st in ('book_outline', 'story_cards', 'volume_outline', 'chapter_card')
+                    if (g := genre_scope_for_stage(genre_ids, st))
+                }
+                if scopes_by_step:
+                    studio_signals['genre_scope_by_step'] = scopes_by_step
+            except Exception:
+                pass
+        if store is not None and store.managed_story():
+            try:
+                from nw.craft_specs import load_all_craft_specs
+                from nw.serial_health import (
+                    SIGNAL_VS_SPOILER_GUIDE,
+                    build_foreshadowing_opportunity_brief,
+                    build_serial_health_board,
+                )
+                craft_specs = load_all_craft_specs(store, wizard=wizard)
+                tw = wizard.get('target_words') if isinstance(wizard.get('target_words'), int) else None
+                health = build_serial_health_board(store, plot_spec=craft_specs.get('plot_pacing'), target_words=tw)
+                if health.get('next_chapter_corrections'):
+                    studio_signals['serial_health_corrections'] = health['next_chapter_corrections']
+                if scope in ('chapter', 'volume'):
+                    studio_signals['signal_vs_spoiler_guard'] = SIGNAL_VS_SPOILER_GUIDE
+                if scope == 'volume':
+                    opp = build_foreshadowing_opportunity_brief(store)
+                    if opp.get('prompt_hint'):
+                        studio_signals['foreshadowing_opportunities'] = opp['prompt_hint']
+                from nw.narrative_forecast import active_adopted_forecast_constraint
+                adopted_fc = active_adopted_forecast_constraint(store)
+                if adopted_fc:
+                    studio_signals['adopted_forecast_plan'] = {
+                        'divergence': adopted_fc.get('divergence', ''),
+                        'label': adopted_fc.get('label', ''),
+                        'premise': adopted_fc.get('premise', ''),
+                        'beats': (adopted_fc.get('beats') or ())[:5],
+                        'risks': (adopted_fc.get('risks') or ())[:3],
+                    }
+            except Exception:
+                pass
+        if studio_signals:
+            inputs['studio_signals'] = studio_signals
+        return inputs
+
+    @staticmethod
+    def _direction_content(store: Store) -> str:
+        briefs = store.briefs()
+        if not briefs:
+            return ''
+        brief = briefs[-1]
+        if not brief.constraints.strip():
+            return brief.text
+        return f'{brief.text}\n\n作者硬约束\n{brief.constraints}'
 
     @staticmethod
     def budget(raw: dict | None = None) -> Budget:
@@ -60,10 +159,11 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             return self._create(body)
 
     def _create(self, body: dict) -> dict:
-        wizard = freeze_wizard(body, self.library)
-        budget = self.budget(body.get('budget'))
+        wizard = freeze_wizard(body, self.library, six_step=True)
+        self.budget(body.get('budget'))
         if body.get('budget'):
             wizard['call_budget'] = dict(body['budget'])
+        wizard[PENDING_PROJECT_CARD] = None
         ident = uuid4().hex
         directory = f'novel-{ident[:12]}'
         # Reserve the directory before publishing nw.db to workspace discovery.
@@ -72,39 +172,74 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         if not self.db.add(ident, directory, wizard['title'], wizard):
             raise ValueError('立项目录已被占用，请重新提交立项')
         try:
-            with self.open_store({'project_dir': directory}, create=True) as store:
-                project = store.init_project(wizard['title'])
-                self.db.update(ident, project_id=project.id)
-                store.add_brief(brief_text(wizard), wizard['constraints'])
-                if isinstance(wizard.get('craft_specs'), dict):
-                    from nw.craft_specs import save_craft_spec
-                    for dom, sp in wizard['craft_specs'].items():
-                        if isinstance(sp, dict):
-                            save_craft_spec(store, dom, sp)
-                elif isinstance(wizard.get('voice_spec'), dict):
-                    from nw.voice_specs import save_book_voice_spec
-                    save_book_voice_spec(store, wizard['voice_spec'])
-                adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
-                    'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
-                wizard_prefs = {
-                    k: wizard[k] for k in (
-                        'genre_ids', 'tone_ids', 'style_ids', 'narration_ids',
-                        'world_ids', 'character_ids', 'structure_ids', 'mechanism_ids',
-                        'length_mode', 'target_words', 'target_chapters',
-                    ) if wizard.get(k)
-                }
-                job = start_job(store, JobRequest('design', design_scope='book', budget=budget,
-                                                 governance_inputs={'wizard_preferences': wizard_prefs} if wizard_prefs else {},
-                                                 production_method_policy={},
-                                                 direction_review=wizard.get('direction_review', False),
-                                                 planning_hierarchy=True,
-                                                 creative_workflow=True))
-        except Exception as exc:
-            self.db.update(ident, status='paused', runtime_status='BLOCKED', reason=f'立项初始化未完成：{exc}')
-            raise
-        self.db.update(ident, job_id=job.id)
-        self.db.event(ident, 'creation', '立项完成，已保存作者偏好、参考来源和 Brief。', {'wizard': wizard})
-        return {'novel': self.db.get(ident), 'run': self.run(ident, {})}
+            receipt = self.save_pending_project_card(ident)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            reason = f'立项初始化未完成：{exc}'
+            self.db.update(ident, status='paused', runtime_status='BLOCKED', reason=reason)
+            return {'novel': self.db.get(ident), 'project_card': None,
+                    'run': {'status': 'PROJECT_CARD_REQUIRED', 'job_id': None, 'reason': reason}}
+        return {'novel': self.db.get(ident), 'project_card': receipt,
+                'run': {'status': 'PROJECT_CARD_SAVED', 'job_id': None}}
+
+    def _prepare_project(self, ident: str, store: Store, wizard: dict) -> dict[str, str]:
+        project = store.project() if store.list('project') else store.init_project(wizard['title'])
+        stored_project = self.db.get(ident).get('project_id')
+        if stored_project and stored_project != project.id:
+            raise ValueError('本书的立项标识与小说目录不一致')
+        self.db.update(ident, project_id=project.id)
+        if not store.briefs():
+            store.add_brief(brief_text(wizard), wizard['constraints'])
+        card = save_project_card(store, wizard)
+        if not store.managed_story():
+            if isinstance(wizard.get('craft_specs'), dict):
+                from nw.craft_specs import save_craft_spec
+                for domain, spec in wizard['craft_specs'].items():
+                    if isinstance(spec, dict):
+                        save_craft_spec(store, domain, spec)
+            elif isinstance(wizard.get('voice_spec'), dict):
+                from nw.voice_specs import save_book_voice_spec
+                save_book_voice_spec(store, wizard['voice_spec'])
+            adopt_story(store, {'as_of_story_order': 0, 'disclosure_order': [0, 0, 0],
+                'coverage': {'entities': [], 'predicates': []}, 'facts': [], 'card_refs': []}, {})
+        return project_card_receipt(store, expected=card)
+
+    def save_pending_project_card(self, ident: str) -> dict[str, str]:
+        with self._lock:
+            novel = self.db.get(ident)
+            wizard = novel['wizard']
+            if PENDING_PROJECT_CARD not in wizard or novel['job_id']:
+                raise ValueError('本书已通过立项保存，当前不能重新初始化')
+            with self.open_store(novel, create=True) as store:
+                receipt = self._prepare_project(ident, store, wizard)
+            wizard[PENDING_PROJECT_CARD] = receipt['sha256']
+            self.db.update(ident, wizard=wizard, status='paused', runtime_status='PROJECT_CARD_SAVED', reason=None)
+            self.db.event(ident, 'project_card', '本书项目卡已保存并读回核验。', receipt,
+                          dedup=f"{ident}:project-card:{receipt['sha256']}")
+            return receipt
+
+    def confirm_project_card(self, ident: str, body: dict) -> dict:
+        with self._lock:
+            novel = self.db.get(ident)
+            wizard = novel['wizard']
+            if PENDING_PROJECT_CARD not in wizard or novel['job_id']:
+                raise ValueError('本书的项目卡保存确认已处理，请刷新制作台')
+            expected = wizard[PENDING_PROJECT_CARD]
+            if not expected or body != {'sha256': expected}:
+                raise ValueError('PROJECT_CARD_REQUIRED: 请先确认当前已保存的项目卡')
+            with self.open_store(novel) as store:
+                if project_card_receipt(store)['sha256'] != expected:
+                    raise ValueError('PROJECT_CARD_REQUIRED: 项目卡内容已变化，请重新保存核验')
+            wizard.pop(PENDING_PROJECT_CARD)
+            self.db.update(ident, wizard=wizard, runtime_status='READY', reason=None)
+            self.db.event(ident, 'creation', '已确认项目卡保存，开始第一步制作。')
+            return self.run(ident, {})
+
+    def check_project_card_confirmation(self, directory: str) -> None:
+        with self.db.connect() as db:
+            pending = db.execute('SELECT 1 FROM novels WHERE project_dir=? AND json_type(wizard_json, ?) IS NOT NULL',
+                                 (directory, f'$.{PENDING_PROJECT_CARD}')).fetchone()
+        if pending:
+            raise ValueError('PROJECT_CARD_REQUIRED: 请先确认本书项目卡保存完毕')
 
     def detail(self, ident: str) -> dict:
         novel = self.db.get(ident)
@@ -114,6 +249,7 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         with self.open_store(novel) as store:
             length = manuscript_length(store, novel['wizard'])
             length['budget'] = asdict(self.budget(novel['wizard'].get('call_budget')))
+            card_file = project_card_path(store)
             for card in project['cards']:
                 if card['kind'] != 'volume' or (card['card_id'], card['version']) not in active:
                     continue
@@ -125,7 +261,8 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                     volumes.append({'id': card['card_id'], 'title': card['body'].get('title', card['card_id']),
                                     'chapter_ids': sorted(chapter_ids)})
         project['volumes'] = volumes
-        return {'novel': novel, 'project': project, 'volumes': volumes, 'length_plan': length}
+        return {'novel': novel, 'project': project, 'volumes': volumes, 'length_plan': length,
+                'project_card_path': str(card_file) if card_file.is_file() else None}
 
     def configure_length(self, ident: str, body: dict) -> dict:
         return change_length(self, ident, body)
@@ -161,11 +298,12 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             return row['id']
         return None
 
-    def _new_job(self, novel: dict, body: dict, store: Store) -> str:
-        overview = self.project(novel)
+    def _job_route(self, novel: dict, overview: dict, store: Store, body: dict) -> dict:
         branch = novel.get('current_branch', 'main')
-        scenes = [row['id'] for row in overview['scenes']
-                  if row['story_approved_on_branch'] and not row['accepted_draft_id']]
+        pending = [row for row in overview['scenes']
+                   if row['story_approved_on_branch'] and not row['accepted_draft_id']]
+        first_chapter = pending[0]['chapter_id'] if pending else None
+        scenes = [row['id'] for row in pending if row['chapter_id'] == first_chapter]
         from nw.novel_store import _manual_branch_draft
         manual_edits = [
             row['id'] for row in overview['scenes']
@@ -173,11 +311,6 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             and row['latest_draft_id'] != row['accepted_draft_id']
             and _manual_branch_draft(store, store.get('draft', row['latest_draft_id']), branch)
         ]
-        from nw.length_plan import approved_book_application
-        wizard = novel['wizard']
-        needs_tier_proposal = wizard.get('length_mode') == 'tiered' and not wizard.get('target_words')
-        book_id, _ = approved_book_application(store, {'settings': overview['active_settings']},
-                                                tiered_only=needs_tier_proposal)
         needs = self.branch_status(novel['id'])['needs_revalidation'] if branch != 'main' else []
         revalidate = [row['id'] for row in overview['scenes'] if row['id'] in needs and row['accepted_draft_id']]
         mode = body.get('mode') or ('revise' if (revalidate or manual_edits) else 'write' if scenes else 'design')
@@ -185,6 +318,14 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         selected = body.get('scene_ids', revalidate[:1] if mode == 'revise' and revalidate else
                             manual_edits[:1] if mode == 'revise' and manual_edits else
                             scenes if mode in ('write', 'revise', 'continue') else [])
+        return {'mode': mode, 'scope': scope, 'parent_id': parent_id, 'scene_ids': selected}
+
+    def _new_job(self, novel: dict, body: dict, store: Store) -> str:
+        route = self._job_route(novel, self.project(novel), store, body)
+        branch = novel.get('current_branch', 'main')
+        wizard = novel['wizard']
+        save_project_card(store, wizard)
+        mode, scope, selected = route['mode'], route['scope'], route['scene_ids']
         if not isinstance(selected, list):
             raise ValueError('场景必须是 ID 列表')
         overrides = body.get('budget', {})
@@ -192,16 +333,18 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             raise ValueError('无效的调用预算')
         budget = self.budget({**novel['wizard'].get('call_budget', {}), **overrides})
         direction_review = mode == 'design' and scope == 'book' and wizard.get('direction_review', False)
+        direction_input = self._direction_content(store) if direction_review else None
         req = JobRequest(str(mode), branch_id=branch,
                          design_scope=str(scope) if mode == 'design' else 'chapter',
-                         parent_id=parent_id,
+                         parent_id=route['parent_id'],
                          scene_ids=selected, budget=budget,
-                         governance_inputs={},
+                         governance_inputs=self._design_inputs(
+                             wizard, direction_input=direction_input, store=store, scope=str(scope)) if mode == 'design' else {},
                          production_method_policy={},
                          direction_review=direction_review,
                          direction_retry_of=self._rejected_direction_job(store, novel) if direction_review else None,
-                         planning_hierarchy=True,
-                         creative_workflow=True)
+                         planning_hierarchy=mode == 'design',
+                         creative_workflow=mode == 'design')
         job = start_job(store, req)
         self.db.update(novel['id'], job_id=job.id, status='designing' if mode == 'design' else 'writing')
         self.db.event(novel['id'], 'design' if mode == 'design' else 'write',
@@ -218,6 +361,9 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                 worker.join(timeout=5)
         with self._lock:
             novel = self.db.get(ident)
+            if PENDING_PROJECT_CARD in novel['wizard']:
+                return {'status': 'PROJECT_CARD_REQUIRED', 'job_id': None,
+                        'reason': 'PROJECT_CARD_REQUIRED: 请先确认本书项目卡保存完毕'}
             worker = self._workers.get(ident)
             if worker and worker.is_alive():
                 if decision or body.get('mode'):
@@ -241,6 +387,13 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                     self.db.update(ident, job_id=novel['job_id'], current_branch=novel['current_branch'])
                 if not decision and not body.get('mode'):
                     retire_unstarted_book(store, novel, self.budget(novel['wizard'].get('call_budget')))
+                if not decision and novel['job_id'] and retire_legacy_design(store, novel['job_id']):
+                    self.db.event(ident, 'design', '旧版规划任务已归档，制作从本分支已批准卡片按新版六步流程继续。',
+                                  {'job_id': novel['job_id']}, dedup=f"{novel['job_id']}:six-step-switch")
+                if (not decision and not body.get('mode') and novel['job_id'] and novel['wizard'].get('direction_review')
+                        and 'use_saved_context_budget' not in body and retire_unanswered_direction(store, novel['job_id'])):
+                    self.db.event(ident, 'design', '方向短案将从已收到的内容继续，已保留原任务记录。',
+                                  {'job_id': novel['job_id']}, dedup=f"{novel['job_id']}:direction-text-switch")
                 current = show_job(store, novel['job_id']) if novel['job_id'] else None
                 if 'use_saved_context_budget' in body:
                     if (not retry or body['use_saved_context_budget'] is not True or not current
@@ -264,6 +417,7 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                     job_id = self._new_job(novel, body, store)
                 else:
                     job_id = current.id
+                    save_project_card(store, novel['wizard'])
                     if current.status == 'WAITING' and not decision:
                         return {'status': 'WAITING', 'job_id': job_id, 'reason': '请先处理待确认节点'}
                     with store.connection:
@@ -271,35 +425,73 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                 actual_mode = json.loads(store.connection.execute('SELECT request_json FROM novel_jobs WHERE id=?', (job_id,)).fetchone()[0])['mode']
             self.db.update(ident, runtime_status='RUNNING', reason=None, status='designing' if
                            actual_mode == 'design' else 'writing')
-            worker = threading.Thread(target=self._execute, args=(ident, job_id, config, provider, retry, decision), daemon=True)
+            advance = body.get('mode') in (None, 'design')
+            worker = threading.Thread(target=self._execute, args=(ident, job_id, config, provider, retry, decision, advance),
+                                      daemon=True)
             self._workers[ident] = worker
             worker.start()
             return {'status': 'RUNNING', 'job_id': job_id}
 
-    def _execute(self, ident: str, job_id: str, config: Any, provider: Any, retry: bool, decision: dict | None) -> None:
+    @staticmethod
+    def _advance_after_acceptance(store: Store, novel: dict, request: dict, result: JobResult) -> bool:
+        if request['mode'] != 'write' or result.step != 'batch:accept' or request['branch_id'] != 'main':
+            return False
+        previous = revision_state(store, StateHead(**request['head']))['slots']
+        if any(previous.get(sid, {}).get('draft_id') for sid in request['scene_ids']):
+            return False
+        length = manuscript_length(store, novel['wizard'])
+        if expected := length['effective_chapter_count']:
+            completed = sum(all(scene['accepted_words'] for scene in ch['scenes']) for ch in length['chapters'])
+            return completed < expected
+        minimum = length['minimum_words']
+        return minimum is not None and length['accepted_words'] < minimum
+
+    def _execute(self, ident: str, job_id: str, config: Any, provider: Any, retry: bool,
+                 decision: dict | None, advance: bool) -> None:
         def choose(step: str, gate: dict) -> dict | None:
             if decision is None or decision['step'] != step or decision['token'] != gate['token']:
                 return None
             return decision['choice']
         try:
-            novel = self.db.get(ident)
-            with self.open_store(novel) as store:
-                result = resume_job(store, job_id, provider, config, choose, retry_failed=retry)
-            status = 'PAUSED' if result.reason == 'AUTHOR_PAUSED' else result.status
-            with self._lock:
-                latest = self.db.get(ident)
-                if not (latest['runtime_status'] == 'CANCELLED' and status != 'CANCELLED'):
-                    self.db.update(ident, runtime_status=status, reason=result.reason,
+            while True:
+                novel = self.db.get(ident)
+                with self.open_store(novel) as store:
+                    request = json.loads(job_row(store, job_id)['request_json'])
+                    result = resume_job(store, job_id, provider, config, choose, retry_failed=retry)
+                decision = None
+                with self._lock:
+                    latest = self.db.get(ident)
+                    if latest['runtime_status'] == 'CANCELLED':
+                        break
+                    status = result.status
+                    reason = result.reason
+                    if latest['runtime_status'] == 'PAUSING' or reason == 'AUTHOR_PAUSED':
+                        status, reason = 'PAUSED', 'AUTHOR_PAUSED'
+                    self.db.event(ident, 'status', reason or f'制作任务：{status}',
+                                  {'job_id': job_id, 'status': status, 'step': result.step})
+                    if advance and status == 'DONE':
+                        with self.open_store(latest) as store:
+                            design_complete = result.outputs.get('workflow') == POLICY
+                            if design_complete and request['design_scope'] != 'volume' and not any(
+                                chapter.get('scenes') for chapter in result.outputs.get('chapters', ())
+                            ):
+                                raise ValueError('章节卡已返回，但没有交付可写的场景。请检查本章设计记录。')
+                            if (design_complete
+                                    or self._advance_after_acceptance(store, latest, request, result)):
+                                job_id = self._new_job(latest, {}, store)
+                                retry = False
+                                self.changed.set()
+                                continue
+                    self.db.update(ident, runtime_status=status, reason=reason,
                                    status='paused' if status in ('PAUSED', 'BLOCKED', 'CANCELLED', 'REJECTED', 'STALE') else
                                    ('writing' if result.status == 'DONE' else latest['status']))
-                self.db.event(ident, 'status', result.reason or f'制作任务：{status}',
-                              {'job_id': job_id, 'status': status, 'step': result.step})
+                    break
             self.sync_history(ident)
-            self.sync_adoptions(ident)
         except Exception as exc:
             with self._lock:
-                self.db.update(ident, runtime_status='BLOCKED', status='paused', reason=str(exc))
-                self.db.event(ident, 'error', str(exc), {'job_id': job_id})
+                if self.db.get(ident)['runtime_status'] != 'CANCELLED':
+                    self.db.update(ident, runtime_status='BLOCKED', status='paused', reason=str(exc))
+                    self.db.event(ident, 'error', str(exc), {'job_id': job_id})
         finally:
             self.changed.set()
 
@@ -346,7 +538,6 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             self.db.event(ident, 'confirmation', str(body.get('reason') or '客户端审核通过并接收本场正文与状态增量'),
                           {'scene_id': scene_id, 'branch': branch, **result})
             self.sync_history(ident)
-            self.sync_adoptions(ident)
             self.changed.set()
             return result
 

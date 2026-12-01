@@ -12,7 +12,7 @@
     activeProject: "",
     overview: null,
     blueprint: null,
-    selectedStage: "character_design",
+    selectedStage: "story_cards",
     activeScene: null,
     routing: null,
     notifications: [],
@@ -21,7 +21,7 @@
 
   const TAB_TITLES = {
     projects: ["01 · 项目与设定总览", "项目总览", "管理工作区项目、Brief 硬约束、Bible 设定、故事状态托管与分支版本。"],
-    pipeline: ["02 · 14步创作流水线", "创作流水线", "可视化14步依赖契约、防遗忘账本，离线干跑任意构想的联合资料调度。"],
+    pipeline: ["02 · 六步创作流水线", "创作流水线", "可视化六步设计稿与按需资料绑定，离线预演任意构想的本步资料召回。"],
     scenes: ["03 · 章场工作台", "章场工作台", "管理大纲、POV 写作工作包、草稿录入、StateDelta 核验与批次验收。"],
     cards: ["04 · 卡片库与知情矩阵", "卡片知情", "版本化卡片管理，对照 WORLD 真相、READER 所知与角色 POV 认知。"],
     materials: ["05 · 资料库与F2台账", "资料台账", "检索已裁定方法原文与入步用法，排查 F2 待补缺口。"],

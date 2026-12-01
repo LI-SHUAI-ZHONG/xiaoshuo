@@ -174,24 +174,17 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                           '原资料未提供男频、女频、出版频道归属，未推断频道。']}
 
     def options(self, slot: str, parent: str = '', types: list[str] | None = None) -> dict:
+        def current_options(rows: list[dict]) -> list[dict]:
+            return [{**{key: value for key, value in row.items()
+                        if key not in ('target_stage', 'target_stage_label', 'usage_mode', 'step_use', 'children')},
+                     'children': current_options(row.get('children', []))} for row in rows]
+
         result = {
             'slot': slot,
             'label': catalog.SLOT_LABELS.get(slot, slot),
-            'options': catalog.options(slot, parent, types=types),
+            'options': current_options(catalog.options(slot, parent, types=types)),
             'slots': list(catalog.SLOTS),
         }
-        if slot == 'world':
-            from nw.studio.world_materials import world_profile_for_types
-            result['world_profile'] = world_profile_for_types(types)
-        elif slot == 'character':
-            from nw.studio.character_materials import character_profile_for_types
-            result['character_profile'] = character_profile_for_types(types)
-        elif slot in ('structure', 'hook'):
-            from nw.studio.plot_materials import plot_profile_for_types
-            result['plot_profile'] = plot_profile_for_types(types)
-        elif slot in ('narration', 'tone', 'style'):
-            from nw.studio.craft_materials import craft_profile_for_types
-            result['craft_profile'] = craft_profile_for_types(types)
         return result
 
     def _item(self, row: sqlite3.Row | dict) -> dict:
@@ -427,10 +420,12 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
     # ---------- Enhanced Book Deconstruction Pack ----------
 
-    def get_book_anatomy(self, book_id: str) -> dict:
+    def get_book_anatomy(self, book_id: str, *, existing_only: bool = False) -> dict:
         row = self._staging_row(book_id)
         with self.connect() as conn:
             art = _get_book_deconstruct_artifact(conn, book_id)
+            if art is None and existing_only:
+                return {}
             if art is None:
                 text = self._book_text(row)
                 art = _run_book_deconstruct_pack(

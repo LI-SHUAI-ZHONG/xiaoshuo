@@ -57,3 +57,33 @@ def proposal(store, head, draft, operations, *, dependencies=(), predecessors=()
               'delta_id': delta.id, 'manifest_id': manifest.id}
     decision = record_story_decision(store, 'accept', fields, '核对本稿与段落证据')
     return AcceptanceRequest(**fields, decision_id=decision)
+
+
+def archive_approved_plan(store, ref, decision, package):
+    """Store the legacy records an installed book brings into a newer client."""
+    from nw.task_models import Budget, InputManifest, TaskRequest, TaskResult, canonical, content_sha256
+    from nw.tasks import freeze_manifest
+
+    ident = uuid4().hex
+    settings = {'provider': 'fake', 'model': 'archived-test', 'params': {}, 'prompt_version': 'legacy-plan',
+                'base_url': None, 'timeout': None, 'stream': False}
+    manifest = InputManifest(ident, 'plan', settings, content_sha256(package))
+    result = TaskResult(ident, 'FINISHED', 'complete', 'VALID', {'scope': package['scope']})
+    messages = [{'role': 'user', 'content': canonical(package)}]
+    request = TaskRequest(ident, store.project().id, 'plan', ident, {'messages': messages}, ident)
+    mapping = {'root': asdict(ref), 'decision_id': decision.id, 'approvals': [
+        {**asdict(ref), 'decision_id': decision.id}
+    ]}
+    freeze_manifest(store, manifest, package)
+    with store.connection:
+        store.connection.execute('INSERT INTO budgets(id,limits_json) VALUES (?,?)',
+                                 (ident, canonical(asdict(Budget(1, 30000, 4096)))))
+        store.connection.execute("""INSERT INTO task_calls(id,project_id,kind,manifest_id,manifest_json,request_json,
+            messages_json,budget_id,root_id,attempt,status,validation,started_at,result_json)
+            VALUES (?,?,'plan',?,?,?,?,?,?,1,'FINISHED','VALID',?,?)""",
+                                 (ident, store.project().id, ident, canonical(asdict(manifest)),
+                                  canonical(asdict(request)), canonical(messages), ident, ident, now(),
+                                  canonical(asdict(result))))
+        store.connection.execute('INSERT INTO plan_applications VALUES (?,?,?)',
+                                 (ident, decision.id, canonical(mapping)))
+    return ident

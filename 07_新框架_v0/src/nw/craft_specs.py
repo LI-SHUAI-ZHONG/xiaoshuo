@@ -61,7 +61,6 @@ from nw.world_specs import (
     WORLD_BASE_MAP,
     WORLD_BASES,
     WORLD_KNOBS,
-    build_action_world_gate_packet,
     build_review_world_guard,
     build_world_stage_packet,
     compile_world_spec,
@@ -312,13 +311,12 @@ def auto_select_craft_profiles(
 
 
 def build_direction_specs_summary(specs: dict[str, dict[str, Any] | None]) -> str:
-    """Ultra-compact 4-pillar summary (<=300 chars) for 00 `book_direction`."""
+    """Summarize the craft preferences relevant to the book outline."""
     lines: list[str] = []
     for domain, label in (
         ('world', '世界'),
         ('cast', '人物'),
         ('plot_pacing', '剧情节奏'),
-        ('voice', '语感'),
     ):
         sp = specs.get(domain)
         if not isinstance(sp, dict) or not sp.get('enabled', True):
@@ -332,7 +330,7 @@ def build_direction_specs_summary(specs: dict[str, dict[str, Any] | None]) -> st
         lines.append(f"{label}：{name}{extra}—{tag[:42]}")
     if not lines:
         return ''
-    return truncate_lines_to_budget(['本书四维创作基座摘要（提案须与之兼容）：', *lines], 300)
+    return truncate_lines_to_budget(['本书创作基座参考', *lines], 300)
 
 
 def build_stage_craft_spec_packet(
@@ -340,18 +338,17 @@ def build_stage_craft_spec_packet(
     scope: str,
     specs: dict[str, dict[str, Any] | None],
 ) -> dict[str, Any] | None:
-    """Strict Step-Scoped Injection Matrix — each design stage receives ONLY its own domain slice."""
-    if stage == 'world_design':
-        return build_world_stage_packet(specs.get('world'), scope=scope, max_chars=900)
-    if stage == 'action_design':
-        return build_action_world_gate_packet(specs.get('world'), max_chars=260)
-    if stage == 'character_design':
-        return build_character_stage_packet(specs.get('cast'), scope=scope, max_chars=900)
-    if stage == 'static_relations':
-        return build_relations_stage_packet(specs.get('cast'), max_chars=400)
-    if stage == 'plot_design':
+    """Return craft references for the current design step."""
+    if stage == 'story_cards':
+        packet = {
+            'world': build_world_stage_packet(specs.get('world'), scope=scope, max_chars=900),
+            'cast': build_character_stage_packet(specs.get('cast'), scope=scope, max_chars=900),
+            'relationships': build_relations_stage_packet(specs.get('cast'), max_chars=400),
+        }
+        return {key: value for key, value in packet.items() if value} or None
+    if stage in ('book_outline', 'volume_outline'):
         return build_plot_stage_packet(specs.get('plot_pacing'), scope=scope, max_chars=1100)
-    if stage in ('event_design', 'scene_design'):
+    if stage == 'chapter_card':
         return build_event_scene_pacing_packet(specs.get('plot_pacing'), max_chars=340)
     return None
 
@@ -362,9 +359,9 @@ def build_review_craft_guards(
     specs: dict[str, dict[str, Any] | None] | None = None,
     max_chars: int = 450,
 ) -> str:
-    """Assemble same-source anti-drift redlines across all enabled pillars (<=450 chars) for 16 review/revise."""
+    """Assemble review guidance across the enabled craft specifications."""
     parts: list[str] = []
-    # 1. Voice redlines embedded inside the frozen story package (always preferred for Step 16).
+    # Prefer voice guidance in the frozen story package.
     voice_guard = build_review_voice_guard_from_package(package)
     if voice_guard:
         parts.append(voice_guard)

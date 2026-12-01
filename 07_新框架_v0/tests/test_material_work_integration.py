@@ -76,92 +76,84 @@ def _step(row):
     return json.loads(messages[-1]['content'])['stage']
 
 
-def test_normal_workflow_saves_ordered_products_and_checks_prose_after_restart(tmp_path,monkeypatch):
-    pin=pins_for(tmp_path,monkeypatch,'### 1.1_行动\n【定义】行动必须由目标推动，并承担实际后果。\n',['1.1_行动'])[0]
-    path=tmp_path/'story';provider=Worker()
-    with Store(path,create=True,test_mode=True) as store:
-        setup(store);scene=design(store,provider,pin)
-        calls = store.connection.execute('SELECT kind,messages_json FROM task_calls ORDER BY rowid')
-        assert [_step(row) for row in calls] == [*_stage_calls('book'), 'plan', *_stage_calls('chapter'), 'plan']
-        book, application = [json.loads(row[0]) for row in store.connection.execute(
-            'SELECT mapping_json FROM plan_applications ORDER BY rowid')]
-        character_stage=next(row for row in application['material_design']['work_session']['stages']
-                             if row['stage']=='character_design')
-        actor = book['material_design']['process_context']['ids']['yan']
-        assert not character_stage['products']['members']
-        assert {r['actor'] for r in character_stage['products']['cast_assignments']} == {actor}
-        assert {r['entity'] for r in character_stage['products']['capabilities']} == {actor}
-    with Store(path,test_mode=True) as store:
-        from nw.context.story import build_story_context,scene_scope
-        package=build_story_context(store,scene,scene_scope(store,scene),90000).package
-        assert any('work:' in str(item) for item in package['items'])
-        job=start_job(store,JobRequest('write',scene_ids=[scene],budget=Budget(10,90000,5000))).id
-        result=resume_job(store,job,provider,config(store));assert result.step=='batch:confirm',result.reason
-        result=resume_job(store,job,provider,config(store),author());assert result.status=='DONE',result.reason
+def test_six_step_job_keeps_ordered_artifacts_and_review_after_restart(tmp_path):
+    from nw.novel_store import show_job
+    from six_step_fixture import FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    book.create(chapter_count=1)
+    planning = book.confirm_card()['job']['id']
+    book.choose_direction()
+    book.reopen()
+    with book.open() as store:
+        job = show_job(store, planning)
+    steps = [row['step_key'] for row in job.outputs['steps'] if row['step_key'].startswith('sixstep:')]
+    assert steps == ['sixstep:book_outline', 'sixstep:story_cards', 'sixstep:volume_outline:1', 'sixstep:chapter_card:1']
+    assert book.progress()['job']['step'] == FINAL_GATE
+    assert book.decide(FINAL_GATE, 'accept')['status'] == 'DONE'
 
 
-def test_design_without_method_artifact_is_blocked_even_if_old_bindings_pass(tmp_path,monkeypatch):
-    pin=pins_for(tmp_path,monkeypatch,'### 1.1_行动\n【定义】行动必须由目标推动，并承担实际后果。\n',['1.1_行动'])[0]
-    with Store(tmp_path/'missing',create=True,test_mode=True) as store:
-        setup(store);provider=Worker(missing=True)
-        job=start_job(store,JobRequest('design',materials=[pin],budget=Budget(32,90000,5000))).id
-        result=resume_job(store,job,provider,config(store))
-        assert result.status=='BLOCKED' and 'MATERIAL_WORK' in result.reason
-        assert not store.list('scene')
+def test_no_story_card_names_stops_current_model_at_story_cards(tmp_path):
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies(cards={'character_cards': [{'text': '未具名的人'}]})))
+    book.create(chapter_count=1)
+    book.confirm_card()
+    result = book.choose_direction()
+    assert result['job']['step'] == 'sixstep:story_cards'
+    assert result['status'] == 'BLOCKED'
+    assert '人物卡' in result['reason']
+    assert set(book.cards()) == {'book_outline'}
 
 
-@pytest.mark.parametrize('tamper',['edit','remove'])
-def test_edited_stored_method_work_is_rejected_on_reopen(tmp_path,monkeypatch,tamper):
-    pin=pins_for(tmp_path,monkeypatch,'### 1.1_行动\n【定义】行动必须由目标推动，并承担实际后果。\n',['1.1_行动'])[0]
-    with Store(tmp_path/'tamper',create=True,test_mode=True) as store:
-        setup(store);scene=design(store,Worker(),pin)
-        row=store.connection.execute('SELECT proposal_id,mapping_json FROM plan_applications ORDER BY rowid DESC LIMIT 1').fetchone()
-        value=json.loads(row['mapping_json'])
-        if tamper=='edit':
-            first_stage=next(item for item in value['material_design']['work_application']['stage_uses']
-                             if item['stage']=='type_selection')
-            first_stage['sha256']='a'*64
-        else:
-            for key in ('work_session','work_application','work_context'):value['material_design'].pop(key)
-        with store.connection:store.connection.execute('UPDATE plan_applications SET mapping_json=? WHERE proposal_id=?',(json.dumps(value,ensure_ascii=False),row['proposal_id']))
-        from nw.materials.evidence import scene_materials
-        with pytest.raises(ValueError,match='MATERIAL_WORK'):scene_materials(store,scene)
+@pytest.mark.parametrize('defect', ['replace_card', 'wrong_receipt'])
+def test_first_step_rechecks_persisted_project_card_before_model_dispatch(tmp_path, defect):
+    from pathlib import Path
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies
+
+    model = RecordingModel(book_replies()[:1])
+    book = DesktopBook(tmp_path, model)
+    book.create()
+    initial = book.receipt['sha256']
+    if defect == 'replace_card':
+        path = Path(book.receipt['path'])
+        original = json.loads(path.read_text(encoding='utf-8'))
+        original['author_constraints'] = '被替换的作者要求。'
+        path.write_text(json.dumps(original, ensure_ascii=False), encoding='utf-8')
+    else:
+        book.receipt['sha256'] = '0' * 64
+    book.reopen()
+    with pytest.raises(ValueError, match='PROJECT_CARD_REQUIRED'):
+        book.confirm_card()
+    assert not model.calls and initial
 
 
-@pytest.mark.parametrize('outcome',['invalid','unknown'])
-def test_explicit_retry_reopens_failed_study_with_original_frozen_input(tmp_path,monkeypatch,outcome):
-    from nw.call_budget import finish_reservation
-    pin=pins_for(tmp_path,monkeypatch,'### 1.1_行动\n【定义】行动必须由目标推动，并承担实际后果。\n',['1.1_行动'])[0]
-    class Flaky(Worker):
-        def __init__(self):super().__init__();self.failed_once=False
-        def generate(self,messages,**params):
-            if '[MATERIAL_STEP]' in messages[0]['content'] and not self.failed_once:
-                self.failed_once=True;self.calls.append(messages)
-                return GenResult('not JSON' if outcome=='invalid' else '',
-                    'complete' if outcome=='invalid' else 'error',{},None,{} if outcome=='invalid' else {'error_type':'TimeoutError'})
-            return super().generate(messages,**params)
-    with Store(tmp_path/'retry',create=True,test_mode=True) as store:
-        setup(store);provider=Flaky();job=start_job(store,JobRequest('design',materials=[pin],budget=Budget(32,90000,5000))).id
-        first=resume_job(store,job,provider,config(store));assert first.status=='BLOCKED'
-        if outcome=='unknown':
-            hold=store.connection.execute("SELECT id FROM call_reservations WHERE call_kind='task'").fetchone()[0]
-            finish_reservation(store,hold,{},'FINISHED')
-        second=resume_job(store,job,provider,config(store),retry_failed=True)
-        assert second.step=='plan:book:confirm',second.reason
-        attempts=store.connection.execute("SELECT kind,messages_json,attempt,manifest_id FROM task_calls "
-                                          "WHERE kind='material_work' ORDER BY rowid").fetchall()
-        stages = _stage_calls('book')
-        assert [_step(row) for row in attempts] == [stages[0], *stages]
-        assert [row['attempt'] for row in attempts] == [1, 2] + [1] * (len(stages) - 1)
-        assert attempts[0]['manifest_id']==attempts[1]['manifest_id']
-        assert attempts[0]['messages_json'] == attempts[1]['messages_json']
+@pytest.mark.parametrize('outcome', ['invalid', 'timeout'])
+def test_explicit_retry_at_same_step_reuses_frozen_model_input(tmp_path, outcome):
+    from six_step_fixture import FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies
+
+    fault = 'not JSON' if outcome == 'invalid' else GenResult('', 'error', {}, None, {'error':'isolated timeout'})
+    replies = book_replies()
+    replies.insert(3, fault)
+    book = DesktopBook(tmp_path, RecordingModel(replies + chapter_replies()))
+    book.create(chapter_count=1)
+    book.confirm_card()
+    blocked = book.choose_direction()
+
+    assert blocked['job']['step'] == 'sixstep:volume_outline:1'
+    assert blocked['status'] == 'BLOCKED'
+    book.app.run(book.ident, {}, retry=True)
+    assert book.progress()['job']['step'] == FINAL_GATE
+    assert book.model.calls[3] == book.model.calls[4]
 
 
-def test_default_design_cannot_generate_a_story_without_source_catalog(tmp_path):
-    from dataclasses import replace
-    from nw.planning import propose_plan
-    with Store(tmp_path/'no-sources',create=True,test_mode=True) as store:
-        setup(store);provider=Worker();settings=replace(config(store),source_driven=True)
-        with pytest.raises(ValueError,match='MATERIAL_CATALOG_REQUIRED'):
-            propose_plan(store,1,'book',provider,settings,Budget(4,90000,5000))
-        assert not provider.calls and not store.connection.execute('SELECT * FROM task_calls').fetchall()
+def test_empty_reference_library_is_not_a_gate_after_project_card_confirmation(tmp_path):
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    book.start(chapter_count=1)
+    for call in book.model.calls[1:5]:
+        packet = user_json(call)
+        assert packet['project_card_reference']['card']['title'] == '隔离六步测试'
+        assert packet['step_usage_rules']
+        assert not packet.get('step_materials')

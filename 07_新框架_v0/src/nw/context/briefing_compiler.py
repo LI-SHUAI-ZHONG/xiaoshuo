@@ -87,6 +87,7 @@ def compile_writer_briefing(
         items = []
 
     brief_data: dict[str, Any] | None = None
+    project_card_data: dict[str, Any] | None = None
     scene_data: dict[str, Any] | None = None
     length_data: dict[str, Any] | None = None
     situation_data: dict[str, Any] | None = None
@@ -121,6 +122,8 @@ def compile_writer_briefing(
         parsed = _safe_json(raw_text)
         if src == 'brief' and isinstance(parsed, dict):
             brief_data = parsed
+        elif src == 'project_card_reference' and isinstance(parsed, dict):
+            project_card_data = parsed
         elif src.startswith('scene:') and isinstance(parsed, dict):
             scene_data = parsed
         elif src == 'chapter:length' and isinstance(parsed, dict):
@@ -158,11 +161,12 @@ def compile_writer_briefing(
             nm = str(parsed.get('name') or parsed.get('title') or '').strip()
             if nm:
                 name_map[cid] = nm
-            if 'role' in parsed or 'voice' in parsed or 'casting' in parsed:
+            if 'name' in parsed or 'role' in parsed or 'voice' in parsed or 'casting' in parsed:
                 char_cards.append((cid, parsed))
             elif 'taboo' in cid.lower() or 'forbidden' in parsed or 'prohibitions' in parsed:
                 taboo_cards.append((cid, parsed))
-            elif 'rule' in parsed or 'rules' in parsed or 'limits' in parsed or 'setting' in parsed or 'premise' in parsed or 'world' in cid.lower():
+            elif (item.get('reason') == '本场确认世界设定' or 'rule' in parsed or 'rules' in parsed
+                  or 'limits' in parsed or 'setting' in parsed or 'premise' in parsed or 'world' in cid.lower()):
                 world_cards.append((cid, parsed))
             else:
                 other_cards.append((cid, parsed))
@@ -314,6 +318,8 @@ def compile_writer_briefing(
         if details:
             line += '：' + '；'.join(details)
         s3.append(line)
+        if text := _format_value(body.get('text'), 900):
+            s3.append('  · 人物设定：' + text)
         arcs = body.get('arc_milestones')
         if isinstance(arcs, list) and arcs:
             active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') == 'active'), None)
@@ -356,6 +362,8 @@ def compile_writer_briefing(
             val = _format_value(body.get(field), 160)
             if val:
                 wparts.append(f'{lbl}：{val}')
+        if text := _format_value(body.get('text'), 700):
+            wparts.append(text)
         summary = '；'.join(wparts) if wparts else _format_value(body.get('rules') or body.get('summary') or body.get('setting') or body, 220)
         if summary:
             s3.append(f'- 世界卡「{title}」：{summary}')
@@ -486,15 +494,27 @@ def compile_writer_briefing(
     if previous_prose:
         s6.append(f'【紧邻前文尾段（请直接顺着这段的语态、呼吸与情绪落点往下续写）】\n{previous_prose[-900:]}')
 
+    reference = ''
+    if project_card_data:
+        reference = ('【本书项目卡】\n' + project_card_data['instruction'] + '\n'
+                     + json.dumps(project_card_data['card'], ensure_ascii=False, separators=(',', ':')) + '\n\n')
     sections = [s1, s2, s3, s4, s5, s6]
     rendered = '\n\n'.join('\n'.join(sec) for sec in sections if len(sec) > 1 or sec is s1)
-    if char_limit and len(rendered) > char_limit:
+    if char_limit and len(reference) + len(rendered) > char_limit:
+        char_limit -= len(reference)
+        if char_limit <= 0:
+            from nw.call_budget import BudgetExceeded
+            raise BudgetExceeded('CONTEXT_TOO_LARGE: 本书项目卡超过写作输入上限')
         # Preserve the prose-last tail block even under tight char_limit truncation!
         prose_tail = '\n'.join(s6) if len(s6) > 1 else ''
         if prose_tail and len(prose_tail) < char_limit // 2:
-            head_budget = max(200, char_limit - len(prose_tail) - 36)
+            head_budget = max(0, char_limit - len(prose_tail) - 36)
             head_text = '\n\n'.join('\n'.join(sec) for sec in sections[:-1] if len(sec) > 1 or sec is s1)
             rendered = head_text[:head_budget].rstrip() + '\n（部分次要说明已按预算省略）\n\n' + prose_tail
         else:
-            rendered = rendered[:max(200, char_limit - 18)].rstrip() + '\n（后续次要参考已按预算截断）'
-    return rendered
+            notice = '\n（后续次要参考已按预算截断）'
+            if char_limit > len(notice):
+                rendered = rendered[:char_limit - len(notice)].rstrip() + notice
+            else:
+                rendered = rendered[:char_limit].rstrip()
+    return reference + rendered

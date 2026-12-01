@@ -63,6 +63,47 @@ def _is_physical_op(predicate: str) -> bool:
     return any(k in low for k in _PHYSICAL_KEYS)
 
 
+def card_context_at(store: Store, cards: list[dict], snapshot: dict,
+                    story_order: int, disclosure: tuple[int, int, int]) -> list[dict]:
+    """Keep accepted card summaries within the story time of the current scene."""
+    from nw.story_state import position, selected_operations
+
+    by_id = {card['card_id']: card for card in cards if card['body'].get('state_history')}
+    if not by_id:
+        return cards
+    restricted: dict[str, set[str]] = {}
+    for op in selected_operations(store, snapshot):
+        if (op['story_order'], *position(op['disclosure_order'])) < (story_order, *disclosure):
+            continue
+        actor, entity, predicate = op['holder'], op['entity_id'], op['predicate']
+        if not _fmt(op.get('new_value')):
+            continue
+        actor_card, entity_card = by_id.get(actor, {}), by_id.get(entity, {})
+        if actor_card.get('kind') == 'character':
+            relations = actor_card['body'].get('asymmetric_relations', ())
+            if _is_relation_op(predicate) and any(row.get('target_id') == entity for row in relations):
+                field = 'asymmetric_relations'
+            elif _is_knowledge_op(predicate, op['claim']):
+                field = 'knowledge_scope'
+            else:
+                field = 'physical_state' if _is_physical_op(predicate) else 'current_state'
+            restricted.setdefault(actor, {'state_history'}).add(field)
+        if entity_card.get('kind') == 'character' and actor == 'WORLD':
+            field = 'physical_state' if _is_physical_op(predicate) else 'current_state'
+            restricted.setdefault(entity, {'state_history'}).add(field)
+        if entity_card.get('kind') == 'world':
+            restricted.setdefault(entity, {'state_history'})
+
+    # These fields contain cumulative free text. The separate POV facts supply
+    # the permitted state when a summary includes a change from a later scene.
+    return [
+        {**card, 'body': {field: value for field, value in card['body'].items()
+                         if field not in restricted[card['card_id']]}}
+        if card['card_id'] in restricted else card
+        for card in cards
+    ]
+
+
 def apply_post_acceptance_card_updates(
     store: Store,
     snapshot: dict[str, Any],

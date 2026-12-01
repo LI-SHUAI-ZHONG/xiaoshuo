@@ -265,7 +265,7 @@ CRAFT_CATEGORIES: tuple[dict[str, Any], ...] = (
         'description': '覆盖叙述者可信度（109.2）、叙述者与读者距离（109.3）、叙述者声音质感（109.5）与叙述干预程度（109.7）。',
         'usage_mode': '13 表达设计叙述主控域（同步作用于 09 视角边界）：决定叙述声音贴近人物还是冷峻克制，以及读者能否完全轻信叙述者。',
         'source_files': ['expression_design_narrator.py (§109.2/3/5/7)'],
-        'catalog_group_keys': ('narration.group.expression_design_narrator',),
+        'catalog_group_keys': ('narration.group.narrator_voice',),
         'keywords': (
             '叙述者可信度', '不可靠叙述', '叙述距离', '叙述者声音', '叙述干预', '声音质感', '零度叙述',
         ),
@@ -280,7 +280,7 @@ CRAFT_CATEGORIES: tuple[dict[str, Any], ...] = (
         'description': '覆盖第一/二/三人称有限与全知叙述者类型（109.1）、叙述者知识边界（109.6）、叙述者演变（109.8）及叙述者与主角关系（109.9）。',
         'usage_mode': '09 场景与 13 表达共用边界域：严格限定每场“谁在讲、能知道多少、何时扩展边界”，防止全知串味。',
         'source_files': ['scene_design_narrator.py (§109.1/6/8/9)'],
-        'catalog_group_keys': ('narration.group.scene_design_narrator',),
+        'catalog_group_keys': ('narration.group.viewpoint',),
         'keywords': (
             '第一人称', '第三人称有限', '全知叙述', '知识边界', '限知', '叙述者变化', '叙述者与主角关系',
         ),
@@ -299,8 +299,8 @@ CRAFT_CATEGORIES: tuple[dict[str, Any], ...] = (
             'expression_design_disclosure.py (§116.7)',
         ],
         'catalog_group_keys': (
-            'narration.group.expression_design_timeline',
-            'narration.group.expression_design_disclosure',
+            'narration.group.narrative_time',
+            'narration.group.disclosure',
         ),
         'keywords': (
             '叙述时序', '顺叙', '插叙', '倒叙', '先果后因', '回忆', '时间压缩', '信息释放方式', '讲述顺序', '段落技法',
@@ -1300,88 +1300,3 @@ def acceptance_genre_guidance(types: list[str] | tuple[str, ...] | None) -> str:
         f'{cp["acceptance_focus"]}'
         ' 严禁将无正文引文支撑的计划或人物口头说辞/推测写入WORLD客观事实，历史累积代价不可静默清零。'
     )
-
-
-def craft_blueprint(library: Any, types: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
-    """Combine genre-targeted 12–17 craft/closure profile with live workspace coverage."""
-    from nw.studio.downstream_handoff import audit_downstream_handoff
-
-    profile = craft_profile_for_types(types)
-    audit = audit_downstream_handoff(library, types=list(types), planning_hierarchy=True)
-    craft_tasks = {'anchors', 'narration', 'expression', 'pacing', 'method_binding'}
-    craft_stages = {'anchor_design', 'expression_design', 'bind_scope'}
-    target_methods = [
-        m for m in audit.get('methods', ())
-        if bool(craft_tasks & set(m.get('tasks', ())))
-        or bool(craft_stages & set(m.get('output_stages', ())))
-        or bool(m.get('downstream_execution'))
-    ]
-    by_cat_rec: dict[str, list[dict[str, Any]]] = {c['id']: [] for c in CRAFT_CATEGORIES}
-    by_cat_draft: dict[str, list[dict[str, Any]]] = {c['id']: [] for c in CRAFT_CATEGORIES}
-    by_cat_blocked: dict[str, list[dict[str, Any]]] = {c['id']: [] for c in CRAFT_CATEGORIES}
-
-    for method in target_methods:
-        cats = method.get('craft_categories') or []
-        brief = {
-            'id': method['id'],
-            'version': method['version'],
-            'title': method['title'],
-            'status': method['status'],
-            'scopes': method['scopes'],
-            'book_title': method.get('book_title', ''),
-            'block_reasons': method.get('block_reasons', [])[:2],
-        }
-        for cid in cats:
-            if cid not in by_cat_rec:
-                continue
-            if method['status'] in ('receivable', 'inactive_by_policy'):
-                by_cat_rec[cid].append(brief)
-            elif method['status'] == 'draft':
-                by_cat_draft[cid].append(brief)
-            else:
-                by_cat_blocked[cid].append(brief)
-
-    categories_with_coverage: list[dict[str, Any]] = []
-    covered_primary = 0
-    for cat in profile['categories']:
-        cid = cat['id']
-        rec = by_cat_rec[cid]
-        drf = by_cat_draft[cid]
-        blk = by_cat_blocked[cid]
-        if rec:
-            covered_primary += 1
-        categories_with_coverage.append({
-            **cat,
-            'receivable_methods': rec,
-            'draft_methods': drf,
-            'blocked_methods': blk,
-            'receivable_count': len(rec),
-            'draft_count': len(drf),
-            'blocked_count': len(blk),
-        })
-
-    step_by_id = {s['step_id']: s for s in audit.get('steps', ())}
-    return {
-        **profile,
-        'categories': categories_with_coverage,
-        'narration_categories': [c for c in categories_with_coverage if c['slot'] == 'narration'],
-        'anchor_categories': [c for c in categories_with_coverage if c['target_stage'] == 'anchor_design'],
-        'expression_categories': [c for c in categories_with_coverage if c['target_stage'] == 'expression_design'],
-        'bind_scope_categories': [c for c in categories_with_coverage if c['target_stage'] == 'bind_scope'],
-        'writer_categories': [c for c in categories_with_coverage if c['target_stage'] == 'writer'],
-        'review_categories': [c for c in categories_with_coverage if c['target_stage'] == 'review'],
-        'acceptance_categories': [c for c in categories_with_coverage if c['target_stage'] == 'acceptance'],
-        'coverage_summary': {
-            'total_craft_methods': len(target_methods),
-            'receivable_anchor_methods': step_by_id.get('anchor_design', {}).get('receivable_count', 0),
-            'receivable_expression_methods': step_by_id.get('expression_design', {}).get('receivable_count', 0),
-            'receivable_bind_scope_methods': step_by_id.get('bind_scope', {}).get('receivable_count', 0),
-            'receivable_writer_methods': step_by_id.get('writer', {}).get('receivable_count', 0),
-            'receivable_review_methods': step_by_id.get('review', {}).get('receivable_count', 0),
-            'receivable_acceptance_methods': step_by_id.get('acceptance', {}).get('receivable_count', 0),
-            'primary_category_count': len(profile['primary_categories']),
-            'covered_primary_categories': covered_primary,
-            'passage_reference_count': audit['summary']['passage_reference_count'],
-        },
-        'originality_audit': audit['originality_audit'],
-    }

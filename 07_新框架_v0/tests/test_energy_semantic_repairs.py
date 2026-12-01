@@ -121,33 +121,18 @@ def test_later_fixed_amount_from_the_same_project_card_survives_handoff():
         validate_use(frozen, ACCOUNT + '封闭水轮总量为200灵值。')
 
 
-def rehearsal(key, rule, limits, policy):
-    from nw.materials.design_network import candidates
-    from nw.task_models import content_sha256
-    body = {'members': [{'key': 'wheel', 'kind': 'world', 'body': {'rule': rule, 'limits': limits}}]}
-    world = {'stage': 'world_design', 'task_id': 'isolation', 'sha256': content_sha256(body), 'products': body}
-    pins = {'owner': 'world_design', 'basis_stage': 'world_design', 'source': {'id': key}, 'static': {'id': 'edge'},
-            'valid_types': ['悬疑']}
-    context = {'scope': 'book', 'design_network_policy': policy, 'design_network_catalog': {key: pins},
-               'network_type_scope': {'GENRE_XUANYI': ['悬疑']}}
-    return candidates('plot_design', {'world_design': world}, context), context
 
 
-def test_production_candidate_and_validation_preserve_legacy_policy_and_detect_unrelated_field():
-    from nw.materials import design_network
-    from nw.materials.design_network_catalog import POLICY
-    old = 'frozen-design-prerequisites-v1'
-    assert rehearsal('C00035', BATCH, '月末只准登记食堂的柴火。', old)[0]
-    assert not rehearsal('C00035', BATCH, '月末只准登记食堂的柴火。', POLICY)[0]
-    assert rehearsal('C00035', BATCH, BATCH_LIMIT, POLICY)[0]
+def test_the_current_chapter_receives_complete_world_rule_and_its_scope(tmp_path):
+    from six_step_fixture import DesktopBook, RecordingModel, user_json, world_replies
+
+    rule = {'rule': WHEEL, 'limits': WHEEL_LIMIT}
+    book = DesktopBook(tmp_path, RecordingModel(world_replies(rule)))
+    book.start(genre_ids=['GENRE_XUANHUAN'], chapter_count=1)
+    [world] = user_json(book.model.calls[4])['world_cards']
+    assert world['rule'] == WHEEL and world['limits'] == WHEEL_LIMIT
     bad = '封闭水轮转移后，系统总能量由100灵值升至150灵值。'
-    assert rehearsal('C00107', WHEEL + bad, WHEEL_LIMIT, old)[0]
-    assert not rehearsal('C00107', WHEEL + bad, WHEEL_LIMIT, POLICY)[0]
-    offered, context = rehearsal('C00107', WHEEL, WHEEL_LIMIT, POLICY)
-    [item] = offered
-    value = {'directions': [{'choice': ACCOUNT, 'consequence': bad}],
-             '_network_design_uses': [{'id': item['id'], 'operation': ACCOUNT, 'output_refs': ['/directions/0/choice']}]}
+    assert not eligible('C00107', world['rule'], world['limits'], full_rule=world['rule'] + bad)
+    check_conflict(row('C00107', world['rule'], world['limits']), '另一座开放水池的总量从10灵值增加到23灵值。')
     with pytest.raises(ValueError):
-        design_network.validate('plot_design', value, offered, {}, context)
-    value['directions'][0]['consequence'] = '封闭水轮转移后，系统总能量从100灵值变为100灵值。'
-    design_network.validate('plot_design', value, offered, {}, context)
+        check_conflict(row('C00107', world['rule'], world['limits']), bad)

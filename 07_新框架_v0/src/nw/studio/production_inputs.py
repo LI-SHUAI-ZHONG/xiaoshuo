@@ -2,7 +2,7 @@
 from typing import Any
 
 from nw.length_settings import length_fields, parse_length_changes, BRIEF_LENGTH
-from nw.materials.phase_routes import ORDER
+from nw.materials.phase_routes import ORDER, POLICY
 from nw.studio import catalog
 from nw.studio import creation_plan
 from nw.task_models import canonical
@@ -12,7 +12,7 @@ SLOTS = {'genre': 'genre_ids', 'tone': 'tone_ids', 'style': 'style_ids', 'narrat
 STAGES = catalog.SLOT_STAGES
 
 
-def freeze_wizard(body: dict, library: Any) -> dict:
+def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
     raw = body.get('wizard', body)
     if not isinstance(raw, dict):
         raise ValueError('立项信息必须是对象')
@@ -23,9 +23,8 @@ def freeze_wizard(body: dict, library: Any) -> dict:
     method_policy_mode = raw.get('method_policy_mode')
     if method_policy_mode is not None and method_policy_mode not in ('builtin_enhanced', 'strict_corpus'):
         raise ValueError('制作方法运行策略须为 builtin_enhanced 或 strict_corpus')
-    # Creative workflow uses builtin_enhanced by default unless strict_corpus is explicitly requested.
     creative_default = bool(raw.get('creative_workflow'))
-    effective_method_mode = method_policy_mode or (
+    effective_method_mode = 'builtin_enhanced' if six_step else method_policy_mode or (
         'strict_corpus' if (auto_recommendations and not creative_default)
         else ('builtin_enhanced' if creative_default else 'legacy')
     )
@@ -37,7 +36,7 @@ def freeze_wizard(body: dict, library: Any) -> dict:
     if len(constraints) > 12000:
         raise ValueError('作者硬约束最多 12000 字，请先缩短内容')
     wizard = {'title': title, 'idea': idea, 'constraints': constraints}
-    if method_policy_mode is not None or creative_default:
+    if not six_step and (method_policy_mode is not None or creative_default):
         wizard['method_policy_mode'] = effective_method_mode
     for key, label in (('direction_review', '全书方向确认'), ('planning_hierarchy', '分级设计'),
                        ('creative_workflow', '实际创作工作流')):
@@ -45,6 +44,8 @@ def freeze_wizard(body: dict, library: Any) -> dict:
             if type(raw[key]) is not bool:
                 raise ValueError(f'{label}设置必须为布尔值')
             wizard[key] = raw[key]
+    if six_step:
+        wizard.update(workflow_policy=POLICY, planning_hierarchy=True, creative_workflow=True)
     if 'design_mode' in raw:
         if mode not in ('manual', 'auto'):
             raise ValueError('请选择人工选择或 AI 自动')
@@ -145,13 +146,13 @@ def freeze_wizard(body: dict, library: Any) -> dict:
     wizard['upgrade_snapshot'] = {'version': 0, 'items': []}
     method_choices = raw.get('method_preferences', [])
     references = []
-    if 'method_preferences' in raw:
+    if not six_step and 'method_preferences' in raw:
         from nw.production_methods.sources import MethodReader
         from nw.studio.method_recommendations import freeze_preferences
         references = freeze_preferences(MethodReader(library.workspace), method_choices, selected_types,
                                         planning_hierarchy=wizard.get('planning_hierarchy', False))
         wizard['method_references'] = references
-    if raw.get('production_methods') is not None or references or mode:
+    if not six_step and (raw.get('production_methods') is not None or references or mode):
         from nw.production_methods.policy import normalize
         from nw.production_methods.sources import MethodReader
         from nw.studio.method_recommendations import freeze_automatic_policy, freeze_optional_policy
@@ -365,9 +366,9 @@ def governance(wizard: dict, *, library=None, store=None, scope: str = 'book') -
         if extra_mechanisms:
             config['mechanism_ids'] = list(dict.fromkeys([*config['mechanism_ids'], *extra_mechanisms]))
     if any(config.values()):
-        result['type_selection']['project_config'] = config
+        result['book_outline']['project_config'] = config
         if catalog.single_genre_path(config['genre_ids']):
-            result['type_selection']['single_genre_selection'] = list(config['genre_ids'])
+            result['book_outline']['single_genre_selection'] = list(config['genre_ids'])
     filtered = {stage: {key: value for key, value in content.items() if value}
                 for stage, content in result.items() if any(content.values())}
     if library is None:
@@ -379,21 +380,20 @@ def governance(wizard: dict, *, library=None, store=None, scope: str = 'book') -
         from nw.production_methods.passage_sources import recommendations
         passages = recommendations(library, wizard.get('genre_ids', []))
     if cast:
-        filtered.setdefault('world_design', {})['cast_sample_reference'] = cast
+        filtered.setdefault('story_cards', {})['cast_sample_reference'] = cast
     if passages:
-        filtered.setdefault('world_design', {})['passage_references'] = passages
+        filtered.setdefault('story_cards', {})['passage_references'] = passages
     length = length_fields(wizard)
     if wizard.get('auto_length') or wizard.get('length_mode') == 'tiered':
-        filtered.setdefault('plot_design', {})['length_auto'] = True
+        filtered.setdefault('book_outline', {})['length_auto'] = True
     if wizard.get('length_recommendation') and not wizard.get('target_words') and wizard.get('length_mode') == 'tiered':
-        filtered.setdefault('plot_design', {})['length_recommendation'] = wizard['length_recommendation']
+        filtered.setdefault('book_outline', {})['length_recommendation'] = wizard['length_recommendation']
     if length or wizard.get('length_policy_updated') or wizard.get('auto_length'):
-        filtered.setdefault('plot_design', {})['length_policy'] = length
+        filtered.setdefault('book_outline', {})['length_policy'] = length
     from nw.craft_specs import build_stage_craft_spec_packet, load_all_craft_specs
     craft_specs = load_all_craft_specs(store, wizard=wizard)
     if any(isinstance(v, dict) and v.get('enabled', True) for v in craft_specs.values()):
-        for st in ('world_design', 'action_design', 'character_design', 'static_relations',
-                   'plot_design', 'event_design', 'scene_design'):
+        for st in ORDER:
             if packet := build_stage_craft_spec_packet(st, scope, craft_specs):
                 filtered.setdefault(st, {})['craft_spec'] = packet
     if store is not None and store.managed_story():
@@ -406,18 +406,18 @@ def governance(wizard: dict, *, library=None, store=None, scope: str = 'book') -
             tw = wizard.get('target_words') if isinstance(wizard.get('target_words'), int) else None
             health = build_serial_health_board(store, plot_spec=craft_specs.get('plot_pacing'), target_words=tw)
             if health.get('next_chapter_corrections'):
-                filtered.setdefault('plot_design', {})['serial_health_corrections'] = health['next_chapter_corrections']
+                filtered.setdefault('chapter_card', {})['serial_health_corrections'] = health['next_chapter_corrections']
             if scope in ('chapter', 'volume'):
-                filtered.setdefault('plot_design', {})['signal_vs_spoiler_guard'] = SIGNAL_VS_SPOILER_GUIDE
-                filtered.setdefault('scene_design', {})['signal_vs_spoiler_guard'] = SIGNAL_VS_SPOILER_GUIDE
+                filtered.setdefault('volume_outline', {})['signal_vs_spoiler_guard'] = SIGNAL_VS_SPOILER_GUIDE
+                filtered.setdefault('chapter_card', {})['signal_vs_spoiler_guard'] = SIGNAL_VS_SPOILER_GUIDE
             if scope == 'volume':
                 opp = build_foreshadowing_opportunity_brief(store)
                 if opp.get('prompt_hint'):
-                    filtered.setdefault('plot_design', {})['foreshadowing_opportunities'] = opp['prompt_hint']
+                    filtered.setdefault('volume_outline', {})['foreshadowing_opportunities'] = opp['prompt_hint']
             from nw.narrative_forecast import active_adopted_forecast_constraint
             adopted_fc = active_adopted_forecast_constraint(store)
             if adopted_fc:
-                filtered.setdefault('plot_design', {})['adopted_forecast_plan'] = {
+                filtered.setdefault('chapter_card', {})['adopted_forecast_plan'] = {
                     'divergence': adopted_fc.get('divergence', ''),
                     'label': adopted_fc.get('label', ''),
                     'premise': adopted_fc.get('premise', ''),

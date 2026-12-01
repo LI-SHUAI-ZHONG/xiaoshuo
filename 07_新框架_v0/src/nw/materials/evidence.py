@@ -42,6 +42,8 @@ _VISIBLE = {
 
 
 def scene_materials(store: Store, scene_id: str, scene_ref: dict | None = None) -> dict:
+    if store.require_project_card:
+        return {}
     card = json.loads(store.get('scene', scene_id).card_json)
     pointer = card.get('_nw_material_plan')
     if pointer is None:

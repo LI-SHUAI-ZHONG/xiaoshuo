@@ -189,16 +189,19 @@ def test_scene_expression_rejects_broken_orders_and_bad_evidence(change):
         craft.validate('expression_design',value,products,ctx)
 
 
-def test_ordinary_scene_does_not_inherit_other_scene_techniques():
-    products,ctx,scene=fixture('orientation')
-    del scene['situated_needs']
-    products['scene_design']=record(**scene)
-    ordinary={'guidance':[]}
-    craft.validate('expression_design',ordinary,products,ctx)
-    assert craft.prompt('expression_design',{},products,ctx)==''
-    assert craft.schema_fields('world_design')=={}
-    assert 'object_transfer' in craft.prompt('scene_design',{},products,ctx)
-    assert craft.review_prompt([])==''
+def test_ordinary_scene_does_not_inherit_other_scene_techniques(tmp_path):
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, work_items, user_json
+
+    marker = '本章才允许写仓票的实际交接'
+    ch1 = {**CHAPTER, 'knowledge_boundary': marker}
+    ch2 = {**CHAPTER, 'title': '另一处', 'pov': 'qiao', 'knowledge_boundary': '只写老乔在栈桥等人。'}
+    book = DesktopBook(tmp_path, RecordingModel(book_replies(chapter=ch1) + chapter_replies() + [ch2] + chapter_replies()))
+    book.start(chapter_count=2)
+    assert marker in str(work_items(user_json(book.model.calls[5])))
+    book.decide(FINAL_GATE, 'accept')
+    second = work_items(user_json(book.model.calls[10]))
+    assert '只写老乔在栈桥等人。' in str(second)
+    assert marker not in str(second)
 
 
 def test_key_action_supports_non_transfer_and_distinguishes_intent_from_completion():

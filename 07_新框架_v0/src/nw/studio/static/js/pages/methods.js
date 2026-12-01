@@ -22,8 +22,8 @@ export async function renderMethods(ctx){
   if(!ctx.alive())return;
   const flat=genres.genres.flatMap(g=>[g,...g.children]);
   const taskNames=Object.fromEntries(catalog.tasks.map(t=>[t.id,t.name]));
-  const stageFilterChoices=Object.fromEntries([...catalog.stages.map(s=>[s.id,s.name]),['writer','正文写作'],['review','独立审稿'],['acceptance','范围验收']]);
-  $('#kbContent').innerHTML=`<div class="notice">方法按制作步骤、生产任务和制作层级组织，类型用于筛选。从已批准的多层结构提炼方法并独立审核；项目启用后按实际需求确认方法与前置，生成具体设计卡、交接下游并核对正文。方法批准不等于已经用于某本小说。</div>
+  const stageFilterChoices=Object.fromEntries(catalog.stages.map(s=>[s.id,s.name]));
+  $('#kbContent').innerHTML=`<div class="notice">方法按制作步骤、生产任务和制作层级组织，类型用于筛选。从已批准的多层结构提炼方法并独立审核；方法按实际用途指向六步中的相应环节。</div>
     <form id="methodFilters" class="row wrap method-filters">
     ${field('制作步骤',`<select name="stage"><option value="">全部制作步骤</option>${options(stageFilterChoices,ctx.params.get('stage')||'')}</select>`)}
     ${field('生产任务',`<select name="task"><option value="">全部生产任务</option>${options(taskNames,ctx.params.get('task')||'')}</select>`)}
@@ -139,7 +139,7 @@ export async function renderMethods(ctx){
       let html='';
       if(section==='prerequisites')html=field('前置来自',select('input_kind',catalog.input_kinds,value.input_kind||'brief'))+field('需要的具体资料 / 设计',`<input name="artifact" value="${esc(value.artifact||'')}">`)+field('必须满足什么要求',area('requirement',value.requirement));
       if(section==='outputs'){
-        const stage=value.stage||'plot_design',fields=outputChoicesForStage(stage);
+        const stage=value.stage||'book_outline',fields=outputChoicesForStage(stage);
         const outputField=value.field||Object.keys(fields)[0],kinds=Object.fromEntries(catalog.output_artifact_kinds[stage][outputField].map(k=>[k,catalog.artifact_kinds[k]]));
         html=field('产出步骤',select('stage',stageNames,stage))+field('对应现有产物字段',select('field',fields,outputField))+field('产物种类',select('artifact_kind',kinds,value.artifact_kind||'stage_product'))+field('应设计出的具体内容',area('description',value.description));
       }

@@ -1,20 +1,20 @@
 """Follow actual model-plan materialization, branch snapshots and draft acceptance."""
 from copy import deepcopy
+from dataclasses import asdict
 import json
 
 import pytest
 
 from nw.acceptance import accept_batch
-from nw.config import Config
+from nw.cards import decide_card, save_card
 from nw.context.story import build_story_context, scene_scope
 from nw.length_plan import (approved_book_plan, approved_length_budgets, design_context, draft_feedback,
                             frozen_scene_budget, manuscript_scene_ids, scene_length_feedback, validate_candidate)
-from nw.planning import plan_input, propose_plan
-from nw.story_state import adopt_story, current_head, revision_state
+from nw.story_state import adopt_story, apply_settings, current_head, revision_state
 from nw.store import Store
-from nw.task_models import Budget
-from story_fixture import baseline, draft_for, proposal
-from test_planning import Planner, apply
+from nw.task_models import canonical
+from story_fixture import archive_approved_plan, baseline, draft_for, proposal
+from test_planning import Planner
 
 
 def budget(target, minimum, maximum, reason):
@@ -43,25 +43,43 @@ def setup_plans(store):
     store.init_project('[FAKE] 篇幅与证据')
     store.add_brief('查证\n\n立项参数：\n{"target_words":900}', '不得越过人物所知')
     adopt_story(store, baseline(), {})
-    config = Config('fake', 'http://localhost', 'test', '', 5, {}, store.directory, source_driven=False)
-    inputs = {'plot_design': {'length_policy': {'target_words': 100}, 'length_auto': True}}
-    direction = propose_plan(store, 1, 'book', plan('book'), config, Budget(1, 60000, 4000), governance_inputs=inputs)
     assert not approved_book_plan(store, revision_state(store, current_head(store, 'main')))
-    apply(store, direction)
-    chapter = propose_plan(store, 1, 'chapter', plan('chapter'), config, Budget(1, 60000, 4000),
-                           parent_id=direction.id, governance_inputs=inputs)
-    apply(store, chapter)
-    return direction, chapter
+    length_plan = {'target_words': 100, 'chapter_count': 1, 'reason': '一章内揭晓证据'}
+    root = save_card(store, {'card_id': 'approved-legacy-book', 'kind': 'plot', 'origin': 'model',
+                             'body': {'title': '查证', 'text': '追查钥匙去向。', 'length_plan': length_plan}}, None)
+    decision = decide_card(store, root, 'approved', '沿用旧书纲')
+    archive_approved_plan(store, root, decision, {'scope': 'book'})
+    apply_settings(store, current_head(store), [decision.id], 'import-approved-book')
+    policy = {'target_words': 100, 'chapter_count': 1}
+    chapter = budget(100, 95, 105, '章末才揭晓秘密')
+    create_approved_length_scenes(store, policy, chapter,
+                                  [budget(40, 30, 50, '发现钥匙'), budget(60, 50, 70, '校验证物')])
+    return {'text': '查证\n\n立项参数：\n' + canonical(policy)}
+
+
+def create_approved_length_scenes(store, policy, chapter_words, scene_words):
+    chapter = store.add_chapter(1, '找钥匙')
+    actors = save_card(store, {'card_id': 'yan', 'kind': 'character', 'origin': 'author',
+                               'body': {'name': '沈砚', 'text': '找回钥匙。', 'visibility': 'public'}}, None)
+    approvals = [decide_card(store, actors, 'approved', '沿用旧人物卡').id]
+    scenes = []
+    for number, words in enumerate(scene_words, start=1):
+        body = {'title': f'找钥匙 · 场{number}', 'goal': words['reason'], 'pov': 'yan',
+                'characters': ['yan'], 'word_budget': words, 'chapter_word_budget': chapter_words,
+                'length_policy': policy, 'visibility': 'public'}
+        ref = save_card(store, {'card_id': f'archived-scene-{number}', 'kind': 'scene', 'origin': 'model',
+                                'body': body}, None)
+        approvals.append(decide_card(store, ref, 'approved', '沿用旧场景卡').id)
+        scenes.append(store.add_scene(chapter.id, number, canonical(
+            {'story': {'scene_ref': asdict(ref), 'story_order': number}})))
+    apply_settings(store, current_head(store), approvals, 'import-approved-schedules')
+    return scenes
 
 
 def test_budget_handoff_preserves_original_brief_and_follows_approved_branch(tmp_path):
     with Store(tmp_path / 'work', create=True, test_mode=True) as store:
-        _, chapter = setup_plans(store)
-        frozen = plan_input(store, chapter.id)[1]
-        assert frozen['length_context']['parent_plan']['chapter_count'] == 1
-        assert frozen['length_override'] == {'target_words': 100}
-        assert '900' in store.briefs()[0].text and '900' not in frozen['brief']['text']
-        assert not frozen['governance_inputs']
+        effective_brief = setup_plans(store)
+        assert '900' in store.briefs()[0].text and '900' not in effective_brief['text']
         head = current_head(store, 'main')
         state = revision_state(store, head)
         assert approved_book_plan(store, state)['target_words'] == 100
@@ -104,10 +122,10 @@ def test_budget_handoff_preserves_original_brief_and_follows_approved_branch(tmp
         good_request = proposal(store, next_head, revised, [])
         final = accept_batch(store, [good_request], next_head, 'second')
         latest = revision_state(store, final)
-        progress = design_context(store, frozen['brief'], latest, None)
+        progress = design_context(store, effective_brief, latest, None)
         assert (progress['accepted_words'], progress['remaining_words'], progress['pending_planned_words']) == (95, 5, 0)
         retired = {**latest, 'stale_plan_scenes': [first.id]}
-        assert design_context(store, frozen['brief'], retired, None)['accepted_words'] == 65
+        assert design_context(store, effective_brief, retired, None)['accepted_words'] == 65
 
 
 def test_invalid_or_unbalanced_model_budgets_require_redesign():

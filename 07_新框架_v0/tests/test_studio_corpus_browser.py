@@ -124,18 +124,20 @@ def test_visible_catalog_legacy_bookmark_and_pinned_method(tmp_path,monkeypatch)
     try:
         catalog = corpus_catalog()
         board = render('staging')
-        assert '暂无作品' in board and '现行拆解条目' in board
+        assert all(label in board for label in ('待拆解', '拆解中', '小说拆解资料'))
+        assert '暂无待拆解小说' in board and '待复核' not in board
+        catalog_page = render('kb/decomposition')
         for domain, fields in catalog['domain_details'].items():
-            assert f'data-analysis-domain="{domain}"' in board
-            assert all(label in board for label in fields.values())
+            assert f'data-analysis-domain="{domain}"' in catalog_page
+            assert all(label in catalog_page for label in fields.values())
         for technique in catalog['passage_sequences'].values():
-            assert technique['label'] in board
+            assert technique['label'] in catalog_page
             roles = [technique['roles'][r]+('' if r in technique['required_roles'] else '（原文出现时）')
                      for r in technique['role_order']]
             if technique.get('role_order_flexible'):
-                assert ' 与 '.join(roles)+'（按原文先后）' in board
+                assert ' 与 '.join(roles)+'（按原文先后）' in catalog_page
             else:
-                assert ' → '.join(roles) in board
+                assert ' → '.join(roles) in catalog_page
         atlas=render('atlas/GENRE_XUANYI?tab=cast')
         assert '已确认的阵容样本为 0 部' in atlas
         assert 'type="number"' not in atlas
@@ -143,9 +145,12 @@ def test_visible_catalog_legacy_bookmark_and_pinned_method(tmp_path,monkeypatch)
         library = server.library
         book,job,_ = start_analysis(library,monkeypatch)
         assert job['status']=='completed', job['error']
-        detail = render(f'staging/{book["id"]}?view=legacy')
-        assert 'id="startCorpus"' in detail and 'id="autoDecompose"' not in detail
-        assert 'data-domain-observations="cast_entry"' in detail
+        results = render('staging?tab=materials')
+        assert 'class="staging-book-list"' in results
+        assert f'staging/{book["id"]}?view=materials&amp;version=1' in results
+        detail = render(f'staging/{book["id"]}?view=materials&tab=threads')
+        assert '原作证据' in detail and 'data-corpus-detail' in detail
+        assert 'data-corpus-edit' not in detail and 'id="reviewCorpus"' not in detail
         distribution=render(f'staging/{book["id"]}?tab=distribution')
         observed=library.get_corpus(book['id'])['statistics']['cast_distribution']
         assert observed['unique_count']==1

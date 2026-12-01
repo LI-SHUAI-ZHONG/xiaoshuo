@@ -599,23 +599,20 @@ def test_scene_design_quality_guards_participants_handoff_and_timeline() -> None
         )
 
 
-def test_studio_dry_run_exposes_batch37_guards(tmp_path: Path) -> None:
-    svc = StudioService(workspace=tmp_path / 'ws', config_path=tmp_path / 'config.toml')
-    bp = svc.pipeline_blueprint('chapter')
-    scene_step = next(s for s in bp['design_steps'] if s['stage'] == 'scene_design')
-    notes_blob = ' '.join(scene_step['anti_forgetting_guards'])
-    assert 'character_voice_guard' in notes_blob
-    assert 'foreshadow_reminder' in notes_blob
-    assert 'multi_char_guard' in notes_blob
+def test_studio_preview_exposes_current_chapter_reading_rules(tmp_path: Path) -> None:
+    from six_step_fixture import material_row, seed_materials
 
-    sim = svc.simulate_step_materials(scope='chapter', stage='anchor_design')
-    ledger = sim['continuity_ledger']
-    assert ledger is not None
-    assert 'character_voice_guard' in ledger
-    assert 'foreshadow_reminder' in ledger
-    assert ledger['foreshadow_reminder']['due_this_scene'][0]['promise'] == 'promise_watch'
-    assert sim['multi_character_coordination'] is not None
-    assert sim['multi_character_coordination']['active_characters'] == ['char_lin', 'char_informant']
+    workspace = tmp_path / 'ws'
+    service = StudioService(workspace=workspace, config_path=tmp_path / 'config.toml')
+    seed_materials(workspace, material_row('pov', 'knowledge', '视角知情边界', '核对在场人物知道什么。'))
+    blueprint = service.pipeline_blueprint('chapter')
+    [chapter] = blueprint['design_steps']
+    assert chapter['stage'] == 'chapter_card'
+    assert 'story_cards' in chapter['requires']
+    result = service.simulate_step_materials(scope='chapter', stage='chapter_card', brief_text='视角知情边界')
+    assert result['usage_rules'] == chapter['usage_rules']
+    assert result['sources'][0]['id'] == 'pov'
+    assert result['sources'][0]['excerpt'] == '核对在场人物知道什么。'
 
 
 # ==================== Additional Edge-Case & Branch Coverage Tests ====================

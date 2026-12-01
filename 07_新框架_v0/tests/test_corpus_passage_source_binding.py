@@ -7,6 +7,7 @@ import pytest
 from corpus_fixture import CorpusModel, runtime, wait_job
 from nw.passage_catalog import OBSERVATIONS
 from nw.production_methods.passage_sources import recommendations, verify_choices
+from nw.production_methods.sources import step_method_references
 from nw.studio.corpus_contract import normalize_sequence
 from nw.studio.corpus_methods import manual_method
 from nw.studio.corpus_passages import sequence_issue
@@ -70,7 +71,11 @@ def test_source_judgments_cannot_be_approved_as_facts_and_operations_remain_sepa
         service.review_method(item['id'], review)
     reopened = LibraryService(tmp_path)
     refs = recommendations(reopened, ['GENRE_XUANYI'])
-    assert {r['kind']:r['operations'] for r in refs} == {'focus_relay':[use_relay],kind:[use_claim]}
+    live = {row['method_id']: row['excerpt']
+            for row in step_method_references(tmp_path, 'draft_chapter', ['GENRE_XUANYI'], limit=8)}
+    intended = {'focus_relay': use_relay, kind: use_claim}
+    assert {row['kind'] for row in refs} == set(intended)
+    assert all(intended[row['kind']] in live[row['method_id']] for row in refs)
     verify_choices(tmp_path, refs, [{'source_ref':r['ref']} for r in refs])
 
     # Simulate an old database where the combined method had passed review. The production
@@ -159,7 +164,10 @@ def test_one_detail_window_can_yield_separate_methods_for_multiple_kinds(tmp_pat
     for method in service.get_corpus(book)['derived_methods']:
         service.review_method(method['method_id'],review)
     refs = recommendations(LibraryService(tmp_path), ['GENRE_XUANYI'])
-    assert {r['kind']:r['operations'] for r in refs} == {k:[OBSERVATIONS[k][0]] for k in kinds}
+    live = {row['method_id']: row['excerpt']
+            for row in step_method_references(tmp_path, 'draft_chapter', ['GENRE_XUANYI'], limit=8)}
+    assert {row['kind'] for row in refs} == kinds
+    assert all(OBSERVATIONS[row['kind']][0] in live[row['method_id']] for row in refs)
     assert next(r['roles'] for r in refs if r['kind']=='place_function') == ['activity','setting']
 
 

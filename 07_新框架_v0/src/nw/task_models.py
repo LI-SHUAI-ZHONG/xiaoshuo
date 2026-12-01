@@ -6,6 +6,7 @@ from typing import Any
 
 TASK_KINDS = frozenset({'plan', 'rule_extract', 'select', 'state_extract', 'fact_review', 'material_work',
                         'book_directions'})
+BOOK_DIRECTION_TEXT_VERSION = 'book-direction-text-v1'
 CARD_KINDS = frozenset({'world', 'character', 'style', 'taboo', 'plot', 'scene', 'promise',
                         'rule', 'brief', 'volume', 'chapter'})
 
@@ -145,8 +146,13 @@ def _evidence(ref: dict) -> bool:
             and _range(ref.get('start'), ref.get('end'), 0) and ref['start'] < ref['end'])
 
 
-def validate_task_output(kind: str, text: str) -> dict:
+def validate_task_output(kind: str, text: str, *, prompt_version: str | None = None) -> dict:
     """Check the transport envelope. Source and story checks belong to its consumers."""
+    if kind == 'book_directions' and prompt_version == BOOK_DIRECTION_TEXT_VERSION:
+        if not _text(text):
+            raise ValueError('BOOK_DIRECTION: 模型未返回方向制作内容')
+        text.encode('utf-8')
+        return {'text': text}
     fields = {'plan': {'scope', 'candidate_cards'}, 'book_directions': {'candidates'}, 'rule_extract': {'rules'},
               'select': {'selected_refs'}, 'state_extract': {'operations'}, 'fact_review': {'findings'},
               'material_work': {'status','tasks','requests','understanding','work_plan'}}

@@ -1,4 +1,4 @@
-"""Post-17 continuation hub: chapter summaries, periodic reviews, promise tracking, and finish preflight."""
+"""Continuation hub for chapter summaries, reviews, promises, and finish preflight."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -199,33 +199,10 @@ def _chapter_rows(store: Any, head: StateHead, snapshot: dict[str, Any]) -> tupl
     return rows, max_index
 
 
-def continuation_signal(app: Any, novel: dict[str, Any], project: dict[str, Any], store: Any,
-                        job: dict[str, Any] | None, upcoming: dict[str, Any] | None) -> dict[str, Any]:
-    """Lightweight post-17 routing signal attached to progress() for live Studio banners & toolbar."""
+def continuation_signal(novel: dict[str, Any], store: Any, upcoming: dict[str, Any] | None) -> dict[str, Any]:
+    """Report optional candidate-branch review alongside ordinary continuation."""
     branch = novel.get('current_branch', 'main')
     managed = store.managed_story()
-    accepted_any = any(s.get('accepted_draft_id') for s in project.get('scenes', ()))
-    unaccepted_approved = [
-        s['id'] for s in project.get('scenes', ())
-        if s.get('story_approved_on_branch') and not s.get('accepted_draft_id')
-    ]
-    from nw.novel_store import _manual_branch_draft
-    manual_edits = [
-        s['id'] for s in project.get('scenes', ())
-        if s.get('story_approved_on_branch') and s.get('latest_draft_id')
-        and s['latest_draft_id'] != s.get('accepted_draft_id')
-        and _manual_branch_draft(store, store.get('draft', s['latest_draft_id']), branch)
-    ]
-    idle = not job or job['status'] in ('DONE', 'CANCELLED', 'REJECTED', 'STALE')
-    needs_candidate_branch = bool(
-        novel.get('status') != 'done'
-        and managed
-        and branch == 'main'
-        and accepted_any
-        and idle
-        and not unaccepted_approved
-        and not manual_edits
-    )
     can_promote = False
     needs_revalidation: list[str] = []
     revalidation_details: list[dict[str, str]] = []
@@ -259,7 +236,7 @@ def continuation_signal(app: Any, novel: dict[str, Any], project: dict[str, Any]
     return {
         'branch_id': branch,
         'is_candidate': branch != 'main',
-        'needs_candidate_branch': needs_candidate_branch,
+        'needs_candidate_branch': False,
         'can_promote': can_promote,
         'needs_revalidation': needs_revalidation,
         'revalidation_details': revalidation_details,
@@ -273,7 +250,7 @@ def continuation_signal(app: Any, novel: dict[str, Any], project: dict[str, Any]
 
 
 def continuation_overview(app: Any, ident: str) -> dict[str, Any]:
-    """Complete post-17 continuation, periodic review, promise continuity & knowledge matrix snapshot."""
+    """Show continuation, periodic review, promises, and the knowledge matrix."""
     novel = app.db.get(ident)
     project = app.project(novel)
     branch = novel.get('current_branch', 'main')
@@ -297,10 +274,10 @@ def continuation_overview(app: Any, ident: str) -> dict[str, Any]:
         promises = _branch_promises(store, head, snapshot, max_idx)
         job = asdict(show_job(store, novel['job_id'])) if novel.get('job_id') else None
         upcoming = None
-        if novel['wizard'].get('planning_hierarchy') and novel['status'] != 'done':
-            if not (branch == 'main' and any(s['accepted_draft_id'] for s in project['scenes'])):
+        if novel['status'] != 'done' and (not job or job['status'] in ('DONE', 'CANCELLED', 'REJECTED', 'STALE')):
+            if app._job_route(novel, project, store, {})['mode'] == 'design':
                 upcoming = next_design(store, branch)
-        guidance = continuation_signal(app, novel, project, store, job, upcoming)
+        guidance = continuation_signal(novel, store, upcoming)
     matrix = app.studio.inspect_state_matrix(novel['project_dir'], branch=branch)
     return {
         'novel_id': ident,

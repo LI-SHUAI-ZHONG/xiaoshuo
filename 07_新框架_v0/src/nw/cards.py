@@ -63,6 +63,9 @@ _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points',
           'volume': ('chapter_roadmap',),
           'chapter': ('characters', 'scene_splits', 'plot_beats')}
 _MAPS = {'scene': ('character_goals',)}
+_READABLE_IDENTITIES = {
+    'plot': 'title', 'volume': 'title', 'chapter': 'title', 'world': 'title', 'character': 'name',
+}
 _DECISIONS = frozenset({'trial', 'approved', 'disabled'})
 _RELATIONS = frozenset({'interprets', 'corrects', 'contradicts', 'depends_on', 'contains', 'supersedes'})
 
@@ -78,6 +81,12 @@ def _list_of_text(value: object) -> bool:
 def _body(kind: str, value: object) -> dict:
     required = set(_REQUIRED[kind])
     optional = set(_OPTIONAL[kind]) | {'creation_reason'}
+    if kind in _READABLE_IDENTITIES:
+        optional.add('text')
+        if isinstance(value, dict) and _text(value.get('text')):
+            identity = _READABLE_IDENTITIES[kind]
+            optional.update(required - {identity})
+            required = {identity}
     lists = set(_LISTS.get(kind, ())) | {'holders', 'tags', 'unknowns'}
     maps = set(_MAPS.get(kind, ()))
     structured = {'plot': {'length_plan'}, 'chapter': {'word_budget'}, 'volume': {'word_budget'},
@@ -137,7 +146,7 @@ def _body(kind: str, value: object) -> dict:
                         or any(type(v) is not int for k, v in policy.items() if k != 'length_mode')):
                     raise ValueError('场景引用的项目篇幅必须是冻结的篇幅配置')
             elif key == 'length_plan':
-                check_book(value[key])
+                check_book(value[key], allow_estimates='single_volume' in value)
             else:
                 check_budget(value[key])
     if kind == 'scene' and 'narrative_person' in value:

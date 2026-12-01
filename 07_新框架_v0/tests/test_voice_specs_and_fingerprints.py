@@ -289,9 +289,12 @@ def test_voice_spec_flows_through_http_creation_15_write_and_16_review(tmp_path)
         proj_dir = 'novel-voicespec'
         prod.db.add(ident, proj_dir, '问剑雨夜', {'title': '问剑雨夜', 'genre_ids': ['GENRE_XIANXIA']})
         with prod.open_store({'project_dir': proj_dir}, create=True) as store:
+            from nw.project_card import save_project_card
+
             project = store.init_project('问剑雨夜')
             prod.db.update(ident, project_id=project.id)
             store.add_brief('宗门账目疑案', '单POV')
+            save_project_card(store, prod.db.get(ident)['wizard'])
             ch = store.add_chapter(1, '雨夜山门')
             sc_card = add_card(store, 'sc1', 'scene', {
                 'title': '雨夜试探',

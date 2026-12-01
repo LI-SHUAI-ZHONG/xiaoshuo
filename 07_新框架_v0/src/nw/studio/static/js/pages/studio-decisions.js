@@ -1,6 +1,5 @@
 import {api,enc} from '../api.js';
 import {$,$$,esc,icon,drawer,loading,readable,fail,busy,toast} from '../ui.js';
-import {methodGate,bindMethodGate} from './project-methods.js';
 import {approvedBookDirection,showBookDirectionGate} from '../components/BookDirections.js';
 import {approvedChapter,approvedParent,chapterOutline,planArtifacts,scopeName} from '../components/PlanArtifacts.js';
 
@@ -25,10 +24,6 @@ function batchAcceptanceSummary(target, project) {
   if (!scenes.length || !scenes.some(s => s && typeof s === 'object' && ('draft' in s || 'operations' in s))) return '';
   const head = target.head || {};
   const byId = new Map((project?.scenes || []).map(s => [s.id, s]));
-  const scoped = target.material_scope_review;
-  const scopedHtml = scoped
-    ? `<div class="notice" style="margin-bottom:14px"><strong>跨场材料复核（16 scope_review）：</strong>${esc(scoped.summary || scoped.recommendation || scoped.status || '已完成本批跨场核验')}</div>`
-    : '';
   const cards = scenes.map((item, idx) => {
     const meta = byId.get(item.scene_id);
     const title = meta
@@ -63,15 +58,14 @@ function batchAcceptanceSummary(target, project) {
           ? ops.map(op => `<div class="review-item" style="margin-bottom:6px"><span class="tag ${op.holder === 'WORLD' ? 'blue' : ''}">${esc(op.holder === 'WORLD' ? 'WORLD' : op.holder || '人物')}</span> <strong>${esc([op.entity_id, op.predicate].filter(Boolean).join('.'))}</strong>：${esc(formatDeltaVal(op.expected_old))} → ${esc(formatDeltaVal(op.new_value))}</div>`).join('')
           : '<p class="muted" style="font-size:12px">本场无新增状态变更。</p>'}
       </div>
-      ${findings.length ? `<div style="margin-top:8px"><p style="font-size:12px;margin:0 0 6px"><strong>17 事实复核提示（${findings.length}）</strong></p>${findings.map(f => `<div class="review-item"><span class="${f.severity === 'hard' ? 'error' : f.severity === 'soft' ? 'warning' : 'muted'}">${esc(f.severity || 'info')}${f.code ? ` · ${esc(f.code)}` : ''}</span> ${esc(f.explanation || f.message || '')}</div>`).join('')}</div>` : ''}
+      ${findings.length ? `<div style="margin-top:8px"><p style="font-size:12px;margin:0 0 6px"><strong>事实复核提示（${findings.length}）</strong></p>${findings.map(f => `<div class="review-item"><span class="${f.severity === 'hard' ? 'error' : f.severity === 'soft' ? 'warning' : 'muted'}">${esc(f.severity || 'info')}${f.code ? ` · ${esc(f.code)}` : ''}</span> ${esc(f.explanation || f.message || '')}</div>`).join('')}</div>` : ''}
     </div>`;
   }).join('');
-  return `<div id="batchAcceptanceGate"><div class="notice" style="margin-bottom:14px"><strong>16–17 批次稿件与状态增量验收单（共 ${scenes.length} 场）</strong> · 分支 ${esc(head.branch_id || 'main')} · 当前版本 ${head.revision ?? 0}</div>${scopedHtml}${cards}</div>`;
+  return `<div id="batchAcceptanceGate"><div class="notice" style="margin-bottom:14px"><strong>确认定稿并更新卡片（共 ${scenes.length} 场）</strong> · 分支 ${esc(head.branch_id || 'main')} · 当前版本 ${head.revision ?? 0}</div>${cards}</div>`;
 }
 
 export function showGate(gate,{novelId,project,onSaved}){
   if(gate.target?.kind==='book_direction_selection'){showBookDirectionGate(gate,{novelId,onSaved});return;}
-  if(gate.target?.kind==='production_method_selection'){methodGate(gate);bindMethodGate(gate,novelId,onSaved);return;}
   const target = gate.target || {};
   const candidates = target.candidates || [], sceneIds = target.scenes || target.scene_ids || [];
   const isChapterOutline = target.kind === 'chapter_outline_approval' || target.kind === 'chapter_card_approval';

@@ -1,13 +1,12 @@
 """Production keeps the type knowledge selected at project creation."""
 from pathlib import Path
-import json
 
 from nw.studio.library import LibraryService
 from nw.task_models import canonical
 
 
 def test_frozen_type_knowledge_survives_an_editorial_update(tmp_path: Path) -> None:
-    from nw.materials.author_references import author_stage_input
+    from nw.project_card import project_card_reference
     from nw.studio.api import StudioService
     from nw.studio.kb import freeze_type_knowledge
     from nw.studio.production import ProductionService
@@ -23,15 +22,14 @@ def test_frozen_type_knowledge_survives_an_editorial_update(tmp_path: Path) -> N
 
     production = ProductionService(studio, library)
     created = production.create({'title': '照界录', 'idea': '藏书人调查法术代价', 'genre_ids': types})
-    assert created['run']['status'] == 'CONFIG_REQUIRED'
+    assert created['run']['status'] == 'PROJECT_CARD_SAVED'
     library.save_type(types[0], {'version': 1, 'definition': '新定义', 'features': ['新知识']})
     reopened = LibraryService(studio.workspace)
     production = ProductionService(studio, reopened)
     novel = production.db.get(created['novel']['id'])
     saved = novel['wizard']['creation_plan']['types']
     with production.open_store(novel) as store:
-        request = json.loads(store.connection.execute(
-            'SELECT request_json FROM novel_jobs WHERE id=?', (novel['job_id'],)).fetchone()[0])
+        card = project_card_reference(store)['card']
 
     assert [row['id'] for row in saved] == types
     assert saved[0]['origin'] == 'editorial' and saved[0]['version'] == 1
@@ -45,10 +43,9 @@ def test_frozen_type_knowledge_survives_an_editorial_update(tmp_path: Path) -> N
     assert saved[1]['source_ref'] == {
         'file': 'type_selection_xuanhuan_subgenres.py', 'original_line': 3908,
     }
-    for stage in ('type_selection', 'type_adaptation'):
-        packet = author_stage_input(request, stage)['creation_plan']
-        assert packet['types'] == saved
-    assert 'creation_plan' not in author_stage_input(request, 'plot_design')
+    assert [row['id'] for row in card['genres']] == types
+    assert card['genres'][0]['definition'] == saved[0]['definition']
+    assert card['genres'][0]['counterexamples'] == saved[0]['counterexamples']
     current = freeze_type_knowledge(reopened, types)
     assert current[0]['version'] == 2 and current[0]['definition'] == '新定义'
     assert current[0]['sha256'] != saved[0]['sha256']

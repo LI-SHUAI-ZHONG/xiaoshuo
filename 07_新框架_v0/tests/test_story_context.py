@@ -144,9 +144,15 @@ def test_previous_chapter_flash_forward_is_not_raw_pov_context(project):
         entity='well', predicate='password', old='POV_BELIEF', new=future)])
     accepted = accept_batch(store, [request], head, 'earlier chapter')
     work = build_story_context(store, scene.id, StoryScope('main', accepted.revision, 1, scope.scene_ref), 15000)
-    assert future not in json.dumps(work.package)
+    visible = json.dumps(work.package)
+    assert future not in visible
+    assert 'POV_BELIEF' in visible
     assert not any(item['source'].startswith('previous:') for item in work.package['items'])
     assert draft_ref(draft) in work.predecessor_drafts
+    from nw.story_state import state_at
+    own_card = next(card for card in state_at(store, 'main', accepted.revision, 9, 'yan').settings
+                    if card['card_id'] == 'yan')
+    assert future in own_card['body']['knowledge_scope']
 
 
 def test_scene_design_uses_character_history_and_separate_reader_clock(project):

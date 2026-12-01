@@ -93,7 +93,8 @@ class RepositorySync:
         spec = importlib.util.spec_from_file_location('_studio_material_restore', tool_path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        manifest = module.verify(baseline)
+        # The six-step reader compiles its own routes from the pinned sources.
+        manifest = module.verify(baseline, require_current_core=False)
         signature = manifest['archive']['sha256']
         existing = all((self.workspace / 'materials' / name).is_file()
                        for name in ('catalog.db', 'adjudication.db'))
@@ -103,14 +104,18 @@ class RepositorySync:
                 scratch.mkdir(parents=True, exist_ok=True)
                 with TemporaryDirectory(dir=scratch) as folder:
                     stage = Path(folder)
-                    module.restore(baseline, stage)
+                    module.restore(baseline, stage, require_current_core=False)
                     data.apply_files(stage, self.workspace, manifest['entries'])
-            self.service._desk = None
-        else:
-            from nw.materials.adjudication import adjudication_status
-            from nw.materials.source_set import selection_status
-            if adjudication_status(self.workspace)['status'] != 'current' or selection_status(self.workspace) is None:
-                raise SyncError('MATERIALS', '本地资料缓存与仓库版本不一致，已暂停写入；原数据已保留')
+        from nw.materials.source_set import selection_status
+        from nw.materials.step_organizer import reference_snapshot_matches
+        from nw.step_materials_reader import ensure_step_materials
+
+        selection = next(entry for entry in manifest['entries'] if entry['path'] == 'materials/active_source_set.json')
+        selected = module.contained(self.workspace, selection['path'])
+        if not selected.is_file() or module.record(selected, selection['path']) != selection or not selection_status(self.workspace):
+            raise SyncError('MATERIALS', '本地运行资料与仓库固定的资料版本不一致')
+        if not reference_snapshot_matches(self.workspace) or ensure_step_materials(self.workspace) is None:
+            raise SyncError('MATERIALS', '新版六步资料尚未构建完成')
         self.saved['materials_sha'] = signature
 
     def prepare(self) -> None:

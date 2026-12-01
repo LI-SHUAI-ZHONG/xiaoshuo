@@ -1,4 +1,4 @@
-"""Fast, step-targeted novel decomposition directly aligned to creative-workflow-v1.
+"""Fast, step-targeted novel decomposition for the six-step writing workflow.
 
 Instead of reading a 600k-word novel twice across 12 overlapping forensic domains
 (600-900 serial calls + two manual approval walls), targeted decomposition:
@@ -24,6 +24,7 @@ from nw.studio.corpus_catalog import DETAILS, DOMAINS, SCHEMA_VERSION
 from nw.studio.corpus_index import empty_document
 from nw.studio.corpus_methods import prepare_method, publish_methods
 from nw.studio.library_util import encode, timestamp
+from nw.studio.method_catalog import STAGES
 from nw.studio.method_contract import draft as draft_method
 
 TARGETED_TRACKS: dict[str, dict[str, Any]] = {
@@ -33,18 +34,9 @@ TARGETED_TRACKS: dict[str, dict[str, Any]] = {
         'short_name': '世界机制与代价',
         'description': '只拆解该题材特有的规则、资源门槛、制度限制或力量代价如何逼迫角色做选择，跳过通用世界常识。',
         'corpus_domain': 'world_rules',
-        'target_steps': ['world_design', 'action_design'],
-        'target_step_names': ['世界规则与限制定稿', '人物行动博弈与试错代价'],
+        'target_steps': ['story_cards', 'chapter_card'],
         'allowed_tasks': ['world_rules'],
-        'default_scope_complete': ['book', 'chapter'],
-        'default_scope_excerpt': ['chapter'],
-        'default_prereq': ('type_adaptation', '类型适配与立项前提', '需明确本书已选类型及核心矛盾前提'),
-        'default_output': ('world_design', 'members', 'world', '生成带规则主体、适用条件、代价与边界的世界规则卡'),
-        'default_downstream': [
-            ('plot_design', '用世界规则限制与资源代价制造不可绕过的剧情阻力'),
-            ('action_design', '在人物行动试错前校验规则门槛与代价消耗'),
-            ('review', '审稿时核查正文是否遵守已定世界限制与代价'),
-        ],
+        'output_hint': '生成带规则主体、适用条件、代价与边界的世界规则卡',
     },
     'character_conflict': {
         'id': 'character_conflict',
@@ -52,18 +44,9 @@ TARGETED_TRACKS: dict[str, dict[str, Any]] = {
         'short_name': '人物弧光与张力',
         'description': '只拆解人物核心欲望/执念如何借抉择与代价外化、反派与配角如何形成不可替代的阻力及不对称张力。',
         'corpus_domain': 'character_arc',
-        'target_steps': ['character_design', 'static_relations'],
-        'target_step_names': ['核心人物与弧光起点', '人物关系与势力张力'],
+        'target_steps': ['story_cards', 'chapter_card', 'review_and_update'],
         'allowed_tasks': ['character_arc', 'relationships'],
-        'default_scope_complete': ['book', 'chapter'],
-        'default_scope_excerpt': ['chapter'],
-        'default_prereq': ('world_design', '已定世界规则与社会位置', '需依托本书世界制度与资源格局设定人物立场'),
-        'default_output': ('character_design', 'members', 'character', '生成含核心执念、外化行为、阻力立场与变化条件的人物卡'),
-        'default_downstream': [
-            ('plot_design', '以人物执念与立场冲突推动主支线转折'),
-            ('scene_design', '在场内落实人物知情边界与冲突目标'),
-            ('review', '审稿时核验人物选择是否符合其设定动机与代价'),
-        ],
+        'output_hint': '生成含核心执念、外化行为、阻力立场与变化条件的人物卡',
     },
     'opening_plot_hooks': {
         'id': 'opening_plot_hooks',
@@ -71,18 +54,9 @@ TARGETED_TRACKS: dict[str, dict[str, Any]] = {
         'short_name': '剧情推进与钩子',
         'description': '拆解黄金三章切入法、章末追读钩子设问/回应、伏笔埋收节奏与冲突升级推进方式。',
         'corpus_domain': 'hook',
-        'target_steps': ['plot_design', 'event_design'],
-        'target_step_names': ['故事大纲、开篇承诺与卷章切分', '本章事件链与因果触发'],
+        'target_steps': ['book_outline', 'volume_outline', 'chapter_card'],
         'allowed_tasks': ['hook', 'main_plot', 'chapter_outline', 'foreshadow', 'information'],
-        'default_scope_complete': ['book', 'chapter'],
-        'default_scope_excerpt': ['chapter'],
-        'default_prereq': ('character_design', '核心人物目标与初始处境', '需基于本书主角目标与阻力格局编排推进与钩子'),
-        'default_output': ('plot_design', 'reader_plan', 'stage_product', '生成面向读者的悬念设问、信息释放与情绪推进序列'),
-        'default_downstream': [
-            ('scene_design', '在具体场景落实悬念抛出、回应与离场压力'),
-            ('expression_design', '按章内情绪曲线控制信息披露与章末留钩节奏'),
-            ('review', '审稿时核对正文是否真实抛出并承接可追问钩子'),
-        ],
+        'output_hint': '生成面向读者的悬念设问、信息释放与情绪推进序列',
     },
     'scene_prose_craft': {
         'id': 'scene_prose_craft',
@@ -90,19 +64,14 @@ TARGETED_TRACKS: dict[str, dict[str, Any]] = {
         'short_name': '视角锚点与文风',
         'description': '拆解受限 POV 信息差控场、身体/物件具象锚点、潜台词对白、长短句快慢节奏与氛围表现技法。',
         'corpus_domain': 'narration',
-        'target_steps': ['scene_design', 'anchor_design', 'expression_design', 'writer'],
-        'target_step_names': ['场景卡与 POV 边界排布', '具象动作锚点与感官节拍', '叙述距离、对白与文风指导', '场景正文起草'],
+        'target_steps': ['draft_chapter'],
         'allowed_tasks': ['narration', 'expression', 'anchors', 'pacing'],
-        'default_scope_complete': ['chapter', 'scene'],
-        'default_scope_excerpt': ['chapter', 'scene'],
-        'default_prereq': ('scene_design', '本场 POV、在场人物与事件目标', '需在已冻结场景 POV 与披露边界内组织表达与锚点'),
-        'default_output': ('expression_design', 'guidance', 'stage_product', '生成可落笔、可核验的叙述距离、对白潜台词与节奏表现指导'),
-        'default_downstream': [
-            ('writer', '正文起草时按具体节拍与句式要求落笔，严守受限视角'),
-            ('review', '独立审稿时逐段对照正文引文核验表现效果是否达标'),
-        ],
+        'output_hint': '生成可落笔、可核验的叙述距离、对白潜台词与节奏表现指导',
     },
 }
+
+for track in TARGETED_TRACKS.values():
+    track['target_step_names'] = [STAGES[stage] for stage in track['target_steps']]
 
 DEFAULT_TRACK_IDS: tuple[str, ...] = tuple(TARGETED_TRACKS.keys())
 
@@ -693,126 +662,66 @@ def _validate_synthesis(raw: dict[str, Any], obs_count: int) -> dict[str, Any]:
 
 
 def _task_contract_wiring(task: str, track_id: str, extent_status: str) -> dict[str, Any]:
-    """Return guaranteed contract-valid (scopes, prereq, outputs, downstream) for a task."""
-    track = TARGETED_TRACKS[track_id]
+    allowed = TARGETED_TRACKS[track_id]['allowed_tasks']
+    if task not in allowed:
+        task = allowed[0]
     complete = extent_status == 'complete'
-    mapping: dict[str, dict[str, Any]] = {
-        'world_rules': {
-            'scopes': ['book', 'chapter'] if complete else ['chapter'],
-            'prereq': ('type_adaptation', '类型适配与立项前提', '基于本书选定类型与核心矛盾设定外部世界规则'),
-            'outputs': [('o1', 'world_design', 'members', 'world')],
-            'downstream': [
-                ('o1', 'plot_design', '以世界规则限制与代价制造不可绕过的剧情冲突'),
-                ('o1', 'action_design', '人物行动试错前须核验规则门槛与资源代价'),
-                ('o1', 'review', '独立审稿核验正文是否遵守已定世界限制与代价'),
-            ],
-        },
-        'character_arc': {
-            'scopes': ['book', 'chapter'] if complete else ['chapter'],
-            'prereq': ('world_design', '世界规则与社会阶层限制', '依托本书世界制度确立人物立场与能力边界'),
-            'outputs': [('o1', 'character_design', 'members', 'character')],
-            'downstream': [
-                ('o1', 'plot_design', '以人物核心欲望与底线驱动主线及关键抉择'),
-                ('o1', 'scene_design', '场景中落实人物独立目标与外化声线'),
-                ('o1', 'review', '审稿核验人物言行与变化条件前后一致'),
-            ],
-        },
-        'relationships': {
-            'scopes': ['book', 'chapter'] if complete else ['chapter'],
-            'prereq': ('character_design', '已确立的核心人物卡', '仅基于已建人物实体构造不对称张力与互动'),
-            'outputs': [('o1', 'static_relations', 'relations', 'stage_product')],
-            'downstream': [
-                ('o1', 'plot_design', '用权力/信息不对称与配角独立关系驱动转折'),
-                ('o1', 'scene_design', '同场交互落实双方信任度与知情差'),
-            ],
-        },
-        'main_plot': {
-            'scopes': ['book'] if complete else ['chapter'],
-            'prereq': ('character_design', '主角执念与反派阻力', '围绕核心人物矛盾组织主线因果推进'),
-            'outputs': [('o1', 'plot_design', 'event_nodes', 'stage_product')],
-            'downstream': [
-                ('o1', 'scene_design', '将主线节点拆落到可演出的具体场景'),
-                ('o1', 'review', '核验核心推进具备真实抉择与不可逆后果'),
-            ],
-        },
-        'chapter_outline': {
-            'scopes': ['chapter'],
-            'prereq': ('parent_outline', '上层大纲与本章任务', '承接上层推进目标安排本章起承转合'),
-            'outputs': [('o1', 'plot_design', 'event_nodes', 'stage_product')],
-            'downstream': [
-                ('o1', 'event_design', '以事件完成条件触发后续因果分支'),
-                ('o1', 'scene_design', '按章内推进安排具体场景与离场钩子'),
-            ],
-        },
-        'hook': {
-            'scopes': ['book', 'chapter'] if complete else ['chapter'],
-            'prereq': ('character_design', '人物目标与冲突处境', '基于当前矛盾抛出读者可追问的具体悬念或利益钩子'),
-            'outputs': [('o1', 'plot_design', 'reader_plan', 'stage_product')],
-            'downstream': [
-                ('o1', 'scene_design', '在关键场末落实钩子设问或上章回应'),
-                ('o1', 'review', '核验正文确实形成具体追读问题而非空喊悬念'),
-            ],
-        },
-        'foreshadow': {
-            'scopes': ['book', 'chapter'] if complete else ['chapter'],
-            'prereq': ('character_design', '核心人物与主线秘密', '在自然动作中埋设可回溯线索并规划回收窗口'),
-            'outputs': [('o1', 'plot_design', 'promise_plan', 'stage_product')],
-            'downstream': [
-                ('o1', 'scene_design', '在指定场景自然投放伏笔细节或回收兑现'),
-                ('o1', 'review', '核验伏笔前文有据、回收合乎逻辑'),
-            ],
-        },
-        'information': {
-            'scopes': ['chapter'],
-            'prereq': ('plot_design', '本章剧情节点与读者期待', '区分人物所知与读者所知，安排分步披露'),
-            'outputs': [('o1', 'scene_design', 'members', 'scene')],
-            'downstream': [
-                ('o1', 'expression_design', '按场景允许披露清单控制台词与细节透露时机'),
-                ('o1', 'review', '严审正文无视角越界或提前泄密'),
-            ],
-        },
-        'narration': {
-            'scopes': ['chapter', 'scene'],
-            'prereq': ('scene_design', '本场 POV 与披露边界', '在受限视角权限内控制讲述顺序与信息落点'),
-            'outputs': [('o1', 'expression_design', 'guidance', 'stage_product')],
-            'downstream': [
-                ('o1', 'writer', '正文起草严格按视角权限与时序落笔'),
-                ('o1', 'review', '独立审稿对照正文段落核验视角与叙述效果'),
-            ],
-        },
-        'expression': {
-            'scopes': ['chapter', 'scene'],
-            'prereq': ('scene_design', '本场场景目标与角色声线', '结合角色口吻与场面张力定制对白与文风指导'),
-            'outputs': [('o1', 'expression_design', 'guidance', 'stage_product')],
-            'downstream': [
-                ('o1', 'writer', '正文起草落实潜台词对白、句式密度与感官质感'),
-                ('o1', 'review', '审稿核验正文无直白说教且文风统一'),
-            ],
-        },
-        'anchors': {
-            'scopes': ['chapter', 'scene'],
-            'prereq': ('scene_design', '本场 POV 与动作目标', '将抽象情绪与冲突转化为 POV 可见身体/物件节拍'),
-            'outputs': [('o1', 'anchor_design', 'beats', 'stage_product')],
-            'downstream': [
-                ('o1', 'expression_design', '将具象节拍融入段落节奏与叙述距离'),
-                ('o1', 'writer', '正文以具象动作与感官锚点替代抽象情绪词'),
-            ],
-        },
-        'pacing': {
-            'scopes': ['chapter', 'scene'],
-            'prereq': ('scene_design', '本场情绪密度与冲突节点', '按紧张与释放波形调节场景节奏与句长切换'),
-            'outputs': [('o1', 'expression_design', 'guidance', 'stage_product')],
-            'downstream': [
-                ('o1', 'writer', '正文起草按蓄力/爆发/缓释节拍控制段落快慢'),
-                ('o1', 'review', '审稿核验节奏张弛与情绪递进有据可查'),
-            ],
-        },
-    }
-    if task not in mapping or task not in track['allowed_tasks']:
-        task = track['allowed_tasks'][0]
     if task == 'main_plot' and not complete:
         task = 'hook'
-    return {'task': task, **mapping[task]}
+
+    routes = {
+        'world_rules': (
+            ('book_outline', '书纲', '从本书冲突判断需要哪些世界规则'),
+            ('story_cards', 'world_cards', 'world'), ('chapter_card', 'draft_chapter'), ['book'],
+        ) if complete else (
+            ('parent_outline', '上层大纲', '结合本章已有规则和人物处境'),
+            ('chapter_card', 'key_choice_and_cost', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
+        ),
+        'character_arc': (
+            ('book_outline', '书纲', '结合人物处境和推动剧情的选择'),
+            ('story_cards', 'character_cards', 'character'), ('chapter_card', 'draft_chapter'), ['book'],
+        ) if complete else (
+            ('parent_outline', '上层大纲', '围绕当前事件决定人物的立场与出场方式'),
+            ('chapter_card', 'cast_notes', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
+        ),
+        'relationships': (
+            ('book_outline', '书纲', '根据故事里的利害和知情差安排关系'),
+            ('story_cards', 'asymmetric_relations', 'character'), ('chapter_card', 'draft_chapter'), ['book'],
+        ) if complete else (
+            ('accepted_state', '前文定稿及事实', '依据本章实际发生的互动更新人物卡'),
+            ('review_and_update', 'card_updates', 'character'), ('chapter_card',), ['chapter'],
+        ),
+        'main_plot': (
+            ('brief', '本书构想', '围绕核心目标、冲突与代价组织主线'),
+            ('book_outline', 'key_turns', 'plot'), ('volume_outline', 'chapter_card'), ['book'],
+        ),
+        'chapter_outline': (
+            ('parent_outline', '上层大纲', '把本章任务写成可落笔的因果推进'),
+            ('chapter_card', 'chapter_synopsis', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
+        ),
+        'hook': (
+            ('parent_outline', '上层大纲', '从当前矛盾交接一个读者可追问的问题'),
+            ('chapter_card', 'chapter_hook', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
+        ),
+        'foreshadow': (
+            ('parent_outline', '上层大纲', '根据前文安排伏笔的投放和回收'),
+            ('chapter_card', 'plot_beats', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
+        ),
+        'information': (
+            ('story_cards', '世界卡和人物卡', '区分不同人物和读者可获得的信息'),
+            ('chapter_card', 'knowledge_boundary', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
+        ),
+    }
+    if task in routes:
+        prereq, output, consumers, scopes = routes[task]
+    else:
+        prereq = ('chapter_card', '章节卡', '结合作者确认的设定、视角及本章进展')
+        output = ('draft_chapter', 'prose', 'stage_product')
+        consumers, scopes = ('review_and_update',), ['chapter', 'scene']
+    return {
+        'task': task, 'scopes': scopes, 'prereq': prereq, 'outputs': [('o1', *output)],
+        'downstream': [('o1', stage, '结合本书前文、设定和当前任务按需参考') for stage in consumers],
+    }
 
 
 def build_v5_structure_and_methods(
@@ -951,7 +860,7 @@ def build_v5_structure_and_methods(
                 'applicability': [f"适用于同类型小说的{TARGETED_TRACKS[tid]['short_name']}设计"],
                 'non_applicability': [first['boundary'][:200]],
                 'operation': first['reusable_pattern'],
-                'output_desc': TARGETED_TRACKS[tid]['default_output'][3],
+                'output_desc': TARGETED_TRACKS[tid]['output_hint'],
                 'acceptance_check': f"正文实际体现：{first['function_effect'][:120]}",
                 'evidence_required': '正文需出现可引用的具体行动、规则后果或感官描写段落',
             })
@@ -1150,7 +1059,7 @@ def build_v5_structure_and_methods(
                 'stage': stage,
                 'field': field,
                 'artifact_kind': art_kind,
-                'description': spec['output_desc'] or TARGETED_TRACKS[spec['track']]['default_output'][3],
+                'description': spec['output_desc'] or TARGETED_TRACKS[spec['track']]['output_hint'],
             }
             for key, stage, field, art_kind in wiring['outputs']
         ]

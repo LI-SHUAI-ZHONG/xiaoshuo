@@ -216,105 +216,25 @@ def test_qualifier_preserves_uncertainty_in_later_state_and_allows_new_wording()
     assert row['narration_issue']=='people_evidence'
 
 
-def test_ordinary_project_inherits_qualified_claim_writes_repairs_and_reopens(tmp_path):
-    from dataclasses import replace
-    from nw.materials.evidence import scene_materials
-    from nw.materials.narration_review import check_state_audience
-    from nw.novel_flow import JobRequest, resume_job, start_job
-    from nw.store import Store
-    from nw.story_state import adopt_story
-    from nw.task_models import Budget
-    from story_fixture import baseline
-    from test_material_phase_flow import PhaseModel, template_catalog
-    from test_material_stage_roundtrip import StageModel
-    from test_material_workflow import choose
-    from test_novel_flow import author, config
+def test_character_suspicion_can_inform_next_writer_without_becoming_shared_knowledge(tmp_path):
+    from six_step_fixture import CHAPTER, FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, draft_operations, user_json, work_items
 
-    basis = '封条底下透出半枚发灰的蓝印。'
-    guess = '那道蓝印兴许是在交班时压上去的。'
-    wrong = guess.replace('兴许是','肯定是')
+    clue = '小任怀疑那封来信只是抄件'
+    fact = {'quote': clue, 'holder': 'ren', 'claim': 'suspicion', 'entity_id': 'letter',
+            'predicate': 'source', 'new_value': '可能是抄件'}
+    drafts = chapter_replies(text=f'[FAKE] {clue}。', extract=draft_operations(fact))
+    next_chapter = {**CHAPTER, 'pov': 'qiao'}
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + drafts + [next_chapter] + chapter_replies()))
+    book.start(chapter_count=2)
+    book.reopen()
+    book.decide(FINAL_GATE, 'accept')
 
-    class OrdinaryModel(PhaseModel,StageModel):
-        def __init__(self):
-            super().__init__('fixture')
-            self.reviews=0
-            self.repairs=0
-
-        def generate(self,messages,**params):
-            payload=json.loads(messages[-1]['content'])
-            result=super().generate(messages,**params)
-            stage=payload.get('stage')
-            if stage=='plot_design' and payload['scope']!='book':
-                raw=json.loads(result.text); node=raw['products']['event_nodes'][0]
-                raw['products']['event_techniques']=[{'kind':'qualified_claim','event':node['id'],'need_quote':node['goal']}]
-                result.text=json.dumps(raw,ensure_ascii=False)
-            elif stage=='expression_design' and payload['scope']!='book':
-                assert payload['people_needs'][0]['kind']=='qualified_claim' and not payload.get('passage_choices')
-                raw=json.loads(result.text)
-                guides=raw['products']['guidance']; last=guides[-1]; n=len(guides)+1; scene=last['scene']
-                actual=payload['inputs']['scene_design']['products']['members'][0]['body']['goal']
-                pre=guide(basis,'summary',ref=f'scene:{scene}:goal')
-                pre['scene']=scene; pre['narration']['basis_quote']=actual
-                follow=guide(guess,'summary',ref=f'beat:{n}')
-                follow['scene']=scene; follow['narration']['basis_quote']=basis
-                guides.extend((pre,follow))
-                row=plan('qualified_claim',None,None,'estimate',[('basis',n,'半枚发灰的蓝印'),('judgment',n+1,guess)],
-                         qualifier='兴许')
-                raw['products']['people_design']=[{**row,'scene':scene}]; result.text=json.dumps(raw,ensure_ascii=False)
-            elif 'material_review' in payload:
-                self.reviews+=1
-                assert '判断原句' in messages[0]['content']
-                raw=json.loads(result.text)
-                checks={r['id']:r for r in payload['material_review']['checks']}
-                for r in raw['material_checks']:
-                    check=checks[r['id']]
-                    if items:=check.get('people_design'):
-                        if items[0]['role']=='basis':
-                            r['reason']='当下看到封条印迹。\n【判断根据】半枚发灰的蓝印'
-                        else:
-                            text=wrong if self.reviews==1 else guess
-                            word='肯定' if self.reviews==1 else '兴许'
-                            r['reason']=f'从印的位置推测交班经过。\n【判断原句】{text}\n【限定词】{word}'
-                result.text=json.dumps(raw,ensure_ascii=False)
-            elif 'items' in payload or payload.get('review'):
-                packet=payload.get('context',payload)
-                assert any('people_craft' in i['text'] for i in packet['items'] if i['source'].startswith('material:work:narration:'))
-                if payload.get('review'):
-                    self.repairs+=1
-                    assert any(r.get('fix')==people.FIXES['people_evidence'] for r in payload['review']['material_checks'])
-                result.text='[FAKE] 沈砚举灯揭开旧封条，纸边在他手上划了一道口子。'+basis+(guess if self.repairs else wrong)
-            elif '{"operations"' in messages[0]['content']:
-                limits=payload['context']['reader_only_spans']; restricted=next(s for s in limits if 'judgment_owner' in s)
-                assert restricted['judgment_owner'] is None
-                with pytest.raises(ValueError,match='独立凭据'):
-                    check_state_audience([{'claim':'fact','holder':'WORLD','predicate':'补印时间','evidence':[restricted]}],limits)
-                raw=json.loads(result.text)
-                for op in raw['operations']:
-                    op.setdefault('expected_old',None)
-                    op['evidence'][0]['end']=payload['draft']['text'].index('。')+1
-                result.text=json.dumps(raw,ensure_ascii=False)
-            return result
-
-    folder=tmp_path/'isolated'
-    template_catalog(tmp_path)
-    model=OrdinaryModel()
-    with Store(folder,create=True,test_mode=True) as store:
-        store.init_project('[FAKE] 估计的来由'); store.add_brief('沈砚从药铺柜前的封条追查交班。')
-        adopt_story(store,baseline(),{})
-        runtime=replace(config(store),source_driven=True)
-        design=start_job(store,JobRequest('design',budget=Budget(42,140000,4800))).id
-        result=resume_job(store,design,model,runtime)
-        assert result.step=='plan:book:confirm',result.reason
-        result=resume_job(store,design,model,runtime,choose)
-        assert result.step=='plan:chapter:confirm',result.reason
-        assert resume_job(store,design,model,runtime,choose).status=='DONE'
-        scene,=store.list('scene')
-        job=start_job(store,JobRequest('write',scene_ids=[scene.id],budget=Budget(16,140000,4800,1))).id
-        result=resume_job(store,job,model,runtime,author())
-        assert result.status=='DONE',result.reason
-        assert (model.reviews,model.repairs)==(2,1)
-    with Store(folder,test_mode=True) as reopened:
-        assert reopened.get('draft',reopened.accepted(scene.id).draft_id).text.endswith(guess)
-        records={r['stage']:r['products'] for r in scene_materials(reopened,scene.id)['work_session']['stages']}
-        assert not records['scene_design'].get('passage_choices')
-        assert records['expression_design']['people_design'][0]['actor'] is None
+    items = work_items(user_json(book.model.calls[10]))
+    assert '可能是抄件' not in items['pov:qiao']
+    assert not any(clue in text for source, text in items.items() if source.startswith('previous:'))
+    with book.open() as store:
+        from nw.story_state import current_head, state_at
+        version = current_head(store, 'main').revision
+        assert not state_at(store, 'main', version, 1, 'WORLD').facts
+        known, = state_at(store, 'main', version, 1, 'ren').facts
+        assert known.claim == 'suspicion' and known.value == '可能是抄件'

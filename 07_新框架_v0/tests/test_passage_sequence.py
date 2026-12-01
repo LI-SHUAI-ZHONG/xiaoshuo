@@ -1,6 +1,4 @@
-import json
 from copy import deepcopy
-from dataclasses import replace
 
 import pytest
 
@@ -162,62 +160,20 @@ def test_pending_clue_alone_cannot_turn_attention_until_it_is_visible():
         passage.validate_sequences(value, scene('focus_relay'), [])
 
 
-def test_normal_design_driver_carries_scene_choice_into_expression_and_reopen(tmp_path):
-    from nw.call_budget import create_budget
-    from nw.materials.template_support import events
-    from nw.materials.work_session import drive_plan
-    from nw.planning import prepare_plan_task
-    from nw.store import Store
-    from nw.story_state import adopt_story
-    from nw.task_models import Budget
-    from story_fixture import baseline
-    from test_material_phase_flow import PhaseModel, template_catalog
-    from test_novel_flow import config
+def test_chapter_card_splits_only_at_a_model_delivered_transition_in_the_passage(tmp_path):
+    from six_step_fixture import CHAPTER, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json, work_items
 
-    class PassageModel(PhaseModel):
-        def generate(self, messages, **params):
-            result = super().generate(messages, **params)
-            payload = json.loads(messages[-1]['content'])
-            stage = payload.get('stage')
-            if stage not in ('scene_design', 'expression_design'):
-                return result
-            response = json.loads(result.text)
-            products = response['products']
-            if stage == 'scene_design':
-                assert payload['passage_policy'] == passage.POLICY
-                [selected] = products['selected_events']
-                project_event = events(payload['inputs'])[selected['event']]
-                products['passage_choices'] = [{**selected, 'need_quote': project_event['goal'],
-                    'kind': 'focus_relay', 'source_ref': None, 'reason': '从药铺门前转到封条，让读者顺着灯光注意到旧印。'}]
-            else:
-                [choice] = payload['passage_choices']
-                assert choice['kind'] == 'focus_relay'
-                model_plan = expression('focus_relay')
-                anchor = products['guidance'][-1]
-                offset = len(products['guidance'])
-                for guide in model_plan['guidance']:
-                    products['guidance'].append({**anchor, 'observable': guide['observable'],
-                        'narration': {**anchor['narration'], 'mode': guide['narration']['mode']}})
-                [sequence] = model_plan['passage_sequences']
-                sequence['scene'] = choice['scene']
-                for step in sequence['steps']:
-                    step['beat'] += offset
-                products['passage_sequences'] = [sequence]
-            return replace(result, text=json.dumps(response, ensure_ascii=False))
+    splits = ['在码头核对收条。', '去值班室查印簿。']
+    chapter = {**CHAPTER, 'scene_splits': splits}
+    model = RecordingModel(book_replies(chapter=chapter) + chapter_replies() + chapter_replies(
+        text='[FAKE] 小任到值班室，翻开了挂在门旁的印簿。',
+    ))
+    book = DesktopBook(tmp_path, model)
+    book.start(chapter_count=1)
+    book.reopen()
 
-    template_catalog(tmp_path)
-    provider = PassageModel()
-    with Store(tmp_path / 'story', create=True, test_mode=True) as store:
-        store.init_project('段落转焦'); store.add_brief('从药铺门前的动作转到封条'); adopt_story(store, baseline(), {})
-        budget = create_budget(store, 'passage', Budget(32, 90000, 4000))
-        request, package = prepare_plan_task(store, 1, 'book', provider, config(store), budget, 'passage')
-        package = {**package, 'scope': 'chapter'}
-        driven, frozen = drive_plan(store, request, package, provider, config(store))
-        stages = {row['stage']: row['products'] for row in frozen['material_work']['stages']}
-        assert stages['scene_design']['passage_choices'][0]['source_ref'] is None
-        assert stages['expression_design']['passage_sequences'][0]['steps'][-1]['focus_quote'] == '袖口遮着右手'
-        story_policies.verify_plan(frozen)
-        count = len(provider.calls)
-    with Store(tmp_path / 'story', test_mode=True) as store:
-        again, reopened = drive_plan(store, request, package, provider, config(store))
-        assert again == driven and reopened == frozen and len(provider.calls) == count
+    cards = book.cards()
+    assert [cards[f'scene_ch1_{n}']['body']['goal'] for n in (1, 2)] == splits
+    assert splits[0] in work_items(user_json(model.calls[5]))['scene:scene_ch1_1']
+    assert splits[1] in work_items(user_json(model.calls[9]))['scene:scene_ch1_2']
+    assert len(model.calls) == 13

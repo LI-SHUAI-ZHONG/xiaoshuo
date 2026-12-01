@@ -1,56 +1,93 @@
 import {api,enc} from '../api.js';
 import {renderCorpus} from './corpus.js';
-import {$,esc,icon,loading,drawer,modal,fail,busy,toast,number,confirmAction} from '../ui.js';
-import {analysisCatalogHtml} from './corpus_view.js';
-import {slotName} from '../components/WizardStep.js';
-const STATUSES=[['pending_review','待审核'],['queued','待拆解'],['decomposing','拆解中'],['pending_verify','待复核'],['archived','已入库'],['rejected','已驳回']];
+import {$,esc,icon,loading,modal,busy,toast,number} from '../ui.js';
+
+const tabs=[['queued','待拆解'],['running','拆解中'],['materials','小说拆解资料']];
+const activeJob=status=>['pending','running'].includes(status);
+const jobLabels={pending:'正在启动',running:'正在拆解',paused:'已暂停',failed:'拆解失败'};
+
+function openImport(refresh){
+  modal('导入参考小说',`<div class="stack"><label class="field"><span>选择 TXT / Markdown 文件，可多选</span><input type="file" id="stagingFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label><label class="field"><span>文本编码</span><select id="stagingEncoding"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label><div id="importResult" role="status"></div></div>`, '<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmImport">导入</button>');
+  $('#confirmImport').onclick=event=>busy(event.currentTarget,async()=>{
+    const files=[...$('#stagingFiles').files];
+    if(!files.length)throw new Error('请先选择文件');
+    const encoding=$('#stagingEncoding').value,errors=[];
+    let count=0;
+    for(const file of files){
+      try{
+        if(file.size>12*1024*1024)throw new Error('文件超过 12 MiB');
+        const text=new TextDecoder(encoding,{fatal:true}).decode(await file.arrayBuffer());
+        const result=await api.post('/staging',{filename:file.name,text});
+        if(!result.duplicate)count++;
+      }catch(error){errors.push(`${file.name}：${error.message}`);}
+    }
+    if(count)await refresh();
+    if(errors.length){
+      $('#importResult').textContent=`已导入 ${count} 本。${errors.join('；')}`;
+      return;
+    }
+    $('#modalBackdrop').close();
+    toast(count===files.length?`已导入 ${count} 本小说`:`已导入 ${count} 本，另有 ${files.length-count} 本已存在`);
+  });
+}
+
 export async function render(ctx){
-  const view=ctx.params.get('view');
-  const showSource=book=>book.status==='pending_review'||view==='source'||(view==='legacy'&&book.items?.length);
-  let source=null,sourceLoadError='';
   if(ctx.id){
-    try{
-      source=await api.get(`/staging/${enc(ctx.id)}`,ctx.signal);
-    }catch(error){
-      if(error.name==='AbortError'||view==='source'||view==='legacy')throw error;
-      sourceLoadError=error.message;
-    }
+    const book=await api.get(`/staging/${enc(ctx.id)}?include_text=0`,ctx.signal);
     if(!ctx.alive())return;
-    if(source&&!showSource(source)){
-      await renderCorpus(ctx,source);return;
-    }
+    const view=ctx.params.get('view');
+    const jobs=view==='jobs'||(!view&&!ctx.params.has('version')&&!ctx.params.has('tab')
+      &&['queued','decomposing','pending_review'].includes(book.status));
+    await renderCorpus(ctx,book,{jobs});
+    return;
   }
-  const [data,genreData,catalog]=await Promise.all([
-    api.get('/staging',ctx.signal),api.get('/genres',ctx.signal),api.get('/corpus/catalog',ctx.signal)
-  ]);
-  if(!ctx.alive())return;const books=data.books||[],genres=genreData.genres,flat=genres.flatMap(g=>[g,...g.children]);
-  if(ctx.id&&!source){
-    const fallback=books.find(b=>b.id===ctx.id);
-    if(!fallback)throw new Error(sourceLoadError||'预存书籍不存在');
-    await renderCorpus(ctx,{...fallback,text:'',source_error:sourceLoadError});return;
+
+  const selected=tabs.some(([key])=>key===ctx.params.get('tab'))?ctx.params.get('tab'):'queued';
+  ctx.sidebar('预存库',tabs.map(([key,label])=>[`staging?tab=${key}`,label,key==='materials'?'layers':'inbox']));
+  ctx.content.innerHTML=`<div class="page">
+    <div class="page-heading"><h1>预存库</h1><button class="button" id="importBooks">${icon('plus')} 导入小说</button></div>
+    <nav class="tabs corpus-tabs" id="stagingTabs" aria-label="预存库分类"></nav>
+    <section class="card" id="stagingBooks" aria-label="${tabs.find(([key])=>key===selected)[1]}">${loading()}</section>
+  </div>`;
+  const list=$('#stagingBooks',ctx.content),navigation=$('#stagingTabs',ctx.content);
+  let timer;
+  ctx.onCleanup(()=>clearTimeout(timer));
+
+  function paint(books){
+    const included=books.filter(book=>book.status!=='rejected');
+    const partitions={
+      queued:included.filter(book=>!activeJob(book.job_status)&&book.status!=='decomposing'
+        &&(!book.has_decomposition||['paused','failed'].includes(book.job_status))),
+      running:included.filter(book=>activeJob(book.job_status)||book.status==='decomposing'),
+      materials:included.filter(book=>book.has_decomposition),
+    };
+    navigation.innerHTML=tabs.map(([key,label])=>`<a class="${selected===key?'active':''}" href="#/staging?tab=${key}" ${selected===key?'aria-current="page"':''}>${label} <span>${partitions[key].length}</span></a>`).join('');
+    const rows=partitions[selected],scroll=list.querySelector('.staging-book-list')?.scrollTop||0;
+    const noBooks={queued:'暂无待拆解小说',running:'暂无正在拆解的小说',materials:'暂无已拆解小说'};
+    list.innerHTML=rows.length?`<ul class="staging-book-list" tabindex="0" aria-label="${tabs.find(([key])=>key===selected)[1]}书名列表">${rows.map(book=>{
+      const status=jobLabels[book.job_status];
+      const progress=book.progress>0&&status==='正在拆解'?` · ${Math.round(book.progress*100)}%`:'';
+      const detail=selected==='materials'?`materials${book.material_version?`&amp;version=${book.material_version}`:''}`:'jobs';
+      return `<li><a class="todo-row staging-book-link" href="#/staging/${enc(book.id)}?view=${detail}">
+        ${icon('book')}<span class="grow"><strong>${esc(book.title)}</strong><small class="muted">${number(book.words)} 字 · ${book.chapters?.length||0} 章</small></span>
+        ${status&&selected!=='materials'?`<span class="muted">${status}${progress}</span>`:''}${icon('chevron')}
+      </a></li>`;
+    }).join('')}</ul>`:`<p class="staging-book-empty muted">${noBooks[selected]}</p>`;
+    const scrollBox=list.querySelector('.staging-book-list');
+    if(scrollBox)scrollBox.scrollTop=scroll;
+    return partitions.running.length>0;
   }
-  let stopped=false,timer=null;const onDrawerClose=()=>setTimeout(()=>{if(ctx.alive()&&!stopped){if(ctx.id)location.hash='#/staging';else ctx.navigate();}},0);$('#drawer').addEventListener('close',onDrawerClose);ctx.onCleanup(()=>{stopped=true;clearTimeout(timer);$('#drawer').removeEventListener('close',onDrawerClose);});ctx.sidebar('预存库',[['staging','作品看板','inbox'],['kb/decomposition','现行拆解条目','list'],['kb/items','已提炼的制作方法','layers']],'<strong>精准拆解，直出可用写法</strong>确认类型后使用「精准步骤拆解」：自动跳过简介/感言，按 4 大工作流轨道提取带原文铁证的方法并程序化核验入库。');ctx.content.innerHTML=`<div class="page"><div class="page-heading"><div><div class="eyebrow">READ · REVIEW · LEARN</div><h1>预存库</h1><p class="page-description">把值得学习的作品，变成有出处的创作经验。</p></div><button class="button" id="importBooks">${icon('plus')} 导入小说</button></div><div class="kanban">${STATUSES.map(([key,label])=>{const rows=books.filter(b=>b.status===key);return `<section class="kanban-column"><div class="kanban-heading"><strong>${label}</strong><span>${rows.length}</span></div>${rows.map(b=>`<a class="staging-card" href="#/staging/${enc(b.id)}"><h3>${esc(b.title)}</h3><p>${number(b.words)} 字 · ${b.chapters?.length||0} 章</p><div class="row wrap">${(b.confirmed_types||[]).map(t=>`<span class="tag">${esc(flat.find(g=>g.id===t)?.name||t)}</span>`).join('')||'<span class="tag">分类待确认</span>'}</div>${b.status==='decomposing'?`<p class="running" style="margin-top:10px">${icon('refresh','spin')} 正在拆解 ${typeof b.progress==='number'?Math.round(b.progress*100)+'%':''}</p>`:''}</a>`).join('')||'<div class="kanban-empty">暂无作品</div>'}</section>`;}).join('')}</div>${analysisCatalogHtml(catalog)}${!books.length?'<div class="notice">支持 UTF-8 或 GB18030 编码的 TXT / Markdown，可一次导入多本。每个文件不超过 12 MiB。</div>':''}</div>`;
-  $('#importBooks').onclick=()=>{modal('导入参考作品',`<div class="stack"><p class="muted">导入后先审核分类，再开始拆解。</p><label class="field"><span>选择 TXT / Markdown 文件，可多选</span><input type="file" id="stagingFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label><label class="field"><span>文本编码</span><select id="stagingEncoding"><option value="utf-8">UTF-8（推荐）</option><option value="gb18030">GB18030 / GBK</option></select></label><div id="importResult" class="muted"></div></div>`, '<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmImport">导入并等待审核</button>');$('#confirmImport').onclick=e=>busy(e.currentTarget,async()=>{const files=[...$('#stagingFiles').files];if(!files.length)throw new Error('请先选择文件');let count=0;const errors=[];for(const file of files){try{if(file.size>12*1024*1024)throw new Error('文件超过 12 MiB');const text=new TextDecoder($('#stagingEncoding').value,{fatal:true}).decode(await file.arrayBuffer());const r=await api.post('/staging',{title:file.name.replace(/\.(txt|md)$/i,''),filename:file.name,text});count++;$('#importResult').textContent=`已导入 ${count}/${files.length}${r.duplicate?'（已存在的作品）':''}`;}catch(error){errors.push(`${file.name}：${error.message}`);}}if(errors.length){$('#importResult').textContent=`成功 ${count} 本。${errors.join('；')}`;toast(errors.join('；'),true);if(count)$('#modalBackdrop').addEventListener('close',()=>ctx.navigate(),{once:true});}else{$('#modalBackdrop').close();toast(`已导入 ${count} 本参考作品`);ctx.navigate();}});};
-  let lastSig='';
-  async function openBook(id,cached=null,refresh=false){if(!refresh)drawer('参考作品',loading());const book=cached||await api.get(`/staging/${enc(id)}`,ctx.signal);if(stopped||!ctx.alive())return;if(!showSource(book)){stopped=true;$('#drawer').removeEventListener('close',onDrawerClose);$('#drawer').close();location.hash=`#/staging/${enc(id)}?view=structure`;return;}const sig=`${book.status}:${book.progress??''}:${book.error||''}`;if(!refresh||sig!==lastSig){lastSig=sig;paintBook(book);}if(book.status==='decomposing'){timer=setTimeout(()=>{if(!stopped&&$('#drawer').open)openBook(id,null,true).catch(fail);},2000);}}
-  function paintBook(book){$('#drawerTitle').textContent=book.title;const status=STATUSES.find(s=>s[0]===book.status)?.[1]||book.status;const canReject=!['rejected','decomposing'].includes(book.status);$('#drawerBody').innerHTML=`<div class="row wrap"><span class="tag blue">${status}</span><span class="tag">${number(book.words)} 字</span><span class="tag">${book.chapters.length} 章</span>${book.grade?`<span class="tag">${esc(book.grade)} 级</span>`:''}</div><div class="row wrap" style="margin-top:10px">${(book.confirmed_types||[]).map(t=>`<span class="tag">${esc(flat.find(g=>g.id===t)?.name||t)}</span>`).join('')||'<span class="tag">分类待确认</span>'}</div>${book.note?`<p class="muted" style="margin-top:8px">审核备注：${esc(book.note)}</p>`:''}${book.error||book.reason?`<div class="notice warning" style="margin-top:20px">${esc(book.error||book.reason)}</div>`:''}<div class="section-head"><h3>类型识别建议</h3></div>${book.detected_types.length?book.detected_types.map(t=>`<div class="notice" style="margin-bottom:10px"><strong>${esc(t.name||flat.find(g=>g.id===t.id)?.name||t.id)}</strong>${t.confidence!=null?' · '+Math.round(t.confidence*100)+'%':''}<p>${esc(t.basis||'参考建议，等待作者确认')}</p><small>${esc((t.matched_features||[]).join('、'))}</small></div>`).join(''):'<p class="muted">当前类型知识不足以给出建议，请由作者分类。没有生成置信度或默认类型。</p>'}<div id="stagingWorkflow" style="margin-top:24px"></div><details class="details" style="margin-top:24px"><summary>查看导入原文与章节</summary><p class="muted">${book.chapters.map(c=>esc(c.title)).join(' / ')}</p><textarea id="importedText" readonly rows="14" style="width:100%;font-family:var(--font-serif)" aria-label="导入原文">${esc(book.text)}</textarea></details><div class="divider"></div>${canReject?'<button class="danger" id="rejectBook">驳回这本作品</button>':''}`;
-    const work=$('#stagingWorkflow');const typeOptions=(suggested=[])=>flat.map(g=>`<option value="${esc(g.id)}" ${suggested.includes(g.id)?'selected':''}>${g.parent_id?'　':''}${esc(g.name)}</option>`).join('');if(book.status==='pending_review'){const suggested=book.confirmed_types?.length?book.confirmed_types:[];work.innerHTML=`<form id="reviewBookForm" class="stack"><label class="field"><span>确认类型（主类型 / 子类型 / 副类型，可多选，最多 8 项）</span><select id="reviewTypes" multiple size="8" required aria-label="作者确认类型">${typeOptions(suggested)}</select></label><small class="muted">按住 Ctrl 或 Command 可选择多个类型。</small><label class="field"><span>质量评级</span><select id="reviewGrade"><option value="A">A · 值得参考</option><option value="S">S · 重点研究</option><option value="B">B · 有限参考</option></select></label><label class="check-row"><input id="reviewDecompose" type="checkbox" checked>通过后进入拆解队列</label><label class="field"><span>审核备注</span><textarea id="reviewNote" rows="3" placeholder="值得拆解的理由、需要注意的局限…"></textarea></label><button class="secondary" type="submit">通过并进入拆解队列</button></form>`;$('#reviewDecompose').onchange=e=>{$('#reviewBookForm button[type=submit]').textContent=e.target.checked?'通过并进入拆解队列':'通过并仅归档原文';};$('#reviewBookForm').onsubmit=e=>{e.preventDefault();busy(e.target.querySelector('button'),async()=>{const types=[...$('#reviewTypes').selectedOptions].map(o=>o.value);if(!types.length||types.length>8)throw new Error('请选择 1–8 个类型');await api.post(`/staging/${enc(book.id)}/review`,{decision:'approve',types,grade:$('#reviewGrade').value,note:$('#reviewNote').value,decompose:$('#reviewDecompose').checked});toast('类型审核已保存');await openBook(book.id);});};}else{
-      const canReclassify=['queued','pending_verify','archived'].includes(book.status);
-      work.innerHTML=`<div class="row wrap"><a class="secondary" href="#/staging/${enc(book.id)}?view=structure">查看多层结构与现行拆解条目</a></div>${canReclassify?`<details class="details" style="margin-top:16px"><summary>调整已确认分类与评级</summary><form id="reclassifyBookForm" class="stack" style="margin-top:12px"><label class="field"><span>已确认类型（最多 8 项）</span><select id="reclassifyTypes" multiple size="7">${typeOptions(book.confirmed_types||[])}</select></label><label class="field"><span>质量评级</span><select id="reclassifyGrade">${['A','S','B'].map(g=>`<option value="${g}" ${book.grade===g?'selected':''}>${g}</option>`).join('')}</select></label><label class="field"><span>审核备注</span><textarea id="reclassifyNote" rows="2">${esc(book.note||'')}</textarea></label><button class="secondary" type="submit">保存分类修改</button></form></details>`:''}`;
-      $('#reclassifyBookForm')?.addEventListener('submit',e=>{e.preventDefault();busy(e.target.querySelector('button'),async()=>{const types=[...$('#reclassifyTypes').selectedOptions].map(o=>o.value);if(!types.length||types.length>8)throw new Error('请选择 1–8 个类型');const updated=await api.post(`/staging/${enc(book.id)}/reclassify`,{types,grade:$('#reclassifyGrade').value,note:$('#reclassifyNote').value});toast('作品分类与评级已更新');await openBook(book.id,updated);});});
-      if(view==='legacy'&&book.items?.length){
-        work.insertAdjacentHTML('beforeend','<div id="historyItems"></div>');
-        showHistory(book.items,$('#historyItems'));
-      }
-    }
-    $('#rejectBook')?.addEventListener('click',async()=>{if(await confirmAction('驳回参考作品','该作品及其拆解将退出推荐统计，记录仍会保留。','确认驳回')){try{await api.post(`/staging/${enc(book.id)}/review`,{decision:'reject',note:'作者在预存库驳回'});toast('作品已驳回');stopped=true;$('#drawer').removeEventListener('close',onDrawerClose);$('#drawer').close();location.hash='#/staging';}catch(error){fail(error);}}});}
-  function showHistory(items,work){
-    const states={draft:'原待复核',approved:'历史已批准',discarded:'历史已丢弃'};
-    work.innerHTML=`<div class="section-head"><h3>历史局部标注 · ${items.length} 条</h3></div>
-      ${items.map(i=>`<article class="card"><h3>${esc(i.name||i.option_key)}</h3>
-        <p class="muted">${esc(slotName(i.slot))} · ${esc(states[i.status]||i.status)}</p>
-        <p>${esc(i.usage_text)}</p><blockquote class="evidence">${esc(i.evidence.quote)}</blockquote>
-        <small class="muted">原文字符 ${esc(i.evidence.start)}–${esc(i.evidence.end)}</small></article>`).join('')}`;
+
+  async function refresh(){
+    clearTimeout(timer);
+    const data=await api.get('/staging',ctx.signal);
+    if(!ctx.alive())return;
+    if(paint(data.books||[]))timer=setTimeout(poll,2000);
   }
-  if(ctx.id)await openBook(ctx.id,source);if(books.some(b=>b.status==='decomposing')&&!ctx.id)timer=setTimeout(()=>{if(!stopped)ctx.navigate();},2000);
+  async function poll(){
+    try{await refresh();}
+    catch(error){if(ctx.alive()&&error.name!=='AbortError')timer=setTimeout(poll,5000);}
+  }
+  $('#importBooks',ctx.content).onclick=()=>openImport(refresh);
+  await refresh();
 }

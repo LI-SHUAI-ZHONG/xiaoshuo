@@ -5,6 +5,7 @@ import re
 
 FORMAL_WORKSPACE = Path(__file__).resolve().parents[2] / 'workspace'
 FORMAL_BOOKS_ROOT = Path(r'D:\小说仓库') if os.name == 'nt' else Path.home() / '小说仓库'
+BOOK_EXPORT_DIRECTORY = '成品'
 
 
 def projects_root_for(workspace: Path, override: Path | None = None) -> Path:

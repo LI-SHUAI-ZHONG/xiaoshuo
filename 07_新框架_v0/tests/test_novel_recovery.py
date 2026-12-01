@@ -190,22 +190,28 @@ def test_invalid_unicode_review_is_retryable(tmp_path):
         assert result.step == 'batch:confirm' and len(provider.calls) == 3
 
 
-def test_waiting_design_does_not_spend_budget_on_an_outdated_outline(tmp_path):
+def test_waiting_six_step_design_stops_before_spending_on_an_outdated_brief(tmp_path):
+    from nw.novel_store import JobRequest, start_job
     from nw.story_state import adopt_story
+    from six_step_fixture import DIRECTION_GATE, RecordingModel, book_replies, desktop_config
     from story_fixture import baseline
 
     with Store(tmp_path, create=True, test_mode=True) as store:
         store.init_project('暗井')
         store.add_brief('追查封条')
         adopt_story(store, baseline(), {})
-        ident = job(store, [], calls=1, mode='design')
-        provider = Model()
+        from nw.task_models import Budget
+        design = JobRequest('design', design_scope='book', direction_review=True, budget=Budget(1, 45000, 4000),
+                            governance_inputs={'direction_input': {'text': '追查封条'}})
+        ident = start_job(store, design).id
+        provider = RecordingModel(book_replies())
+        settings = desktop_config(tmp_path)
         def choose(step, data):
-            return {'action': 'approve', 'root': data['candidates'][0]['root']['card_id'], 'reason': '采用'}
-        assert resume_job(store, ident, provider, config(store)).step == 'plan:book:confirm'
-        paused = resume_job(store, ident, provider, config(store), choose)
+            return {'action': 'approve', 'root': data['candidates'][0]['id'], 'reason': '采用'}
+        assert resume_job(store, ident, provider, settings).step == DIRECTION_GATE
+        paused = resume_job(store, ident, provider, settings, choose)
         assert paused.status == 'BLOCKED' and 'CALL_LIMIT' in paused.reason
-        store.add_chapter(1, '作者新增的章节')
-        stale = resume_job(store, ident, provider, config(store), max_calls=2)
-        assert stale.status == 'STALE' and stale.reason == 'STALE_OUTLINE'
+        store.add_brief('追查另一张封条')
+        stale = resume_job(store, ident, provider, settings, max_calls=2)
+        assert stale.status == 'STALE' and stale.reason == 'STALE_BRIEF'
         assert len(provider.calls) == 1

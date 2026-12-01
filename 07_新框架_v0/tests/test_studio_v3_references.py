@@ -1,7 +1,4 @@
 """Corpus references reach real design calls with bounded evidence and authority."""
-from copy import deepcopy
-import json
-
 import pytest
 
 from nw.materials.author_references import author_stage_input
@@ -44,44 +41,15 @@ def test_upgrade_requires_an_immutable_version():
     assert author_stage_input({'governance_inputs': {'world_design': raw}}, 'world_design')['upgrade_references'][0]['version'] == 2
 
 
-def test_real_phase_calls_receive_only_their_selected_examples(tmp_path, monkeypatch):
-    from nw.call_budget import create_budget
-    from nw.materials.work_session import drive_plan
-    from nw.planning import prepare_plan_task
-    from nw.store import Store
-    from nw.story_state import adopt_story
-    from nw.task_models import Budget
-    from story_fixture import baseline
-    from test_material_phase_flow import PhaseModel, template_catalog
-    from test_material_governance_runtime import runtime
-    from test_novel_flow import config
+def test_story_card_request_gets_excerpt_without_copying_whole_reference_chapter(tmp_path, monkeypatch):
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies, chapter_replies, seed_corpus_references, user_json
 
-    monkeypatch.setattr('nw.materials.governance_runtime.load_governance', lambda _: runtime())
-
-    class GovernedModel(PhaseModel):
-        def generate(self, messages, **params):
-            result = super().generate(messages, **params)
-            payload = json.loads(messages[-1]['content'])
-            if payload.get('stage') == 'type_selection':
-                raw = json.loads(result.text)
-                config_value = {k: [] for k in ('genre_ids', 'mechanism_ids', 'structure_ids', 'style_ids', 'tone_ids')}
-                config_value['genre_ids'] = [r['id'] for r in raw['products']['selection']]
-                raw['products']['_governance'] = {'project_config': config_value}
-                result.text = json.dumps(raw, ensure_ascii=False)
-            return result
-
-    template_catalog(tmp_path)
-    with Store(tmp_path / 'story', create=True, test_mode=True) as store:
-        store.init_project('[FAKE] 客户端输入验证')
-        store.add_brief('[FAKE] 调查封条与行动代价')
-        adopt_story(store, baseline(), {})
-        provider = GovernedModel()
-        budget = create_budget(store, 'studio-references', Budget(32, 90000, 4000))
-        request, package = prepare_plan_task(store, 1, 'book', provider, config(store), budget, 'studio-input')
-        package = deepcopy(package)
-        package['governance_inputs'] = {'world_design': {'author_references': [reference()]}}
-        drive_plan(store, request, package, provider, config(store))
-        packets = [json.loads(messages[-1]['content']) for messages in provider.calls]
-        world = next(p for p in packets if p.get('stage') == 'world_design')
-        assert world['author_input']['author_references'][0]['id'] == 'r1'
-        assert all('author_input' not in p for p in packets if p.get('stage') != 'world_design')
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    seed_corpus_references(book.library, monkeypatch)
+    book.start(chapter_count=1, genre_ids=['GENRE_XUANHUAN'])
+    packet = user_json(book.model.calls[2])
+    refs = packet['corpus_method_references']
+    world = next(ref for ref in refs if '组织铁律' in ref['key'])
+    assert '凡入内院者，必以本命灵骨铭刻戒律' in world['excerpt']
+    assert '世间生灵体生异骨' not in book.model.calls[2][-1]['content']
+    assert world['method_id'] not in book.model.calls[4][-1]['content']

@@ -129,10 +129,10 @@ class CorpusModel:
         else:
             evidence=[{k:e[k] for k in ('book_id','start','end','quote','explanation')} for e in payload['evidence']]
             raw={'methods':[{'body':{'title':'[FAKE] 问题接力方法','tasks':['hook'],'scopes':['chapter'],'type_tags':payload['confirmed_types'],
-                'applicability':['[FAKE] 已有剧情方向和前置'],'prerequisites':[{'key':'i1','input_kind':'plot_design','artifact':'[FAKE] 方向','requirement':'[FAKE] 已批准'}],
+                'applicability':['[FAKE] 已有剧情方向和前置'],'prerequisites':[{'key':'i1','input_kind':'parent_outline','artifact':'[FAKE] 卷纲','requirement':'[FAKE] 已批准'}],
                 'operations':[{'key':'p1','instruction':'[FAKE] 核对问题与回应','input_keys':['i1'],'output_keys':['o1']}],
-                'outputs':[{'key':'o1','stage':'plot_design','field':'reader_plan','artifact_kind':'stage_product','description':'[FAKE] 问题及披露安排'}],
-                'downstream':[{'output_key':'o1','consumer':'scene_design','usage':'[FAKE] 安排场景回应'}],
+                'outputs':[{'key':'o1','stage':'chapter_card','field':'chapter_hook','artifact_kind':'chapter','description':'[FAKE] 问题及披露安排'}],
+                'downstream':[{'output_key':'o1','consumer':'draft_chapter','usage':'[FAKE] 安排场景回应'}],
                 'acceptance':[{'output_key':'o1','check':'[FAKE] 核对实际对应','evidence_required':'[FAKE] 场景与正文位置'}],
                 'evidence':evidence,'non_applicability':['[FAKE] 缺前置时先补设计']},
                 'basis':{'thread_ids':[payload['thread']['id']],'event_ids':payload['thread']['node_ids'],

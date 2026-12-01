@@ -14,9 +14,11 @@ Design guarantees:
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import closing
 import json
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 
 from nw.task_models import content_sha256
@@ -58,6 +60,33 @@ def load_rules(rules_path: Path | None = None) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(f'Material rules file not found: {path}')
     return json.loads(path.read_text(encoding='utf-8'))
+
+
+def material_input_stamp(workspace: Path) -> dict[str, list[int]]:
+    folder = workspace / 'materials'
+    stamp = {}
+    for name in ('catalog.db', 'adjudication.db', 'active_source_set.json'):
+        path = folder / name
+        if path.is_file():
+            info = path.stat()
+            stamp[name] = [info.st_size, info.st_mtime_ns]
+    return stamp
+
+
+def reference_snapshot_matches(workspace: Path) -> bool:
+    """Check the source inputs of an archived classification ledger."""
+    from nw.materials.adjudication import _fingerprint
+    from nw.materials.catalog import _connect
+
+    path = workspace / 'materials' / 'adjudication.db'
+    if not path.is_file():
+        return False
+    with closing(_connect(workspace, write=False)) as catalog, closing(
+            sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as snapshot:
+        actual = dict(snapshot.execute("SELECT key,value FROM metadata WHERE key != 'summary'"))
+        expected = _fingerprint(catalog, workspace)
+    return all(key in actual and json.loads(actual[key]) == value
+               for key, value in expected.items() if key != 'code_sha256')
 
 
 def _clean_excerpt(raw: Any, limit: int = 800) -> str:
@@ -174,6 +203,7 @@ def organize_workspace_materials(
     Returns the reconciliation report dict (also written to `分类对账单.json`).
     """
     rules = load_rules(rules_path)
+    inputs = material_input_stamp(workspace)
     out_root = output_dir or (workspace / 'materials_by_step')
     out_root.mkdir(parents=True, exist_ok=True)
 
@@ -188,35 +218,22 @@ def organize_workspace_materials(
         except ValueError as exc:
             if 'STALE_MATERIAL' not in str(exc):
                 raise
-            # Read-only fallback directly from adjudication.db / catalog.db when adjudication hash lags catalog.
-            import sqlite3
-            from contextlib import closing
+            # The six-step engine uses this as a source classification snapshot.
+            # SourceDesk keeps its current-code requirement for execution contracts.
+            if not reference_snapshot_matches(workspace):
+                raise ValueError('旧资料索引与当前 GitHub 原件不一致，无法构建六步资料') from exc
             adj_path = workspace / 'materials' / 'adjudication.db'
-            rows = []
-            if adj_path.is_file():
-                with closing(sqlite3.connect(adj_path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-                    db.row_factory = sqlite3.Row
-                    rows = [dict(r) for r in db.execute('''
-                        SELECT p.id, p.key, p.profile, p.state, p.sha256, p.file_sha256, p.path,
-                               json_extract(c.payload_json, '$.meaning') AS meaning,
-                               coalesce(json_extract(c.payload_json, '$.contract.guidance'),
-                                        json_extract(c.payload_json, '$.contract.definition'), '') AS function_text
-                        FROM positions p
-                        JOIN contracts c ON c.owner_id = p.owner_id
-                        WHERE p.id = p.owner_id
-                        ORDER BY p.path, p.key, p.id
-                    ''')]
-            if not rows:
-                from nw.materials.catalog import _connect
-                from nw.materials.route_catalog import _FRAGMENTS, _UNITS
-                from nw.materials.routing import disposition
-                with closing(_connect(workspace, write=False)) as db:
-                    for query in (_FRAGMENTS + " WHERE f.kind NOT IN ('library_upgrade','quarantined')",
-                                  _UNITS + " WHERE u.kind IN ('record','embedded_entry','embedded_block') AND u.origin='source'"):
-                        for raw in db.execute(query):
-                            r = dict(raw)
-                            r.update(profile=disposition(r)[0], state='not_adjudicated', meaning='')
-                            rows.append(r)
+            with closing(sqlite3.connect(adj_path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                rows = [dict(row) for row in db.execute('''
+                    SELECT p.id,p.key,p.profile,p.state,p.sha256,p.file_sha256,p.path,
+                           json_extract(c.payload_json,'$.meaning') AS meaning,
+                           json_extract(c.payload_json,'$.contract.guidance') AS function_text
+                    FROM positions p JOIN contracts c ON c.owner_id=p.owner_id
+                    WHERE p.id=p.owner_id ORDER BY p.path,p.key,p.id
+                ''')]
+            from nw.materials.work_knowledge import work_knowledge_only
+            rows = [row for row in rows if not work_knowledge_only(row['key'])]
 
     buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for step in rules['steps']:
@@ -253,6 +270,7 @@ def organize_workspace_materials(
             'profile': profile,
             'state': str(row.get('state') or ''),
             'sha256': str(row.get('sha256') or ''),
+            'path': str(row.get('path') or ''),
             'excerpt': excerpt,
         }
 
@@ -335,11 +353,14 @@ def organize_workspace_materials(
     )
 
     purity = audit_step_materials(out_root, rules)
+    if material_input_stamp(workspace) != inputs:
+        raise ValueError('资料目录在生成六步清单时发生变化，请重试')
     accounted = len(assigned_unique_ids) + len(general_pool) + len(unenabled_pool)
     report = {
         'schema_version': 1,
         'policy': rules['policy'],
         'rules_sha256': content_sha256(rules),
+        'material_inputs': inputs,
         'total_source_rows': len(rows),
         'assigned_unique_rows': len(assigned_unique_ids),
         'multi_assigned_rows': multi_assigned_count,

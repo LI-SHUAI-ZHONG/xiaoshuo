@@ -86,18 +86,17 @@ def test_whole_number_original_inside_an_entry_keeps_its_exact_declared_identity
         db.close()
 
 
-def test_normal_plan_recalls_catalog_without_the_author_passing_source_hashes(tmp_path, monkeypatch):
+def test_current_setting_model_recalls_source_without_manual_selection(tmp_path, monkeypatch):
+    from six_step_fixture import BOOK_OUTLINE, DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    outline = {**BOOK_OUTLINE, 'conflict': '行动动机推动调查，选择必须付出代价。'}
+    book = DesktopBook(tmp_path, RecordingModel(book_replies(outline=outline) + chapter_replies()))
     text = ('### 1.1_行动动机\n【定义】人物行动必须有具体目标，选择必须承担行动后果。\n'
             '【指令】在决定前展示目标，决定后兑现代价。\n')
-    pin = pins_for(tmp_path, monkeypatch, text, ['1.1_行动动机'])[0]
-    with Store(tmp_path / 'project', create=True, test_mode=True) as store:
-        store.init_project('自动选材'); store.add_brief('行动动机推动调查，选择必须付出代价')
-        adopt_story(store, baseline(), {})
-        bid = create_budget(store, 'auto-plan', Budget(2, 90000, 4000))
-        _, package = prepare_plan_task(store, 1, 'book', Model(), config(store), bid, 'normal-plan')
-        assert any(row['source']['id'] == pin['id'] for row in package.get('materials', []))
-        assert package['material_recall']['policy'] == 'catalog-functional-recall-v1'
-        assert package['material_recall']['selected'][0]['reason']
+    pin = pins_for(book.studio.workspace, monkeypatch, text, ['1.1_行动动机'])[0]
+    book.start(chapter_count=1)
+    payload = user_json(book.model.calls[2])
+    assert any(row['id'] == pin['id'] and '具体目标' in row['excerpt'] for row in payload['step_materials'])
 
 
 def test_catalog_recall_matches_actual_function_even_without_the_source_title(tmp_path, monkeypatch):
@@ -152,21 +151,22 @@ def test_combination_recall_does_not_substitute_a_different_source_version_of_th
     assert report['excluded_counts']['TYPE_COMBINATION_REQUIRES_EXACT_SELECTED_SOURCE_VERSIONS']==1
 
 
-def test_book_model_receives_current_stage_data_while_full_future_rules_stay_frozen(tmp_path,monkeypatch):
-    text=('### 1.1_行动动机\n【定义】人物行动必须有目标并承担后果。\n【指令】必须核对目标、行动和代价。\n'
-          '【补充说明】'+('只用于后续章场的独立补充细则。'*1500)+'\n')
-    pin=pins_for(tmp_path,monkeypatch,text,['1.1_行动动机'])[0]
-    from nw.materials.binding import resolve_materials
-    with Store(tmp_path/'stage-input',create=True,test_mode=True) as store:
-        store.init_project('分阶段输入');store.add_brief('行动动机推动调查');adopt_story(store,baseline(),{})
-        budget=create_budget(store,'stage-size',Budget(2,12000,2000))
-        request,full=prepare_plan_task(store,1,'book',Model(),config(store),budget,'stage-size-plan',
-                                       materials=resolve_materials(tmp_path,[pin]))
-        sent=json.loads(request.payload['messages'][-1]['content'])
-        assert len(request.payload['messages'][-1]['content'])<12000
-        assert len(json.dumps(full['materials'],ensure_ascii=False))>12000
-        assert sent['materials'][0]['source']['id']==pin['id']
-        assert full['material_input']['complete_material_snapshots_preserved']
+def test_current_writer_reads_a_bounded_excerpt_and_keeps_the_full_source_available(tmp_path, monkeypatch):
+    from nw.materials.work_catalog import SourceDesk
+    from six_step_fixture import DesktopBook, RecordingModel, book_replies, chapter_replies, user_json
+
+    book = DesktopBook(tmp_path, RecordingModel(book_replies() + chapter_replies()))
+    title = '156.5_交接动作'
+    original = f'### {title}\n【定义】经手人松开手才算交出物件。\n【指令】' + '后续章场的补充法。' * 500
+    [pin] = pins_for(book.studio.workspace, monkeypatch, original, [title])
+    book.model.replies.insert(5, {'kb_query': title, 'category': 'action'})
+    book.start(chapter_count=1)
+    book_payload = user_json(book.model.calls[1])
+    assert not any(row['id'] == pin['id'] for row in book_payload.get('step_materials', []))
+    content = book.model.calls[6][-1]['content']
+    assert '经手人松开手才算交出物件' in content and len(content) < 2000
+    complete = SourceDesk(book.studio.workspace, test_mode=True).read(pin['id'])
+    assert complete['original_text'] == original
 
 
 def test_actual_usage_definition_is_an_operation_even_without_the_word_must(tmp_path):
