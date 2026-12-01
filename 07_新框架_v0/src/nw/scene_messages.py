@@ -39,7 +39,8 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
                    *, genre_ids: list[str] | tuple[str, ...] | None = None,
                    craft_specs: dict | None = None,
                    pre_review_note: str = '',
-                   revision_diff_note: str = '') -> tuple[list[dict], str]:
+                   revision_diff_note: str = '',
+                   use_natural_briefing: bool = False) -> tuple[list[dict], str]:
     data = {'context': package, 'draft': asdict(draft)}
     if review is not None:
         checks = review.get('material_checks', ())
@@ -115,7 +116,19 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
     if purpose == 'review' and revision_diff_note:
         appended += '\n' + revision_diff_note + ' 请结合上述改前/改后差异核验是否已修复原问题，并检查是否存在未授权段落的越界破坏。'
     keys = check_source_keys(contract['checks']) if contract else writing_keys
-    body = canonical(data)
+    if use_natural_briefing:
+        from nw.context.stage_briefings import compile_review_or_revise_briefing
+        body = compile_review_or_revise_briefing(
+            package,
+            purpose,
+            draft.text,
+            data.get('review'),
+            length_feedback=length_feedback,
+            chapter_break_revision=str(data.get('chapter_break_revision') or ''),
+            material_review=contract,
+        )
+    else:
+        body = canonical(data)
     prompt = step_material_prompt(prompt, material, keys)
     messages = [{'role': 'system', 'content': prompt+appended}, {'role': 'user', 'content': body}]
     return messages, version

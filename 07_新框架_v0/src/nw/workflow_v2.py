@@ -184,10 +184,14 @@ def _run_json_step(
             if decon_refs := step_deconstruct_references(j.store.directory.parent, step_id, genre_ids):
                 user_payload = {**user_payload, 'deconstruct_method_references': decon_refs}
 
+    from nw.context.briefing_compiler import should_use_natural_briefing
+    from nw.context.stage_briefings import compile_plan_briefing
+    use_natural = bool(step_id) and should_use_natural_briefing(calls.provider.name, calls.config, store=j.store)
+    user_content = compile_plan_briefing(step_id, user_payload) if use_natural else canonical(user_payload)
     frozen_request = (done or {}).get('input', {}).get('request')
     messages: list[dict[str, str]] = frozen_request['payload']['messages'] if frozen_request else [
         {'role': 'system', 'content': REFERENCE_READING + '\n' + prompt + _PLAN_KB_HINT},
-        {'role': 'user', 'content': canonical(user_payload)},
+        {'role': 'user', 'content': user_content},
     ]
 
     for lookup_round in range(max_kb_lookups + 1):

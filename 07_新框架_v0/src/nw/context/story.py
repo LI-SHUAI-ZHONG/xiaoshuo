@@ -336,10 +336,12 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         base_prompt += step_reading_prompt('draft_chapter')
     from nw.writer_kb import pre_draft_reference_pack
     kb_refs = pre_draft_reference_pack(store.directory.parent, card['body'], test_mode=store.test_mode)
-    from nw.production_methods.sources import step_method_references
+    from nw.production_methods.sources import step_deconstruct_references, step_method_references
     draft_genre_ids = reference_genre_ids(reference) if reference else []
     methods = step_method_references(store.directory.parent, 'draft_chapter', draft_genre_ids, limit=2)
-    kb_refs = [*kb_refs[:3], *methods] if methods else kb_refs
+    decon_mods = step_deconstruct_references(store.directory.parent, 'draft_chapter', draft_genre_ids, limit=1)
+    extra_corpus_refs = [*methods, *decon_mods]
+    kb_refs = [*kb_refs[:3], *extra_corpus_refs] if extra_corpus_refs else kb_refs
     if 'chapter_word_budget' in card['body'] and 'word_budget' in card['body']:
         from nw.length_plan import approved_length_budgets, chapter_progress
         progress = chapter_progress(store, scene_id, snapshot, approved_length_budgets(store, snapshot))
@@ -428,10 +430,11 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         from nw.chapter_break import WRITING
         base_prompt += ' ' + WRITING
     craft_guide_added = False
+    from nw.studio.craft_materials import design_genre_ids, writing_genre_guidance
+    active_genre_ids = (design_genre_ids(design) if design else []) or draft_genre_ids
+    if genre_note := writing_genre_guidance(active_genre_ids):
+        base_prompt += ' ' + genre_note
     if design:
-        from nw.studio.craft_materials import design_genre_ids, writing_genre_guidance
-        if genre_note := writing_genre_guidance(design_genre_ids(design)):
-            base_prompt += ' ' + genre_note
         session_stages = (design.get('work_session') or {}).get('stages') or ()
         if session_stages:
             from nw.materials.step_guard import build_continuity_ledger, format_writing_continuity_prompt
@@ -537,32 +540,51 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             optional_parts.insert(0, ('fact_ledger', fl_packet))
     except Exception:
         pass
-    if library_conn is not None:
+    auto_lib_conn = None
+    eff_library_conn = library_conn
+    if eff_library_conn is None:
+        lib_db_path = store.directory.parent / 'library' / 'library.db'
+        if lib_db_path.is_file():
+            try:
+                import sqlite3
+                auto_lib_conn = sqlite3.connect(f'file:{lib_db_path}?mode=ro', uri=True, timeout=5)
+                auto_lib_conn.row_factory = sqlite3.Row
+                eff_library_conn = auto_lib_conn
+            except Exception:
+                auto_lib_conn = None
+    try:
+        if eff_library_conn is not None:
+            try:
+                from nw.verified_excerpts import build_writer_verified_excerpts_packet
+                g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids
+                sf = infer_scene_function(scene_body_filtered, chapter_index=chapter.index, scene_index=scene.index)
+                vex_packet = build_writer_verified_excerpts_packet(eff_library_conn, type_tags=g_ids or None, scene_function=sf, limit=2)
+                if vex_packet:
+                    optional_parts.insert(0, ('verified_excerpts', vex_packet))
+            except Exception:
+                pass
         try:
-            from nw.verified_excerpts import build_writer_verified_excerpts_packet
+            from nw.author_memory import query_merged_author_memory
             g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids
-            sf = infer_scene_function(scene_body_filtered, chapter_index=chapter.index, scene_index=scene.index)
-            vex_packet = build_writer_verified_excerpts_packet(library_conn, type_tags=g_ids or None, scene_function=sf, limit=2)
-            if vex_packet:
-                optional_parts.insert(0, ('verified_excerpts', vex_packet))
+            book_mem = query_merged_author_memory(
+                eff_library_conn, store, genre_ids=g_ids or None, workflow_stage='writing',
+            )
+            if book_mem.get('lines'):
+                optional_parts.insert(0, ('author_memory', {
+                    'lines': book_mem['lines'],
+                    'bytes_used': book_mem['bytes_used'],
+                    'byte_budget': book_mem['byte_budget'],
+                    'omitted_ids': book_mem['omitted_ids'],
+                    'omission_notice': book_mem['omission_notice'],
+                }))
         except Exception:
             pass
-    try:
-        from nw.author_memory import query_merged_author_memory
-        g_ids = list((book_voice_spec or {}).get('genre_ids') or ())
-        book_mem = query_merged_author_memory(
-            library_conn, store, genre_ids=g_ids or None, workflow_stage='writing',
-        )
-        if book_mem.get('lines'):
-            optional_parts.insert(0, ('author_memory', {
-                'lines': book_mem['lines'],
-                'bytes_used': book_mem['bytes_used'],
-                'byte_budget': book_mem['byte_budget'],
-                'omitted_ids': book_mem['omitted_ids'],
-                'omission_notice': book_mem['omission_notice'],
-            }))
-    except Exception:
-        pass
+    finally:
+        if auto_lib_conn is not None:
+            try:
+                auto_lib_conn.close()
+            except Exception:
+                pass
     if scene_beat_hint is not None:
         optional_parts.insert(0, ('scene_beat', scene_beat_hint))
     if voice_packet is not None:

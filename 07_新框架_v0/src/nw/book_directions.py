@@ -233,14 +233,20 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
     else:
         package, messages = _structured_direction_messages(j, asdict(brief))
         prompt_version = 'book-direction-shortlist-v1'
+    from nw.context.briefing_compiler import should_use_natural_briefing
+    from nw.context.stage_briefings import compile_direction_briefing, format_project_card_prose
+    use_natural = should_use_natural_briefing(calls.provider.name, calls.config, store=store)
     if reference := project_card_reference(store):
         package['project_card_reference'] = reference
         if prompt_version == BOOK_DIRECTION_TEXT_VERSION:
             from nw.step_materials_reader import step_reading_prompt
             messages[0]['content'] += step_reading_prompt('book_outline')
-            messages.insert(1, {'role': 'user', 'content': canonical({'project_card_reference': reference})})
+            ref_msg = format_project_card_prose(reference) if use_natural else canonical({'project_card_reference': reference})
+            messages.insert(1, {'role': 'user', 'content': ref_msg})
         else:
-            messages[-1]['content'] = canonical(package)
+            messages[-1]['content'] = compile_direction_briefing(package) if use_natural else canonical(package)
+    elif prompt_version != BOOK_DIRECTION_TEXT_VERSION and use_natural:
+        messages[-1]['content'] = compile_direction_briefing(package)
     params, _ = prepare_call(store, j.id, calls.provider.name, calls.config.params, messages,
                              context_window_tokens=calls.config.context_window_tokens)
     ident = call_id(j.id, key, 1)

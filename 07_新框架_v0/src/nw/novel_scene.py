@@ -74,7 +74,11 @@ def _inputs(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...]) -> 
             disclosure_order=work.disclosure, predecessor_drafts=work.predecessor_drafts,
             dependency_refs=work.dependency_refs, candidate_delta_refs=chain, candidate_projection_sha256=digest,
             selection=work.selection, novel_job_id=j.id, material_design_sha256=work.material_design_sha256)
-        genre_ids = design_genre_ids(scene_materials(j.store, scene))
+        from nw.project_card import project_card_reference, reference_genre_ids
+        genre_ids = (
+            design_genre_ids(scene_materials(j.store, scene))
+            or reference_genre_ids(project_card_reference(j.store) or {})
+        )
         material_prompts = {} if j.store.require_project_card else {
             'writing_material': WRITING_MATERIAL, 'review_material': REVIEW_MATERIAL,
         }
@@ -146,19 +150,22 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
             for item in rev_mats:
                 lines.append(f'- 【{item["key"]}】{item["excerpt"]}')
             pre_review_note = (pre_review_note + '\n' + '\n'.join(lines)).strip()
+    from nw.context.briefing_compiler import should_use_natural_briefing
+    stage_calls = calls.for_stage(purpose)
+    use_natural = should_use_natural_briefing(stage_calls.provider.name, stage_calls.config, store=calls.journal.store)
     messages, version = draft_messages(package, purpose, draft, review, contract, material,
                                        frozen.get('writing_source_keys', ()), length_feedback,
                                        genre_ids=frozen.get('genre_ids'),
                                        craft_specs=live_specs,
                                        pre_review_note=pre_review_note,
-                                       revision_diff_note=revision_diff_note)
+                                       revision_diff_note=revision_diff_note,
+                                       use_natural_briefing=use_natural)
     dependencies = [*frozen['manifest']['dependency_refs'], asdict(draft_ref(draft))]
     if contract and 'comparison' in contract and contract['comparison']['ref'] not in dependencies:
         dependencies.append(contract['comparison']['ref'])
     for check in contract['checks'] if contract else ():
         if 'character_card' in check and check['character_card']['ref'] not in dependencies:
             dependencies.append(check['character_card']['ref'])
-    stage_calls = calls.for_stage(purpose)
     manifest = {**frozen['manifest'], 'purpose': purpose, 'settings': _settings(stage_calls, version, messages),
                 'dependency_refs': dependencies}
     return {'manifest': manifest, 'messages': messages, 'package': package,

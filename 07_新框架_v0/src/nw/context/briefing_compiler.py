@@ -208,6 +208,14 @@ def compile_writer_briefing(
             for b in scene_data['plot_beats'][:6]:
                 if str(b or '').strip():
                     s1.append(f'  · {str(b).strip()[:180]}')
+        director_parts = [
+            f"把「{_format_value(scene_data.get('conflict'), 90)}」当场演透" if scene_data.get('conflict') else '',
+            f"落到「{_format_value(scene_data.get('choice'), 90)}」的真实代价上" if scene_data.get('choice') else '',
+            f"情绪按「{_format_value(scene_data.get('emotional_arc'), 70)}」递进" if scene_data.get('emotional_arc') else '',
+        ]
+        director_cue = '，'.join(p for p in director_parts if p)
+        if director_cue:
+            s1.append(f'- 本场导演提示：{director_cue}；具体动作与对白在现场自然生长，不提前剧透未揭底牌。')
         if isinstance(scene_data.get('character_goals'), dict) and scene_data['character_goals']:
             for actor, goal in scene_data['character_goals'].items():
                 s1.append(f'- {_human_entity_label(actor, name_map)}当下意图：{_format_value(goal, 180)}')
@@ -496,8 +504,8 @@ def compile_writer_briefing(
 
     reference = ''
     if project_card_data:
-        reference = ('【本书项目卡】\n' + project_card_data['instruction'] + '\n'
-                     + json.dumps(project_card_data['card'], ensure_ascii=False, separators=(',', ':')) + '\n\n')
+        from nw.context.stage_briefings import format_project_card_prose
+        reference = format_project_card_prose(project_card_data) + '\n\n'
     sections = [s1, s2, s3, s4, s5, s6]
     rendered = '\n\n'.join('\n'.join(sec) for sec in sections if len(sec) > 1 or sec is s1)
     if char_limit and len(reference) + len(rendered) > char_limit:

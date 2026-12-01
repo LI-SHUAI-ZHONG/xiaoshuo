@@ -184,7 +184,7 @@ def step_method_references(workspace: Path, stage: str, types: list[str], *, lim
 
 def step_deconstruct_references(workspace: Path, stage: str, types: list[str], *, limit: int = 2) -> list[dict]:
     """Surface plot-free reusable emotion modules, rhythm loops, and Xingyue patterns from book_deconstruct_artifacts."""
-    if stage not in ('book_outline', 'volume_outline', 'chapter_card', 'review_and_update'):
+    if stage not in ('book_outline', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'):
         return []
     reader = MethodReader(workspace)
     if not reader.db_path.is_file():
@@ -260,6 +260,21 @@ def step_deconstruct_references(workspace: Path, stage: str, types: list[str], *
                                         'source_file': '拆解情绪与节奏库'})
                             if len(out) >= limit:
                                 return out
+                elif stage == 'draft_chapter':
+                    for em in modules[:2]:
+                        if not isinstance(em, dict) or not em.get('name'):
+                            continue
+                        chain = str(em.get('emotion_chain') or '').strip()
+                        unit = str(em.get('dramatic_unit') or '').strip()
+                        want = str(em.get('reader_want') or '').strip()
+                        fail = str(em.get('failure_conditions') or '').strip()
+                        excerpt = f'读者情绪期待：{want}。情绪拉扯链：{chain}。可演出戏剧单元：{unit}。'
+                        if fail:
+                            excerpt += f' 避免翻车：{fail}。'
+                        out.append({'key': f"拆书情绪模块·{em['name']}", 'profile': 'deconstruct_module',
+                                    'excerpt': excerpt[:380], 'source_file': '拆解情绪与节奏库'})
+                        if len(out) >= limit:
+                            return out
                 elif stage == 'review_and_update':
                     if xy.get('pacing_diagnoses'):
                         notes = [str(p.get('note') or '')[:80] for p in xy['pacing_diagnoses'][:2] if isinstance(p, dict) and p.get('note')]

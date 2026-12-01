@@ -76,18 +76,22 @@ class SceneCapacity:
         )
         writing_messages = [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': user_body}]
         report = {'write': self._fit('write', writing_messages, 0, 0)}
+        review_rt = self.runtimes['review']
+        use_nat_review = should_use_natural_briefing(review_rt.provider.name, review_rt.config, store=review_rt.journal.store)
         review, _ = draft_messages(package, 'review', self.draft_shape, None, self.contract, REVIEW_MATERIAL, keys,
-                                   self.feedback_shape, genre_ids=self.genre_ids)
+                                   self.feedback_shape, genre_ids=self.genre_ids, use_natural_briefing=use_nat_review)
         report['review'] = self._fit('review', review, prose_chars, 3 * prose_chars)
         if 'revise' in self.runtimes:
+            revise_rt = self.runtimes['revise']
+            use_nat_revise = should_use_natural_briefing(revise_rt.provider.name, revise_rt.config, store=revise_rt.journal.store)
             revise, _ = draft_messages(package, 'revise', self.draft_shape, {}, None, WRITING_MATERIAL, keys,
-                                       self.feedback_shape, genre_ids=self.genre_ids)
+                                       self.feedback_shape, genre_ids=self.genre_ids, use_natural_briefing=use_nat_revise)
             review_chars = self.caps['review']
             report['revise'] = self._fit('revise', revise, prose_chars + review_chars, 3 * (prose_chars + review_chars))
             if self.prior:
                 # A manual revision can start with an actual, much longer old draft.
                 actual, _ = draft_messages(package, 'revise', self.prior, {}, None, WRITING_MATERIAL, keys,
-                                           genre_ids=self.genre_ids)
+                                           genre_ids=self.genre_ids, use_natural_briefing=use_nat_revise)
                 report['initial_revision'] = self._fit('revise', actual, 0, 0)
         return {'stages': report, 'reserved_draft_chars': prose_chars,
                 'draft_estimate_basis': basis,
