@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "content_sha256": "883aa2d5368a646a74709a1dc6499a2671ac18e0cfe726603e74db9b72f1b07d",
+  "content_sha256": "cd1c56147fc805e7ce4f032905d97704df37ee67f397200f9bc18590d377f4b2",
   "entries": [
     {
       "path": "library/corpus_calls/0c9b88f1757f4024a5b10a75e5fe0125/00001.input.json",
@@ -93,6 +93,26 @@
       "sha256": "b980d318d2b471df934ae33d74e354c4d0c369bfccc9b36a369891ba122d4a76"
     },
     {
+      "path": "library/corpus_calls/0c9b88f1757f4024a5b10a75e5fe0125/00010.input.json",
+      "bytes": 21643,
+      "sha256": "3104355a706042823afc469ad360516f8aa77db96f8ee58814781a508fc84186"
+    },
+    {
+      "path": "library/corpus_calls/0c9b88f1757f4024a5b10a75e5fe0125/00010.output.json",
+      "bytes": 293,
+      "sha256": "d7c2066256432b31d66d5110f1bfa8a647c5f56078a6f2827404dc87fbe222a7"
+    },
+    {
+      "path": "library/corpus_calls/0c9b88f1757f4024a5b10a75e5fe0125/00011.input.json",
+      "bytes": 21643,
+      "sha256": "8ca123ec93b60d7b03912e501102eeee6a05b20bc21c8cecd58485734a662a01"
+    },
+    {
+      "path": "library/corpus_calls/0c9b88f1757f4024a5b10a75e5fe0125/00011.output.json",
+      "bytes": 293,
+      "sha256": "d7c2066256432b31d66d5110f1bfa8a647c5f56078a6f2827404dc87fbe222a7"
+    },
+    {
       "path": "library/corpus_calls/0e9af6db4cb24c9b852301b149b3253e/00001.input.json",
       "bytes": 13398,
       "sha256": "e5ebc3f5f9f8e926a2be75a048c7faeeb8387d991af0032a3cbddd52258d1a8a"
@@ -159,16 +179,46 @@
     },
     {
       "path": "library/library.db",
-      "bytes": 696320,
-      "sha256": "8d876424e51df6244a4824c1fd3ac5718a27357cfecef9b7a529df8461179195"
+      "bytes": 6070272,
+      "sha256": "509ecd24fc0e20a3fc9ab153bb40055d5e1c2cde8eb0ff1f572de5548931e556"
+    },
+    {
+      "path": "novel-07a94c60225b/cast_spec.json",
+      "bytes": 4315,
+      "sha256": "66923c9bdde401e2b96518bbebc60b031ffa9d91807a2e723440979819c775fd"
+    },
+    {
+      "path": "novel-07a94c60225b/nw.db",
+      "bytes": 589824,
+      "sha256": "28b510150f27af335282c111efa2897efe5f9cdfb2dcdbb72bf33eff70bfe927"
+    },
+    {
+      "path": "novel-07a94c60225b/plot_pacing_spec.json",
+      "bytes": 6573,
+      "sha256": "1c74fb4de5b28c7655c41234036119592ca831ed0a6aa58f434625de3884f098"
+    },
+    {
+      "path": "novel-07a94c60225b/voice_spec.json",
+      "bytes": 4979,
+      "sha256": "e513fcc451812fd8a44b49bbc8c164ce76a68348aad7b6e90b7cc3aa07e1fe0b"
+    },
+    {
+      "path": "novel-07a94c60225b/world_spec.json",
+      "bytes": 4019,
+      "sha256": "608071092b89b243d868c709e36ae07582d72949310da2c2407d02402f72e0b3"
+    },
+    {
+      "path": "novel-07a94c60225b/成品/project_card.json",
+      "bytes": 2870,
+      "sha256": "822c762632607a83930c93b06a25c2d9acc16fa41ec04872d40270c5071fa0bd"
     }
   ],
-  "archive_sha256": "767b3f1cd626eaad07edcdd554446c1250b3a810650e04c8c3fd78ec8c8b8618",
+  "archive_sha256": "199c7ebfa76b00bbe0e2b649b4cbf5d7938d37e6387a289cf341acf0c321f0d1",
   "parts": [
     {
       "path": "runtime.zip.part001",
-      "bytes": 945513,
-      "sha256": "767b3f1cd626eaad07edcdd554446c1250b3a810650e04c8c3fd78ec8c8b8618"
+      "bytes": 2927910,
+      "sha256": "199c7ebfa76b00bbe0e2b649b4cbf5d7938d37e6387a289cf341acf0c321f0d1"
     }
   ]
 }
