@@ -97,13 +97,19 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
       ['source','导入原文']];
     if(!tabs.some(([id])=>id===tab))tab='overview';
     ctx.content.innerHTML=`<div class="page"><div class="page-heading"><div><div class="eyebrow">${editTools?'结构记录':'小说拆解资料'}</div><h1>${esc(book.title)}</h1></div>
-      <div class="row wrap"><a class="secondary" href="#/staging/${enc(book.id)}?view=jobs">拆解任务</a><a class="secondary" href="${back}">返回小说拆解资料列表</a></div></div>
+      <div class="row wrap">${canStart&&!record.derived_methods.length?'<button class="button" id="startTargetedFromMaterials">开始精准拆解</button>':''}<a class="secondary" href="#/staging/${enc(book.id)}?view=jobs">拆解任务</a><a class="secondary" href="${back}">返回小说拆解资料列表</a></div></div>
       ${record.initialized?`<div class="row wrap corpus-toolbar"><span class="tag">${esc(catalog.source_extents[record.body.source_extent.status])}</span>
         <span class="muted">${record.body.events.length} 个事件 · ${record.body.threads.length} 条拆解观察 · ${record.body.links.length} 条关系</span>
         <label>结构版本 <select id="corpusVersion" aria-label="拆解版本">${record.history.map(v=>`<option value="${v.version}" ${v.version===record.version?'selected':''}>版本 ${v.version}</option>`).join('')}</select></label></div>`:''}
       ${record.status==='source_unavailable'?'<p class="notice warning">原文来源当前不可用，以下为已保存记录。</p>':''}
       <div class="tabs corpus-tabs">${tabs.map(([id,name])=>`<button data-corpus-tab="${id}" class="${tab===id?'active':''}">${name}</button>`).join('')}</div>
       <div id="corpusSection"></div></div>`;
+    $('#startTargetedFromMaterials')?.addEventListener('click',()=>{
+      const request=book.confirmed_types?.length?Promise.resolve([]):api.get('/genres',ctx.signal).then(data=>data.genres);
+      request.then(genres=>{
+        if(ctx.alive())openCorpusRun({book,record,catalog:latestCatalog,reload:()=>{location.hash=`#/staging/${enc(book.id)}?view=jobs`;},kind:'targeted',genres});
+      }).catch(fail);
+    });
     $$('[data-corpus-tab]').forEach(b=>b.onclick=()=>{
       tab=b.dataset.corpusTab;page=0;search='';unitFilter='';domainFilter='';
       paintSection();$$('[data-corpus-tab]').forEach(t=>t.classList.toggle('active',t===b));
@@ -343,12 +349,16 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
     const chars=ranges=>{const merged=[];for(const r of [...(ranges||[])].sort((a,b)=>a.start-b.start)){if(merged.length&&r.start<=merged.at(-1).end)merged.at(-1).end=Math.max(r.end,merged.at(-1).end);else merged.push({start:r.start,end:r.end});}return merged.reduce((n,r)=>n+r.end-r.start,0);};
     const kindLabel=k=>k==='targeted'?'精准步骤拆解':k==='methods'?'方法提炼':'全书图谱拆解';
     const publishedCount=Array.isArray(job.progress?.published_methods)?job.progress.published_methods.length:0;
+    const skippedList=Array.isArray(job.progress?.skipped_methods)?job.progress.skipped_methods:[];
+    const xingyueCount=Number(job.progress?.xingyue_notes_count||0);
     const fpMap=job.progress?.published_craft_fingerprints||{};
     const fpEntries=Object.values(fpMap).filter(Boolean);
     const fpSummary=fpEntries.length?` · <strong>已收录 ${fpEntries.length} 项脱剧情基座指纹</strong>（${fpEntries.map(f=>esc(f.title)).join(' / ')}）`:(job.progress?.published_voice_fingerprint?` · <strong>已收录语感指纹</strong>（${esc(job.progress.published_voice_fingerprint.title)}）`:'');
+    const xySummary=xingyueCount?` · 局面位移/信息差/慢段/伏笔证据 ${xingyueCount} 条`:'';
+    const skipNotice=skippedList.length?`<p class="notice warning">有 ${skippedList.length} 条候选方法未通过下游合同复核：${skippedList.slice(0,3).map(s=>`${esc(s.title||'未命名')}（${esc(s.reason||'合同未通过')}）`).join('；')}</p>`:'';
     $('#corpusJobPanel').innerHTML=`<section class="card corpus-job"><div class="row spread wrap"><h3>${kindLabel(job.kind)} · ${phaseName[job.phase]||job.phase} · ${jobState[job.status]||job.status}${job.control==='pause'?' · 当前调用后暂停':''}</h3><select id="chooseCorpusJob" aria-label="选择拆解任务">${jobs.map(j=>`<option value="${esc(j.id)}" ${j.id===shownJob?'selected':''}>${kindLabel(j.kind)} · ${jobState[j.status]} · ${esc(j.created_at)}</option>`).join('')}</select></div>
-      <p class="muted">任务规格 v${esc(job.structure_schema_version)} · 调用 ${job.calls_used} / 上限 ${job.options.max_calls} · 已读 ${chars(coverage.survey_ranges)} 字符${publishedCount?` · <strong>已直接核验入库 ${publishedCount} 条方法</strong>`:''}${fpSummary}</p>
-      ${job.error?`<p class="error">${esc(job.error)}</p>`:''}<div class="row wrap">${job.status==='running'?'<button class="secondary" id="pauseCorpusJob">当前调用后暂停</button>':''}${['paused','failed'].includes(job.status)?'<button class="button" id="resumeCorpusJob">续接 / 重试</button>':''}${['pending','running','paused','failed'].includes(job.status)?'<button class="ghost" id="cancelCorpusJob">取消此任务（保留记录）</button>':''}${publishedCount?'<a class="button" href="#/kb/items">查看已入库方法</a>':''}<button class="ghost" id="corpusCallList">查看逐次调用记录</button></div></section>`;
+      <p class="muted">任务规格 v${esc(job.structure_schema_version)} · 调用 ${job.calls_used} / 上限 ${job.options.max_calls} · 已读 ${chars(coverage.survey_ranges)} 字符${publishedCount?` · <strong>已直接核验入库 ${publishedCount} 条方法</strong>`:''}${fpSummary}${xySummary}</p>
+      ${skipNotice}${job.error?`<p class="error">${esc(job.error)}</p>`:''}<div class="row wrap">${job.status==='running'?'<button class="secondary" id="pauseCorpusJob">当前调用后暂停</button>':''}${['paused','failed'].includes(job.status)?'<button class="button" id="resumeCorpusJob">续接 / 重试</button>':''}${['pending','running','paused','failed'].includes(job.status)?'<button class="ghost" id="cancelCorpusJob">取消此任务（保留记录）</button>':''}${publishedCount?'<a class="button" href="#/kb/items">查看已入库方法</a>':''}<button class="ghost" id="corpusCallList">查看逐次调用记录</button></div></section>`;
     $('#chooseCorpusJob').onchange=e=>{shownJob=e.target.value;paintJobs().catch(fail);};
     for(const action of ['pause','cancel'])$(`#${action}CorpusJob`)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{await api.post(root+'/jobs/'+enc(job.id),{action});await load();}));
     $('#resumeCorpusJob')?.addEventListener('click',()=>openCorpusResume({book,job,reload:load}));

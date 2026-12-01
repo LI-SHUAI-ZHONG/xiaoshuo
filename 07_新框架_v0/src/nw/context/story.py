@@ -336,10 +336,10 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         base_prompt += step_reading_prompt('draft_chapter')
     from nw.writer_kb import pre_draft_reference_pack
     kb_refs = pre_draft_reference_pack(store.directory.parent, card['body'], test_mode=store.test_mode)
-    if reference:
-        from nw.production_methods.sources import step_method_references
-        methods = step_method_references(store.directory.parent, 'draft_chapter', reference_genre_ids(reference), limit=1)
-        kb_refs = [*kb_refs[:3], *methods] if methods else kb_refs
+    from nw.production_methods.sources import step_method_references
+    draft_genre_ids = reference_genre_ids(reference) if reference else []
+    methods = step_method_references(store.directory.parent, 'draft_chapter', draft_genre_ids, limit=2)
+    kb_refs = [*kb_refs[:3], *methods] if methods else kb_refs
     if 'chapter_word_budget' in card['body'] and 'word_budget' in card['body']:
         from nw.length_plan import approved_length_budgets, chapter_progress
         progress = chapter_progress(store, scene_id, snapshot, approved_length_budgets(store, snapshot))
@@ -540,7 +540,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     if library_conn is not None:
         try:
             from nw.verified_excerpts import build_writer_verified_excerpts_packet
-            g_ids = list((book_voice_spec or {}).get('genre_ids') or ())
+            g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids
             sf = infer_scene_function(scene_body_filtered, chapter_index=chapter.index, scene_index=scene.index)
             vex_packet = build_writer_verified_excerpts_packet(library_conn, type_tags=g_ids or None, scene_function=sf, limit=2)
             if vex_packet:

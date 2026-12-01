@@ -294,7 +294,13 @@ class ProductionRoutes:
         elif len(segs) == 3 and segs[0] == 'staging':
             if segs[2] == 'anatomy':
                 if body.get('use_llm'):
+                    from dataclasses import replace as _dc_replace
+                    from nw.config import make_provider as _make_provider
+                    from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
                     cfg, prov = app._runtime()
+                    if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
+                        cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
+                        prov = _make_provider(cfg)
                     data = lib.run_book_anatomy(segs[1], body, provider=prov, model=cfg.model, params=dict(cfg.params))
                 else:
                     data = lib.run_book_anatomy(segs[1], body)

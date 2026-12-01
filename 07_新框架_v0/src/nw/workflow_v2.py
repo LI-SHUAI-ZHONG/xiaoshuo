@@ -170,11 +170,19 @@ def _run_json_step(
     base_manifest_id = f'sixstep:{call_id(j.id, step_key, 1)}'
     if j.store.connection.execute('SELECT 1 FROM input_manifests WHERE id=?', (base_manifest_id,)).fetchone():
         _, user_payload = read_input_manifest(j.store, base_manifest_id)
-    elif reference := project_card_reference(j.store):
-        user_payload = {**user_payload, 'project_card_reference': reference}
-        from nw.production_methods.sources import step_method_references
-        if methods := step_method_references(j.store.directory.parent, step_id, reference_genre_ids(reference)):
-            user_payload['corpus_method_references'] = methods
+    else:
+        reference = project_card_reference(j.store)
+        if reference:
+            user_payload = {**user_payload, 'project_card_reference': reference}
+        genre_ids = reference_genre_ids(reference) if reference else []
+        if not genre_ids:
+            genre_ids = list(_wizard_prefs(j).get('genre_ids') or ())
+        if step_id:
+            from nw.production_methods.sources import step_deconstruct_references, step_method_references
+            if methods := step_method_references(j.store.directory.parent, step_id, genre_ids):
+                user_payload = {**user_payload, 'corpus_method_references': methods}
+            if decon_refs := step_deconstruct_references(j.store.directory.parent, step_id, genre_ids):
+                user_payload = {**user_payload, 'deconstruct_method_references': decon_refs}
 
     frozen_request = (done or {}).get('input', {}).get('request')
     messages: list[dict[str, str]] = frozen_request['payload']['messages'] if frozen_request else [

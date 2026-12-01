@@ -1219,6 +1219,195 @@ class SixStepWorkflowTests(unittest.TestCase):
             self.assertEqual(sig_ch['serial_health_corrections'], ['第4章节奏偏缓，建议拉升冲突'])
             self.assertEqual(sig_ch['adopted_forecast_plan']['label'], '暗线提前暴露')
 
+    def test_targeted_decomposition_xingyue_and_full_six_step_downstream(self) -> None:
+        from types import SimpleNamespace
+        from nw.llm.base import GenResult
+        from nw.production_methods.sources import step_deconstruct_references, step_method_references
+        from nw.studio.corpus_direct import DEFAULT_TRACK_IDS, classify_story_units, run_targeted_job
+        from nw.studio.downstream_handoff import audit_downstream_handoff
+        from nw.studio.library import LibraryService
+
+        ch1_quote_world = '凡入内堂测骨者，须在三日内交足灵石押金，否则逐出师门并追回旧债。'
+        ch1_quote_char = '林川垂下眼帘，没有反驳师兄的讥讽，只是把袖中残页按得更紧。'
+        ch1_quote_plot = '测骨碑骤然裂开一道细纹，执事脸色大变，当场下令封锁前后院门。'
+        ch1_quote_prose = '院外骤雨打在瓦檐上，众人的笑声戛然而止，只剩火盆里炭块噼啪作响。'
+        long_author_note = '新书上线啦！' + ('感谢各位书友一路支持，本书筹备半年，更新稳定，欢迎收藏追读投推荐票！' * 35)
+        novel_text = (
+            '书籍信息\n书名：测骨测试录\n作者：测试\n连载状态：连载中\n书籍 ID：99999\n\n【简介】\n一段简介。\n\n'
+            f'第0章 新书感言\n{long_author_note}\n\n'
+            f'第1章 雷火试骨\n清晨雾气未散。{ch1_quote_world}{ch1_quote_char}随后广场钟声三响。'
+            f'{ch1_quote_plot}{ch1_quote_prose}“今日之事，谁也不准外传。”执事冷声道。\n\n'
+            '第2章 暗室问询\n次日午后，林川被传召到偏殿，长老出示了半枚旧印，追问昨夜测骨碑骤然开裂的真实来由。'
+            '林川察觉对方并不知晓袖中残页的下落，顺势借门规反问当年旧案为何被封存。'
+            '偏殿外雨声淅沥，长老眸光微沉，最终暂压疑心，只命他十日后在大比当众再测一次，若仍无凭据便按私毁宗器论处。\n'
+        )
+
+        class _TargetedFakeProvider:
+            name = 'fake_targeted_test'
+
+            def generate(self, messages: list[dict], **kwargs) -> GenResult:
+                sys_txt = messages[0]['content']
+                if '参考书精准拆解员' in sys_txt:
+                    payload = {
+                        'chapter_summary': '主角测骨受限却意外引发测骨碑裂纹，引出高层封锁与追查。',
+                        'situation_shift': {
+                            'before': '主角因资源门槛濒临被逐出师门',
+                            'trigger_choice': '隐忍不辩并按规参加测骨',
+                            'after': '碑裂异变令执事封锁院门并改态警惕',
+                            'next_question': '碑裂真相是什么、长老会如何追究',
+                        },
+                        'info_flow': {
+                            'info_item': '测骨碑对残页气息产生异常裂纹',
+                            'asymmetry': '主角知残页关联、执事只见碑裂、读者知双方各自隐瞒',
+                            'transfer_event': '执事因怕失责封门盘查并无意透露禁令',
+                            'decision_change': '主角决定藏起残页改走暗中核查路线',
+                        },
+                        'pacing_diagnosis': '开篇直接从测骨危机切入无拖沓铺垫，雨声停顿段承担情绪蓄压任务。',
+                        'foreshadow_clues': [
+                            {'carrier': '袖中残页', 'now_function': '解释主角隐忍不退的底气', 'payoff_condition': '后续大比或旧案复核时验证来历', 'status': 'pending'},
+                        ],
+                        'key_characters': [
+                            {'name': '林川', 'role': '隐忍查案的受限视角主角', 'quote': ch1_quote_char},
+                        ],
+                        'observations': [
+                            {
+                                'track': 'genre_world_rules', 'title': '资源期限规则绑定生存淘汰门槛',
+                                'what_happened': '入堂测骨须三日内交押金否则逐出追债', 'function_effect': '立刻压出紧迫行动期限',
+                                'reusable_pattern': '把核心资格门槛与明确期限和惩罚绑定，逼主角当下行动', 'boundary': '适用于强升级压迫开篇',
+                                'quotes': [ch1_quote_world],
+                            },
+                            {
+                                'track': 'character_conflict', 'title': '以退为进隐藏底牌外化人物定力',
+                                'what_happened': '主角面对讥讽垂眼按紧残页不口头争辩', 'function_effect': '用动作显性格并埋下反差期待',
+                                'reusable_pattern': '面对质疑不喊口号，用受限视角下的克制动作暗示另有后手', 'boundary': '不适用于冲动直球型主角',
+                                'quotes': [ch1_quote_char],
+                            },
+                            {
+                                'track': 'opening_plot_hooks', 'title': '小测试异变转入高层封锁留章尾钩',
+                                'what_happened': '测骨碑裂纹促使执事封锁院门', 'function_effect': '兑现开篇异常并立刻抬升下章阻力',
+                                'reusable_pattern': '让一次可见小考验先兑现局部异变，再用权威介入把局势推入下一阶段风险', 'boundary': '需在后续章节承接盘查后果',
+                                'quotes': [ch1_quote_plot],
+                            },
+                            {
+                                'track': 'scene_prose_craft', 'title': '环境声响反差替代抽象紧张说明',
+                                'what_happened': '笑声戛然而止只剩雨声和炭块噼啪声', 'function_effect': '让读者直观感到现场凝固压力',
+                                'reusable_pattern': '写突转冷场时不写“气氛很紧张”，改写人群声响骤停与细小环境声突显', 'boundary': '适用于冲突骤变节点',
+                                'quotes': [ch1_quote_prose],
+                            },
+                        ],
+                        'world_signals': {'card_function': 'rule_limit', 'premise_law': '资格检测绑定押金与期限惩罚', 'quote': ch1_quote_world},
+                        'cast_signals': {'card_function': 'protagonist_arc', 'protagonist_drive': '隐忍蓄势不口头争锋', 'quote': ch1_quote_char},
+                        'plot_signals': {'plan_function': 'golden_three', 'drive_loop': '规则施压→小测试异变→权威封锁', 'quote': ch1_quote_plot},
+                        'voice_signals': {'scene_function': 'confrontation', 'cadence': '短句切停突出冷场压迫', 'quote': ch1_quote_prose},
+                    }
+                    return GenResult(json.dumps(payload, ensure_ascii=False), 'complete', {}, 'req-ex', {})
+
+                # Synthesis call: cover ALL 6 workflow steps!
+                synth = {
+                    'book_overview': {
+                        'central_question': '主角如何在资源期限压迫下借异变破局',
+                        'mainline': '规则倒逼→小验证异变→权威追查→反制升级',
+                        'character_arcs': '隐忍主角借信息差扭转弱势处境',
+                        'information_payoffs': '每章先给可见异变再借配角反应抛新问题',
+                        'structure': '紧迫切入、轻重交替、章尾留问',
+                    },
+                    'methods': [
+                        {'track': 'opening_plot_hooks', 'task': 'main_plot', 'title': '首场冲突验卖点并挂钩核心危机', 'obs_ids': ['O003'],
+                         'applicability': ['玄幻开篇书纲'], 'non_applicability': ['纯慢热日常'],
+                         'operation': '书纲首场直接用可观察的资格检测触发异常卖点，并把权威介入写成后续主线阻力。',
+                         'output_desc': '带首场冲突与后果递进的书纲转折', 'acceptance_check': '书纲前段即出现卖点介入现实冲突', 'evidence_required': '首场冲突与局势位移'},
+                        {'track': 'genre_world_rules', 'task': 'world_rules', 'title': '资格门槛绑定明确期限与追责代价', 'obs_ids': ['O001'],
+                         'applicability': ['玄幻升级流世界卡'], 'non_applicability': ['无资源竞争题材'],
+                         'operation': '世界卡写清进入门槛、时间期限与违约后果，让规则在首场行动中直接可见生效。',
+                         'output_desc': '含规则条件与淘汰代价的世界卡', 'acceptance_check': '正文通过人物受限动作呈现规则代价', 'evidence_required': '规则期限与违约后果引文'},
+                        {'track': 'opening_plot_hooks', 'task': 'volume_outline', 'title': '阶段小兑现长出更高层级新阻力', 'obs_ids': ['O003'],
+                         'applicability': ['长篇分卷节奏规划'], 'non_applicability': ['单章微小说'],
+                         'operation': '卷纲把每次小考验兑现后的局面变化写成下一轮追查或更高阶阻力的起点，并在缓冲段安排信息试探任务。',
+                         'output_desc': '含后果递进与缓冲任务的卷纲节奏表', 'acceptance_check': '相邻阶段间具备明确因果推进', 'evidence_required': '兑现后引出新风险的因果句'},
+                        {'track': 'opening_plot_hooks', 'task': 'hook', 'title': '章尾兑现异变并借权威反应留追问', 'obs_ids': ['O003'],
+                         'applicability': ['黄金三章章尾卡点'], 'non_applicability': ['完结收束章'],
+                         'operation': '章卡先落实本章可见异变，再借旁人或权威方的紧急处置改写局势，留下下章必须应对的新问题。',
+                         'output_desc': '带局部兑现与追读悬念的章节钩子', 'acceptance_check': '章尾留下可接续的行动问题', 'evidence_required': '章尾异变与封锁动作'},
+                        {'track': 'scene_prose_craft', 'task': 'narration', 'title': '环境声响骤停外化受限视角冷场压力', 'obs_ids': ['O004'],
+                         'applicability': ['受限视角对抗场'], 'non_applicability': ['全知旁白概述'],
+                         'operation': '正文在冲突骤变处删去“气氛紧张”等抽象词，改写人群声响戛然而止与细小环境声响形成感官反差。',
+                         'output_desc': '具象听觉与动作反应段落', 'acceptance_check': '正文以感官动作呈现压迫感而非抽象总结', 'evidence_required': '环境声响与人群反应原句'},
+                        {'track': 'scene_prose_craft', 'task': 'method_binding', 'title': '审稿逐段排查无变化慢段与抽象解说', 'obs_ids': ['O004'],
+                         'applicability': ['正文章节审稿与修改'], 'non_applicability': ['大纲阶段'],
+                         'operation': '审稿定位相邻段落是否重复同一情绪且无新信息或阻碍，优先给出压缩或替换为感官/环境阻力的最小可行改法。',
+                         'output_desc': '可定位到句段的审稿修改意见', 'acceptance_check': '修改意见明确问题句段、保留功能与最小改法', 'evidence_required': '修改前后对比段'},
+                    ],
+                }
+                return GenResult(json.dumps(synth, ensure_ascii=False), 'complete', {}, 'req-syn', {})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            lib = LibraryService(ws)
+            imported = lib.import_book({'filename': '测骨测试录.txt', 'text': novel_text}, queue_for_decomposition=True)
+            book_id = imported['id']
+            corpus = lib.get_corpus(book_id)
+            story_units, paratext_units = classify_story_units(corpus['body']['units'], novel_text)
+            # Must skip BOTH metadata AND the 1,200+ char "第0章 新书感言"!
+            self.assertEqual([u['title'] for u in story_units], ['第1章 雷火试骨', '第2章 暗室问询'])
+            self.assertTrue(any('新书感言' in u['title'] for u in paratext_units))
+
+            # Execute full targeted decomposition job synchronously
+            cfg = SimpleNamespace(provider='fake_targeted_test', model='fake-model', base_url='http://local', params={}, timeout=300.0)
+            prov = _TargetedFakeProvider()
+            lib._corpus_runtime = lambda: (cfg, prov)
+            # Insert job via start_corpus_job options but run synchronously via run_targeted_job
+            from nw.studio.corpus_direct import select_targeted_spans
+            spans, paratext, total_story = select_targeted_spans(corpus['body']['units'], novel_text, sample_mode='key_chapters', sample_count=1)
+            self.assertEqual(len(spans), 1)
+            self.assertEqual(spans[0]['title'], '第1章 雷火试骨')
+            now = '2026-12-01T00:00:00+00:00'
+            opts = {
+                'extent': 'complete', 'note': '已核对正文完整文本', 'chunk_chars': 8000, 'max_calls': 10,
+                'max_input_chars': 64000, 'thread_ids': [], 'retry_failed': False,
+                'sample_mode': 'key_chapters', 'sample_count': 1, 'chapter_start': None, 'chapter_end': None,
+                'tracks': list(DEFAULT_TRACK_IDS), 'auto_approve': True,
+            }
+            state = {
+                'document': corpus['body'], 'spans': spans, 'skipped_paratext': [u['id'] for u in paratext],
+                'total_story_chapters': total_story,
+                'coverage': {'targeted_mode': True, 'survey_ranges': [], 'detail_ranges': [], 'reviewed_units': []},
+                'extract_cursor': 0, 'extracted': [], 'synthesis': None, 'synthesis_done': False,
+            }
+            job_id = 'testtargetedjob01'
+            base_ver = corpus['latest_version']
+            with lib.connect() as conn:
+                conn.execute("UPDATE staging_books SET status='decomposing', confirmed_types_json=? WHERE id=?",
+                             (json.dumps(['GENRE_XUANHUAN']), book_id))
+                conn.execute('INSERT INTO corpus_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                             (job_id, book_id, 'targeted', 'running', '', 'extract', imported['sha256'], base_ver,
+                              json.dumps(opts, ensure_ascii=False), json.dumps({'provider': 'fake_targeted_test'}),
+                              json.dumps(state, ensure_ascii=False), '', 'queued', now, now))
+            job = {'id': job_id, 'book_id': book_id, 'kind': 'targeted', 'base_version': base_ver,
+                   'original_book_status': 'queued', 'options': opts}
+            run_targeted_job(lib, job, state, cfg, prov, novel_text)
+
+            finished = lib.get_corpus_job(book_id, job_id)
+            self.assertEqual(finished['status'], 'completed')
+            self.assertEqual(finished['progress']['skipped_methods'], [])
+            self.assertEqual(len(finished['progress']['published_methods']), 6)
+            self.assertGreater(finished['progress']['xingyue_notes_count'], 0)
+
+            # Verify downstream handoff covers ALL 6 steps cleanly!
+            handoff = audit_downstream_handoff(lib, types=['GENRE_XUANHUAN'], book_id=book_id)
+            self.assertEqual(handoff['summary']['receivable_methods'], 6)
+            self.assertEqual(handoff['summary']['ready_steps'], 6)
+            self.assertTrue(handoff['summary']['book_world_ready'])
+
+            # Verify EVERY SINGLE STEP in the 6-step workflow can read its decomposed methods!
+            for st in ('book_outline', 'story_cards', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'):
+                refs = step_method_references(ws, st, ['GENRE_XUANHUAN'])
+                self.assertGreater(len(refs), 0, f'Expected downstream method reference for step {st}')
+
+            # Verify Xingyue deconstruct evidence flows into volume_outline, chapter_card, and review_and_update!
+            self.assertGreater(len(step_deconstruct_references(ws, 'volume_outline', ['GENRE_XUANHUAN'])), 0)
+            self.assertGreater(len(step_deconstruct_references(ws, 'chapter_card', ['GENRE_XUANHUAN'])), 0)
+            self.assertGreater(len(step_deconstruct_references(ws, 'review_and_update', ['GENRE_XUANHUAN'])), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

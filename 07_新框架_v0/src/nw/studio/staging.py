@@ -271,6 +271,15 @@ class StagingMixin:
     def decompose_book(self, ident: str, body: dict) -> dict:
         if 'items' in body:
             return self._insert_items(ident, body['items'])
+        if body.get('mode') == 'targeted':
+            extent = self.get_corpus(ident)['body']['source_extent']
+            opts = dict(body.get('options') or {})
+            opts.setdefault('extent', 'complete' if extent.get('status') == 'unknown' else extent.get('status', 'complete'))
+            opts.setdefault('note', extent.get('note') or '已导入正文章节文本，采用步骤定向精准拆解')
+            req: dict = {'kind': 'targeted', 'options': opts}
+            if 'types' in body:
+                req['types'] = body['types']
+            return self.start_corpus_job(ident, req)
         if body not in ({}, {'mode': 'model'}):
             raise ValueError('自动拆解请使用多层结构任务；人工原文批注须提交 items')
         return self.start_corpus_job(ident, {'kind': 'structure',
