@@ -66,7 +66,7 @@ export async function openWizard({mode, prefill} = {}) {
         craftState[dom] = {
           base_id: base.id,
           knobs: JSON.parse(JSON.stringify(base.default_knobs || {})),
-          fpIds: new Set(),
+          fpIds: new Set((ds.available_fingerprints || []).slice(0, 2).map(f => f.id)),
           custom_notes: cur?.custom_notes || '',
         };
       } else {
@@ -80,6 +80,7 @@ export async function openWizard({mode, prefill} = {}) {
         selectedVoiceBase = vs.recommended_base_id || vs.voice_bases[0].id;
         const base = vs.voice_bases.find(b => b.id === selectedVoiceBase) || vs.voice_bases[0];
         voiceKnobs = JSON.parse(JSON.stringify(base.default_knobs || {}));
+        selectedFingerprints = new Set((vs.available_fingerprints || []).slice(0, 2).map(f => f.id));
       } else if (!voiceKnobs) {
         const base = vs.voice_bases.find(b => b.id === selectedVoiceBase) || vs.voice_bases[0];
         voiceKnobs = JSON.parse(JSON.stringify(base.default_knobs || {}));
@@ -237,21 +238,46 @@ export async function openWizard({mode, prefill} = {}) {
     $$('[data-wizard-nav-link]').forEach(link => link.onclick = () => dialog.close());
   }
 
+  function genreBoundMaterialsHtml() {
+    if (!selectedMain) return '';
+    const bm = setupProfile?.genre_bound_materials;
+    if (!bm) return '';
+    if (!bm.has_bound_materials) {
+      return `<div class="notice" style="margin-top:10px"><strong>当前类型尚未绑定参考小说拆解资料</strong>：将先使用内置六步写作资料与四维基座开写；在<a href="#/staging" data-wizard-nav-link>预存库</a>对同类型小说完成「精准步骤拆解」后，将自动绑定到该类型并随项目卡注入六步工作流。</div>`;
+    }
+    const methodPreview = (bm.methods || []).slice(0, 4).map(m => `<li>${esc(m.title)}</li>`).join('');
+    return `<section class="card stack" id="wizardGenreBoundMaterials" style="margin-top:10px;padding:12px 14px">
+      <div class="row spread wrap">
+        <strong>本类型已自动绑定拆解资料（立项即注入项目卡与六步流程）</strong>
+        <div class="row wrap" style="gap:6px">
+          ${bm.book_count ? `<span class="tag green">参考书 ${bm.book_count} 本</span>` : ''}
+          ${bm.method_count ? `<span class="tag blue">核验方法 ${bm.method_count} 条（覆盖 ${bm.ready_steps}/${bm.total_steps} 步）</span>` : ''}
+          ${bm.fingerprint_count ? `<span class="tag green">四维指纹 ${bm.fingerprint_count} 张</span>` : ''}
+          ${bm.excerpt_count ? `<span class="tag">三检实文 ${bm.excerpt_count} 段</span>` : ''}
+          ${bm.module_count ? `<span class="tag">情绪模块 ${bm.module_count} 个</span>` : ''}
+        </div>
+      </div>
+      ${methodPreview ? `<ul class="muted" style="margin:4px 0 0 18px;font-size:12px">${methodPreview}</ul>` : ''}
+    </section>`;
+  }
+
   function genrePickerHtml() {
     const current = genres.find(genre => genre.id === selectedMain);
     const atLimit = types().length >= limits.genre;
     const secondaryLimit = Math.min(2, limits.genre - 1 - Number(Boolean(selectedSub)));
+    const boundBadge = g => g.method_count ? `<span class="tag green" style="font-size:10px;margin-left:4px">${g.method_count}法</span>`
+      : (g.book_count ? `<span class="tag blue" style="font-size:10px;margin-left:4px">${g.book_count}本</span>` : '');
     return `<div id="wizardTypeSelection">
       <div class="row spread"><h2>选择小说题材</h2><input id="genreSearch" placeholder="搜索类型…" aria-label="搜索类型"></div>
-      <p class="muted">主类型 1 项 + 子类型最多 1 项 + 副类型最多 2 项（共最多 ${limits.genre} 项）；选定后自动锁定本类型的规则范围、典型资源与跨题材防污染边界。</p>
+      <p class="muted">主类型 1 项 + 子类型最多 1 项 + 副类型最多 2 项（共最多 ${limits.genre} 项）；选定后自动锁定本类型的规则范围、典型资源、已绑定拆解资料与跨题材防污染边界。</p>
       <div class="genre-layout">
-        <div class="genre-list" id="genreList">${genres.map(genre => `<button type="button" data-main="${esc(genre.id)}" class="${genre.id === selectedMain ? 'active' : ''}" aria-pressed="${genre.id === selectedMain}">${esc(genre.name)} <small class="faint">${genre.children.length}</small></button>`).join('')}</div>
+        <div class="genre-list" id="genreList">${genres.map(genre => `<button type="button" data-main="${esc(genre.id)}" class="${genre.id === selectedMain ? 'active' : ''}" aria-pressed="${genre.id === selectedMain}">${esc(genre.name)}${boundBadge(genre)} <small class="faint">${genre.children.length}</small></button>`).join('')}</div>
         <div><div class="row spread" style="margin-bottom:16px"><h3>${esc(current?.name || '选择主类型')}</h3>
-          ${current ? `<button type="button" class="ghost" data-genre-info="${esc(current.id)}">${icon('info')} 类型定义</button>` : ''}</div>
+          ${current ? `<button type="button" class="ghost" data-genre-info="${esc(current.id)}">${icon('info')} 类型定义与拆解绑定</button>` : ''}</div>
           <div class="option-grid" id="subgenres">${(current?.children || []).map(genre => `
             <div class="option-card ${selectedSub === genre.id ? 'selected' : ''}">
               <button type="button" class="rec-pick grow" data-sub="${esc(genre.id)}" aria-pressed="${selectedSub === genre.id}"
-                ${selectedSub !== genre.id && (selectedSub || atLimit) ? 'disabled' : ''}><h3>${esc(genre.name)}</h3><p>${esc(genre.definition || '定义待补充')}</p></button>
+                ${selectedSub !== genre.id && (selectedSub || atLimit) ? 'disabled' : ''}><h3>${esc(genre.name)}${boundBadge(genre)}</h3><p>${esc(genre.definition || '定义待补充')}</p></button>
               <button type="button" class="icon-button" data-genre-info="${esc(genre.id)}" aria-label="查看${esc(genre.name)}详情">${icon('info')}</button>
             </div>`).join('') || (current ? '<p class="muted">此主类型暂无细分类型。</p>' : '')}</div>
         </div>
@@ -264,6 +290,7 @@ export async function openWizard({mode, prefill} = {}) {
             .map(genre => `<option value="${esc(genre.id)}">${esc(genre.name)}</option>`).join('')}
         </select></div>${selectionLimit(types().length, limits.genre)}
       <p class="wizard-description" id="compatibility">${compatibilityText()}</p>
+      ${genreBoundMaterialsHtml()}
     </div>`;
   }
 

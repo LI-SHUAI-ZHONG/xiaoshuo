@@ -161,11 +161,49 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                                   'version': book['version'], 'types': json.loads(book['confirmed_types_json']),
                                   'observed_domains': [d['domain'] for d in structure['body']['domains'] if d['status']=='observed'],
                                   'item_count': len(structure['body']['threads'])})
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            kb_versions = {
+                r['type_id']: r['version']
+                for r in conn.execute('SELECT type_id, version FROM type_kb')
+            } if 'type_kb' in tables else {}
+            fp_tag_sets: list[set[str]] = []
+            if 'craft_fingerprints' in tables:
+                for r in conn.execute("SELECT type_tags_json FROM craft_fingerprints WHERE status='approved'"):
+                    fp_tag_sets.append(set(json.loads(r['type_tags_json'] or '[]')))
+            if 'voice_fingerprints' in tables:
+                for r in conn.execute("SELECT type_tags_json FROM voice_fingerprints WHERE status='approved'"):
+                    fp_tag_sets.append(set(json.loads(r['type_tags_json'] or '[]')))
+            ex_tag_sets: list[set[str]] = []
+            if 'verified_corpus_excerpts' in tables:
+                for r in conn.execute("SELECT type_tags_json FROM verified_corpus_excerpts WHERE status='approved'"):
+                    ex_tag_sets.append(set(json.loads(r['type_tags_json'] or '[]')))
+        from nw.production_methods.sources import MethodReader
+        method_tag_sets: list[set[str]] = []
+        try:
+            reader = MethodReader(self.workspace)
+            if reader.db_path.is_file():
+                for mrow in reader.current_methods():
+                    method_tag_sets.append(set(mrow['body'].get('type_tags') or ()))
+        except Exception:
+            pass
         for parent in rows:
             for row in [parent, *parent['children']]:
-                related = [book for book in books if row['id'] in book['types']]
-                row.update(book_count=len(related), item_count=sum(book['item_count'] for book in related),
-                           coverage=len({d for book in related for d in book['observed_domains']}), coverage_total=len(DOMAINS))
+                tid = row['id']
+                related = [book for book in books if tid in book['types']]
+                m_cnt = sum(1 for tags in method_tag_sets if tid in tags)
+                f_cnt = sum(1 for tags in fp_tag_sets if tid in tags)
+                e_cnt = sum(1 for tags in ex_tag_sets if tid in tags)
+                row.update(
+                    book_count=len(related),
+                    item_count=sum(book['item_count'] for book in related),
+                    method_count=m_cnt,
+                    fingerprint_count=f_cnt,
+                    excerpt_count=e_cnt,
+                    type_kb_version=kb_versions.get(tid, 0),
+                    has_bound_materials=bool(related or m_cnt or f_cnt or e_cnt),
+                    coverage=len({d for book in related for d in book['observed_domains']}),
+                    coverage_total=len(DOMAINS),
+                )
         return {'genres': rows, 'combinations': catalog.combinations(),
                 'approved_books': books, 'analysis_schema': SCHEMA_VERSION, 'analysis_domains': DOMAINS,
                 'counts': {'main': len(rows), 'sub': sum(len(r['children']) for r in rows)},

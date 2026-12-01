@@ -17,6 +17,7 @@ def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dic
     rows = []
     for ident in dict.fromkeys(types):
         knowledge = deepcopy(library.get_type(ident))
+        bound = knowledge.pop('bound_corpus', None)
         original = originals[ident]
         knowledge['origin'] = 'editorial' if knowledge['version'] else 'workflow'
         if knowledge['origin'] == 'editorial':
@@ -25,6 +26,16 @@ def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dic
             knowledge['original_definition'] = original.get('definition', '')
         if parent := original.get('parent_id'):
             knowledge['parent_id'] = parent
+        if isinstance(bound, dict) and bound.get('has_bound_materials'):
+            knowledge['corpus_binding'] = {
+                'book_count': bound.get('book_count', 0),
+                'method_count': bound.get('method_count', 0),
+                'fingerprint_count': bound.get('fingerprint_count', 0),
+                'excerpt_count': bound.get('excerpt_count', 0),
+                'ready_steps': bound.get('ready_steps', 0),
+                'method_titles': [m['title'] for m in (bound.get('methods') or ())[:8]],
+                'fingerprint_titles': [f['title'] for f in (bound.get('fingerprints') or ())[:6]],
+            }
         knowledge['sha256'] = content_sha256(knowledge)
         rows.append(knowledge)
     return rows
@@ -75,7 +86,198 @@ class KnowledgeMixin:
             for field, column in [('includes', 'includes'), ('excludes', 'excludes'), ('features', 'features_json'),
                                    ('examples', 'examples_json'), ('counterexamples', 'counterexamples_json')]:
                 result[field] = json.loads(stored[column])
+        bound = self.type_corpus_bindings(ident)
+        if bound.get('has_bound_materials'):
+            result['bound_corpus'] = bound
         return result
+
+    def type_corpus_bindings(self, ident: str) -> dict:
+        """Aggregate verified decomposed novel materials bound to a single genre/subgenre option."""
+        from nw.materials.phase_routes import ORDER
+        from nw.production_methods.matching import type_match
+        from nw.production_methods.sources import MethodReader
+
+        canonical_id = catalog.canonical_types([ident])[0] if ident in catalog.type_map() else ident
+        books: list[dict] = []
+        methods: list[dict] = []
+        fingerprints: list[dict] = []
+        excerpt_count = 0
+        deconstruct_modules: list[dict] = []
+        suggested_includes: list[str] = []
+        suggested_features: list[str] = []
+        suggested_excludes: list[str] = []
+        suggested_examples: list[str] = []
+        ready_step_ids: set[str] = set()
+
+        try:
+            with self.connect() as conn:
+                tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if {'staging_books', 'corpus_structures'} <= tables:
+                    for row in conn.execute(
+                        '''SELECT b.id, b.title, b.confirmed_types_json, s.approved_version
+                           FROM staging_books b
+                           JOIN corpus_structures s ON s.book_id = b.id AND s.approved_version IS NOT NULL
+                           WHERE b.status != 'rejected'
+                           ORDER BY b.updated_at DESC'''
+                    ).fetchall():
+                        btypes = json.loads(row['confirmed_types_json'] or '[]')
+                        if canonical_id in btypes:
+                            books.append({'id': row['id'], 'title': row['title'], 'version': row['approved_version']})
+
+                if 'craft_fingerprints' in tables:
+                    for row in conn.execute(
+                        "SELECT id, domain, title, base_id, type_tags_json, body_json FROM craft_fingerprints WHERE status='approved' ORDER BY updated_at DESC"
+                    ).fetchall():
+                        ftags = json.loads(row['type_tags_json'] or '[]')
+                        if canonical_id in ftags or (ftags and type_match([canonical_id], ftags)):
+                            body = json.loads(row['body_json'] or '{}')
+                            fingerprints.append({
+                                'id': row['id'], 'domain': row['domain'], 'title': row['title'],
+                                'base_id': row['base_id'],
+                                'techniques_count': len(body.get('techniques') or ()),
+                            })
+                            for tech in (body.get('techniques') or ())[:3]:
+                                txt = str(tech).strip()[:200]
+                                if txt and txt not in suggested_features:
+                                    suggested_features.append(txt)
+                            for guard in (body.get('drift_guards') or ())[:2]:
+                                txt = str(guard).strip()[:200]
+                                if txt and txt not in suggested_excludes:
+                                    suggested_excludes.append(txt)
+
+                if 'voice_fingerprints' in tables:
+                    seen_fp_ids = {f['id'] for f in fingerprints}
+                    for row in conn.execute(
+                        "SELECT id, title, base_voice_id, type_tags_json, body_json FROM voice_fingerprints WHERE status='approved' ORDER BY updated_at DESC"
+                    ).fetchall():
+                        if row['id'] in seen_fp_ids:
+                            continue
+                        ftags = json.loads(row['type_tags_json'] or '[]')
+                        if canonical_id in ftags or (ftags and type_match([canonical_id], ftags)):
+                            body = json.loads(row['body_json'] or '{}')
+                            fingerprints.append({
+                                'id': row['id'], 'domain': 'voice', 'title': row['title'],
+                                'base_id': row['base_voice_id'],
+                                'techniques_count': len(body.get('techniques') or ()),
+                            })
+                            for tech in (body.get('techniques') or ())[:2]:
+                                txt = str(tech).strip()[:200]
+                                if txt and txt not in suggested_features:
+                                    suggested_features.append(txt)
+                            for guard in (body.get('drift_guards') or ())[:2]:
+                                txt = str(guard).strip()[:200]
+                                if txt and txt not in suggested_excludes:
+                                    suggested_excludes.append(txt)
+
+                if 'verified_corpus_excerpts' in tables:
+                    for row in conn.execute(
+                        "SELECT type_tags_json FROM verified_corpus_excerpts WHERE status='approved'"
+                    ).fetchall():
+                        etags = json.loads(row['type_tags_json'] or '[]')
+                        if canonical_id in etags or (etags and type_match([canonical_id], etags)):
+                            excerpt_count += 1
+
+                if {'book_deconstruct_artifacts', 'staging_books'} <= tables:
+                    for row in conn.execute(
+                        '''SELECT a.emotion_modules_json, a.rhythm_registry_json, b.confirmed_types_json
+                           FROM book_deconstruct_artifacts a
+                           JOIN staging_books b ON b.id = a.book_id
+                           WHERE b.status != 'rejected'
+                           ORDER BY a.updated_at DESC'''
+                    ).fetchall():
+                        btypes = json.loads(row['confirmed_types_json'] or '[]')
+                        if canonical_id in btypes or (btypes and type_match([canonical_id], btypes)):
+                            for em in json.loads(row['emotion_modules_json'] or '[]')[:4]:
+                                if isinstance(em, dict) and em.get('name'):
+                                    deconstruct_modules.append({
+                                        'id': em.get('id', ''), 'name': em['name'],
+                                        'reader_want': str(em.get('reader_want') or '')[:120],
+                                    })
+                                    ex = f"情绪模块「{em['name']}」：{str(em.get('reader_want') or '')[:100]}"
+                                    if ex not in suggested_examples:
+                                        suggested_examples.append(ex)
+                            rhythm = json.loads(row['rhythm_registry_json'] or '{}')
+                            xy = rhythm.get('xingyue_evidence') if isinstance(rhythm.get('xingyue_evidence'), dict) else {}
+                            if xy.get('info_flows'):
+                                for fl in xy['info_flows'][:2]:
+                                    if isinstance(fl, dict) and fl.get('transfer_event'):
+                                        ex = f"信息传递：{str(fl['transfer_event'])[:120]}"
+                                        if ex not in suggested_examples:
+                                            suggested_examples.append(ex)
+
+            reader = MethodReader(self.workspace)
+            if reader.db_path.is_file():
+                for mrow in reader.current_methods():
+                    body = mrow['body']
+                    mtags = body.get('type_tags') or []
+                    if not (canonical_id in mtags or (mtags and type_match([canonical_id], mtags))):
+                        continue
+                    stages = sorted({o['stage'] for o in body.get('outputs', ()) if o.get('stage') in ORDER})
+                    ready_step_ids.update(stages)
+                    methods.append({
+                        'id': mrow['id'], 'version': mrow['version'], 'title': body['title'],
+                        'tasks': list(body.get('tasks') or ()), 'stages': stages,
+                    })
+                    for app_item in (body.get('applicability') or ())[:2]:
+                        txt = str(app_item).strip()[:180]
+                        if txt and txt not in suggested_includes:
+                            suggested_includes.append(txt)
+                    for non_item in (body.get('non_applicability') or ())[:2]:
+                        txt = str(non_item).strip()[:180]
+                        if txt and txt not in suggested_excludes:
+                            suggested_excludes.append(txt)
+                    m_ex = f"拆解方法「{body['title']}」"
+                    if m_ex not in suggested_examples:
+                        suggested_examples.append(m_ex)
+        except Exception:
+            pass
+
+        has_any = bool(books or methods or fingerprints or excerpt_count or deconstruct_modules)
+        return {
+            'type_id': canonical_id,
+            'has_bound_materials': has_any,
+            'book_count': len(books),
+            'method_count': len(methods),
+            'fingerprint_count': len(fingerprints),
+            'excerpt_count': excerpt_count,
+            'module_count': len(deconstruct_modules),
+            'ready_steps': len(ready_step_ids),
+            'total_steps': len(ORDER),
+            'books': books[:8],
+            'methods': methods[:12],
+            'fingerprints': fingerprints[:8],
+            'modules': deconstruct_modules[:8],
+            'distilled': {
+                'includes': suggested_includes[:12],
+                'features': suggested_features[:12],
+                'excludes': suggested_excludes[:12],
+                'examples': suggested_examples[:12],
+            },
+        }
+
+    def sync_corpus_to_type_kb(self, type_ids: list[str] | tuple[str, ...]) -> list[dict]:
+        """Merge plot-free distilled corpus bindings into `type_kb` for each specified type option without overwriting manual edits."""
+        updated: list[dict] = []
+        valid = [tid for tid in dict.fromkeys(catalog.canonical_types(list(type_ids))) if tid in catalog.type_map()]
+        for tid in valid:
+            bound = self.type_corpus_bindings(tid)
+            dist = bound.get('distilled') or {}
+            if not any(dist.get(k) for k in ('includes', 'features', 'excludes', 'examples')):
+                continue
+            current = self.get_type(tid)
+            merged_body: dict = {'version': current['version'], 'definition': current['definition']}
+            changed = False
+            for field in ('includes', 'excludes', 'features', 'examples', 'counterexamples'):
+                existing_list = list(current.get(field) or ())
+                additions = [item for item in (dist.get(field) or ()) if item and item not in existing_list]
+                combined = (existing_list + additions)[:100]
+                if combined != existing_list:
+                    changed = True
+                merged_body[field] = combined
+            if changed:
+                saved = self.save_type(tid, merged_body)
+                updated.append({'type_id': tid, 'name': saved['name'], 'version': saved['version']})
+        return updated
 
     def save_type(self, ident: str, body: dict) -> dict:
         current = self.get_type(ident)

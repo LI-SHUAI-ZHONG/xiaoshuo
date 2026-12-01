@@ -159,12 +159,56 @@ def setup_profile_for_types(
         'craft_focus': craft_bp.get('craft_profile', {}),
     }
 
+    genre_bound_materials: dict[str, Any] = {
+        'has_bound_materials': False,
+        'book_count': 0, 'method_count': 0, 'fingerprint_count': 0, 'excerpt_count': 0,
+        'module_count': 0, 'ready_steps': 0, 'total_steps': 6,
+        'books': [], 'methods': [], 'fingerprints': [], 'modules': [],
+    }
+    if library is not None and normalized and hasattr(library, 'type_corpus_bindings'):
+        seen_books: dict[str, dict] = {}
+        seen_methods: dict[str, dict] = {}
+        seen_fps: dict[str, dict] = {}
+        seen_mods: dict[str, dict] = {}
+        ready_steps: set[str] = set()
+        max_excerpts = 0
+        for tid in normalized:
+            try:
+                b = library.type_corpus_bindings(tid)
+            except Exception:
+                continue
+            for item in b.get('books') or ():
+                seen_books[item['id']] = item
+            for item in b.get('methods') or ():
+                seen_methods[item['id']] = item
+                ready_steps.update(item.get('stages') or ())
+            for item in b.get('fingerprints') or ():
+                seen_fps[item['id']] = item
+            for item in b.get('modules') or ():
+                seen_mods[item.get('id') or item.get('name', '')] = item
+            max_excerpts = max(max_excerpts, int(b.get('excerpt_count') or 0))
+        genre_bound_materials = {
+            'has_bound_materials': bool(seen_books or seen_methods or seen_fps or max_excerpts or seen_mods),
+            'book_count': len(seen_books),
+            'method_count': len(seen_methods),
+            'fingerprint_count': len(seen_fps),
+            'excerpt_count': max_excerpts,
+            'module_count': len(seen_mods),
+            'ready_steps': len(ready_steps),
+            'total_steps': 6,
+            'books': list(seen_books.values())[:6],
+            'methods': list(seen_methods.values())[:10],
+            'fingerprints': list(seen_fps.values())[:8],
+            'modules': list(seen_mods.values())[:6],
+        }
+
     ai_defaults = auto_select_genre_preferences(normalized, library=library, target_words=target_words)
     return {
         'version': 2,
         'types': normalized,
         'auto_enforced_capabilities': list(deepcopy(AUTO_ENFORCED_CAPABILITIES)),
         'genre_scope': genre_scope,
+        'genre_bound_materials': genre_bound_materials,
         'selection_limits': catalog.wizard_selection_limits(),
         'voice_setup': voice_setup,
         'craft_specs_setup': craft_specs_setup,

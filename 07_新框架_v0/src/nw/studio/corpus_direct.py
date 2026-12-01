@@ -1576,3 +1576,16 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                 "UPDATE staging_books SET status='archived',progress=1,error='',updated_at=? WHERE id=? AND status!='rejected'",
                 (now, job['book_id']),
             )
+        # Automatically bind plot-free distilled insights onto the confirmed genre options in `type_kb`!
+        if confirmed_types and hasattr(service, 'sync_corpus_to_type_kb'):
+            try:
+                synced_types = service.sync_corpus_to_type_kb(confirmed_types)
+                if synced_types:
+                    state['synced_type_kb'] = synced_types
+                    with service.connect() as conn2:
+                        conn2.execute(
+                            'UPDATE corpus_jobs SET state_json=?,updated_at=? WHERE id=?',
+                            (encode(state), timestamp(), job['id']),
+                        )
+            except Exception:
+                pass

@@ -36,7 +36,7 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
     brief = briefs[-1] if briefs else None
     plan = wizard.get('creation_plan') or {}
     type_fields = ('id', 'name', 'definition', 'parent_id', 'includes', 'excludes',
-                   'features', 'examples', 'counterexamples')
+                   'features', 'examples', 'counterexamples', 'corpus_binding')
     preference_fields = ('slot', 'id', 'name', 'meaning')
     genres = [{key: row[key] for key in type_fields if key in row} for row in plan.get('types', [])]
     if not genres:

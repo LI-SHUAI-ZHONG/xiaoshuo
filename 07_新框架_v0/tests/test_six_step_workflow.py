@@ -1408,6 +1408,49 @@ class SixStepWorkflowTests(unittest.TestCase):
             self.assertGreater(len(step_deconstruct_references(ws, 'chapter_card', ['GENRE_XUANHUAN'])), 0)
             self.assertGreater(len(step_deconstruct_references(ws, 'review_and_update', ['GENRE_XUANHUAN'])), 0)
 
+            # Verify decomposed materials automatically enrich & bind onto the genre option in `type_kb`,
+            # `/api/genres`, `/api/wizard/setup-profile`, and new project creation (`project_card.json`)!
+            t_rec = lib.get_type('GENRE_XUANHUAN')
+            self.assertGreaterEqual(t_rec['version'], 1)
+            self.assertTrue(t_rec['includes'])
+            self.assertTrue(t_rec['excludes'])
+            self.assertTrue(t_rec['examples'])
+            self.assertTrue(t_rec['bound_corpus']['has_bound_materials'])
+            self.assertEqual(t_rec['bound_corpus']['method_count'], 6)
+            self.assertEqual(t_rec['bound_corpus']['ready_steps'], 6)
+
+            genres_payload = lib.genres()
+            xh_row = next(g for g in genres_payload['genres'] if g['id'] == 'GENRE_XUANHUAN')
+            self.assertEqual(xh_row['method_count'], 6)
+            self.assertTrue(xh_row['has_bound_materials'])
+            self.assertGreaterEqual(xh_row['type_kb_version'], 1)
+
+            from nw.studio.wizard_setup import setup_profile_for_types
+            profile = setup_profile_for_types(['GENRE_XUANHUAN'], library=lib)
+            bm = profile['genre_bound_materials']
+            self.assertTrue(bm['has_bound_materials'])
+            self.assertEqual(bm['method_count'], 6)
+            self.assertEqual(bm['ready_steps'], 6)
+            self.assertGreaterEqual(bm['fingerprint_count'], 1)
+
+            from nw.project_card import project_card_reference
+            from nw.studio.api import StudioService
+            from nw.studio.production import ProductionService
+            studio_svc = StudioService(ws)
+            prod_svc = ProductionService(studio_svc, lib)
+            created_proj = prod_svc.create({
+                'title': '类型绑定新书',
+                'idea': '少年凭测骨异变破局',
+                'genre_ids': ['GENRE_XUANHUAN'],
+            })
+            novel_rec = prod_svc.db.get(created_proj['novel']['id'])
+            with prod_svc.open_store(novel_rec) as pstore:
+                pcard = project_card_reference(pstore)['card']
+            self.assertEqual(pcard['genres'][0]['id'], 'GENRE_XUANHUAN')
+            self.assertTrue(pcard['genres'][0].get('includes'))
+            self.assertEqual(pcard['genres'][0]['corpus_binding']['method_count'], 6)
+            self.assertEqual(pcard['genres'][0]['corpus_binding']['ready_steps'], 6)
+
 
 if __name__ == '__main__':
     unittest.main()

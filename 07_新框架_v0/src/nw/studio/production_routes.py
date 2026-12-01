@@ -331,6 +331,9 @@ class ProductionRoutes:
                     data = lib.radar_title_workshop(body)
         elif len(segs) == 3 and segs[:2] == ['kb', 'types']:
             data = lib.save_type(segs[2], body)
+        elif len(segs) == 4 and segs[:2] == ['kb', 'types'] and segs[3] == 'sync-corpus':
+            synced = lib.sync_corpus_to_type_kb([segs[2]])
+            data = {'type': lib.get_type(segs[2]), 'synced': synced}
         elif len(segs) == 3 and segs[:2] == ['kb', 'upgrades']:
             raise ValueError('历史升级记录只读。新方法请从本书已批准的现行结构提炼并审核。')
         elif segs == ['kb', 'verified-excerpts']:
