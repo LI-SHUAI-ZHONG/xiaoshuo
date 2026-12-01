@@ -62,9 +62,9 @@ def options_for(raw: dict, *, extent: dict, minimum: int, kind: str = 'structure
         sample_mode = raw.get('sample_mode', 'key_chapters')
         if sample_mode not in ('key_chapters', 'chapter_range', 'all_chapters'):
             raise ValueError('抽样范围须为 key_chapters / chapter_range / all_chapters')
-        sample_count = raw.get('sample_count', 6)
-        if type(sample_count) is not int or not 1 <= sample_count <= 20:
-            raise ValueError('核心抽样章数须在 1–20 之间')
+        sample_count = raw.get('sample_count', 12)
+        if type(sample_count) is not int or not 1 <= sample_count <= 60:
+            raise ValueError('核心抽样章数须在 1–60 之间')
         ch_start = raw.get('chapter_start')
         ch_end = raw.get('chapter_end')
         for label, val in (('起始章号', ch_start), ('结束章号', ch_end)):
@@ -127,7 +127,7 @@ class CorpusJobsMixin:
         result=dict(row);state=json.loads(result.pop('state_json'));result['options']=json.loads(result.pop('options_json'))
         result['runtime']=json.loads(result.pop('runtime_json'));result['calls']=calls
         result['structure_schema_version']=state['document'].get('schema_version',1)
-        result['progress']={k:state.get(k) for k in ('survey_cursor','overview_cursor','detail_cursor','domain_index','relation_cursor','method_cursor','extract_cursor','synthesis_done','published_version','published_methods','skipped_methods','published_voice_fingerprint','published_craft_fingerprints','xingyue_notes_count')}
+        result['progress']={k:state.get(k) for k in ('survey_cursor','overview_cursor','detail_cursor','domain_index','relation_cursor','method_cursor','extract_cursor','synthesis_done','published_version','published_methods','skipped_methods','published_voice_fingerprint','published_craft_fingerprints','xingyue_notes_count','total_story_chapters','covered_chapters','published_craft_techniques_count','published_atlas_count','published_attitude_count','published_expression_count','harvested_excerpts_count')}
         result['coverage']=state.get('coverage',{});result['calls_used']=len(calls)
         return result
 
@@ -175,17 +175,22 @@ class CorpusJobsMixin:
             spans, paratext, total_story = select_targeted_spans(
                 body['units'], content,
                 sample_mode=options.get('sample_mode', 'key_chapters'),
-                sample_count=options.get('sample_count', 6),
+                sample_count=options.get('sample_count', 12),
                 chapter_start=options.get('chapter_start'),
                 chapter_end=options.get('chapter_end'),
                 chunk_chars=options['chunk_chars'],
             )
-            minimum = len(spans) + 1
+            covered_chapters = len({uid for s in spans for uid in (s.get('unit_ids') or [s['unit_id']])})
+            synth_est = 1 if len(spans) <= 14 else (1 + max(2, (len(spans) + 11) // 12))
+            minimum = len(spans) + synth_est
+            if 'max_calls' not in raw and options['max_calls'] < minimum:
+                options['max_calls'] = min(30000, minimum + max(6, len(spans) // 6))
             state = {
                 'document': body,
                 'spans': spans,
                 'skipped_paratext': [u['id'] for u in paratext],
                 'total_story_chapters': total_story,
+                'covered_chapters': covered_chapters,
                 'coverage': {'targeted_mode': True, 'survey_ranges': [], 'detail_ranges': [], 'reviewed_units': []},
                 'extract_cursor': 0,
                 'extracted': [],

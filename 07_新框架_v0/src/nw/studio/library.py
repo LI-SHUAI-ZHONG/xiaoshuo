@@ -940,7 +940,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
     ) -> dict:
         with self.connect() as conn:
             entries = _list_atlas_entries(conn, role_function=role_function or None, genre_ids=types or None, limit=80)
-            attitudes = _list_attitude_cards(conn, lineage=lineage or None, limit=80)
+            attitudes = _list_attitude_cards(conn, lineage=lineage or None, genre_ids=types or None, limit=80)
         return {
             'entries': entries,
             'attitudes': attitudes,
@@ -961,3 +961,267 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         with self.connect() as conn:
             card = _upsert_attitude_card(conn, body)
         return {'attitude': card}
+
+    def extract_book_knowledge(
+        self,
+        book_id: str,
+        body: dict | None = None,
+        *,
+        provider: object | None = None,
+        model: str = '',
+        params: dict | None = None,
+    ) -> dict:
+        """One-click knowledge extraction for a book:
+        1) Distill & bind fuzzy Type Concepts to `type_kb` (0-Token or AI deep)
+        2) Run Golden-3 quantitative exam & harvest 3-check verified real-prose excerpts
+        3) Reclassify existing materials into 4D micro-craft techniques & sync `type_kb`.
+        """
+        opts = body if isinstance(body, dict) else {}
+        row = self._staging_row(book_id)
+        use_llm = bool(opts.get('use_llm', False))
+        raw_types = opts.get('types') or json.loads(row['confirmed_types_json'] or '[]')
+        if isinstance(raw_types, str):
+            raw_types = [x.strip() for x in raw_types.split(',') if x.strip()]
+        valid_map = catalog.type_map()
+        target_types = [t for t in catalog.canonical_types(list(raw_types)) if t in valid_map]
+        if not target_types:
+            detected = json.loads(row['detected_types_json'] or '[]')
+            target_types = [d['id'] for d in detected if isinstance(d, dict) and d.get('id') in valid_map][:2]
+        if not target_types:
+            raise ValueError('请先为本书选择至少一个小说类型，再执行一键提取知识')
+
+        # Persist confirmed types if the book hadn't confirmed them yet
+        if not json.loads(row['confirmed_types_json'] or '[]'):
+            with self.connect() as conn:
+                conn.execute(
+                    'UPDATE staging_books SET confirmed_types_json=?, updated_at=? WHERE id=?',
+                    (encode(target_types), timestamp(), book_id),
+                )
+
+        concepts_res = self.extract_book_type_concepts(
+            book_id,
+            {'types': target_types, 'use_llm': use_llm},
+            provider=provider,
+            model=model,
+            params=params,
+        )
+        anatomy_res = self.run_book_anatomy(
+            book_id,
+            {'use_llm': use_llm, 'harvest_excerpts': True},
+            provider=provider,
+            model=model,
+            params=params,
+        )
+        reclass_res = self.corpus_reclassify_materials()
+        ex = concepts_res.get('extracted') or {}
+        concept_count = sum(len(ex.get(k) or ()) for k in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues'))
+        return {
+            'book_id': book_id,
+            'book_title': row['title'],
+            'mode': 'llm_deep' if (use_llm and provider is not None) else '0token_fast',
+            'target_types': target_types,
+            'counts': {
+                'type_concepts': concept_count,
+                'verified_excerpts': len(anatomy_res.get('harvested_excerpts') or ()),
+                'emotion_modules': len(anatomy_res.get('emotion_modules') or ()),
+                'reclassified_techniques': int(reclass_res.get('created') or reclass_res.get('upserted') or 0),
+                'synced_types': len(concepts_res.get('synced_type_kb') or ()),
+            },
+            'concepts': concepts_res,
+            'anatomy': anatomy_res,
+        }
+
+    def book_deconstruct_breakdown(self, book_id: str) -> dict:
+        """Return a clean vertical category breakdown of everything decomposed/extracted for a single book."""
+        row = self._staging_row(book_id)
+        book = self._book(row)
+        corpus = self.get_corpus(book_id)
+        anatomy = self.get_book_anatomy(book_id, existing_only=True)
+        confirmed_types = list(book.get('confirmed_types') or ())
+
+        with self.connect() as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            # 1) Production methods derived from this book (from corpus['derived_methods'])
+            methods_items = []
+            seen_mids: set[str] = set()
+            for dm in (corpus.get('derived_methods') or ()):
+                mid = str(dm.get('method_id') or '')
+                mver = int(dm.get('method_version') or 1)
+                if not mid or mid in seen_mids:
+                    continue
+                seen_mids.add(mid)
+                mr = conn.execute(
+                    'SELECT body_json FROM production_method_versions WHERE method_id=? AND version=?',
+                    (mid, mver),
+                ).fetchone()
+                mb = json.loads(mr['body_json'] or '{}') if mr else {}
+                methods_items.append({
+                    'id': mid,
+                    'title': dm.get('title') or mb.get('title') or mid,
+                    'tasks': mb.get('tasks') or [],
+                    'applicability': mb.get('applicability') or [],
+                    'operations': [op.get('instruction', '') for op in (mb.get('operations') or []) if isinstance(op, dict)],
+                    'acceptance': [ac.get('check', '') for ac in (mb.get('acceptance') or []) if isinstance(ac, dict)],
+                    'quotes': [ev.get('quote', '') for ev in (mb.get('evidence') or []) if isinstance(ev, dict) and ev.get('quote')][:2],
+                })
+
+            # 2) Four-pillar craft fingerprints + voice fingerprints
+            fp_items = []
+            if 'craft_fingerprints' in tables:
+                for fr in conn.execute(
+                    'SELECT id, domain, title, base_id, body_json FROM craft_fingerprints WHERE book_id=? ORDER BY updated_at DESC',
+                    (book_id,),
+                ).fetchall():
+                    fb = json.loads(fr['body_json'] or '{}')
+                    fp_items.append({
+                        'id': fr['id'],
+                        'domain': fr['domain'],
+                        'title': fr['title'],
+                        'techniques': fb.get('techniques') or [],
+                        'dimensions': fb.get('dimensions') or {},
+                        'drift_guards': fb.get('drift_guards') or [],
+                    })
+            if 'voice_fingerprints' in tables:
+                for vr in conn.execute(
+                    'SELECT id, title, base_voice_id, body_json FROM voice_fingerprints WHERE book_id=? ORDER BY updated_at DESC',
+                    (book_id,),
+                ).fetchall():
+                    vb = json.loads(vr['body_json'] or '{}')
+                    fp_items.append({
+                        'id': vr['id'],
+                        'domain': 'voice',
+                        'title': vr['title'],
+                        'techniques': vb.get('techniques') or [],
+                        'dimensions': vb.get('dimensions') or {},
+                        'drift_guards': vb.get('drift_guards') or [],
+                    })
+
+            # 3) 4D Micro-craft techniques sourced from this book
+            tech_items = []
+            if 'craft_technique_cards' in tables:
+                for tr in conn.execute(
+                    'SELECT id, title, craft_dimension, scene_slot, pattern_text, boundary_text, example_quote FROM craft_technique_cards WHERE source_id LIKE ? ORDER BY updated_at DESC LIMIT 120',
+                    (f'{book_id}:%',),
+                ).fetchall():
+                    tech_items.append(dict(tr))
+
+            # 4) Harvested expression craft contrasts sourced from this book
+            expr_items = []
+            if 'expression_craft_cards' in tables:
+                for er in conn.execute(
+                    'SELECT id, category, title, before_ai, after_craft, why_better, persona_tags_json FROM expression_craft_cards WHERE source_id LIKE ? ORDER BY updated_at DESC LIMIT 80',
+                    (f'{book_id}:%',),
+                ).fetchall():
+                    expr_items.append({
+                        'id': er['id'],
+                        'category': er['category'],
+                        'title': er['title'],
+                        'before_ai': er['before_ai'],
+                        'after_craft': er['after_craft'],
+                        'why_better': er['why_better'],
+                        'persona_tags': json.loads(er['persona_tags_json'] or '[]'),
+                    })
+
+            # 5) Character atlas + attitude cards harvested for this book's genres (source_kind='targeted_decomp')
+            atlas_items = []
+            if 'character_atlas_entries' in tables:
+                for ar in conn.execute(
+                    "SELECT id, role_function, title, self_tier, vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action, genre_tags_json FROM character_atlas_entries WHERE source_kind='targeted_decomp' ORDER BY updated_at DESC LIMIT 60",
+                ).fetchall():
+                    gtags = json.loads(ar['genre_tags_json'] or '[]')
+                    if not confirmed_types or not gtags or set(gtags) & set(confirmed_types):
+                        atlas_items.append({k: ar[k] for k in ar.keys() if k != 'genre_tags_json'})
+            att_items = []
+            if 'attitude_expression_cards' in tables:
+                for tr in conn.execute(
+                    "SELECT id, lineage, name, trigger_cognition, dialogue_channel, action_channel, behavior_channel, inner_channel, genre_tags_json FROM attitude_expression_cards WHERE source_kind='targeted_decomp' ORDER BY updated_at DESC LIMIT 60",
+                ).fetchall():
+                    gtags = json.loads(tr['genre_tags_json'] or '[]')
+                    if not confirmed_types or not gtags or set(gtags) & set(confirmed_types):
+                        att_items.append({k: tr[k] for k in tr.keys() if k != 'genre_tags_json'})
+
+            # 6) Verified real-prose excerpts from this book
+            excerpt_items = []
+            if 'verified_corpus_excerpts' in tables:
+                for xr in conn.execute(
+                    'SELECT id, scene_function, excerpt_text, learn_what FROM verified_corpus_excerpts WHERE book_id=? ORDER BY created_at DESC LIMIT 40',
+                    (book_id,),
+                ).fetchall():
+                    d_xr = dict(xr)
+                    d_xr['word_count'] = len(str(d_xr.get('excerpt_text') or ''))
+                    excerpt_items.append(d_xr)
+
+            # 7) Type concept knowledge bound to this book's types
+            concept_items = []
+            if 'type_concept_knowledge' in tables and confirmed_types:
+                for tid in confirmed_types:
+                    cr = conn.execute(
+                        'SELECT public_canon_json, item_mechanics_json, power_factions_json, role_archetypes_json, anti_drift_cues_json FROM type_concept_knowledge WHERE type_id=?',
+                        (tid,),
+                    ).fetchone()
+                    if cr:
+                        for col_k, label in (
+                            ('public_canon_json', '公域可用设定'),
+                            ('item_mechanics_json', '道具/资源机制'),
+                            ('power_factions_json', '能力体系与势力'),
+                            ('role_archetypes_json', '角色功能原型'),
+                            ('anti_drift_cues_json', '防跑偏提示'),
+                        ):
+                            for val in json.loads(cr[col_k] or '[]'):
+                                concept_items.append({'type_id': tid, 'group': label, 'text': val})
+
+            # Latest job status & chapter coverage
+            latest_job = conn.execute(
+                'SELECT id, kind, status, phase, error, options_json, state_json, created_at, updated_at FROM corpus_jobs WHERE book_id=? ORDER BY created_at DESC LIMIT 1',
+                (book_id,),
+            ).fetchone()
+
+        job_info = None
+        if latest_job:
+            j_opts = json.loads(latest_job['options_json'] or '{}')
+            j_state = json.loads(latest_job['state_json'] or '{}')
+            j_spans = j_state.get('spans') or []
+            cov_ch = j_state.get('covered_chapters')
+            if cov_ch is None and j_spans:
+                cov_ch = len({uid for s in j_spans for uid in (s.get('unit_ids') or [s.get('unit_id')]) if uid})
+            job_info = {
+                'id': latest_job['id'],
+                'kind': latest_job['kind'],
+                'status': latest_job['status'],
+                'phase': latest_job['phase'],
+                'error': latest_job['error'] or '',
+                'sample_mode': j_opts.get('sample_mode') or ('full_graph' if latest_job['kind'] == 'structure' else ''),
+                'extract_cursor': int(j_state.get('extract_cursor') or 0),
+                'spans_total': len(j_spans),
+                'covered_chapters': int(cov_ch or 0),
+                'total_story_chapters': int(j_state.get('total_story_chapters') or len(book.get('chapters') or ())),
+                'progress': float(book.get('progress') or 0),
+                'updated_at': latest_job['updated_at'],
+            }
+
+        body_doc = corpus.get('body') or {}
+        events_items = [
+            {'title': e.get('goal') or e.get('summary', '')[:40], 'summary': e.get('summary', ''), 'result': e.get('result', '')}
+            for e in (body_doc.get('events') or ()) if e.get('granularity') == 'detail'
+        ][:80]
+        g3_chapters = list(((anatomy.get('golden_three') or {}).get('chapters') or ())) if anatomy else []
+        em_modules = list(anatomy.get('emotion_modules') or ()) if anatomy else []
+
+        sections = [
+            {'key': 'methods', 'label': '可复用写作方法', 'unit': '条', 'count': len(methods_items), 'items': methods_items},
+            {'key': 'fingerprints', 'label': '四维基座指纹（世界/人物/剧情/语感）', 'unit': '张', 'count': len(fp_items), 'items': fp_items},
+            {'key': 'techniques', 'label': '4D 精准微技法卡片', 'unit': '条', 'count': len(tech_items), 'items': tech_items},
+            {'key': 'attitudes', 'label': '角色态度表达卡（按题材）', 'unit': '张', 'count': len(att_items), 'items': att_items},
+            {'key': 'atlas', 'label': '人物原型图鉴（按题材）', 'unit': '条', 'count': len(atlas_items), 'items': atlas_items},
+            {'key': 'expressions', 'label': '灵动用词技巧对照', 'unit': '条', 'count': len(expr_items), 'items': expr_items},
+            {'key': 'excerpts', 'label': '三检实文范例', 'unit': '段', 'count': len(excerpt_items), 'items': excerpt_items},
+            {'key': 'anatomy', 'label': '黄金三章与情绪模块', 'unit': '项', 'count': len(g3_chapters) + len(em_modules), 'items': {'golden_three': g3_chapters, 'emotion_modules': em_modules, 'quantitative': (anatomy or {}).get('quantitative') or {}}},
+            {'key': 'concepts', 'label': '类型概念知识提示', 'unit': '条', 'count': len(concept_items), 'items': concept_items},
+            {'key': 'events', 'label': '原书细拆事件观察', 'unit': '条', 'count': len(events_items), 'items': events_items},
+        ]
+        return {
+            'book': book,
+            'job': job_info,
+            'sections': sections,
+            'total_items': sum(s['count'] for s in sections),
+        }

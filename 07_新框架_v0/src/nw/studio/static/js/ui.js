@@ -38,7 +38,10 @@ const paths = {
  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/>',
  terminal:'<path d="m4 6 6 6-6 6m10 0h7"/>',
  shield:'<path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6Z"/><path d="m8 12 3 3 5-6"/>',
- layers:'<path d="m2 8 10-6 10 6-10 6Zm0 5 10 6 10-6M2 18l10 6 10-6" transform="translate(0 -1)"/>'
+ layers:'<path d="m2 8 10-6 10 6-10 6Zm0 5 10 6 10-6M2 18l10 6 10-6" transform="translate(0 -1)"/>',
+ decompose:'<path d="M4 5a2 2 0 0 1 2-2h5v18H6a2 2 0 0 1-2-2V5Z"/><path d="M20 5a2 2 0 0 0-2-2h-5v18h5a2 2 0 0 0 2-2V5Z"/><path d="M8 8h1.5M8 12h1.5M14.5 8H16M14.5 12H16M12 1v2m0 18v2"/>',
+ knowledge:'<path d="M12 3a6 6 0 0 0-3.5 10.85c.5.37.8.95.8 1.57V17h5.4v-1.58c0-.62.3-1.2.8-1.57A6 6 0 0 0 12 3Z"/><path d="M9.5 20h5M10 17h4M12 7v3m-1.5-1.5h3"/>',
+ warehouse:'<path d="M3 9.5 12 4l9 5.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5Z"/><path d="M7 21v-7h10v7M7 14h10M10 17.5h4"/>'
 };
 export function icon(name, cls = '') { return `<svg class="${esc(cls)}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`; }
 export function empty(title, text, action = '', glyph = 'book') { return `<div class="empty-state"><div class="empty-art">${icon(glyph)}</div><h3>${esc(title)}</h3><p>${esc(text)}</p>${action}</div>`; }

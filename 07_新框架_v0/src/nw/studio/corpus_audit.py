@@ -677,6 +677,9 @@ def audit_material_coverage(
         'verified_excerpts': 0,
         'type_concepts': 0,
         'craft_technique_cards': len(tech_cards),
+        'expression_craft_cards': 0,
+        'character_atlas_entries': 0,
+        'attitude_expression_cards': 0,
     }
     if 'staging_books' in tables:
         raw_counts['staging_books'] = int(conn.execute("SELECT COUNT(*) FROM staging_books WHERE status!='rejected'").fetchone()[0])
@@ -692,6 +695,12 @@ def audit_material_coverage(
         raw_counts['verified_excerpts'] = int(conn.execute("SELECT COUNT(*) FROM verified_corpus_excerpts WHERE status='verified'").fetchone()[0])
     if 'type_concept_knowledge' in tables:
         raw_counts['type_concepts'] = int(conn.execute('SELECT COUNT(*) FROM type_concept_knowledge').fetchone()[0])
+    if 'expression_craft_cards' in tables:
+        raw_counts['expression_craft_cards'] = int(conn.execute("SELECT COUNT(*) FROM expression_craft_cards WHERE status='approved'").fetchone()[0])
+    if 'character_atlas_entries' in tables:
+        raw_counts['character_atlas_entries'] = int(conn.execute("SELECT COUNT(*) FROM character_atlas_entries WHERE status='approved'").fetchone()[0])
+    if 'attitude_expression_cards' in tables:
+        raw_counts['attitude_expression_cards'] = int(conn.execute("SELECT COUNT(*) FROM attitude_expression_cards WHERE status='approved'").fetchone()[0])
 
     # Count local workspace 05_写正文 materials if workspace_root is given
     local_step_materials = 0

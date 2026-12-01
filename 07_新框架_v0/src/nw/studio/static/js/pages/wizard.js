@@ -243,7 +243,7 @@ export async function openWizard({mode, prefill} = {}) {
     const bm = setupProfile?.genre_bound_materials;
     if (!bm) return '';
     if (!bm.has_bound_materials) {
-      return `<div class="notice" style="margin-top:10px"><strong>当前类型尚未绑定参考小说拆解资料</strong>：将先使用内置六步写作资料与四维基座开写；在<a href="#/staging" data-wizard-nav-link>预存库</a>对同类型小说完成「精准步骤拆解」后，将自动绑定到该类型并随项目卡注入六步工作流。</div>`;
+      return `<div class="notice" style="margin-top:10px"><strong>当前类型尚未绑定参考小说拆解资料</strong>：将先使用内置六步写作资料与四维基座开写；在<a href="#/staging" data-wizard-nav-link>拆解库</a>对同类型小说完成「精准步骤拆解」后，将自动绑定到该类型并随项目卡注入六步工作流。</div>`;
     }
     const methodPreview = (bm.methods || []).slice(0, 4).map(m => `<li>${esc(m.title)}</li>`).join('');
     return `<section class="card stack" id="wizardGenreBoundMaterials" style="margin-top:10px;padding:12px 14px">
@@ -428,7 +428,7 @@ export async function openWizard({mode, prefill} = {}) {
           <span class="tag">${fps.length ? `${fps.length} 条可用` : '暂无（内置基座已就绪）'}</span>
         </div>
         ${fps.length ? fps.map(fp => `<label class="check-row"><input type="checkbox" data-wiz-spec-fp="${esc(domain)}" value="${esc(fp.id)}" ${st.fpIds.has(fp.id) ? 'checked' : ''}> <span><strong>${esc(fp.title)}</strong> <small class="muted">(${esc(fp.base_name || '')} · ${(fp.body?.techniques || []).length} 条手法)</small></span></label>`).join('')
-          : '<p class="muted" style="margin:0;font-size:12px">在预存库运行「精准步骤拆解」后将自动沉淀本维同题材指纹。</p>'}
+          : '<p class="muted" style="margin:0;font-size:12px">在拆解库运行「精准步骤拆解」后将自动沉淀本维同题材指纹。</p>'}
       </div>
       <label class="field"><span>本维补充细则（选填）</span><input data-wiz-spec-notes="${esc(domain)}" maxlength="800" value="${esc(st.custom_notes || '')}" placeholder="选填补充边界或专属要求…"></label>
     </div>`;

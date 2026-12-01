@@ -130,6 +130,8 @@ class ProductionRoutes:
             data = lib.get_staging(segs[1], include_text=first(query, 'include_text') != '0')
         elif len(segs) == 3 and segs[0] == 'staging' and segs[2] == 'anatomy':
             data = lib.get_book_anatomy(segs[1], existing_only=first(query, 'existing_only') == '1')
+        elif len(segs) == 3 and segs[0] == 'staging' and segs[2] == 'breakdown':
+            data = lib.book_deconstruct_breakdown(segs[1])
         elif segs == ['radar']:
             data = lib.radar_overview(platform=first(query, 'platform'))
         elif segs == ['radar', 'playbooks']:
@@ -355,6 +357,18 @@ class ProductionRoutes:
                     data = lib.extract_book_type_concepts(segs[1], body, provider=prov, model=cfg.model, params=dict(cfg.params))
                 else:
                     data = lib.extract_book_type_concepts(segs[1], body)
+            elif segs[2] == 'extract-knowledge':
+                if body.get('use_llm'):
+                    from dataclasses import replace as _dc_replace
+                    from nw.config import make_provider as _make_provider
+                    from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+                    cfg, prov = app._runtime()
+                    if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
+                        cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
+                        prov = _make_provider(cfg)
+                    data = lib.extract_book_knowledge(segs[1], body, provider=prov, model=cfg.model, params=dict(cfg.params))
+                else:
+                    data = lib.extract_book_knowledge(segs[1], body)
             elif segs[2]=='verify' or (segs[2]=='decompose' and 'items' in body):
                 raise ValueError('历史局部条目只读。新分析和复核请打开本书的多层结构拆解。')
             else:

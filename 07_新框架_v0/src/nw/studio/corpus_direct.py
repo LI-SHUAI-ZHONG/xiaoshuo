@@ -136,45 +136,139 @@ def select_targeted_spans(
     content: str,
     *,
     sample_mode: str = 'key_chapters',
-    sample_count: int = 6,
+    sample_count: int = 12,
     chapter_start: int | None = None,
     chapter_end: int | None = None,
     chunk_chars: int = 8000,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
-    """Select representative chapter spans for fast targeted decomposition.
+    """Select chapter spans for targeted or packed whole-book decomposition.
+
+    Modes:
+      - ``all_chapters``: 100% coverage of all story chapters. Golden-3 chapters run
+        individually for fine-grained opening hooks, and chapters 4+ are smartly packed
+        into contiguous multi-chapter batches (~12k chars / up to 6 chapters) so a
+        200+ chapter novel completes in ~50-65 calls instead of 600-900.
+      - ``key_chapters``: Fast precision mode (default 12 chapters, up to 60):
+        Golden-3 opening + evenly distributed early-mid/mid/late/climax/finale chapters.
+      - ``chapter_range``: Explicit story chapter slice [chapter_start, chapter_end].
 
     Returns (spans, skipped_paratext_units, total_story_chapters).
     """
     story, paratext = classify_story_units(units, content)
     total_story = len(story)
+    story_pos = {u['id']: idx + 1 for idx, u in enumerate(story)}
+    single_limit = max(2000, int(chunk_chars))
+    spans: list[dict[str, Any]] = []
+
+    def _append_unit_chunks(unit: dict[str, Any], *, split_overlong: bool) -> None:
+        s_idx = story_pos[unit['id']]
+        u_start, u_end = unit['start'], unit['end']
+        if not split_overlong or (u_end - u_start) <= single_limit:
+            end = min(u_end, u_start + single_limit)
+            spans.append({
+                'unit_id': unit['id'],
+                'unit_ids': [unit['id']],
+                'title': unit['title'],
+                'story_chapter_index': s_idx,
+                'story_chapter_end': s_idx,
+                'chapter_indices': [s_idx],
+                'packed_chapters': 1,
+                'sample_order': len(spans) + 1,
+                'start': u_start,
+                'end': end,
+                'truncated_chapter': end < u_end,
+            })
+            return
+        part = 0
+        pos = u_start
+        while pos < u_end:
+            part += 1
+            nxt = min(u_end, pos + single_limit)
+            spans.append({
+                'unit_id': unit['id'],
+                'unit_ids': [unit['id']],
+                'title': f"{unit['title']}（第{part}段）" if (u_end - u_start) > single_limit else unit['title'],
+                'story_chapter_index': s_idx,
+                'story_chapter_end': s_idx,
+                'chapter_indices': [s_idx],
+                'packed_chapters': 1,
+                'sample_order': len(spans) + 1,
+                'start': pos,
+                'end': nxt,
+                'truncated_chapter': False,
+            })
+            pos = nxt
+
+    if sample_mode == 'all_chapters':
+        pack_limit = max(single_limit, 12000)
+        max_pack_units = 6
+        # Golden-3 opening chapters: 1 chapter per call (split if overlong so 0 chars lost)
+        for unit in story[:3]:
+            _append_unit_chunks(unit, split_overlong=True)
+        # Chapters 4+: smartly pack contiguous story chapters into batches
+        pack: list[dict[str, Any]] = []
+
+        def _flush_pack() -> None:
+            if not pack:
+                return
+            if len(pack) == 1:
+                _append_unit_chunks(pack[0], split_overlong=True)
+            else:
+                first_u, last_u = pack[0], pack[-1]
+                c_indices = [story_pos[u['id']] for u in pack]
+                spans.append({
+                    'unit_id': first_u['id'],
+                    'unit_ids': [u['id'] for u in pack],
+                    'title': f"{first_u['title']} ～ {last_u['title']}（共{len(pack)}章）",
+                    'story_chapter_index': c_indices[0],
+                    'story_chapter_end': c_indices[-1],
+                    'chapter_indices': c_indices,
+                    'packed_chapters': len(pack),
+                    'sample_order': len(spans) + 1,
+                    'start': first_u['start'],
+                    'end': last_u['end'],
+                    'truncated_chapter': False,
+                })
+            pack.clear()
+
+        for unit in story[3:]:
+            u_len = unit['end'] - unit['start']
+            if u_len > pack_limit:
+                _flush_pack()
+                _append_unit_chunks(unit, split_overlong=True)
+                continue
+            if pack:
+                gap = unit['start'] - pack[-1]['end']
+                projected = unit['end'] - pack[0]['start']
+                if gap < 0 or gap > 200 or projected > pack_limit or len(pack) >= max_pack_units:
+                    _flush_pack()
+            pack.append(unit)
+        _flush_pack()
+        return spans, paratext, total_story
+
     if sample_mode == 'chapter_range':
         lo = max(1, int(chapter_start or 1))
         hi = min(total_story, int(chapter_end or min(total_story, lo + sample_count - 1)))
         if hi < lo:
             lo, hi = hi, lo
         chosen = story[lo - 1:hi]
-    elif sample_mode == 'all_chapters':
-        chosen = story
     else:
-        # key_chapters: prioritize Golden-3 opening + evenly spaced mid/turning/climax chapters.
-        limit = max(1, min(20, int(sample_count or 6)))
+        # key_chapters: Golden-3 opening + evenly spaced mid/turning/climax/finale chapters.
+        limit = max(1, min(60, int(sample_count or 12)))
         if total_story <= limit:
             chosen = list(story)
         else:
             indices: list[int] = [0, 1, 2][:min(3, limit, total_story)]
             remaining = limit - len(indices)
             if remaining > 0:
-                tail_start = len(indices)
+                anchor = len(indices) - 1
                 tail_end = total_story - 1
-                if remaining == 1:
-                    indices.append((tail_start + tail_end) // 2)
-                else:
-                    span_len = max(1, tail_end - tail_start)
-                    for i in range(remaining):
-                        pos = tail_start + round(i * span_len / max(1, remaining - 1))
-                        pos = min(tail_end, max(tail_start, pos))
-                        if pos not in indices:
-                            indices.append(pos)
+                span_len = max(1, tail_end - anchor)
+                for i in range(remaining):
+                    pos = round(anchor + (i + 1) * span_len / remaining)
+                    pos = min(tail_end, max(len(indices), pos))
+                    if pos not in indices:
+                        indices.append(pos)
             # Fill if rounding collided
             for idx in range(total_story):
                 if len(indices) >= limit:
@@ -183,20 +277,8 @@ def select_targeted_spans(
                     indices.append(idx)
             chosen = [story[i] for i in sorted(indices[:limit])]
 
-    spans: list[dict[str, Any]] = []
-    for order_idx, unit in enumerate(chosen, start=1):
-        start = unit['start']
-        end = min(unit['end'], start + max(2000, int(chunk_chars)))
-        story_idx = story.index(unit) + 1
-        spans.append({
-            'unit_id': unit['id'],
-            'title': unit['title'],
-            'story_chapter_index': story_idx,
-            'sample_order': order_idx,
-            'start': start,
-            'end': end,
-            'truncated_chapter': end < unit['end'],
-        })
+    for unit in chosen:
+        _append_unit_chunks(unit, split_overlong=False)
     return spans, paratext, total_story
 
 
@@ -205,7 +287,7 @@ def estimate_targeted_calls(
     content: str,
     *,
     sample_mode: str = 'key_chapters',
-    sample_count: int = 6,
+    sample_count: int = 12,
     chapter_start: int | None = None,
     chapter_end: int | None = None,
     chunk_chars: int = 8000,
@@ -217,18 +299,27 @@ def estimate_targeted_calls(
         chapter_start=chapter_start, chapter_end=chapter_end, chunk_chars=chunk_chars,
     )
     active_tracks = [t for t in (tracks or list(DEFAULT_TRACK_IDS)) if t in TARGETED_TRACKS] or list(DEFAULT_TRACK_IDS)
-    # 1 extract call per sampled chapter + 1 synthesis call (or 2 if many spans)
-    synth_calls = 1 if len(spans) <= 8 else 2
+    covered_uids = {uid for s in spans for uid in (s.get('unit_ids') or [s['unit_id']])}
+    covered_chapters = len(covered_uids)
+    # 1 extract call per span/batch + 1 synthesis call (or hierarchical batch synth + 1 master synth for long runs)
+    synth_calls = 1 if len(spans) <= 14 else (1 + max(2, (len(spans) + 11) // 12))
     minimum = len(spans) + synth_calls
     return {
+        'sample_mode': sample_mode,
         'story_chapters': total_story,
+        'covered_chapters': covered_chapters,
         'skipped_paratext_count': len(paratext),
         'skipped_paratext_titles': [u['title'] for u in paratext[:5]],
-        'sampled_chapters': len(spans),
-        'sampled_titles': [f"第{s['story_chapter_index']}章 {s['title']}" for s in spans[:12]],
+        'sampled_chapters': covered_chapters,
+        'packed_batches': len(spans),
+        'sampled_titles': [
+            (f"第{s['story_chapter_index']}–{s['story_chapter_end']}章" if s.get('packed_chapters', 1) > 1
+             else f"第{s['story_chapter_index']}章 {s['title']}")
+            for s in spans[:12]
+        ],
         'active_tracks': active_tracks,
         'minimum_targeted_calls': minimum,
-        'recommended_max_calls': min(30000, minimum + 6),
+        'recommended_max_calls': min(30000, minimum + max(6, len(spans) // 6)),
     }
 
 
@@ -388,7 +479,10 @@ def _extract_messages(span: dict[str, Any], chapter_text: str, tracks: list[str]
         '      "boundary": "适用条件与不适用边界（<=120字）",\n'
         '      "quotes": ["连续照录自本章的原文短摘录1"]\n'
         '    }\n'
-        '  ]' + voice_block + '}'
+        '  ],\n'
+        '  "atlas_archetypes": [{"role_function":"protagonist|low_tier_antagonist|core_antagonist|key_ally|power_broker|authority_figure","title":"脱敏生态位原型名（<=28字）","self_tier":"自身位阶","gender_profile":"性别/气质","vs_superior":"对上位表里态度","vs_peer":"对平级表里态度","vs_subordinate":"对下位表里态度","leverage_root":"态度依仗根源","shift_trigger_and_action":"态度反转触发与标志性动作","relation_chain_hint":"关系链参考"}],\n'
+        '  "attitude_expressions": [{"lineage":"cold_pressure|probing_game|deference_pressure|affinity_tension|attitude_shift","name":"本题材精准态度写法名（<=28字）","trigger_cognition":"触发该态度的主观认知","perceived_tier_scope":"适用眼中位阶","keywords":["关键词1","关键词2"],"dialogue_channel":"语言写法","action_channel":"细小动作/物件距离写法","behavior_channel":"实际行为写法","inner_channel":"真实内心与破绽"}],\n'
+        '  "expression_contrasts": [{"category":"persona_register|scene_rendering|dialogue_craft|action_precision|twist_surprise|emotion_evocation|inner_vs_outer","title":"灵动用词手法名（<=28字）","persona_tags":["适用性别/身份地位"],"before_ai":"平庸直白AI写法示范（<=120字）","after_craft":"脱敏重构后的灵动巧妙写法（严禁照搬原作原句，<=160字）","why_better":"巧处分析（<=100字）"}]' + voice_block + '}'
     )
     user = {
         'chapter_index': span['story_chapter_index'],
@@ -548,6 +642,26 @@ def _validate_extract(raw: dict[str, Any], content: str, span: dict[str, Any], a
     if clues_out:
         xingyue_extras['foreshadow_clues'] = clues_out
 
+    # Harvest desensitized genre-specific Character Atlas, Attitude Expression Cards, and Expression Craft Contrasts (0 extra LLM calls)
+    atlas_out = [
+        dict(row) for row in (raw.get('atlas_archetypes') or ())[:3]
+        if isinstance(row, dict) and str(row.get('title') or '').strip()
+    ]
+    if atlas_out:
+        xingyue_extras['atlas_archetypes'] = atlas_out
+    att_out = [
+        dict(row) for row in (raw.get('attitude_expressions') or ())[:4]
+        if isinstance(row, dict) and str(row.get('name') or '').strip() and (row.get('dialogue_channel') or row.get('action_channel'))
+    ]
+    if att_out:
+        xingyue_extras['attitude_expressions'] = att_out
+    expr_out = [
+        dict(row) for row in (raw.get('expression_contrasts') or ())[:4]
+        if isinstance(row, dict) and str(row.get('before_ai') or '').strip() and str(row.get('after_craft') or '').strip()
+    ]
+    if expr_out:
+        xingyue_extras['expression_contrasts'] = expr_out
+
     if not obs_out and not chars_out:
         # Allow empty chapter observation only with explicit summary, never stall on a single transition chapter.
         return {'unit_id': span['unit_id'], 'chapter_summary': summary or '本章过渡片段，未提炼出独立可复用方法',
@@ -562,6 +676,97 @@ def _validate_extract(raw: dict[str, Any], content: str, span: dict[str, Any], a
     }
 
 
+def _format_obs_for_synthesis(obs_id: str, obs: dict[str, Any]) -> dict[str, Any]:
+    return {
+        'obs_id': obs_id,
+        'track': obs['track'],
+        'chapter': f"第{obs['chapter_index']}章 {obs['chapter_title']}",
+        'title': obs['title'],
+        'what_happened': obs['what_happened'],
+        'function_effect': obs['function_effect'],
+        'reusable_pattern': obs['reusable_pattern'],
+        'boundary': obs['boundary'],
+    }
+
+
+def _chunk_observations_for_synthesis(
+    all_obs: list[dict[str, Any]],
+    *,
+    max_input_chars: int = 64000,
+    max_per_batch: int = 36,
+) -> list[list[tuple[str, dict[str, Any]]]]:
+    """Split large full-book observation lists into budget-safe synthesis batches."""
+    budget = max(14000, int(max_input_chars) - 22000)
+    batches: list[list[tuple[str, dict[str, Any]]]] = []
+    cur: list[tuple[str, dict[str, Any]]] = []
+    cur_chars = 0
+    for idx, obs in enumerate(all_obs, start=1):
+        oid = f'O{idx:03}'
+        est = len(encode(_format_obs_for_synthesis(oid, obs))) + 16
+        if cur and (len(cur) >= max_per_batch or cur_chars + est > budget):
+            batches.append(cur)
+            cur = []
+            cur_chars = 0
+        cur.append((oid, obs))
+        cur_chars += est
+    if cur:
+        batches.append(cur)
+    return batches
+
+
+def _synthesize_batch_messages(
+    batch: list[tuple[str, dict[str, Any]]],
+    confirmed_types: list[str],
+    tracks: list[str],
+    batch_index: int,
+    batch_total: int,
+) -> list[dict[str, str]]:
+    indexed = [_format_obs_for_synthesis(oid, obs) for oid, obs in batch]
+    system = (
+        f'你是全书拆解的分批去重归并编辑（当前第 {batch_index + 1}/{batch_total} 批）。\n'
+        '请从本批章节观察中筛选出【最具代表性、不重复、可直接迁移到新书写作】的核心观察编号（最多 10 条），'
+        '并顺手提炼本批出现的高价值类型概念提示（严禁原书私有专名）。\n'
+        '只返回一个合法 JSON 对象：\n'
+        '{\n'
+        '  "selected_obs_ids": ["O001", "O005"],\n'
+        '  "batch_summary": "本批章节呈现的核心推进/技法亮点（<=120字）",\n'
+        '  "genre_concepts": {\n'
+        '    "public_canon_reusables": [],\n'
+        '    "item_mechanics": [],\n'
+        '    "power_factions": [],\n'
+        '    "role_archetypes": [],\n'
+        '    "anti_drift_cues": []\n'
+        '  }\n'
+        '}'
+    )
+    user = {
+        'confirmed_types': confirmed_types,
+        'tracks': tracks,
+        'observations': indexed,
+    }
+    return [{'role': 'system', 'content': system}, {'role': 'user', 'content': encode(user)}]
+
+
+def _validate_synth_batch(raw: dict[str, Any], valid_ids: set[str]) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError('分批综合阶段必须返回 JSON 对象')
+    picked = [oid for oid in (raw.get('selected_obs_ids') or []) if isinstance(oid, str) and oid in valid_ids]
+    if not picked:
+        # Deterministic fallback: keep first 6 from this batch so pipeline never stalls
+        picked = sorted(valid_ids)[:6]
+    gc_raw = raw.get('genre_concepts') if isinstance(raw.get('genre_concepts'), dict) else {}
+    gc: dict[str, list[str]] = {}
+    for k in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues'):
+        vals = [str(x).strip()[:160] for x in (gc_raw.get(k) or ()) if str(x).strip()][:8]
+        if vals:
+            gc[k] = vals
+    return {
+        'selected_obs_ids': list(dict.fromkeys(picked))[:12],
+        'batch_summary': str(raw.get('batch_summary') or '').strip()[:240],
+        'genre_concepts': gc,
+    }
+
+
 def _synthesize_messages(
     observations: list[dict[str, Any]],
     confirmed_types: list[str],
@@ -569,24 +774,18 @@ def _synthesize_messages(
     tracks: list[str],
     voice_signals: list[dict[str, Any]] | None = None,
     domain_signals: dict[str, list[dict[str, Any]]] | None = None,
+    obs_items: list[tuple[str, dict[str, Any]]] | None = None,
+    batch_summaries: list[str] | None = None,
 ) -> list[dict[str, str]]:
     from nw.cast_specs import CAST_BASES
     from nw.plot_pacing_specs import PLOT_BASES
     from nw.voice_specs import VOICE_BASES
     from nw.world_specs import WORLD_BASES
 
-    indexed = []
-    for idx, obs in enumerate(observations, start=1):
-        indexed.append({
-            'obs_id': f'O{idx:03}',
-            'track': obs['track'],
-            'chapter': f"第{obs['chapter_index']}章 {obs['chapter_title']}",
-            'title': obs['title'],
-            'what_happened': obs['what_happened'],
-            'function_effect': obs['function_effect'],
-            'reusable_pattern': obs['reusable_pattern'],
-            'boundary': obs['boundary'],
-        })
+    if obs_items is not None:
+        indexed = [_format_obs_for_synthesis(oid, obs) for oid, obs in obs_items]
+    else:
+        indexed = [_format_obs_for_synthesis(f'O{idx:03}', obs) for idx, obs in enumerate(observations, start=1)]
     fp_schemas: list[str] = []
     if 'genre_world_rules' in tracks:
         fp_schemas.append(
@@ -685,6 +884,8 @@ def _synthesize_messages(
         'tracks_allowed_tasks': {t: TARGETED_TRACKS[t]['allowed_tasks'] for t in tracks if t in TARGETED_TRACKS},
         'observations': indexed,
     }
+    if batch_summaries:
+        user['full_book_stage_summaries'] = [s[:200] for s in batch_summaries if s][:16]
     dsig = domain_signals or {}
     if 'genre_world_rules' in tracks:
         user['world_base_ids'] = [{'id': b['id'], 'name': b['name']} for b in WORLD_BASES]
@@ -892,7 +1093,15 @@ def build_v5_structure_and_methods(
             char_by_name[c['name']]['id'] for c in ch_rec.get('key_characters', ()) if c['name'] in char_by_name
         ]
 
-    # 2) Build 1 overview event + 1 detail event per observation
+    # 2) Build 1 overview event + 1 detail event per observation (resolve exact chapter unit_id for packed spans!)
+    chapter_units_sorted = [u for u in sorted(doc['units'], key=lambda r: r['start']) if u.get('level') == 'chapter']
+
+    def _resolve_unit_id(offset: int, fallback: str) -> str:
+        for cu in chapter_units_sorted:
+            if cu['start'] <= offset < cu['end']:
+                return cu['id']
+        return fallback
+
     obs_records: dict[str, dict[str, Any]] = {}
     for ch_rec in extracted:
         for obs in ch_rec.get('observations', ()):
@@ -902,6 +1111,7 @@ def build_v5_structure_and_methods(
                 add_evidence(q['start'], q['end'], f"{obs['title']}：{obs['what_happened'][:120]}")
                 for q in obs['quotes']
             ]
+            exact_uid = _resolve_unit_id(obs['quotes'][0]['start'], obs['unit_id']) if obs.get('quotes') else obs['unit_id']
             cids = list(chapter_chars.get(obs['unit_id'], ()))[:4]
             if obs['track'] == 'character_conflict' and not cids:
                 # Create a chapter-grounded focal character anchor from the observation evidence
@@ -922,7 +1132,7 @@ def build_v5_structure_and_methods(
             ov_id = f'TV_O{obs_idx:04}'
             dt_id = f'TV_D{obs_idx:04}'
             base_event = {
-                'unit_id': obs['unit_id'],
+                'unit_id': exact_uid,
                 'story_order': obs_idx,
                 'summary': obs['what_happened'][:300],
                 'characters': cids,
@@ -1263,7 +1473,8 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
         state['extract_cursor'] += 1
         save_state(service, job['id'], state, 'extract')
 
-    # Phase 2: Synthesize verified observations into workflow-ready methods (1 call)
+    # Phase 2: Synthesize verified observations into workflow-ready methods
+    # (1 call when small; resumable hierarchical batched synthesis for full-book runs!)
     all_obs = [obs for rec in state['extracted'] for obs in rec.get('observations', ())]
     if not all_obs:
         raise ValueError('抽样章节中未提取到带原文引文的有效写作方法观察；请尝试扩大抽样章数或指定核心冲突章节区间')
@@ -1275,6 +1486,56 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
         'plot_pacing': [rec['plot_signal'] for rec in state['extracted'] if isinstance(rec.get('plot_signal'), dict)],
     }
     if not state.get('synthesis_done'):
+        max_in = int(opts.get('max_input_chars') or 64000)
+        batches = _chunk_observations_for_synthesis(all_obs, max_input_chars=max_in, max_per_batch=36)
+        master_obs_items: list[tuple[str, dict[str, Any]]] | None = None
+        batch_summaries: list[str] = []
+        merged_batch_gc: dict[str, list[str]] = {}
+
+        if len(batches) > 1:
+            state.setdefault('synth_batches', [])
+            state.setdefault('synth_batch_cursor', 0)
+            while state['synth_batch_cursor'] < len(batches):
+                b_idx = state['synth_batch_cursor']
+                batch = batches[b_idx]
+                valid_b_ids = {oid for oid, _ in batch}
+
+                def _val_b(raw: dict, _vids: set[str] = valid_b_ids) -> dict:
+                    return _validate_synth_batch(raw, _vids)
+
+                b_res, _ = model_call(
+                    service, job['id'], config, provider,
+                    key=f'targeted_synth_batch:{b_idx}', phase='synthesize',
+                    messages=_synthesize_batch_messages(batch, confirmed_types, tracks, b_idx, len(batches)),
+                    validator=_val_b,
+                    auto_retry_transient=True,
+                )
+                state['synth_batches'].append(b_res)
+                state['synth_batch_cursor'] += 1
+                save_state(service, job['id'], state, 'synthesize')
+
+            obs_by_oid = {f'O{i:03}': o for i, o in enumerate(all_obs, start=1)}
+            selected_oids: list[str] = []
+            for b_res in state.get('synth_batches', []):
+                if b_res.get('batch_summary'):
+                    batch_summaries.append(str(b_res['batch_summary']))
+                for oid in (b_res.get('selected_obs_ids') or ()):
+                    if oid in obs_by_oid and oid not in selected_oids:
+                        selected_oids.append(oid)
+                gc_b = b_res.get('genre_concepts') or {}
+                for k, vals in gc_b.items():
+                    merged_batch_gc.setdefault(k, []).extend(vals)
+            # Enforce safe master budget cap (keep evenly balanced across tracks/chapters)
+            budget_chars = max(14000, max_in - 22000)
+            master_obs_items = []
+            used_chars = 0
+            for oid in selected_oids[:48]:
+                item_chars = len(encode(_format_obs_for_synthesis(oid, obs_by_oid[oid]))) + 16
+                if master_obs_items and used_chars + item_chars > budget_chars:
+                    break
+                master_obs_items.append((oid, obs_by_oid[oid]))
+                used_chars += item_chars
+
         def _val_synth(raw: dict) -> dict:
             return _validate_synthesis(raw, len(all_obs))
 
@@ -1284,10 +1545,17 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
             messages=_synthesize_messages(
                 all_obs, confirmed_types, opts['extent'], tracks,
                 voice_signals=voice_signals, domain_signals=domain_signals,
+                obs_items=master_obs_items,
+                batch_summaries=batch_summaries or None,
             ),
             validator=_val_synth,
             auto_retry_transient=True,
         )
+        if merged_batch_gc:
+            syn_gc = dict(synthesis.get('genre_concepts') or {})
+            for k, vals in merged_batch_gc.items():
+                syn_gc[k] = list(dict.fromkeys([*(syn_gc.get(k) or ()), *vals]))[:14]
+            synthesis['genre_concepts'] = syn_gc
         state['synthesis'] = synthesis
         state['synthesis_done'] = True
         save_state(service, job['id'], state, 'synthesize')
@@ -1625,23 +1893,40 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         )
                 except Exception:
                     pass
+            # Dynamic deduplicated capacity scaling based on covered chapters (never discard later chapters!)
+            covered_chapters = len({uid for s in spans for uid in (s.get('unit_ids') or [s['unit_id']])})
+            state['covered_chapters'] = covered_chapters
+            max_tech_cap = min(120, max(24, covered_chapters * 2))
+            max_atlas_cap = min(40, max(8, covered_chapters))
+            max_att_cap = min(60, max(12, covered_chapters))
+            max_expr_cap = min(60, max(12, covered_chapters))
+
             # Publish 4D-routed micro-craft technique cards (`craft_technique_cards`) with 0 extra LLM calls!
             if all_obs:
                 try:
                     from nw.studio.corpus_audit import upsert_craft_technique_card
                     saved_techs = 0
-                    for idx, obs in enumerate(all_obs[:24], 1):
+                    seen_tech_keys: set[tuple[str, str]] = set()
+                    for idx, obs in enumerate(all_obs, 1):
+                        if saved_techs >= max_tech_cap:
+                            break
+                        t_title = str(obs.get('title') or f'拆解技法{idx}').strip()
+                        t_dim = str(obs.get('craft_dimension') or '').strip()
+                        dedup_key = (re.sub(r'\s+', '', t_title).lower(), t_dim)
+                        if dedup_key in seen_tech_keys:
+                            continue
+                        seen_tech_keys.add(dedup_key)
                         tr_info = TARGETED_TRACKS.get(str(obs.get('track') or ''), {})
                         q_txt = ''
                         if obs.get('quotes') and isinstance(obs['quotes'][0], dict):
                             q_txt = str(obs['quotes'][0].get('quote') or '')[:220]
                         upsert_craft_technique_card(
                             conn,
-                            title=str(obs.get('title') or f'拆解技法{idx}'),
+                            title=t_title,
                             pattern_text=str(obs.get('reusable_pattern') or obs.get('function_effect') or ''),
                             genre_tags=confirmed_types,
                             target_steps=tr_info.get('target_steps') or ['draft_chapter'],
-                            craft_dimension=str(obs.get('craft_dimension') or ''),
+                            craft_dimension=t_dim,
                             scene_slot=str(obs.get('scene_slot') or ''),
                             usage_mode=str(obs.get('usage_mode') or ''),
                             boundary_text=str(obs.get('boundary') or ''),
@@ -1659,6 +1944,75 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         )
                 except Exception:
                     pass
+            # Persist harvested genre-specific Character Atlas, Attitude Expressions, and Expression Craft Contrasts (0 extra calls)!
+            try:
+                from nw.studio.character_atlas import upsert_atlas_entry, upsert_attitude_card
+                from nw.studio.expression_craft import upsert_expression_craft_card
+                pub_atlas, pub_att, pub_expr = 0, 0, 0
+                seen_atlas: set[str] = set()
+                seen_att: set[str] = set()
+                seen_expr: set[str] = set()
+                for rec in (state.get('extracted') or ()):
+                    if not isinstance(rec, dict):
+                        continue
+                    for idx_a, ae in enumerate((rec.get('atlas_archetypes') or ())[:3], 1):
+                        if pub_atlas >= max_atlas_cap or not isinstance(ae, dict) or not str(ae.get('title') or '').strip():
+                            continue
+                        akey = re.sub(r'\s+', '', str(ae.get('title') or '')).lower()
+                        if akey in seen_atlas:
+                            continue
+                        seen_atlas.add(akey)
+                        upsert_atlas_entry(conn, {
+                            **ae,
+                            'genre_tags': confirmed_types,
+                            'source_kind': 'targeted_decomp',
+                        })
+                        pub_atlas += 1
+                    for idx_t, att in enumerate((rec.get('attitude_expressions') or ())[:4], 1):
+                        if pub_att >= max_att_cap or not isinstance(att, dict) or not str(att.get('name') or '').strip():
+                            continue
+                        tkey = re.sub(r'\s+', '', str(att.get('name') or '')).lower()
+                        if tkey in seen_att:
+                            continue
+                        seen_att.add(tkey)
+                        upsert_attitude_card(conn, {
+                            **att,
+                            'genre_tags': confirmed_types,
+                            'source_kind': 'targeted_decomp',
+                        })
+                        pub_att += 1
+                    for idx_e, ec in enumerate((rec.get('expression_contrasts') or ())[:4], 1):
+                        if pub_expr >= max_expr_cap or not isinstance(ec, dict) or not ec.get('before_ai') or not ec.get('after_craft'):
+                            continue
+                        e_title = str(ec.get('title') or f'拆解灵动用词{pub_expr + 1}').strip()
+                        ekey = re.sub(r'\s+', '', e_title).lower()
+                        if ekey in seen_expr:
+                            continue
+                        seen_expr.add(ekey)
+                        upsert_expression_craft_card(
+                            conn,
+                            category=str(ec.get('category') or 'dialogue_craft'),
+                            title=e_title,
+                            before_ai=str(ec['before_ai']),
+                            after_craft=str(ec['after_craft']),
+                            why_better=str(ec.get('why_better') or '来自参考书拆解的脱敏灵动表达手法'),
+                            persona_tags=ec.get('persona_tags') if isinstance(ec.get('persona_tags'), list) and ec['persona_tags'] else ['通用'],
+                            genre_tags=confirmed_types,
+                            source_kind='targeted_decomp',
+                            source_id=f"{job['book_id']}:v{version}:e{pub_expr + 1}",
+                            priority=75,
+                        )
+                        pub_expr += 1
+                if pub_atlas or pub_att or pub_expr:
+                    state['published_atlas_count'] = pub_atlas
+                    state['published_attitude_count'] = pub_att
+                    state['published_expression_count'] = pub_expr
+                    conn.execute(
+                        'UPDATE corpus_jobs SET state_json=?,updated_at=? WHERE id=?',
+                        (encode(state), now, job['id']),
+                    )
+            except Exception:
+                pass
         # Automatically bind plot-free distilled insights onto the confirmed genre options in `type_kb`!
         if confirmed_types and hasattr(service, 'sync_corpus_to_type_kb'):
             try:

@@ -438,7 +438,7 @@ def test_kb_method_origin_binding_expression_narration_reclassify_and_downstream
     assert 'deleteCorpusRecord' in (js_root / 'pages' / 'corpus_editor.js').read_text(encoding='utf-8')
     assert 'origin_book_id' in (js_root / 'pages' / 'methods.js').read_text(encoding='utf-8')
     staging = (js_root / 'pages' / 'staging.js').read_text(encoding='utf-8')
-    assert '小说拆解资料' in staging and 'renderCorpus(ctx,book' in staging
+    assert '拆解库' in staging and '拆解仓库' in staging and '一键拆书' in staging and '一键提取知识' in staging and 'renderCorpus(ctx,book' in staging
     assert 'materials/detail' in (js_root / 'pages' / 'kb.js').read_text(encoding='utf-8')
     assert 'current_for_production' in (js_root / 'pages' / 'atlas.js').read_text(encoding='utf-8')
 

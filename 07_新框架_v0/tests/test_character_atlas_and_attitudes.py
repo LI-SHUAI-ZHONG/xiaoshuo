@@ -201,3 +201,183 @@ def test_cognition_driven_perceived_tier_isolation_and_full_pipeline_integration
     ch2_step4_user = model.calls[ch2_start_idx][-1]['content']
     assert '眼中位阶:视对方高于自己（不可轻慢的掌局者）' in ch2_step4_user
     assert '眼中位阶:视对方低于自己（上对下）｜表:鄙夷轻蔑' in ch2_step4_user
+
+
+def test_forward_decomp_and_reverse_probe_harvest_genre_attitudes_atlas_and_expressions(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """Verify BOTH forward decomposition (0 extra calls) and reverse probe harvest & promote
+    genre-isolated Attitude Expression cards, Character Atlas entries, and Expression Craft contrasts."""
+    import json
+    from types import SimpleNamespace
+    from nw.llm.base import GenResult
+    from nw.studio.character_atlas import select_attitudes_for_scene
+    from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+    from test_targeted_decomp_and_wizard import WEB_NOVEL_WITH_BLURB, _wait_corpus_job
+
+    lib = LibraryService(tmp_path / 'ws_flywheel')
+    book = lib.import_book({'title': '仙门试剑录', 'filename': 'shijian.txt', 'text': WEB_NOVEL_WITH_BLURB})
+    lib.review_book(book['id'], {'decision': 'approve', 'types': ['GENRE_XIANXIA'], 'grade': 'A', 'decompose': True})
+
+    class HarvestProvider:
+        name = 'fake'
+
+        def generate(self, messages, **_params):
+            sys_txt = messages[0]['content']
+            user_txt = messages[-1]['content']
+            if '参考书精准拆解员' in sys_txt:
+                payload = json.loads(user_txt)
+                src = payload['source_text']
+                quote = src.strip().splitlines()[-1][:40]
+                return GenResult(json.dumps({
+                    'chapter_summary': '外门对峙亮底牌反压',
+                    'key_characters': [{'name': '陆远', 'role': '主角', 'quote': quote}],
+                    'observations': [{
+                        'track': 'character_conflict',
+                        'title': '威压骤收显露态度松动',
+                        'what_happened': '高阶执事见令牌后收回威压',
+                        'function_effect': '用动作直接写出敬畏转变',
+                        'reusable_pattern': '先写威压迫近，再写看见关键信物后灵压瞬间敛去半寸',
+                        'boundary': '限仙侠玄幻宗门场景',
+                        'quotes': [quote],
+                    }],
+                    'atlas_archetypes': [{
+                        'role_function': 'authority_figure',
+                        'title': '惜字如金·凭令牌定生死的宗门戒律长老',
+                        'self_tier': '高位掌权者',
+                        'gender_profile': '冷峻老辈',
+                        'vs_superior': '守宗规不卑不亢',
+                        'vs_peer': '点到为止',
+                        'vs_subordinate': '表面漠视威压，背地只认实力与铁证',
+                        'leverage_root': '执掌戒律堂刑罚权',
+                        'shift_trigger_and_action': '见到真传令符后袖中灵压瞬间收敛、改口称师侄请坐',
+                        'relation_chain_hint': '充当外门向内门跃迁的格局裁判',
+                    }],
+                    'attitude_expressions': [{
+                        'lineage': 'attitude_shift',
+                        'name': '【仙侠态度骤转】敛去灵压收剑改称前辈',
+                        'trigger_cognition': '识破对方藏着高阶剑意或真传令符',
+                        'perceived_tier_scope': '视对方从下位骤升为高位',
+                        'keywords': ['灵压', '收剑', '剑意', '令牌', '改称前辈'],
+                        'dialogue_channel': '训斥截断在半空，喉头滚动改称“前辈/师叔”。',
+                        'action_channel': '原本压在肩头的威压骤然敛去，悬在半空的飞剑嗡鸣归鞘。',
+                        'behavior_channel': '立刻退后三步躬身让开山门主道。',
+                        'inner_channel': '背后冷汗浸透道袍，暗叫幸亏刚才没下死手。',
+                    }],
+                    'expression_contrasts': [{
+                        'category': 'action_precision',
+                        'title': '仙侠收剑威压外化法',
+                        'persona_tags': ['上位掌权者', '通用'],
+                        'before_ai': '长老看到令牌后十分震惊，立刻收回了强大的灵力威压，态度变得恭敬起来。',
+                        'after_craft': '悬在眉心三寸的飞剑骤然发出一声轻颤，倒飞归鞘；方才压得青砖咯吱作响的灵压一扫而空，连堂前被风按弯的竹枝都猛地弹直了回来。',
+                        'why_better': '不写“十分震惊/变得恭敬”，借飞剑倒飞归鞘与被压弯的竹枝弹直，让读者亲眼看见威压骤撤。',
+                    }],
+                }, ensure_ascii=False), 'complete', {'total_tokens': 120}, 'hv-1', {})
+            # Synthesis step
+            return GenResult(json.dumps({
+                'methods': [],
+                'genre_concepts': {'item_mechanics': ['令符凭据：出示高阶身份令符可即时逆转宗门权限']},
+            }, ensure_ascii=False), 'complete', {'total_tokens': 80}, 'hv-2', {})
+
+    cfg = SimpleNamespace(provider='fake', model='test-harvest', base_url='', params={}, timeout=DECOMPOSE_MIN_TIMEOUT)
+    monkeypatch.setattr(lib, '_corpus_runtime', lambda: (cfg, HarvestProvider()))
+    job = lib.start_corpus_job(book['id'], {
+        'kind': 'targeted',
+        'options': {'extent': 'complete', 'note': '测试飞轮三类资料收割', 'sample_count': 1, 'auto_approve': True, 'max_calls': 8},
+    })
+    res = _wait_corpus_job(lib, book['id'], job['id'])
+    assert res['status'] == 'completed', res
+
+    # Verify all 3 asset libraries harvested with 0 extra LLM calls AND strict genre isolation!
+    atlas_xianxia = lib.corpus_character_atlas(types=['GENRE_XIANXIA'])
+    assert any('宗门戒律长老' in e['title'] for e in atlas_xianxia['entries'])
+    assert any('敛去灵压收剑改称前辈' in a['name'] for a in atlas_xianxia['attitudes'])
+    expr_xianxia = lib.corpus_list_expression_cards(types=['GENRE_XIANXIA'])['cards']
+    assert any('仙侠收剑威压外化法' in c['title'] for c in expr_xianxia)
+
+    # Genre firewall check: GENRE_XIANXIA attitude card must NOT appear in GENRE_DUSHI!
+    with lib.connect() as conn:
+        picked_xianxia = select_attitudes_for_scene(
+            conn,
+            genre_ids=['GENRE_XIANXIA'],
+            scene_body={'title': '亮令牌', 'chapter_payoff': '剑意逼得执事收剑敛去灵压'},
+            char_cards=[],
+            limit_base=1,
+            limit_shift=1,
+        )
+        picked_dushi = select_attitudes_for_scene(
+            conn,
+            genre_ids=['GENRE_DUSHI'],
+            scene_body={'title': '亮令牌', 'chapter_payoff': '剑意逼得执事收剑敛去灵压'},
+            char_cards=[],
+            limit_base=1,
+            limit_shift=1,
+        )
+    assert any('敛去灵压收剑改称前辈' in a['name'] for a in picked_xianxia)
+    assert not any('敛去灵压收剑改称前辈' in a['name'] for a in picked_dushi)
+
+    # Reverse probe 1-call LLM fast mode also harvests & promotes atlas + attitude + expression!
+    class ReverseHarvestProvider:
+        name = 'fake'
+
+        def generate(self, messages, **_params):
+            return GenResult(json.dumps({
+                'pov': 'p1',
+                'character_cards': [{'id': 'p1', 'name': '陆远', 'role': '主角', 'visibility': 'public'}],
+                'chapter_card': {'title': '会议室反杀', 'pov': 'p1', 'characters': ['p1'], 'goal': '拿回主导权'},
+                'scene_card': {'title': '会议室反杀', 'pov': 'p1', 'characters': ['p1'], 'goal': '拿回主导权'},
+                'pov_facts': [],
+                'atlas_archetypes': [{
+                    'role_function': 'core_antagonist',
+                    'title': '都市资本局笑面合伙人',
+                    'self_tier': '高位',
+                    'leverage_root': '控股权',
+                    'shift_trigger_and_action': '合上笔记本让秘书改约',
+                }],
+                'attitude_expressions': [{
+                    'lineage': 'attitude_shift',
+                    'name': '【都市态度骤转】合上电脑让秘书改约',
+                    'trigger_cognition': '发现对方握有关键收购否决权',
+                    'keywords': ['合上电脑', '改约', '收购'],
+                    'dialogue_channel': '“把下午的会往后推，这位先生我亲自谈。”',
+                    'action_channel': '啪地合上笔记本电脑，亲自起身倒了一杯现磨美式推过去。',
+                }],
+                'expression_contrasts': [{
+                    'category': 'persona_register',
+                    'title': '都市高管态度反转措辞法',
+                    'persona_tags': ['上位掌权者', '职场/专业人士'],
+                    'before_ai': '总裁发现他很重要，立刻变得客气起来说要亲自谈。',
+                    'after_craft': '他啪地合上电脑，冲门外抬了下下巴：“三点的并购会推半小时，先把陈先生那份补充协议拿进来。”',
+                    'why_better': '用推迟重要会议的具体安排直接体现对方身价骤升。',
+                }],
+            }, ensure_ascii=False), 'complete', {'total_tokens': 100}, 'rvp-hv-1', {})
+
+    rvp = lib.corpus_run_reverse_probe(
+        {
+            'excerpt_text': '会议室里空调嗡嗡作响，总监翻着报表连头都没抬：“这方案预算超了三成，回去重写。”直到陈野把另一份签好字的独家授权书推过桌面，总监翻页的手指瞬间停住，啪地合上电脑，冲门外秘书道：“三点的会推半小时。”',
+            'genre_ids': ['GENRE_DUSHI'],
+            'scene_slot': 'confrontation',
+            'mode': 'fast',
+            'use_llm': True,
+        },
+        provider=ReverseHarvestProvider(),
+        model='fake',
+    )['report']
+
+    atlas_gap = next(g for g in rvp['gaps'] if g.get('promotable_atlas'))
+    att_gap = next(g for g in rvp['gaps'] if g.get('promotable_attitude'))
+    expr_gap = next(g for g in rvp['gaps'] if g.get('promotable_expression'))
+
+    p_atlas = lib.corpus_promote_reverse_gap(rvp['id'], {'gap_index': atlas_gap['index']})
+    p_att = lib.corpus_promote_reverse_gap(rvp['id'], {'gap_index': att_gap['index']})
+    p_expr = lib.corpus_promote_reverse_gap(rvp['id'], {'gap_index': expr_gap['index']})
+    assert p_atlas['promoted_kind'] == 'atlas'
+    assert p_att['promoted_kind'] == 'attitude'
+    assert p_expr['promoted_kind'] == 'expression'
+
+    # Coverage audit reflects all 3 libraries!
+    cov = lib.corpus_coverage_audit(types=['GENRE_DUSHI'])
+    assert cov['raw_counts']['character_atlas_entries'] >= 8
+    assert cov['raw_counts']['attitude_expression_cards'] >= 28
+    assert cov['raw_counts']['expression_craft_cards'] >= 12
+

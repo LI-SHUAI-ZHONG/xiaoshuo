@@ -58,13 +58,40 @@ class StagingMixin:
                      OR EXISTS(SELECT 1 FROM book_deconstruct_artifacts a WHERE a.book_id=b.id)) AS other_materials,
                     (SELECT j.status FROM corpus_jobs j WHERE j.book_id=b.id
                      AND j.status IN ('pending','running','paused','failed')
-                     ORDER BY j.created_at DESC LIMIT 1) AS job_status
+                     ORDER BY j.created_at DESC LIMIT 1) AS job_status,
+                    (SELECT j.id FROM corpus_jobs j WHERE j.book_id=b.id
+                     ORDER BY j.created_at DESC LIMIT 1) AS latest_job_id,
+                    (SELECT j.kind FROM corpus_jobs j WHERE j.book_id=b.id
+                     ORDER BY j.created_at DESC LIMIT 1) AS latest_job_kind,
+                    (SELECT j.options_json FROM corpus_jobs j WHERE j.book_id=b.id
+                     ORDER BY j.created_at DESC LIMIT 1) AS latest_job_options_json,
+                    (SELECT j.state_json FROM corpus_jobs j WHERE j.book_id=b.id
+                     ORDER BY j.created_at DESC LIMIT 1) AS latest_job_state_json
                 FROM staging_books b WHERE (?='' OR b.status=?) ORDER BY b.updated_at DESC,b.id
             """, (status, status)).fetchall()
         books = []
         for row in rows:
             book = self._book(row)
             book['has_decomposition'] = bool(book.pop('other_materials') or book['material_version'])
+            opts_raw = book.pop('latest_job_options_json', None)
+            state_raw = book.pop('latest_job_state_json', None)
+            try:
+                opts_d = json.loads(opts_raw) if opts_raw else {}
+            except Exception:
+                opts_d = {}
+            try:
+                state_d = json.loads(state_raw) if state_raw else {}
+            except Exception:
+                state_d = {}
+            spans_d = state_d.get('spans') if isinstance(state_d.get('spans'), list) else []
+            covered_ch = state_d.get('covered_chapters')
+            if covered_ch is None and spans_d:
+                covered_ch = len({uid for s in spans_d for uid in (s.get('unit_ids') or [s.get('unit_id')]) if uid})
+            book['latest_job_mode'] = opts_d.get('sample_mode') or ('full_graph' if book.get('latest_job_kind') == 'structure' else '')
+            book['covered_chapters'] = int(covered_ch or 0)
+            book['total_story_chapters'] = int(state_d.get('total_story_chapters') or len(book.get('chapters') or ()))
+            book['extract_cursor'] = int(state_d.get('extract_cursor') or 0)
+            book['spans_total'] = len(spans_d)
             books.append(book)
         return {'books': books, 'states': list(STATES)}
 

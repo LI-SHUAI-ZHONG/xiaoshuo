@@ -407,7 +407,142 @@ def test_http_endpoints_serve_setup_profile_and_targeted_estimate(tmp_path):
         assert st == 200 and est['targeted']['story_chapters'] == 10
         assert est['targeted']['skipped_paratext_count'] >= 1
         assert est['targeted']['minimum_targeted_calls'] == 5
+
+        # Whole-book packed estimate covers all 10 story chapters in fewer batches than 10
+        st, est_all = req('POST', f"/api/staging/{book['id']}/corpus/estimate", {'kind': 'targeted', 'sample_mode': 'all_chapters'})
+        assert st == 200 and est_all['targeted']['covered_chapters'] == 10
+        assert est_all['targeted']['packed_batches'] < 10
+
+        # One-click knowledge extraction & vertical breakdown APIs
+        st, ex_res = req('POST', f"/api/staging/{book['id']}/extract-knowledge", {'use_llm': False})
+        assert st == 200 and ex_res['mode'] == '0token_fast'
+        assert 'counts' in ex_res and ex_res['counts']['synced_types'] >= 1
+
+        st, bd = req('GET', f"/api/staging/{book['id']}/breakdown")
+        assert st == 200 and bd['book']['id'] == book['id']
+        sec_keys = [s['key'] for s in bd['sections']]
+        for k in ('methods', 'fingerprints', 'techniques', 'attitudes', 'atlas', 'expressions', 'excerpts', 'anatomy', 'concepts', 'events'):
+            assert k in sec_keys
     finally:
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_packed_full_book_all_chapters_and_even_12_sampling(tmp_path, monkeypatch):
+    # Build a 20-chapter novel (~2200 chars each) + leading paratext blurb
+    blurb = '书籍信息\n连载状态：连载中\n【简介】这是一段简介杂项。\n\n'
+    chapters_text = []
+    for idx in range(1, 21):
+        body = (
+            f'第{idx}章 风云骤变{idx}\n'
+            f'“这一步退了，整个宗门都会看轻我们。”林风按住腰间青铁剑，目光扫过面前冷笑的执事。\n'
+            + (f'青石台阶上传来沉重的脚步声，灵压如潮水般漫过院墙，第{idx}章的局势在众目睽睽下陡然逆转。' * 45)
+            + '\n\n'
+        )
+        chapters_text.append(body)
+    full_text = blurb + ''.join(chapters_text)
+    units = source_units(full_text)
+
+    # 1) key_chapters (12 chapters): Golden-3 + evenly distributed later chapters (NOT bunched on Ch 4!)
+    spans_12, skipped, total = select_targeted_spans(units, full_text, sample_mode='key_chapters', sample_count=12)
+    assert total == 20 and len(spans_12) == 12 and len(skipped) >= 1
+    picked_indices = [s['story_chapter_index'] for s in spans_12]
+    assert picked_indices[:3] == [1, 2, 3]
+    assert picked_indices[3] > 4  # evenly spaced, NOT stuck on chapter 4!
+    assert picked_indices[-1] == 20
+
+    # 2) all_chapters: Golden-3 run solo (packed_chapters==1), Ch 4..20 smartly pack into contiguous multi-chapter batches covering 100%
+    spans_all, skipped_all, total_all = select_targeted_spans(units, full_text, sample_mode='all_chapters', chunk_chars=8000)
+    assert total_all == 20 and len(skipped_all) >= 1
+    assert [s['packed_chapters'] for s in spans_all[:3]] == [1, 1, 1]
+    assert any(s['packed_chapters'] > 1 for s in spans_all[3:])
+    covered_ch = sorted({ci for s in spans_all for ci in s['chapter_indices']})
+    assert covered_ch == list(range(1, 21))
+    assert len(spans_all) < 12  # packed 20 chapters into far fewer than 20 LLM calls!
+
+    # 3) Run a full all_chapters packed targeted job end-to-end and verify list_staging + breakdown report 20/20 chapters
+    lib = LibraryService(tmp_path / 'ws_packed')
+    book = lib.import_book({'title': '二十章全拆测', 'filename': 'ch20.txt', 'text': full_text})
+    lib.review_book(book['id'], {'decision': 'approve', 'types': ['GENRE_XIANXIA'], 'grade': 'A', 'decompose': True})
+
+    class PackedProvider:
+        name = 'openai_compat'
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate(self, messages: list[dict], **_params) -> GenResult:
+            self.calls += 1
+            payload = json.loads(messages[-1]['content'])
+            if 'source_text' in payload:
+                q = '“这一步退了，整个宗门都会看轻我们。”林风按住腰间青铁剑，目光扫过面前冷笑的执事。'
+                ch_i = payload.get('chapter_index', 1)
+                return GenResult(encode({
+                    'chapter_summary': f'第{ch_i}章批次冲突推进',
+                    'key_characters': [{'name': '林风', 'role': '持剑破局主角', 'quote': q}],
+                    'observations': [{
+                        'track': 'scene_prose_craft',
+                        'title': f'第{ch_i}章压迫动作外化',
+                        'what_happened': '主角按剑扫视冷笑执事，用身体动作回击威压。',
+                        'function_effect': '直观建立对峙张力。',
+                        'reusable_pattern': '用握剑与视线落点替代直白心理说明。',
+                        'boundary': '仅限对峙高压场。',
+                        'quotes': [q],
+                    }],
+                }), 'complete', {'total_tokens': 120}, f'pk-{self.calls}', {})
+            if 'selected_obs_ids' in messages[0]['content']:
+                oids = [o['obs_id'] for o in payload['observations'][:6]]
+                return GenResult(encode({
+                    'selected_obs_ids': oids,
+                    'batch_summary': '批次推进总结',
+                    'genre_concepts': {},
+                }), 'complete', {'total_tokens': 80}, f'pk-b-{self.calls}', {})
+            obs = payload['observations']
+            return GenResult(encode({
+                'book_overview': {
+                    'central_question': '弱势弟子如何在宗门威压下反杀立威',
+                    'mainline': '全书二十章连续破局',
+                    'character_arcs': '克制隐忍转为强势主导',
+                    'information_payoffs': '逐章留钩',
+                    'structure': '全书紧凑递进',
+                },
+                'methods': [{
+                    'track': 'scene_prose_craft',
+                    'task': 'narration',
+                    'title': '宗门对峙微动作替代直述法',
+                    'obs_ids': [obs[0]['obs_id']],
+                    'applicability': ['仙侠宗门高压对峙场景'],
+                    'non_applicability': ['不适用于轻松日常闲聊'],
+                    'operation': '禁用内心焦虑直述，改以按剑、视线落点与对手冷笑形成动作对撞。',
+                    'output_desc': '正文中带动作与眼神对撞的对峙段落',
+                    'acceptance_check': '正文无抽象情绪总结且包含具体器物抓握动作',
+                    'evidence_required': '正文具体动作描写引文',
+                }],
+            }), 'complete', {'total_tokens': 100}, f'pk-s-{self.calls}', {})
+
+    provider = PackedProvider()
+    fake_cfg = SimpleNamespace(
+        provider='openai_compat', model='gpt-6.2-sol', base_url='https://api.example.test/v1',
+        params={'temperature': 0.2}, timeout=300.0,
+    )
+    monkeypatch.setattr(lib, '_corpus_runtime', lambda: (fake_cfg, provider))
+    job = lib.start_corpus_job(book['id'], {
+        'kind': 'targeted',
+        'options': {'extent': 'complete', 'note': '全书打包通拆测试', 'sample_mode': 'all_chapters', 'auto_approve': True},
+    })
+    done = _wait_corpus_job(lib, book['id'], job['id'])
+    assert done['status'] == 'completed', done
+    assert done['progress']['covered_chapters'] == 20
+    assert done['progress']['total_story_chapters'] == 20
+    assert provider.calls < 13  # packed whole book completed in far fewer than 20 calls!
+
+    listed = lib.list_staging()['books'][0]
+    assert listed['covered_chapters'] == 20
+    assert listed['total_story_chapters'] == 20
+    assert listed['latest_job_mode'] == 'all_chapters'
+
+    bd = lib.book_deconstruct_breakdown(book['id'])
+    assert bd['job']['covered_chapters'] == 20
+    assert bd['total_items'] > 0
+

@@ -3,7 +3,7 @@ import {referenceReviews} from './reference-reviews.js';
 import {moveToNovelCache} from './components/NovelCache.js';
 import {store,state,persist} from './store.js';
 import {$,$$,esc,icon,empty,loading,busy,fail,toast,modal,drawer,date,number} from './ui.js';
-const NAV=[['home','首页','home'],['studio','制作台','pen'],['library','成品仓库','library'],['atlas','类型图鉴','atlas'],['kb','知识库','brain'],['staging','预存库','inbox'],['radar','扫榜雷达','spark'],['settings','设置','settings']];
+const NAV=[['home','首页','home'],['studio','制作台','pen'],['library','成品仓库','library'],['atlas','类型图鉴','atlas'],['kb','知识库','brain'],['staging','拆解库','decompose'],['radar','扫榜雷达','spark'],['settings','设置','settings']];
 const content=$('#contentArea'); let generation=0, controller=null, cleanup=null;
 document.documentElement.dataset.theme=store.theme;
 document.documentElement.style.setProperty('--sidebar-width',`${Math.max(240,Math.min(320,store.sidebarWidth))}px`);

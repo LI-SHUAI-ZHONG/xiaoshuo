@@ -240,7 +240,7 @@ export async function openCraftSpecsDrawer(novelId, {initialDomain = 'plot_pacin
         <fieldset class="method-section">
           <legend>2. 可选 · 叠加同题材拆解收录的脱剧情指纹（${fps.length} 条兼容，已自动隔离跨题材污染）</legend>
           ${fps.length ? fps.map(fp => `<label class="check-row"><input type="checkbox" name="fingerprint_ids" value="${esc(fp.id)}" ${activeFpIds.has(fp.id) ? 'checked' : ''}> <span><strong>${esc(fp.title)}</strong> <small class="muted">(${esc(fp.base_name || fp.base_voice_name || '')} · ${(fp.body?.techniques || []).length} 条手法)</small></span></label>`).join('')
-            : '<p class="muted" style="margin:4px 0 0;font-size:12px">当前题材该维尚无已拆解收录的参考书指纹；内置基座已可直接高质量驱动制作。在预存库运行「精准步骤拆解」后 4 条轨道均会自动沉淀同题材指纹。</p>'}
+            : '<p class="muted" style="margin:4px 0 0;font-size:12px">当前题材该维尚无已拆解收录的参考书指纹；内置基座已可直接高质量驱动制作。在拆解库运行「精准步骤拆解」后 4 条轨道均会自动沉淀同题材指纹。</p>'}
         </fieldset>
         <label class="field">
           <span>3. 本书补充细则（选填）</span>

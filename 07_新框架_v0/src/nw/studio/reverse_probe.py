@@ -449,6 +449,17 @@ def audit_blueprint_against_client(
     )
     if expr_cards:
         pkg_items.append({'source': 'expression-craft', 'text': canonical(expr_cards)})
+    from nw.studio.character_atlas import select_attitudes_for_scene
+    att_cards = select_attitudes_for_scene(
+        conn,
+        genre_ids=norm_genres,
+        scene_body=clean_scene,
+        char_cards=filtered_settings,
+        limit_base=2,
+        limit_shift=1,
+    )
+    if att_cards:
+        pkg_items.append({'source': 'attitude-matrix', 'text': canonical(att_cards)})
     if sit_card:
         pkg_items.append({'source': 'situation:probe_scene_1', 'text': canonical(sit_card)})
     for fc in filtered_settings:
@@ -537,7 +548,10 @@ def _llm_reverse_blueprint_messages(excerpt_text: str, genre_ids: list[str], sce
         '  "pov_facts": [{"holder":"char_lead","entity_id":"char_other","predicate":"...","value":"...","claim":"fact | suspicion | belief"}],\n'
         '  "required_extra_fields": [{"card_kind":"character | chapter | scene","field_name":"字段名","why":"为何标杆片段强依赖此信息"}],\n'
         '  "craft_breakdown": [{"dimension":"opening_hook|verbal_duel|inner_monologue_shift|spatial_camera|transition_craft|payoff_chain|plot_turn_design|diction_cadence","why_it_works":"标杆片段高明之处（<=120字）"}],\n'
-        '  "distilled_techniques": [{"title":"技法名（<=30字，无原作名）","craft_dimension":"8维之一","scene_slot":"场景槽位","target_steps":["draft_chapter"],"usage_mode":"write_technique|hard_guardrail|review_check","pattern_text":"可执行写法（<=180字）","boundary_text":"适用与禁用边界（<=100字）"}]\n'
+        '  "distilled_techniques": [{"title":"技法名（<=30字，无原作名）","craft_dimension":"8维之一","scene_slot":"场景槽位","target_steps":["draft_chapter"],"usage_mode":"write_technique|hard_guardrail|review_check","pattern_text":"可执行写法（<=180字）","boundary_text":"适用与禁用边界（<=100字）"}],\n'
+        '  "atlas_archetypes": [{"role_function":"protagonist|low_tier_antagonist|core_antagonist|key_ally|power_broker|authority_figure","title":"脱敏生态位原型名","self_tier":"自身位阶","gender_profile":"性别/气质","vs_superior":"对上位表里态度","vs_peer":"对平级表里态度","vs_subordinate":"对下位表里态度","leverage_root":"态度依仗根源","shift_trigger_and_action":"态度反转动作","relation_chain_hint":"关系链参考"}],\n'
+        '  "attitude_expressions": [{"lineage":"cold_pressure|probing_game|deference_pressure|affinity_tension|attitude_shift","name":"分题材态度写法名","trigger_cognition":"主观认知触发条件","perceived_tier_scope":"适用眼中位阶","keywords":["关键词1","关键词2"],"dialogue_channel":"语言写法","action_channel":"细小动作与物件距离","behavior_channel":"行为写法","inner_channel":"真实内心与破绽"}],\n'
+        '  "expression_contrasts": [{"category":"persona_register|scene_rendering|dialogue_craft|action_precision|twist_surprise|emotion_evocation|inner_vs_outer","title":"灵动用词手法名","persona_tags":["适用身份/性别"],"before_ai":"常见平庸AI写法","after_craft":"脱敏灵动巧妙写法（禁抄原句）","why_better":"为何更好"}]\n'
         '}'
     )
     user = {
@@ -590,6 +604,19 @@ def _llm_judge_messages(
         '      "before_ai": "客户端复刻稿中较平庸或直白的一句话（<=140字）",\n'
         '      "after_craft": "参照标杆手法脱敏重写后的灵动巧妙一句话（严禁照搬原作原句，<=180字）",\n'
         '      "why_better": "分析为何这样写更灵动、精准或贴合人物身份（<=120字）"\n'
+        '    }\n'
+        '  ],\n'
+        '  "attitude_expressions": [\n'
+        '    {\n'
+        '      "lineage": "cold_pressure | probing_game | deference_pressure | affinity_tension | attitude_shift",\n'
+        '      "name": "本题材精准态度或态度骤转动作写法名（<=30字）",\n'
+        '      "trigger_cognition": "触发该态度的角色主观认知",\n'
+        '      "perceived_tier_scope": "适用眼中位阶",\n'
+        '      "keywords": ["触发关键词1", "触发关键词2"],\n'
+        '      "dialogue_channel": "语言写法",\n'
+        '      "action_channel": "细小动作与物件距离（如收剑/茶盏磕响/改座）",\n'
+        '      "behavior_channel": "行为压迫或让步",\n'
+        '      "inner_channel": "真实内心独白与破绽"\n'
         '    }\n'
         '  ]\n'
         '}'
@@ -684,6 +711,80 @@ def run_reverse_probe(
             },
         })
 
+    # Attach blueprint-extracted Character Atlas prototypes, Attitude Expression cards, and Expression Contrasts!
+    from nw.studio.character_atlas import ATTITUDE_LINEAGE_MAP, ROLE_FUNCTION_MAP
+    from nw.studio.expression_craft import EXPRESSION_CATEGORY_MAP
+
+    def _append_attitude_gaps(raw_list: Any) -> None:
+        for att in (raw_list or ())[:4]:
+            if not isinstance(att, dict) or not str(att.get('name') or '').strip():
+                continue
+            lin = str(att.get('lineage') or 'probing_game')
+            if lin not in ATTITUDE_LINEAGE_MAP:
+                lin = 'probing_game'
+            all_gaps.append({
+                'bucket': 'kb_or_craft_missing',
+                'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                'severity': 'medium',
+                'dimension': 'verbal_duel' if lin != 'attitude_shift' else 'inner_monologue_shift',
+                'title': f"分题材态度表达[{ATTITUDE_LINEAGE_MAP[lin]['name']}]：{str(att['name'])[:30]}",
+                'detail': f"语言：{str(att.get('dialogue_channel') or '')[:80]}｜动作：{str(att.get('action_channel') or '')[:90]}",
+                'suggested_fix': '可一键入库至分题材态度表达库，写正文时按角色主观认知位阶自动调用。',
+                'promotable_attitude': {
+                    **att,
+                    'lineage': lin,
+                    'genre_tags': norm_genres,
+                },
+            })
+
+    for ae in (blueprint.get('atlas_archetypes') or ())[:3]:
+        if not isinstance(ae, dict) or not str(ae.get('title') or '').strip():
+            continue
+        rf = str(ae.get('role_function') or 'key_ally')
+        if rf not in ROLE_FUNCTION_MAP:
+            rf = 'key_ally'
+        all_gaps.append({
+            'bucket': 'kb_or_craft_missing',
+            'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+            'severity': 'medium',
+            'dimension': 'inner_monologue_shift',
+            'title': f"反推人物图鉴[{ROLE_FUNCTION_MAP[rf]['name']}]：{str(ae['title'])[:30]}",
+            'detail': f"依仗根源：{str(ae.get('leverage_root') or '')[:100]}；反转动作：{str(ae.get('shift_trigger_and_action') or '')[:100]}",
+            'suggested_fix': '可一键入库至分题材人物图鉴，第2步建卡自动参考。',
+            'promotable_atlas': {
+                **ae,
+                'role_function': rf,
+                'genre_tags': norm_genres,
+            },
+        })
+    _append_attitude_gaps(blueprint.get('attitude_expressions'))
+    for ec in (blueprint.get('expression_contrasts') or ())[:4]:
+        if not isinstance(ec, dict) or not ec.get('before_ai') or not ec.get('after_craft'):
+            continue
+        cat = str(ec.get('category') or 'dialogue_craft')
+        if cat not in EXPRESSION_CATEGORY_MAP:
+            cat = 'dialogue_craft'
+        cat_name = EXPRESSION_CATEGORY_MAP[cat]['name']
+        all_gaps.append({
+            'bucket': 'kb_or_craft_missing',
+            'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+            'severity': 'medium',
+            'dimension': 'diction_cadence',
+            'title': f"反推灵动用词[{cat_name}]：{str(ec.get('title') or cat_name)[:30]}",
+            'detail': f"❌ 原写法：{str(ec['before_ai'])[:100]} → ✅ 灵动写法：{str(ec['after_craft'])[:120]}",
+            'suggested_fix': str(ec.get('why_better') or '一键入库至灵动用词技巧包。')[:200],
+            'promotable_expression': {
+                'category': cat,
+                'title': str(ec.get('title') or f'{cat_name}反推对照')[:80],
+                'persona_tags': ec.get('persona_tags') if isinstance(ec.get('persona_tags'), list) and ec['persona_tags'] else ['通用'],
+                'genre_tags': norm_genres,
+                'scene_slots': [slot],
+                'before_ai': str(ec['before_ai'])[:340],
+                'after_craft': str(ec['after_craft'])[:400],
+                'why_better': str(ec.get('why_better') or '')[:260],
+            },
+        })
+
     # Step 3 & 4 (Deep Mode): Live Sandbox Replication using REAL Step 5 prompt + 8-Dimension Blind Judge!
     replication_draft = ''
     comparison: dict[str, Any] = {}
@@ -758,6 +859,7 @@ def run_reverse_probe(
                             'why_better': str(ec.get('why_better') or '')[:260],
                         },
                     })
+                _append_attitude_gaps(judge_raw.get('attitude_expressions'))
 
     # Deduplicate gaps by (bucket, title)
     dedup_gaps: list[dict[str, Any]] = []
@@ -914,7 +1016,31 @@ def promote_reverse_gap_to_technique(
         raise ValueError('指定的缺口条目序号无效')
     gap = gaps[gap_index]
     ov = overrides if isinstance(overrides, dict) else {}
-    # If this gap carries a sentence-level contrastive expression card, promote into `expression_craft_cards`!
+    # 1. Promote Character Atlas prototype into `character_atlas_entries`
+    if isinstance(gap.get('promotable_atlas'), dict) and gap['promotable_atlas'].get('title'):
+        from nw.studio.character_atlas import upsert_atlas_entry
+        pa = {**gap['promotable_atlas'], **ov, 'source_kind': 'reverse_probe'}
+        pa.setdefault('genre_tags', rep.get('genre_ids') or [])
+        saved_atlas = upsert_atlas_entry(conn, pa)
+        promoted = list(rep.get('promoted_ids') or [])
+        if saved_atlas['id'] not in promoted:
+            promoted.append(saved_atlas['id'])
+            conn.execute('UPDATE reverse_gap_reports SET promoted_ids_json=?, updated_at=? WHERE id=?', (encode(promoted), timestamp(), report_id))
+        return {'atlas_entry': saved_atlas, 'technique': saved_atlas, 'promoted_kind': 'atlas', 'report_id': report_id, 'promoted_ids': promoted}
+
+    # 2. Promote genre-specific Attitude Expression card into `attitude_expression_cards`
+    if isinstance(gap.get('promotable_attitude'), dict) and gap['promotable_attitude'].get('name'):
+        from nw.studio.character_atlas import upsert_attitude_card
+        patt = {**gap['promotable_attitude'], **ov, 'source_kind': 'reverse_probe'}
+        patt.setdefault('genre_tags', rep.get('genre_ids') or [])
+        saved_att = upsert_attitude_card(conn, patt)
+        promoted = list(rep.get('promoted_ids') or [])
+        if saved_att['id'] not in promoted:
+            promoted.append(saved_att['id'])
+            conn.execute('UPDATE reverse_gap_reports SET promoted_ids_json=?, updated_at=? WHERE id=?', (encode(promoted), timestamp(), report_id))
+        return {'attitude_card': saved_att, 'technique': saved_att, 'promoted_kind': 'attitude', 'report_id': report_id, 'promoted_ids': promoted}
+
+    # 3. If this gap carries a sentence-level contrastive expression card, promote into `expression_craft_cards`!
     if isinstance(gap.get('promotable_expression'), dict) and gap['promotable_expression'].get('after_craft'):
         from nw.studio.expression_craft import upsert_expression_craft_card
         pe = dict(gap['promotable_expression'])

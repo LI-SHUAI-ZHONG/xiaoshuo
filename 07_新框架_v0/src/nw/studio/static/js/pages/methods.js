@@ -45,7 +45,7 @@ export async function renderMethods(ctx){
       (data.methods.length?`<div class="stack">${data.methods.map(row=>`<article class="card"><div class="row spread wrap"><h3>${esc(row.body.title||'未命名方法')}</h3><span class="tag">${esc(productionStatus(row))}</span></div>
       <p class="muted">${row.body.tasks.map(id=>esc(taskNames[id])).join(' · ')||'待确定生产任务'} ｜ ${row.body.scopes.map(id=>esc(catalog.scopes[id])).join(' / ')||'待确定层级'}</p>
       <p>${esc(row.body.applicability[0]||'适用条件待补充')}</p><div class="row spread wrap"><small class="muted">版本 ${row.version}${row.approved_version?` · 已批准版本 ${row.approved_version}`:''} · ${row.body.evidence.length} 处原作证据 · ${row.issues.length+row.source_issues.length} 项待核对</small><button class="secondary" data-method="${esc(row.id)}" data-version="${row.version}">查看 / 编辑</button></div></article>`).join('')}</div>`:
-      empty('还没有匹配的制作方法','从预存库导入参考作品并批准多层结构后，即可按生产步骤提炼方法。','<a class="secondary" href="#/staging">导入参考作品</a>','layers'))+
+      empty('还没有匹配的制作方法','从拆解库导入参考作品并批准多层结构后，即可按生产步骤提炼方法。','<a class="secondary" href="#/staging">导入参考作品</a>','layers'))+
       (data.total>20?`<div class="row method-filters"><button class="secondary" id="methodPrev" ${!offset?'disabled':''}>上一页</button><span>${offset+1}–${Math.min(offset+20,data.total)} / ${data.total}</span><button class="secondary" id="methodNext" ${offset+20>=data.total?'disabled':''}>下一页</button></div>`:'');
     $$('[data-method]').forEach(button=>button.onclick=()=>showMethod(button.dataset.method,Number(button.dataset.version)).catch(fail));
     if($('#methodPrev'))$('#methodPrev').onclick=()=>{offset-=20;load().catch(fail);};
@@ -165,7 +165,7 @@ export async function renderMethods(ctx){
     function renderOriginThreads(){
       const bookId=originBookSelect.value,wrap=$('#originThreadWrap');
       const spec=structures.find(s=>s.book_id===bookId);
-      if(!spec){wrap.innerHTML=structures.length?'':'<small class="muted">尚无已批准的 v5 参考结构；请先在预存库完成拆解并批准结构。</small>';return;}
+      if(!spec){wrap.innerHTML=structures.length?'':'<small class="muted">尚无已批准的 v5 参考结构；请先在拆解库完成拆解并批准结构。</small>';return;}
       const chosen=initialOrigin?.book_id===bookId?(initialOrigin.basis?.thread_ids||[]):[];
       wrap.innerHTML=field('依据的结构线索 / 弧光（可多选，括号内为对应制作步骤）',`<select name="origin_thread_ids" multiple size="5">${spec.threads.map(t=>{
         const dName=domainNames[t.domain]||t.domain;

@@ -614,8 +614,10 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             pass
         try:
             from nw.studio.character_atlas import select_attitudes_for_scene
+            g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids
             att_cards = select_attitudes_for_scene(
                 eff_library_conn,
+                genre_ids=g_ids or None,
                 scene_body=scene_body_filtered,
                 char_cards=[c for c in filtered_settings if c.get('kind') == 'character'],
                 limit_base=2,

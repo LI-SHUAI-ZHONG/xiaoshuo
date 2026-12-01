@@ -54,6 +54,9 @@ export async function renderCoverageAudit(container,ctx){
         <span class="tag">暂存书 ${rc.staging_books||0} 本</span>
         <span class="tag">已拆解 ${rc.decomposed_books||0} 本</span>
         <span class="tag">四维技法卡 ${rc.craft_technique_cards||0} 条</span>
+        <span class="tag blue">灵动用词卡 ${rc.expression_craft_cards||0} 条</span>
+        <span class="tag blue">人物图鉴 ${rc.character_atlas_entries||0} 项</span>
+        <span class="tag blue">态度组合卡 ${rc.attitude_expression_cards||0} 套</span>
         <span class="tag">工艺指纹 ${(rc.craft_fingerprints||0)+(rc.voice_fingerprints||0)} 组</span>
         <span class="tag">三检实文范例 ${rc.verified_excerpts||0} 条</span>
         <span class="tag">类型概念库 ${rc.type_concepts||0} 类</span>
@@ -196,12 +199,15 @@ export async function renderReverseLab(container,ctx,{prefillBookId=''}={}){
         <strong>四类归因缺口清单（${gaps.length} 项）</strong>
         ${gaps.length?gaps.map(g=>{
           const bcls=BUCKET_COLORS[g.bucket]||'';
+          const isAtlas=Boolean(g.promotable_atlas);
+          const isAtt=Boolean(g.promotable_attitude);
           const isExpr=Boolean(g.promotable_expression);
-          const canPromote=isExpr||Boolean(g.promotable_technique)||g.bucket==='kb_or_craft_missing';
+          const canPromote=isAtlas||isAtt||isExpr||Boolean(g.promotable_technique)||g.bucket==='kb_or_craft_missing';
+          const btnLabel=isAtlas?'一键入库到人物图鉴':isAtt?'一键入库到态度库':isExpr?'一键入库到用词技巧包':'一键入库到技法库';
           return `<div class="card stack" style="gap:6px;padding:10px">
             <div class="row spread wrap">
               <div><span class="tag ${bcls}">${esc(g.bucket_label||g.bucket)}</span> <strong style="margin-left:6px">${esc(g.title)}</strong></div>
-              ${canPromote?`<button class="secondary" data-promote-gap="${g.index}" data-report-id="${esc(rep.id)}">${isExpr?'一键入库到用词技巧包':'一键入库到技法库'}</button>`:''}
+              ${canPromote?`<button class="secondary" data-promote-gap="${g.index}" data-report-id="${esc(rep.id)}">${btnLabel}</button>`:''}
             </div>
             <p style="margin:0;font-size:13px">${esc(g.detail||'')}</p>
             ${g.quote?`<blockquote style="margin:0;padding:4px 8px;border-left:3px solid var(--border,#ccc);font-size:12px" class="muted">触发句：${esc(g.quote)}</blockquote>`:''}
@@ -296,8 +302,8 @@ export async function renderReverseLab(container,ctx,{prefillBookId=''}={}){
     $$('[data-promote-gap]',container).forEach(btn=>btn.onclick=e=>busy(e.currentTarget,async()=>{
       const rid=btn.dataset.reportId,idx=Number(btn.dataset.promoteGap);
       const res=await api.post(`/corpus/reverse-probes/${enc(rid)}/promote`,{gap_index:idx});
-      const label=res.promoted_kind==='expression'?'灵动用词技巧包':'四维技法库';
-      toast(`已入库${label}：${res.technique?.title||''}`);
+      const label={atlas:'人物图鉴',attitude:'分题材态度表达库',expression:'灵动用词技巧包'}[res.promoted_kind]||'四维技法库';
+      toast(`已入库${label}：${res.technique?.title||res.technique?.name||''}`);
       activeReport=(await api.get(`/corpus/reverse-probes/${enc(rid)}`,ctx.signal)).report;
       paint();
     }).catch(fail));
@@ -487,7 +493,10 @@ export async function renderCharacterAtlas(container,ctx){
           ${attitudes.map(a=>`<article class="card stack" style="gap:5px;padding:12px">
             <div class="row spread wrap">
               <div><span class="tag ${a.lineage==='attitude_shift'?'green':'blue'}">${esc(a.lineage_name)}</span> <strong style="margin-left:6px">${esc(a.name)}</strong></div>
-              <span class="tag">${esc(a.perceived_tier_scope)}</span>
+              <div class="row wrap" style="gap:4px">
+                ${(a.genre_tags||[]).map(g=>`<span class="tag">${esc(g)}</span>`).join('')}
+                <span class="tag">${esc(a.perceived_tier_scope)}</span>
+              </div>
             </div>
             <small class="muted"><strong>认知触发条件：</strong>${esc(a.trigger_cognition)}</small>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;font-size:12px">

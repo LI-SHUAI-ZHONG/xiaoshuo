@@ -14,14 +14,12 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
   let record,catalog,tab=['overview','anatomy','distribution','methods','fingerprints','legacy','source',...Object.keys(sectionNames)].includes(requestedTab)?requestedTab:'overview';
   let page=0,search='',unitFilter='',domainFilter='',timer,stopped=false,shownJob='';
   ctx.onCleanup(()=>{stopped=true;clearTimeout(timer);});
-  ctx.sidebar('预存库',[
-    ['staging?tab=queued','待拆解','inbox'],
-    ['staging?tab=running','拆解中','refresh'],
-    ['staging?tab=materials','小说拆解资料','layers'],
-    ['staging?tab=coverage','资料覆盖体检','check'],
-    ['staging?tab=expression','灵动用词技巧包','edit'],
-    ['staging?tab=atlas','人物图鉴与态度库','users'],
+  ctx.sidebar('拆解库',[
+    ['staging','拆解工作台','decompose'],
+    ['staging?tab=expression','灵动用词技巧包','pen'],
+    ['staging?tab=atlas','人物图鉴与态度库','atlas'],
     ['staging?tab=reverse','反推压测实验室','search'],
+    ['staging?tab=coverage','资料覆盖体检','check'],
   ]);
   async function loadSource(){
     if(book.text===undefined){
@@ -108,17 +106,17 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
   function paint(){
     const inProgress=record.jobs.some(j=>['pending','running','paused','failed'].includes(j.status));
     const canStart=book.status!=='rejected'&&!inProgress;
-    const back='#/staging?tab='+(jobs?(active()?'running':'queued'):'materials');
+    const back='#/staging';
     if(jobs){
       ctx.content.innerHTML=`<div class="page stack"><div class="page-heading"><h1>${esc(book.title)}</h1>
-        <a class="secondary" href="${back}">返回预存库</a></div>
+        <a class="secondary" href="${back}">返回拆解库</a></div>
         <div class="row wrap corpus-toolbar">
-          ${canStart?'<button class="button" id="startTargetedCorpus">开始精准拆解</button><button class="secondary" id="startCorpus">全书图谱拆解</button>':''}
-          ${book.status!=='rejected'?'<button class="secondary" id="extractTypeConceptsBtn">提炼类型概念知识</button>':''}
-          ${book.status!=='rejected'?`<a class="secondary" href="#/staging?tab=reverse&book=${enc(book.id)}">反推复刻压测</a>`:''}
-          ${record.initialized?`<a class="secondary" href="#/staging/${enc(book.id)}?view=structure">管理结构记录</a>`:''}
-          ${canStart?`<a class="secondary" href="#/staging/${enc(book.id)}?view=anatomy">黄金三章拆解</a>`:''}
-          <a class="secondary" href="#/staging/${enc(book.id)}?view=source">查看导入原文</a></div>
+          ${canStart?'<button class="button" id="startTargetedCorpus">一键拆书（全书/12章）</button>':''}
+          ${book.status!=='rejected'?'<button class="secondary" id="extractTypeConceptsBtn">一键提取知识</button>':''}
+          ${record.initialized?`<a class="secondary" href="#/staging/${enc(book.id)}?view=materials">查看拆解资料</a>`:''}
+          <a class="secondary" href="#/staging/${enc(book.id)}?view=source">查看原文</a>
+          ${canStart?'<button class="ghost" id="startCorpus">高级：全书图谱拆解</button>':''}
+        </div>
         <div id="corpusJobPanel"></div></div>`;
       const start=kind=>{
         const request=book.confirmed_types?.length?Promise.resolve([]):api.get('/genres',ctx.signal).then(data=>data.genres);
@@ -404,7 +402,7 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
     const xySummary=xingyueCount?` · 局面位移/信息差/慢段/伏笔证据 ${xingyueCount} 条`:'';
     const skipNotice=skippedList.length?`<p class="notice warning">有 ${skippedList.length} 条候选方法未通过下游合同复核：${skippedList.slice(0,3).map(s=>`${esc(s.title||'未命名')}（${esc(s.reason||'合同未通过')}）`).join('；')}</p>`:'';
     $('#corpusJobPanel').innerHTML=`<section class="card corpus-job"><div class="row spread wrap"><h3>${kindLabel(job.kind)} · ${phaseName[job.phase]||job.phase} · ${jobState[job.status]||job.status}${job.control==='pause'?' · 当前调用后暂停':''}</h3><select id="chooseCorpusJob" aria-label="选择拆解任务">${jobs.map(j=>`<option value="${esc(j.id)}" ${j.id===shownJob?'selected':''}>${kindLabel(j.kind)} · ${jobState[j.status]} · ${esc(j.created_at)}</option>`).join('')}</select></div>
-      <p class="muted">任务规格 v${esc(job.structure_schema_version)} · 调用 ${job.calls_used} / 上限 ${job.options.max_calls} · 已读 ${chars(coverage.survey_ranges)} 字符${publishedCount?` · <strong>已直接核验入库 ${publishedCount} 条方法</strong>`:''}${fpSummary}${xySummary}</p>
+      <p class="muted">任务规格 v${esc(job.structure_schema_version)} · 调用 ${job.calls_used} / 上限 ${job.options.max_calls}${job.progress?.covered_chapters?` · 覆盖 ${job.progress.covered_chapters}/${job.progress.total_story_chapters||job.progress.covered_chapters} 章`:''} · 已读 ${chars(coverage.survey_ranges)} 字符${publishedCount?` · <strong>已入库 ${publishedCount} 条方法</strong>`:''}${fpSummary}${xySummary}</p>
       ${skipNotice}${job.error?`<p class="error">${esc(job.error)}</p>`:''}<div class="row wrap">${job.status==='running'?'<button class="secondary" id="pauseCorpusJob">当前调用后暂停</button>':''}${['paused','failed'].includes(job.status)?'<button class="button" id="resumeCorpusJob">续接 / 重试</button>':''}${['pending','running','paused','failed'].includes(job.status)?'<button class="ghost" id="cancelCorpusJob">取消此任务（保留记录）</button>':''}${publishedCount?'<a class="button" href="#/kb/items">查看已入库方法</a>':''}<button class="ghost" id="corpusCallList">查看逐次调用记录</button></div></section>`;
     $('#chooseCorpusJob').onchange=e=>{shownJob=e.target.value;paintJobs().catch(fail);};
     for(const action of ['pause','cancel'])$(`#${action}CorpusJob`)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{await api.post(root+'/jobs/'+enc(job.id),{action});await load();}));

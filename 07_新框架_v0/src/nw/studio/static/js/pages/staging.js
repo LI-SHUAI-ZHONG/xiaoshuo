@@ -1,22 +1,27 @@
 import {api,enc} from '../api.js';
 import {renderCorpus} from './corpus.js';
 import {renderCoverageAudit,renderReverseLab,renderExpressionPack,renderCharacterAtlas} from './corpus_lab.js';
-import {$,esc,icon,loading,modal,busy,toast,number} from '../ui.js';
+import {$,$$,esc,icon,loading,modal,busy,toast,fail,number} from '../ui.js';
 
-const tabs=[
-  ['queued','待拆解'],
-  ['running','拆解中'],
-  ['materials','小说拆解资料'],
-  ['coverage','资料覆盖体检'],
-  ['expression','灵动用词技巧包'],
-  ['atlas','人物图鉴与态度库'],
-  ['reverse','反推压测实验室'],
+const SIDE_LINKS=[
+  ['staging','拆解工作台','decompose'],
+  ['staging?tab=expression','灵动用词技巧包','pen'],
+  ['staging?tab=atlas','人物图鉴与态度库','atlas'],
+  ['staging?tab=reverse','反推压测实验室','search'],
+  ['staging?tab=coverage','资料覆盖体检','check'],
 ];
+const LAB_TABS={
+  coverage:'资料覆盖体检',
+  expression:'灵动用词技巧包',
+  atlas:'人物图鉴与态度库',
+  reverse:'反推压测实验室',
+};
 const activeJob=status=>['pending','running'].includes(status);
 const jobLabels={pending:'正在启动',running:'正在拆解',paused:'已暂停',failed:'拆解失败'};
 
 function openImport(refresh){
-  modal('导入参考小说',`<div class="stack"><label class="field"><span>选择 TXT / Markdown 文件，可多选</span><input type="file" id="stagingFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label><label class="field"><span>文本编码</span><select id="stagingEncoding"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label><div id="importResult" role="status"></div></div>`, '<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmImport">导入</button>');
+  modal('导入小说到拆解库',`<div class="stack"><label class="field"><span>选择 TXT / Markdown 文件，可多选</span><input type="file" id="stagingFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label><label class="field"><span>文本编码</span><select id="stagingEncoding"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label><div id="importResult" role="status"></div></div>`,
+    '<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmImport">导入到待拆解仓库</button>');
   $('#confirmImport').onclick=event=>busy(event.currentTarget,async()=>{
     const files=[...$('#stagingFiles').files];
     if(!files.length)throw new Error('请先选择文件');
@@ -36,8 +41,132 @@ function openImport(refresh){
       return;
     }
     $('#modalBackdrop').close();
-    toast(count===files.length?`已导入 ${count} 本小说`:`已导入 ${count} 本，另有 ${files.length-count} 本已存在`);
+    toast(count===files.length?`已导入 ${count} 本小说到待拆解仓库`:`已导入 ${count} 本，另有 ${files.length-count} 本已存在`);
   });
+}
+
+async function pickTypesIfNeeded(book,signal,actionLabel='开始拆解'){
+  if((book.confirmed_types||[]).length)return book.confirmed_types;
+  const gd=await api.get('/genres',signal);
+  const genres=gd.genres||[];
+  const detectedIds=new Set((book.detected_types||[]).map(d=>d.id));
+  return new Promise(resolve=>{
+    const body=`<div class="stack" style="gap:10px">
+      <p class="muted" style="margin:0">《${esc(book.title)}》尚未确认小说类型，请先选 1–3 个类型后再${esc(actionLabel)}（同题材资料会自动隔离沉淀）：</p>
+      <label class="field"><span>小说类型（按住 Ctrl 可多选）</span>
+        <select id="quickTypeSelect" multiple size="8">${genres.map(g=>`
+          <optgroup label="${esc(g.name)}">${[g,...(g.children||[])].map(t=>
+            `<option value="${esc(t.id)}" ${detectedIds.has(t.id)?'selected':''}>${esc(t.name)}</option>`
+          ).join('')}</optgroup>`).join('')}
+        </select>
+      </label>
+    </div>`;
+    const d=modal('选择小说类型',body,`<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmQuickTypes">确认并${esc(actionLabel)}</button>`);
+    let resolved=false;
+    const onClose=()=>{if(!resolved){resolved=true;resolve(null);}};
+    d.addEventListener('close',onClose,{once:true});
+    $('#confirmQuickTypes').onclick=()=>{
+      const picked=Array.from($('#quickTypeSelect')?.selectedOptions||[],o=>o.value);
+      if(!picked.length||picked.length>8){toast('请选择 1–8 个小说类型',true);return;}
+      resolved=true;
+      d.removeEventListener('close',onClose);
+      d.close();
+      resolve(picked);
+    };
+  });
+}
+
+function renderCategoryItemsHtml(section){
+  const key=section.key;
+  const items=section.items;
+  if(key==='anatomy'){
+    const g3=items?.golden_three||[];
+    const ems=items?.emotion_modules||[];
+    const q=items?.quantitative||{};
+    const g3s=q.golden_three_summary||{};
+    if(!g3.length&&!ems.length&&!q.story_chapters_count){
+      return '<p class="muted" style="padding:12px">暂无黄金三章与情绪模块记录，可点击右侧「一键提取知识」生成。</p>';
+    }
+    return `<div class="stack" style="gap:8px">
+      ${q.story_chapters_count?`<div class="wh-detail-card"><strong>量化节奏体检</strong><p>正文 ${q.story_chapters_count} 章 · 总可见字数 ${number(q.total_visible_chars||0)} · 黄金三章卡点率 ${esc(q.golden_three_cliffhanger_rate||'—')} · 中位段长 ${g3s.paragraphs?.median_chars??'—'} 字</p></div>`:''}
+      ${g3.map(c=>`<div class="wh-detail-card"><strong>第 ${c.chapter} 章${c.title?` · ${esc(c.title)}`:''}</strong>${c.hook_method?`<p>开篇手法：${esc(c.hook_method)}</p>`:''}${c.core_event?`<p>核心事件：${esc(c.core_event)}</p>`:''}${c.cliffhanger?`<p>章尾卡点：${esc(c.cliffhanger)}</p>`:''}${c.transferable?`<p>可复用写法：${esc(c.transferable)}</p>`:''}</div>`).join('')}
+      ${ems.map(em=>`<div class="wh-detail-card"><strong>${esc(em.id||'EM')} · ${esc(em.name||'情绪模块')}</strong><p>情绪链：${esc(em.emotion_chain||'')}</p><p>核心戏剧单元：${esc(em.dramatic_unit||'')}</p></div>`).join('')}
+    </div>`;
+  }
+  if(!Array.isArray(items)||!items.length){
+    return '<p class="muted" style="padding:12px">本条目暂无拆解资料。</p>';
+  }
+  if(key==='methods'){
+    return items.map(m=>`<div class="wh-detail-card">
+      <strong>${esc(m.title)}</strong>
+      ${(m.tasks||[]).length?`<div class="row wrap" style="gap:4px">${m.tasks.map(t=>`<span class="tag blue">${esc(t)}</span>`).join('')}</div>`:''}
+      ${(m.applicability||[]).length?`<p>适用：${esc(m.applicability.join('；'))}</p>`:''}
+      ${(m.operations||[]).length?`<p>做法：${esc(m.operations.join('；'))}</p>`:''}
+      ${(m.acceptance||[]).length?`<p>验收：${esc(m.acceptance.join('；'))}</p>`:''}
+      ${(m.quotes||[]).map(q=>`<blockquote class="wh-detail-quote">${esc(q)}</blockquote>`).join('')}
+    </div>`).join('');
+  }
+  if(key==='fingerprints'){
+    const domMap={world:'世界基座',cast:'人物基座',plot_pacing:'剧情节奏',voice:'语感规范'};
+    return items.map(fp=>`<div class="wh-detail-card">
+      <div class="row spread"><strong>${esc(fp.title)}</strong><span class="tag blue">${esc(domMap[fp.domain]||fp.domain)}</span></div>
+      ${Object.entries(fp.dimensions||{}).filter(([,v])=>v).slice(0,5).map(([k,v])=>`<p>${esc(k)}：${esc(v)}</p>`).join('')}
+      ${(fp.techniques||[]).slice(0,4).map(t=>`<p>· ${esc(t)}</p>`).join('')}
+    </div>`).join('');
+  }
+  if(key==='techniques'){
+    return items.map(t=>`<div class="wh-detail-card">
+      <div class="row spread wrap"><strong>${esc(t.title)}</strong><span class="tag">${esc(t.craft_dimension||'技法')}</span></div>
+      <p>${esc(t.pattern_text||'')}</p>
+      ${t.boundary_text?`<p>边界：${esc(t.boundary_text)}</p>`:''}
+      ${t.example_quote?`<blockquote class="wh-detail-quote">${esc(t.example_quote)}</blockquote>`:''}
+    </div>`).join('');
+  }
+  if(key==='attitudes'){
+    return items.map(a=>`<div class="wh-detail-card">
+      <div class="row spread wrap"><strong>${esc(a.name)}</strong><span class="tag blue">${esc(a.lineage||'态度')}</span></div>
+      ${a.trigger_cognition?`<p>触发认知：${esc(a.trigger_cognition)}</p>`:''}
+      ${a.dialogue_channel?`<p>语言：${esc(a.dialogue_channel)}</p>`:''}
+      ${a.action_channel?`<p>微动作：${esc(a.action_channel)}</p>`:''}
+      ${a.behavior_channel?`<p>行为：${esc(a.behavior_channel)}</p>`:''}
+      ${a.inner_channel?`<p>心理：${esc(a.inner_channel)}</p>`:''}
+    </div>`).join('');
+  }
+  if(key==='atlas'){
+    return items.map(e=>`<div class="wh-detail-card">
+      <div class="row spread wrap"><strong>${esc(e.title)}</strong><span class="tag">${esc(e.role_function||'原型')} · ${esc(e.self_tier||'')}</span></div>
+      ${e.vs_superior?`<p>对上位：${esc(e.vs_superior)}</p>`:''}
+      ${e.vs_peer?`<p>对同位：${esc(e.vs_peer)}</p>`:''}
+      ${e.vs_subordinate?`<p>对下位：${esc(e.vs_subordinate)}</p>`:''}
+      ${e.shift_trigger_and_action?`<p>转变动作：${esc(e.shift_trigger_and_action)}</p>`:''}
+    </div>`).join('');
+  }
+  if(key==='expressions'){
+    return items.map(c=>`<div class="wh-detail-card">
+      <div class="row spread wrap"><strong>${esc(c.title)}</strong><span class="tag green">${esc(c.category||'用词')}</span></div>
+      <div class="wh-before-box"><strong>AI平淡写法：</strong>${esc(c.before_ai||'')}</div>
+      <div class="wh-after-box"><strong>高质量灵动写法：</strong>${esc(c.after_craft||'')}</div>
+      ${c.why_better?`<p>为什么更好：${esc(c.why_better)}</p>`:''}
+    </div>`).join('');
+  }
+  if(key==='excerpts'){
+    return items.map(x=>`<div class="wh-detail-card">
+      <div class="row spread"><strong>${esc(x.scene_function||'实文范例')}</strong><span class="muted">${number(x.word_count||0)} 字</span></div>
+      ${x.learn_what?`<p>学什么：${esc(x.learn_what)}</p>`:''}
+      <blockquote class="wh-detail-quote">${esc(x.excerpt_text||'')}</blockquote>
+    </div>`).join('');
+  }
+  if(key==='concepts'){
+    return items.map(c=>`<div class="wh-detail-card">
+      <div class="row spread"><strong>${esc(c.group||'类型概念')}</strong><span class="tag">${esc(c.type_id||'')}</span></div>
+      <p>${esc(c.text||'')}</p>
+    </div>`).join('');
+  }
+  return items.map(ev=>`<div class="wh-detail-card">
+    <strong>${esc(ev.title||'事件')}</strong>
+    <p>${esc(ev.summary||'')}</p>
+    ${ev.result?`<p>变化：${esc(ev.result)}</p>`:''}
+  </div>`).join('');
 }
 
 export async function render(ctx){
@@ -51,72 +180,507 @@ export async function render(ctx){
     return;
   }
 
-  const selected=tabs.some(([key])=>key===ctx.params.get('tab'))?ctx.params.get('tab'):'queued';
-  ctx.sidebar('预存库',tabs.map(([key,label])=>[`staging?tab=${key}`,label,key==='materials'?'layers':key==='coverage'?'check':key==='reverse'?'search':'inbox']));
-  ctx.content.innerHTML=`<div class="page">
-    <div class="page-heading"><h1>预存库</h1><button class="button" id="importBooks">${icon('plus')} 导入小说</button></div>
-    <nav class="tabs corpus-tabs" id="stagingTabs" aria-label="预存库分类"></nav>
-    <section class="card" id="stagingBooks" aria-label="${tabs.find(([key])=>key===selected)[1]}">${loading()}</section>
-  </div>`;
-  const list=$('#stagingBooks',ctx.content),navigation=$('#stagingTabs',ctx.content);
-  let timer;
-  ctx.onCleanup(()=>clearTimeout(timer));
+  const tabParam=ctx.params.get('tab')||'';
+  ctx.sidebar('拆解库',SIDE_LINKS);
 
-  function paintTabs(counts={}){
-    navigation.innerHTML=tabs.map(([key,label])=>`<a class="${selected===key?'active':''}" href="#/staging?tab=${key}" ${selected===key?'aria-current="page"':''}>${label}${counts[key]!==undefined?` <span>${counts[key]}</span>`:''}</a>`).join('');
-  }
-
-  if(selected==='coverage'||selected==='expression'||selected==='atlas'||selected==='reverse'){
-    paintTabs();
+  if(LAB_TABS[tabParam]){
+    ctx.content.innerHTML=`<div class="page">
+      <div class="page-heading">
+        <div><div class="eyebrow">拆解库 · 工具实验室</div><h1>${esc(LAB_TABS[tabParam])}</h1></div>
+        <div class="row wrap"><a class="secondary" href="#/staging">返回拆解库工作台</a><button class="button" id="importBooks">${icon('plus')} 导入小说</button></div>
+      </div>
+      <section class="card" id="stagingLabBody">${loading()}</section>
+    </div>`;
+    const body=$('#stagingLabBody',ctx.content);
     $('#importBooks',ctx.content).onclick=()=>openImport(async()=>{});
-    if(selected==='coverage'){
-      await renderCoverageAudit(list,ctx);
-    }else if(selected==='expression'){
-      await renderExpressionPack(list,ctx);
-    }else if(selected==='atlas'){
-      await renderCharacterAtlas(list,ctx);
-    }else{
-      await renderReverseLab(list,ctx,{prefillBookId:ctx.params.get('book')||''});
-    }
+    if(tabParam==='coverage')await renderCoverageAudit(body,ctx);
+    else if(tabParam==='expression')await renderExpressionPack(body,ctx);
+    else if(tabParam==='atlas')await renderCharacterAtlas(body,ctx);
+    else await renderReverseLab(body,ctx,{prefillBookId:ctx.params.get('book')||''});
     return;
   }
 
-  function paint(books){
-    const included=books.filter(book=>book.status!=='rejected');
-    const partitions={
-      queued:included.filter(book=>!activeJob(book.job_status)&&book.status!=='decomposing'
-        &&(!book.has_decomposition||['paused','failed'].includes(book.job_status))),
-      running:included.filter(book=>activeJob(book.job_status)||book.status==='decomposing'),
-      materials:included.filter(book=>book.has_decomposition),
-    };
-    paintTabs({queued:partitions.queued.length,running:partitions.running.length,materials:partitions.materials.length});
-    const rows=partitions[selected],scroll=list.querySelector('.staging-book-list')?.scrollTop||0;
-    const noBooks={queued:'暂无待拆解小说',running:'暂无正在拆解的小说',materials:'暂无已拆解小说'};
-    list.innerHTML=rows.length?`<ul class="staging-book-list" tabindex="0" aria-label="${tabs.find(([key])=>key===selected)[1]}书名列表">${rows.map(book=>{
-      const status=jobLabels[book.job_status];
-      const progress=book.progress>0&&status==='正在拆解'?` · ${Math.round(book.progress*100)}%`:'';
-      const detail=selected==='materials'?`materials${book.material_version?`&amp;version=${book.material_version}`:''}`:'jobs';
-      const fromRadar=(book.note||'').includes('扫榜雷达');
-      return `<li><a class="todo-row staging-book-link" href="#/staging/${enc(book.id)}?view=${detail}">
-        ${icon('book')}<span class="grow"><strong>${esc(book.title)}</strong>${fromRadar?' <span class="tag blue" style="font-size:11px">来自扫榜</span>':''}<small class="muted">${number(book.words)} 字 · ${book.chapters?.length||0} 章${(book.confirmed_types||[]).length?` · 已确认类型 ${book.confirmed_types.length} 项`:''}</small></span>
-        ${status&&selected!=='materials'?`<span class="muted">${status}${progress}</span>`:''}${icon('chevron')}
-      </a></li>`;
-    }).join('')}</ul>`:`<p class="staging-book-empty muted">${noBooks[selected]}</p>`;
-    const scrollBox=list.querySelector('.staging-book-list');
-    if(scrollBox)scrollBox.scrollTop=scroll;
-    return partitions.running.length>0;
+  let books=[];
+  let selectedBookId='';
+  let fastMode=false;      // 未勾选=拆全书(100%打包通拆)，勾选=快速精拆(12章)
+  let deepExtract=false;   // 未勾选=0-Token瞬提，勾选=AI深度提取
+  let openPanel='';        // '' | 'pending' | 'done'
+  let detailBookId='';     // 拆解仓库中展开查看的书 ID
+  let detailData=null;     // /staging/{id}/breakdown 数据
+  let detailSectionKey=''; // 当前展开查看的具体条目 key
+  let timer=null;
+
+  ctx.content.innerHTML=`<div class="page decomp-hub">
+    <div class="decomp-hub-head">
+      <div>
+        <div class="eyebrow">DECOMPOSITION HUB · 全书通拆 & 知识提炼</div>
+        <h1>拆解库</h1>
+      </div>
+      <div class="row wrap">
+        <button class="button" id="importBooks">${icon('plus')} 导入小说</button>
+      </div>
+    </div>
+    <div class="decomp-stage" id="decompStage">
+      <div class="decomp-rail">
+        <button type="button" class="decomp-warehouse-trigger" id="btnPendingWarehouse" aria-expanded="false">
+          <span class="wh-badge" id="pendingBadge">0</span>
+          ${icon('inbox')}
+          <strong>待拆解<br>仓库</strong>
+        </button>
+      </div>
+
+      <div class="decomp-center">
+        <div class="decomp-hero-actions">
+          <div class="decomp-action-col">
+            <button type="button" class="decomp-big-btn" id="btnOneClickDecompose">
+              <span class="decomp-big-icon">${icon('decompose')}</span>
+              <span class="decomp-big-title">一键拆书</span>
+              <span class="decomp-big-sub" id="decomposeModeSub">全书打包通拆 · 100% 章节</span>
+            </button>
+            <label class="decomp-option-toggle" title="勾选后仅抽样 12 章快速精拆；不勾选则自动通拆全书所有正文章节">
+              <input type="checkbox" id="chkFast12">
+              <span>快速精拆（12章）</span>
+            </label>
+            <span class="decomp-option-hint" id="fastModeHint">未勾选：自动拆解全书全部正文章节</span>
+          </div>
+
+          <div class="decomp-action-col">
+            <button type="button" class="decomp-big-btn extract" id="btnOneClickExtract">
+              <span class="decomp-big-icon">${icon('knowledge')}</span>
+              <span class="decomp-big-title">一键提取知识</span>
+              <span class="decomp-big-sub" id="extractModeSub">类型概念 + 实文 + 4D 技法</span>
+            </button>
+            <label class="decomp-option-toggle" title="不勾选使用 0-Token 极速提取；勾选将调用 AI 深度提炼类型概念与情绪模块">
+              <input type="checkbox" id="chkDeepExtract">
+              <span>AI 深度提取</span>
+            </label>
+            <span class="decomp-option-hint" id="extractModeHint">未勾选：0-Token 瞬时提取并同步知识库</span>
+          </div>
+        </div>
+
+        <div class="decomp-active-pill" id="activeTargetPill">
+          <span>正在读取拆解库…</span>
+        </div>
+      </div>
+
+      <div class="decomp-rail">
+        <button type="button" class="decomp-warehouse-trigger" id="btnDoneWarehouse" aria-expanded="false">
+          <span class="wh-badge" id="doneBadge">0</span>
+          ${icon('warehouse')}
+          <strong>拆解<br>仓库</strong>
+        </button>
+      </div>
+
+      <aside class="decomp-popover left-narrow" id="pendingPopover" hidden aria-label="待拆解小说仓库"></aside>
+      <aside class="decomp-popover right-medium" id="donePopover" hidden aria-label="拆解仓库"></aside>
+    </div>
+  </div>`;
+
+  const stage=$('#decompStage',ctx.content);
+  const pendingPop=$('#pendingPopover',ctx.content);
+  const donePop=$('#donePopover',ctx.content);
+  const btnPending=$('#btnPendingWarehouse',ctx.content);
+  const btnDone=$('#btnDoneWarehouse',ctx.content);
+
+  function getPartitions(){
+    const included=books.filter(b=>b.status!=='rejected');
+    const running=included.filter(b=>activeJob(b.job_status)||b.status==='decomposing');
+    const pending=included.filter(b=>!activeJob(b.job_status)&&b.status!=='decomposing'
+      &&(!b.has_decomposition||['paused','failed'].includes(b.job_status)));
+    const done=included.filter(b=>b.has_decomposition&&!activeJob(b.job_status)&&b.status!=='decomposing');
+    return {pending,running,done,all:included};
   }
+
+  function resolveTargetBook(prefer='pending'){
+    const parts=getPartitions();
+    if(selectedBookId){
+      const found=parts.all.find(b=>b.id===selectedBookId);
+      if(found)return found;
+    }
+    if(prefer==='pending'){
+      return parts.pending[0]||parts.done[0]||parts.running[0]||null;
+    }
+    return parts.done[0]||parts.pending[0]||parts.running[0]||null;
+  }
+
+  function closePopovers(){
+    if(!openPanel)return;
+    openPanel='';
+    pendingPop.hidden=true;
+    donePop.hidden=true;
+    btnPending.classList.remove('active');
+    btnDone.classList.remove('active');
+    btnPending.setAttribute('aria-expanded','false');
+    btnDone.setAttribute('aria-expanded','false');
+  }
+
+  function openPopover(which){
+    if(openPanel===which){closePopovers();return;}
+    openPanel=which;
+    pendingPop.hidden=which!=='pending';
+    donePop.hidden=which!=='done';
+    btnPending.classList.toggle('active',which==='pending');
+    btnDone.classList.toggle('active',which==='done');
+    btnPending.setAttribute('aria-expanded',String(which==='pending'));
+    btnDone.setAttribute('aria-expanded',String(which==='done'));
+    if(which==='pending')renderPendingPopover();
+    if(which==='done')renderDonePopover();
+  }
+
+  // 点击悬浮窗外部自动关闭，绝不挡住中间两个大图标的直接点击
+  const onDocPointerDown=e=>{
+    if(!openPanel)return;
+    if($('#modalBackdrop')?.open||$('#drawer')?.open)return;
+    const t=e.target;
+    if(pendingPop.contains(t)||donePop.contains(t)||btnPending.contains(t)||btnDone.contains(t))return;
+    closePopovers();
+  };
+  const onKeyDown=e=>{
+    if(e.key==='Escape'&&openPanel)closePopovers();
+  };
+  document.addEventListener('pointerdown',onDocPointerDown);
+  document.addEventListener('keydown',onKeyDown);
+  ctx.onCleanup(()=>{
+    clearTimeout(timer);
+    document.removeEventListener('pointerdown',onDocPointerDown);
+    document.removeEventListener('keydown',onKeyDown);
+  });
+
+  function updateModeLabels(){
+    $('#decomposeModeSub').textContent=fastMode?'快速精拆 · 抽样 12 章':'全书打包通拆 · 100% 章节';
+    $('#fastModeHint').textContent=fastMode?'已勾选：黄金前 3 章 + 全书均匀 9 章（12章快拆）':'未勾选：自动打包通拆全书所有正文章节';
+    $('#extractModeSub').textContent=deepExtract?'AI 深度提炼概念与情绪模块':'类型概念 + 实文 + 4D 技法';
+    $('#extractModeHint').textContent=deepExtract?'已勾选：调用 AI 深度提炼类型概念与黄金三章':'未勾选：0-Token 瞬时提取并同步类型知识库';
+  }
+
+  function renderSummaryBar(){
+    const parts=getPartitions();
+    $('#pendingBadge').textContent=String(parts.pending.length);
+    const doneTotal=parts.running.length+parts.done.length;
+    const doneBadge=$('#doneBadge');
+    doneBadge.textContent=String(doneTotal);
+    doneBadge.classList.toggle('running',parts.running.length>0);
+
+    const target=resolveTargetBook('pending');
+    const pill=$('#activeTargetPill');
+    if(!target){
+      pill.innerHTML=`<span>仓库暂无小说 · 请点击右上角「导入小说」或从 <a class="text-link" href="#/radar">扫榜雷达</a> 传书入库</span>`;
+      return;
+    }
+    const chCount=target.total_story_chapters||target.chapters?.length||0;
+    const runningNow=parts.running[0];
+    if(runningNow){
+      const pct=Math.round(Number(runningNow.progress||0)*100);
+      pill.innerHTML=`<span class="tag blue">拆解中 ${pct}%</span><strong>${esc(runningNow.title)}</strong><span>${runningNow.extract_cursor||0}/${runningNow.spans_total||'?'} 批 · 点击右侧拆解仓库查看</span>`;
+      return;
+    }
+    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong><span>${number(target.words)} 字 · ${chCount} 章${target.has_decomposition?' · 已拆解':' · 待拆解'}</span>`;
+  }
+
+  function renderPendingPopover(){
+    const parts=getPartitions();
+    const rows=parts.pending;
+    const scrollTop=pendingPop.querySelector('.decomp-pop-body')?.scrollTop||0;
+    pendingPop.innerHTML=`
+      <div class="decomp-pop-head">
+        <h3>待拆解小说仓库（${rows.length}）</h3>
+        <button type="button" class="ghost" style="padding:2px 6px" id="closePendingPop" title="关闭">×</button>
+      </div>
+      <div class="decomp-pop-body">
+        ${rows.length?rows.map(b=>{
+          const fromRadar=(b.note||'').includes('扫榜雷达');
+          const st=jobLabels[b.job_status];
+          const isSel=resolveTargetBook('pending')?.id===b.id;
+          return `<button type="button" class="wh-book-item ${isSel?'selected':''}" data-pick-pending="${esc(b.id)}">
+            <div class="wh-book-row">
+              <span class="wh-book-title">${esc(b.title)}</span>
+              ${fromRadar?'<span class="tag blue" style="font-size:10px;padding:1px 5px">扫榜</span>':''}
+            </div>
+            <div class="wh-book-meta">
+              <span>${number(b.words)} 字</span>
+              <span>· ${b.chapters?.length||0} 章</span>
+              ${st?`<span class="tag amber" style="font-size:10px;padding:1px 5px">${esc(st)}</span>`:''}
+            </div>
+          </button>`;
+        }).join(''):`<div class="empty-state" style="padding:28px 12px"><p class="muted" style="font-size:12px">暂无待拆解小说<br>可导入本地 TXT/MD，或从扫榜雷达直接传书入库。</p><a class="secondary" href="#/radar" style="margin-top:8px">去扫榜雷达选书</a></div>`}
+      </div>
+      <div class="decomp-pop-footer">
+        <span>点选书目后按「一键拆书」</span>
+        <button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="popImportBtn">+ 导入</button>
+      </div>`;
+    $('#closePendingPop',pendingPop).onclick=closePopovers;
+    $('#popImportBtn',pendingPop).onclick=()=>openImport(refresh);
+    $$('[data-pick-pending]',pendingPop).forEach(el=>{
+      el.onclick=()=>{
+        selectedBookId=el.dataset.pickPending;
+        renderSummaryBar();
+        renderPendingPopover();
+        toast(`已选中《${books.find(x=>x.id===selectedBookId)?.title||''}》，点击「一键拆书」即可开始`);
+      };
+    });
+    const body=pendingPop.querySelector('.decomp-pop-body');
+    if(body)body.scrollTop=scrollTop;
+  }
+
+  async function openBookBreakdown(bookId){
+    detailBookId=bookId;
+    detailSectionKey='';
+    detailData=null;
+    renderDonePopover();
+    try{
+      const res=await api.get(`/staging/${enc(bookId)}/breakdown`,ctx.signal);
+      if(!ctx.alive()||detailBookId!==bookId)return;
+      detailData=res;
+      renderDonePopover();
+    }catch(error){
+      if(!ctx.alive())return;
+      fail(error);
+      detailBookId='';
+      renderDonePopover();
+    }
+  }
+
+  function renderDonePopover(){
+    const parts=getPartitions();
+    const scrollTop=donePop.querySelector('.decomp-pop-body')?.scrollTop||0;
+
+    // 视图 3：某条目的具体拆解资料
+    if(detailBookId&&detailData&&detailSectionKey){
+      const sec=(detailData.sections||[]).find(s=>s.key===detailSectionKey);
+      donePop.innerHTML=`
+        <div class="decomp-pop-head">
+          <button type="button" class="ghost" style="padding:2px 8px;font-size:12px" id="backToBreakdown">← 返回</button>
+          <h3>${esc(sec?.label||'详情')}（${sec?.count??0}${esc(sec?.unit||'')}）</h3>
+          <button type="button" class="ghost" style="padding:2px 6px" id="closeDonePop" title="关闭">×</button>
+        </div>
+        <div class="decomp-pop-body">
+          ${sec?renderCategoryItemsHtml(sec):'<p class="muted">条目不存在</p>'}
+        </div>`;
+      $('#backToBreakdown',donePop).onclick=()=>{detailSectionKey='';renderDonePopover();};
+      $('#closeDonePop',donePop).onclick=closePopovers;
+      return;
+    }
+
+    // 视图 2：单本小说的竖排拆解条目与数量
+    if(detailBookId){
+      const bk=books.find(b=>b.id===detailBookId)||detailData?.book;
+      if(!detailData){
+        donePop.innerHTML=`
+          <div class="decomp-pop-head">
+            <button type="button" class="ghost" style="padding:2px 8px;font-size:12px" id="backToDoneList">← 仓库列表</button>
+            <h3>${esc(bk?.title||'加载中…')}</h3>
+            <button type="button" class="ghost" style="padding:2px 6px" id="closeDonePop">×</button>
+          </div>
+          <div class="decomp-pop-body">${loading()}</div>`;
+        $('#backToDoneList',donePop).onclick=()=>{detailBookId='';detailData=null;renderDonePopover();};
+        $('#closeDonePop',donePop).onclick=closePopovers;
+        return;
+      }
+      const job=detailData.job;
+      const isRun=job&&activeJob(job.status);
+      const modeText=job?.sample_mode==='all_chapters'?'全书通拆':job?.sample_mode==='key_chapters'?'快速精拆':'拆解记录';
+      const pct=Math.round(Number(job?.progress||0)*100);
+      donePop.innerHTML=`
+        <div class="decomp-pop-head">
+          <button type="button" class="ghost" style="padding:2px 8px;font-size:12px" id="backToDoneList">← 列表</button>
+          <h3 title="${esc(detailData.book.title)}">${esc(detailData.book.title)}</h3>
+          <a class="ghost" style="padding:2px 6px;font-size:11px;flex-shrink:0" href="#/staging/${enc(detailBookId)}?view=${isRun?'jobs':'materials'}">高级页</a>
+        </div>
+        <div class="decomp-pop-body">
+          ${job?`<div class="wh-detail-card" style="margin-bottom:10px">
+            <div class="row spread wrap">
+              <strong>${esc(modeText)} · ${esc(jobLabels[job.status]||(job.status==='completed'?'已完成':job.status))}</strong>
+              <span class="tag ${isRun?'blue':'green'}">${job.covered_chapters||0} / ${job.total_story_chapters||0} 章</span>
+            </div>
+            ${isRun?`<div class="wh-progress-bar"><i style="width:${Math.max(5,pct)}%"></i></div><div class="row spread" style="font-size:11px"><span class="muted">进度 ${pct}%（第 ${job.extract_cursor}/${job.spans_total||'?'} 批）</span><button type="button" class="ghost" style="padding:1px 6px;font-size:11px" id="cancelDetailJob">停止任务</button></div>`:''}
+            ${job.error?`<p class="error" style="font-size:11px">${esc(job.error)}</p>`:''}
+          </div>`:''}
+          <div class="wh-cat-list">
+            ${(detailData.sections||[]).map(s=>`
+              <button type="button" class="wh-cat-row ${s.count===0?'is-empty':''}" data-open-sec="${esc(s.key)}">
+                <span class="wh-cat-name">${esc(s.label)}</span>
+                <span class="wh-cat-count">${s.count} ${esc(s.unit)} ${icon('chevron')}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="decomp-pop-footer">
+          <span>共 ${detailData.total_items||0} 项拆解资料 · 点击条目查看</span>
+          <button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="reRunThisBook">重新拆此书</button>
+        </div>`;
+      $('#backToDoneList',donePop).onclick=()=>{detailBookId='';detailData=null;detailSectionKey='';renderDonePopover();};
+      $('#reRunThisBook',donePop).onclick=()=>{
+        selectedBookId=detailBookId;
+        closePopovers();
+        renderSummaryBar();
+        $('#btnOneClickDecompose').click();
+      };
+      $('#cancelDetailJob',donePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
+        await api.post(`/staging/${enc(detailBookId)}/corpus/jobs/${enc(job.id)}`,{action:'cancel'});
+        toast('已停止拆解任务');
+        await refresh();
+        await openBookBreakdown(detailBookId);
+      }));
+      $$('[data-open-sec]',donePop).forEach(btn=>{
+        btn.onclick=()=>{detailSectionKey=btn.dataset.openSec;renderDonePopover();};
+      });
+      return;
+    }
+
+    // 视图 1：拆解仓库书目列表（正在拆解 + 已拆解）
+    const running=parts.running;
+    const done=parts.done;
+    donePop.innerHTML=`
+      <div class="decomp-pop-head">
+        <h3>拆解仓库（进行中 ${running.length} · 已拆解 ${done.length}）</h3>
+        <button type="button" class="ghost" style="padding:2px 6px" id="closeDonePop" title="关闭">×</button>
+      </div>
+      <div class="decomp-pop-body">
+        ${running.length?`<div style="padding:4px 6px;font-size:11px;color:var(--running);font-weight:600">正在拆解</div>
+          ${running.map(b=>{
+            const pct=Math.round(Number(b.progress||0)*100);
+            const modeTag=b.latest_job_mode==='all_chapters'?'全书通拆':'快速精拆';
+            return `<button type="button" class="wh-book-item" data-open-done="${esc(b.id)}">
+              <div class="wh-book-row">
+                <span class="wh-book-title">${esc(b.title)}</span>
+                <span class="tag blue" style="font-size:10px;padding:1px 6px">${pct}%</span>
+              </div>
+              <div class="wh-progress-bar"><i style="width:${Math.max(6,pct)}%"></i></div>
+              <div class="wh-book-meta"><span>${esc(modeTag)}</span><span>· 批次 ${b.extract_cursor||0}/${b.spans_total||'?'}</span><span>· 覆盖 ${b.covered_chapters||0}/${b.total_story_chapters||0} 章</span></div>
+            </button>`;
+          }).join('')}`:''}
+        ${done.length?`<div style="padding:8px 6px 4px;font-size:11px;color:var(--muted);font-weight:600">已拆解小说</div>
+          ${done.map(b=>{
+            const covText=b.covered_chapters?`${b.covered_chapters}/${b.total_story_chapters||b.chapters?.length||0} 章`:`${b.chapters?.length||0} 章`;
+            const isFull=b.total_story_chapters>0&&b.covered_chapters>=b.total_story_chapters;
+            return `<button type="button" class="wh-book-item" data-open-done="${esc(b.id)}">
+              <div class="wh-book-row">
+                <span class="wh-book-title">${esc(b.title)}</span>
+                <span class="tag ${isFull?'green':''}" style="font-size:10px;padding:1px 6px">${esc(covText)}</span>
+              </div>
+              <div class="wh-book-meta">
+                <span>${number(b.words)} 字</span>
+                ${(b.confirmed_types||[]).length?`<span>· 已绑类型 ${b.confirmed_types.length} 项</span>`:''}
+              </div>
+            </button>`;
+          }).join('')}`:''}
+        ${!running.length&&!done.length?'<div class="empty-state" style="padding:36px 14px"><p class="muted" style="font-size:12px">尚无拆解记录。<br>选好待拆解小说后点击「一键拆书」即可开始。</p></div>':''}
+      </div>
+      <div class="decomp-pop-footer">
+        <span>点击书目查看竖排拆解明细与数量</span>
+      </div>`;
+    $('#closeDonePop',donePop).onclick=closePopovers;
+    $$('[data-open-done]',donePop).forEach(btn=>{
+      btn.onclick=()=>openBookBreakdown(btn.dataset.openDone);
+    });
+    const body=donePop.querySelector('.decomp-pop-body');
+    if(body)body.scrollTop=scrollTop;
+  }
+
+  async function runOneClickDecompose(btn){
+    const target=resolveTargetBook('pending');
+    if(!target){
+      toast('待拆解仓库里还没有小说，请先导入或从扫榜雷达传书',true);
+      openImport(refresh);
+      return;
+    }
+    if(activeJob(target.job_status)||target.status==='decomposing'){
+      toast(`《${target.title}》正在拆解中，已在右侧拆解仓库为你打开进度`);
+      openPanel='';
+      openPopover('done');
+      await openBookBreakdown(target.id);
+      return;
+    }
+    const types=await pickTypesIfNeeded(target,ctx.signal,fastMode?'快速精拆（12章）':'一键全书拆书');
+    if(!types||!ctx.alive())return;
+
+    const sampleMode=fastMode?'key_chapters':'all_chapters';
+    const estOpts={
+      kind:'targeted',
+      sample_mode:sampleMode,
+      sample_count:12,
+      extent:'complete',
+      note:fastMode?'一键快速精拆（12章核心样本）':'一键全书打包通拆（100%正文章节覆盖）',
+    };
+    const est=await api.post(`/staging/${enc(target.id)}/corpus/estimate`,estOpts);
+    const recCalls=Math.max(24,Number(est?.targeted?.recommended_max_calls||64));
+    const req={
+      kind:'targeted',
+      options:{
+        extent:'complete',
+        note:estOpts.note,
+        sample_mode:sampleMode,
+        sample_count:12,
+        chunk_chars:8000,
+        max_calls:recCalls,
+        max_input_chars:64000,
+        auto_approve:true,
+      },
+    };
+    if(!(target.confirmed_types||[]).length)req.types=types;
+    await api.post(`/staging/${enc(target.id)}/corpus/jobs`,req);
+    selectedBookId=target.id;
+    const cov=est?.targeted?.covered_chapters||target.chapters?.length||0;
+    const batches=est?.targeted?.packed_batches||0;
+    toast(`已启动《${target.title}》${fastMode?`快速精拆（${cov} 章）`:`全书通拆（覆盖 ${cov} 章 · ${batches} 批打包）`}`);
+    await refresh();
+    openPanel='';
+    openPopover('done');
+    await openBookBreakdown(target.id);
+  }
+
+  async function runOneClickExtract(btn){
+    const target=resolveTargetBook('done');
+    if(!target){
+      toast('拆解库里还没有小说，请先导入小说',true);
+      openImport(refresh);
+      return;
+    }
+    const types=await pickTypesIfNeeded(target,ctx.signal,'一键提取知识');
+    if(!types||!ctx.alive())return;
+    const res=await api.post(`/staging/${enc(target.id)}/extract-knowledge`,{
+      use_llm:deepExtract,
+      types,
+    });
+    const c=res.counts||{};
+    toast(`《${target.title}》知识提取完成：类型概念 ${c.type_concepts||0} 条 · 实文范例 ${c.verified_excerpts||0} 段 · 情绪模块 ${c.emotion_modules||0} 项 · 技法同步 ${c.reclassified_techniques||0} 条`);
+    await refresh();
+    if(openPanel==='done'&&detailBookId===target.id){
+      await openBookBreakdown(target.id);
+    }
+  }
+
+  $('#chkFast12',ctx.content).onchange=e=>{fastMode=e.target.checked;updateModeLabels();};
+  $('#chkDeepExtract',ctx.content).onchange=e=>{deepExtract=e.target.checked;updateModeLabels();};
+  btnPending.onclick=()=>openPopover('pending');
+  btnDone.onclick=()=>{detailBookId='';detailData=null;detailSectionKey='';openPopover('done');};
+  $('#btnOneClickDecompose',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickDecompose(e.currentTarget));
+  $('#btnOneClickExtract',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickExtract(e.currentTarget));
+  $('#importBooks',ctx.content).onclick=()=>openImport(refresh);
+  updateModeLabels();
 
   async function refresh(){
     clearTimeout(timer);
     const data=await api.get('/staging',ctx.signal);
     if(!ctx.alive())return;
-    if(paint(data.books||[]))timer=setTimeout(poll,2000);
+    books=data.books||[];
+    renderSummaryBar();
+    if(openPanel==='pending')renderPendingPopover();
+    if(openPanel==='done'){
+      if(detailBookId&&detailData?.job&&activeJob(detailData.job.status)){
+        const updated=await api.get(`/staging/${enc(detailBookId)}/breakdown`,ctx.signal).catch(()=>null);
+        if(ctx.alive()&&updated){detailData=updated;}
+      }
+      renderDonePopover();
+    }
+    const parts=getPartitions();
+    if(parts.running.length>0){
+      timer=setTimeout(poll,2500);
+    }
   }
   async function poll(){
     try{await refresh();}
     catch(error){if(ctx.alive()&&error.name!=='AbortError')timer=setTimeout(poll,5000);}
   }
-  $('#importBooks',ctx.content).onclick=()=>openImport(refresh);
   await refresh();
 }

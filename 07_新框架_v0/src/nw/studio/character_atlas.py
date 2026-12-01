@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS attitude_expression_cards (
  lineage TEXT NOT NULL DEFAULT 'probing_game',
  attitude_key TEXT NOT NULL,
  name TEXT NOT NULL,
+ genre_tags_json TEXT NOT NULL DEFAULT '[]',
+ excluded_genres_json TEXT NOT NULL DEFAULT '[]',
  trigger_cognition TEXT NOT NULL DEFAULT '',
  perceived_tier_scope TEXT NOT NULL DEFAULT '通用',
  keywords_json TEXT NOT NULL DEFAULT '[]',
@@ -479,6 +481,12 @@ def ensure_builtin_atlas_and_attitudes(conn: sqlite3.Connection) -> dict[str, in
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if 'character_atlas_entries' not in tables or 'attitude_expression_cards' not in tables:
         conn.executescript(CHARACTER_ATLAS_SCHEMA)
+    # Safe migration for existing DBs created before genre_tags_json was added to attitude_expression_cards
+    att_cols = {r['name'] for r in conn.execute('PRAGMA table_info(attitude_expression_cards)')}
+    if 'genre_tags_json' not in att_cols:
+        conn.execute("ALTER TABLE attitude_expression_cards ADD COLUMN genre_tags_json TEXT NOT NULL DEFAULT '[]'")
+    if 'excluded_genres_json' not in att_cols:
+        conn.execute("ALTER TABLE attitude_expression_cards ADD COLUMN excluded_genres_json TEXT NOT NULL DEFAULT '[]'")
     now = timestamp()
     ins_atlas = 0
     existing_atlas = {r[0] for r in conn.execute('SELECT id FROM character_atlas_entries')}
@@ -549,12 +557,15 @@ def _atlas_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
 
 def _att_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
     lin = str(r['lineage'] or 'probing_game')
+    keys = set(r.keys())
     return {
         'id': r['id'],
         'lineage': lin,
         'lineage_name': (ATTITUDE_LINEAGE_MAP.get(lin) or {}).get('name', lin),
         'attitude_key': r['attitude_key'],
         'name': r['name'],
+        'genre_tags': json.loads(r['genre_tags_json'] or '[]') if 'genre_tags_json' in keys else [],
+        'excluded_genres': json.loads(r['excluded_genres_json'] or '[]') if 'excluded_genres_json' in keys else [],
         'trigger_cognition': r['trigger_cognition'],
         'perceived_tier_scope': r['perceived_tier_scope'],
         'keywords': json.loads(r['keywords_json'] or '[]'),
@@ -670,10 +681,11 @@ def list_attitude_cards(
     conn: sqlite3.Connection | None,
     *,
     lineage: str | None = None,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
     status: str | None = 'approved',
     limit: int = 80,
 ) -> list[dict[str, Any]]:
-    """Read-only-safe list of all Attitude Expression Matrix cards."""
+    """Read-only-safe list of all Attitude Expression Matrix cards (with optional genre filtering)."""
     items: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     if conn is not None:
@@ -702,13 +714,27 @@ def list_attitude_cards(
                 continue
             items.append({
                 **a,
+                'genre_tags': list(a.get('genre_tags') or ()),
+                'excluded_genres': list(a.get('excluded_genres') or ()),
                 'lineage_name': (ATTITUDE_LINEAGE_MAP.get(a['lineage']) or {}).get('name', a['lineage']),
                 'source_kind': 'curated',
                 'status': 'approved',
                 'created_at': '',
                 'updated_at': '',
             })
-    return items[:limit]
+    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if want_genres:
+            if set(item.get('excluded_genres') or ()) & want_genres:
+                continue
+            gtags = set(item.get('genre_tags') or ())
+            if gtags and not (gtags & want_genres):
+                continue
+        out.append(item)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def upsert_attitude_card(conn: sqlite3.Connection, body: dict[str, Any]) -> dict[str, Any]:
@@ -720,7 +746,9 @@ def upsert_attitude_card(conn: sqlite3.Connection, body: dict[str, Any]) -> dict
     if not name:
         raise ValueError('态度表达卡必须包含名称')
     akey = str(body.get('attitude_key') or '').strip()[:40] or _make_id('ak', name)
-    cid = str(body.get('id') or '').strip() or _make_id('att', f'{lin}|{akey}|{name}')
+    gtags = canonical_types(list(body.get('genre_tags') or ())) if body.get('genre_tags') else []
+    excl = canonical_types(list(body.get('excluded_genres') or ())) if body.get('excluded_genres') else []
+    cid = str(body.get('id') or '').strip() or _make_id('att', f'{lin}|{akey}|{name}|{"_".join(gtags)}')
     now = timestamp()
     existing = conn.execute('SELECT created_at FROM attitude_expression_cards WHERE id=?', (cid,)).fetchone()
     created = existing['created_at'] if existing else now
@@ -729,12 +757,14 @@ def upsert_attitude_card(conn: sqlite3.Connection, body: dict[str, Any]) -> dict
         kws = [x.strip() for x in kws.replace('，', ',').split(',') if x.strip()]
     conn.execute(
         '''INSERT OR REPLACE INTO attitude_expression_cards
-           (id, lineage, attitude_key, name, trigger_cognition, perceived_tier_scope, keywords_json,
+           (id, lineage, attitude_key, name, genre_tags_json, excluded_genres_json,
+            trigger_cognition, perceived_tier_scope, keywords_json,
             dialogue_channel, action_channel, behavior_channel, inner_channel,
             source_kind, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (
             cid, lin, akey, name,
+            encode(gtags), encode(excl),
             str(body.get('trigger_cognition') or '')[:220],
             str(body.get('perceived_tier_scope') or '通用')[:80],
             encode([str(x).strip() for x in kws if str(x).strip()][:12]),
@@ -785,6 +815,7 @@ def select_atlas_for_planning(
 def select_attitudes_for_scene(
     conn: sqlite3.Connection | None,
     *,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
     scene_body: dict[str, Any] | None = None,
     char_cards: list[dict[str, Any]] | None = None,
     limit_base: int = 2,
@@ -793,9 +824,10 @@ def select_attitudes_for_scene(
     """Dynamically select 1–2 matching 4-channel attitude cards + up to 1 attitude-shift physical-action card.
 
     Strictly grounded in the characters' OWN subjective `asymmetric_relations` (perceived_tier,
-    surface_attitude, true_attitude, attitude, knows_about_target) and scene conflict/payoff cues.
+    surface_attitude, true_attitude, attitude, knows_about_target), target genre_ids, and scene cues.
     """
-    all_cards = list_attitude_cards(conn, status='approved', limit=80)
+    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    all_cards = list_attitude_cards(conn, genre_ids=list(want_genres) or None, status='approved', limit=120)
     sb = scene_body or {}
     rel_texts: list[str] = []
     for c in (char_cards or ()):
@@ -829,8 +861,10 @@ def select_attitudes_for_scene(
                 score += 12
         if card['name'] and card['name'][:2] in full_blob:
             score += 8
+        if want_genres and (set(card.get('genre_tags') or ()) & want_genres):
+            score += 20
         if card.get('source_kind') != 'curated':
-            score += 6
+            score += 10
         if card['lineage'] == 'attitude_shift':
             # Prefer attitude-shift physical-action templates when payoff/arc_beat/reversal cues exist
             if sb.get('chapter_payoff') or sb.get('arc_beat') or any(k in scene_blob for k in ('反杀', '反转', '改口', '松动', '打脸', '翻盘', '转折', '亮底牌')):

@@ -42,12 +42,12 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted',genres
       <small class="muted">按住 Ctrl 或 Command 可选择多个类型。</small></label>`:''}
     ${kind==='targeted'?`<div class="notice"><strong>新精准拆解工作流</strong>：自动跳过「书籍信息 / 简介 / 作者感言」等非正文段，按 4 大无重叠创作工作流轨道读取核心章节，<strong>一次任务直接产出带精确原文偏移铁证、程序化合同全检的可复用方法</strong>，无需数百次调用或反复手工二次审批！</div>
       <div class="form-grid">
-        <label class="field"><span>抽样读取范围</span><select name="sample_mode">
-          <option value="key_chapters" selected>核心样本精拆（推荐：黄金前 3 章 + 中后转折章）</option>
+        <label class="field"><span>拆解范围</span><select name="sample_mode">
+          <option value="all_chapters" selected>全书打包通拆（推荐：100% 覆盖全部正文章节）</option>
+          <option value="key_chapters">快速精拆（黄金前 3 章 + 全书均匀抽样）</option>
           <option value="chapter_range">自定义正文章节区间</option>
-          <option value="all_chapters">全部正文章节</option>
         </select></label>
-        <label class="field" id="sampleCountField"><span>抽样章数（3–20 章）</span><input name="sample_count" type="number" min="1" max="20" value="6"></label>
+        <label class="field" id="sampleCountField"><span>抽样章数（3–60 章）</span><input name="sample_count" type="number" min="1" max="60" value="12"></label>
       </div>
       <div class="form-grid" id="chapterRangeFields" hidden>
         <label class="field"><span>起始正文第几章</span><input name="chapter_start" type="number" min="1" value="1"></label>
@@ -150,7 +150,7 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted',genres
           callsInput.value=String(t.recommended_max_calls);
         }
       }
-      $('#corpusEstimate').textContent=`全书 ${t.story_chapters} 个正文章节（自动跳过 ${t.skipped_paratext_count} 个简介/非正文段）· 本次精拆 ${t.sampled_chapters} 章，预计仅需 ${t.minimum_targeted_calls} 次模型调用（${(t.sampled_titles||[]).slice(0,4).join('、')}${t.sampled_chapters>4?' 等':''}）。`;
+      $('#corpusEstimate').textContent=`全书 ${t.story_chapters} 个正文章节（跳过 ${t.skipped_paratext_count} 个简介/非正文）· 本次覆盖 ${t.covered_chapters||t.sampled_chapters} 章（共 ${t.packed_batches||t.sampled_chapters} 批），预计 ${t.minimum_targeted_calls} 次模型调用。`;
       return;
     }
     if(autoAdjust){
