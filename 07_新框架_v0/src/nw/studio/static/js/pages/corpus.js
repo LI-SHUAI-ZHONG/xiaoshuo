@@ -1,5 +1,5 @@
 import {api,enc} from '../api.js';
-import {$,$$,esc,empty,loading,drawer,busy,toast,fail} from '../ui.js';
+import {$,$$,esc,empty,loading,drawer,modal,busy,toast,fail} from '../ui.js';
 import {openCorpusEditor} from './corpus_editor.js';
 import {openCorpusRun,openCorpusResume,jobState,phaseName} from './corpus_jobs.js';
 import {castDistributionHtml,recordsHtml,recordDrawer,sourceDrawer,sectionNames} from './corpus_view.js';
@@ -36,6 +36,45 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
         reload:()=>{if(ctx.params.has('version'))location.hash=`#/staging/${enc(book.id)}?view=structure&tab=${enc(tab)}`;else return load();}});
     }catch(error){fail(error);}
   }
+  async function openExtractConceptsModal(){
+    let genreList=[];
+    const confirmed=book.confirmed_types||[];
+    if(!confirmed.length){
+      const gd=await api.get('/genres',ctx.signal);
+      genreList=(gd.genres||[]).flatMap(g=>[g,...(g.children||[])]);
+    }
+    const body=`<div class="stack" style="gap:12px">
+      <p class="muted" style="margin:0">从《${esc(book.title)}》提炼本类型【模糊概念性提示词】写入类型知识库，供模型在六步创作中读取防跑偏：<br>
+      · 历史/三国/神话等公域题材：自动识别可直接调用的公域历史角色与官制背景；<br>
+      · 玄幻/仙侠/科幻等虚构题材：自动把道具用途、催动方式与边界转化为模糊概念提示（脱原作专名）。</p>
+      ${confirmed.length?`<div class="row wrap"><span>绑定目标类型：</span>${confirmed.map(t=>`<span class="tag blue">${esc(t)}</span>`).join(' ')}</div>`
+        :`<label class="field"><span>选择要绑定的目标类型</span><select id="conceptTargetType">${genreList.map(g=>`<option value="${esc(g.id)}">${g.parent_id?'　':''}${esc(g.name)}</option>`).join('')}</select></label>`}
+      <div id="conceptExtractResult"></div>
+    </div>`;
+    modal('提炼类型概念知识到类型知识库',body,
+      `<button class="secondary" data-close-modal>关闭</button><button class="secondary" id="runConceptRule">0-Token 快速提炼</button><button class="button" id="runConceptLlm">AI 深度提炼概念提示</button>`);
+    const run=async(useLlm,btn)=>busy(btn,async()=>{
+      const types=confirmed.length?confirmed:[$('#conceptTargetType')?.value].filter(Boolean);
+      const res=await api.post(`/staging/${enc(book.id)}/extract-type-concepts`,{use_llm:useLlm,types});
+      const ex=res.extracted||{};
+      const firstTid=(res.target_types||[])[0]||'';
+      const labels=[
+        ['public_canon_reusables','公域可直接沿用角色与背景'],
+        ['item_mechanics','道具/器物/资源概念与用法'],
+        ['power_factions','能力体系与势力架构概念'],
+        ['role_archetypes','常见角色功能原型'],
+        ['anti_drift_cues','防跑偏概念提示'],
+      ];
+      $('#conceptExtractResult').innerHTML=`<div class="card stack" style="gap:8px;max-height:280px;overflow:auto">
+        <div class="row spread wrap"><strong>已写入类型知识库（${res.mode==='llm_plus_rules'?'AI 深度 + 规则':'0-Token 规则'}）</strong>${firstTid?`<a class="text-link" href="#/kb/types?type=${enc(firstTid)}" id="gotoKbTypeLink">打开类型知识库查看/编辑 →</a>`:''}</div>
+        ${labels.map(([k,lbl])=>(ex[k]||[]).length?`<div><strong>${lbl}：</strong><ul style="margin:4px 0 0 18px;font-size:12px">${ex[k].map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'').join('')||'<p class="muted">本书暂未检出明显类型概念条目，建议改用 AI 深度提炼或在类型知识库手动补充。</p>'}
+      </div>`;
+      $('#gotoKbTypeLink')?.addEventListener('click',()=>$('#modalBackdrop')?.close());
+      toast('类型概念知识已提炼并绑定到对应类型知识库');
+    }).catch(fail);
+    $('#runConceptRule').onclick=e=>run(false,e.currentTarget);
+    $('#runConceptLlm').onclick=e=>run(true,e.currentTarget);
+  }
   async function load(){
     if(stopped||!ctx.alive())return;clearTimeout(timer);
     record=await api.get(`${root}${ctx.params.get('version')?'?version='+enc(ctx.params.get('version')):''}`,ctx.signal);
@@ -71,6 +110,7 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
         <a class="secondary" href="${back}">返回预存库</a></div>
         <div class="row wrap corpus-toolbar">
           ${canStart?'<button class="button" id="startTargetedCorpus">开始精准拆解</button><button class="secondary" id="startCorpus">全书图谱拆解</button>':''}
+          ${book.status!=='rejected'?'<button class="secondary" id="extractTypeConceptsBtn">提炼类型概念知识</button>':''}
           ${record.initialized?`<a class="secondary" href="#/staging/${enc(book.id)}?view=structure">管理结构记录</a>`:''}
           ${canStart?`<a class="secondary" href="#/staging/${enc(book.id)}?view=anatomy">黄金三章拆解</a>`:''}
           <a class="secondary" href="#/staging/${enc(book.id)}?view=source">查看导入原文</a></div>
@@ -83,6 +123,7 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
       };
       $('#startTargetedCorpus')?.addEventListener('click',()=>start('targeted'));
       $('#startCorpus')?.addEventListener('click',()=>start('structure'));
+      $('#extractTypeConceptsBtn')?.addEventListener('click',()=>openExtractConceptsModal());
       return;
     }
 
@@ -97,13 +138,14 @@ export async function renderCorpus(ctx,book,{jobs=false}={}){
       ['source','导入原文']];
     if(!tabs.some(([id])=>id===tab))tab='overview';
     ctx.content.innerHTML=`<div class="page"><div class="page-heading"><div><div class="eyebrow">${editTools?'结构记录':'小说拆解资料'}</div><h1>${esc(book.title)}</h1></div>
-      <div class="row wrap">${canStart&&!record.derived_methods.length?'<button class="button" id="startTargetedFromMaterials">开始精准拆解</button>':''}<a class="secondary" href="#/staging/${enc(book.id)}?view=jobs">拆解任务</a><a class="secondary" href="${back}">返回小说拆解资料列表</a></div></div>
+      <div class="row wrap">${canStart&&!record.derived_methods.length?'<button class="button" id="startTargetedFromMaterials">开始精准拆解</button>':''}<button class="secondary" id="extractTypeConceptsFromMat">提炼类型概念知识</button><a class="secondary" href="#/staging/${enc(book.id)}?view=jobs">拆解任务</a><a class="secondary" href="${back}">返回小说拆解资料列表</a></div></div>
       ${record.initialized?`<div class="row wrap corpus-toolbar"><span class="tag">${esc(catalog.source_extents[record.body.source_extent.status])}</span>
         <span class="muted">${record.body.events.length} 个事件 · ${record.body.threads.length} 条拆解观察 · ${record.body.links.length} 条关系</span>
         <label>结构版本 <select id="corpusVersion" aria-label="拆解版本">${record.history.map(v=>`<option value="${v.version}" ${v.version===record.version?'selected':''}>版本 ${v.version}</option>`).join('')}</select></label></div>`:''}
       ${record.status==='source_unavailable'?'<p class="notice warning">原文来源当前不可用，以下为已保存记录。</p>':''}
       <div class="tabs corpus-tabs">${tabs.map(([id,name])=>`<button data-corpus-tab="${id}" class="${tab===id?'active':''}">${name}</button>`).join('')}</div>
       <div id="corpusSection"></div></div>`;
+    $('#extractTypeConceptsFromMat')?.addEventListener('click',()=>openExtractConceptsModal());
     $('#startTargetedFromMaterials')?.addEventListener('click',()=>{
       const request=book.confirmed_types?.length?Promise.resolve([]):api.get('/genres',ctx.signal).then(data=>data.genres);
       request.then(genres=>{

@@ -66,6 +66,12 @@ from nw.studio.book_deconstructor import (
     get_book_deconstruct_artifact as _get_book_deconstruct_artifact,
     run_book_deconstruct_pack as _run_book_deconstruct_pack,
 )
+from nw.studio.type_concepts import (
+    TYPE_CONCEPT_SCHEMA,
+    extract_concepts_rule_based as _extract_concepts_rule_based,
+    extract_concepts_with_llm as _extract_concepts_with_llm,
+    merge_concepts_into_types as _merge_concepts_into_types,
+)
 
 
 SCHEMA = '''
@@ -131,6 +137,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             conn.executescript(VERIFIED_EXCERPT_SCHEMA)
             conn.executescript(CHART_RADAR_SCHEMA)
             conn.executescript(BOOK_DECONSTRUCT_SCHEMA)
+            conn.executescript(TYPE_CONCEPT_SCHEMA)
         migrate_legacy(self)
         recover_corpus_jobs(self)
         from nw.studio.staging_model import recover_decompositions
@@ -635,3 +642,77 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 model=model,
                 params=params,
             )
+
+    def extract_book_type_concepts(
+        self,
+        book_id: str,
+        body: dict | None = None,
+        *,
+        provider: object | None = None,
+        model: str = '',
+        params: dict | None = None,
+    ) -> dict:
+        """Distill fuzzy conceptual genre knowledge from a staged book and bind it into `type_concept_knowledge` + `type_kb`."""
+        opts = body if isinstance(body, dict) else {}
+        row = self._staging_row(book_id)
+        text = self._book_text(row)
+        chapters = json.loads(row['chapters_json'] or '[]')
+        raw_types = opts.get('types') or json.loads(row['confirmed_types_json'] or '[]')
+        if isinstance(raw_types, str):
+            raw_types = [x.strip() for x in raw_types.split(',') if x.strip()]
+        valid_map = catalog.type_map()
+        target_types = [t for t in catalog.canonical_types(list(raw_types)) if t in valid_map]
+        if not target_types:
+            raise ValueError('请先为本书确认至少一个小说类型，再提炼类型概念知识')
+
+        use_llm = bool(opts.get('use_llm', False))
+        existing_fps: list[dict] = []
+        with self.connect() as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'craft_fingerprints' in tables:
+                for frow in conn.execute(
+                    "SELECT domain, body_json FROM craft_fingerprints WHERE book_id=? AND status='approved'",
+                    (book_id,),
+                ).fetchall():
+                    existing_fps.append({'domain': frow['domain'], 'body': json.loads(frow['body_json'] or '{}')})
+
+        extracted = _extract_concepts_rule_based(
+            book_title=row['title'],
+            raw_text=text,
+            confirmed_types=target_types,
+            existing_fingerprints=existing_fps,
+        )
+        mode_used = 'rule_0token'
+        if use_llm and provider is not None and model:
+            llm_concepts = _extract_concepts_with_llm(
+                book_title=row['title'],
+                raw_text=text,
+                chapters=chapters,
+                confirmed_types=target_types,
+                provider=provider,
+                model=model,
+                params=params,
+            )
+            # Combine LLM fuzzy conceptual prompts (first priority) with deterministic signals
+            for key in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues'):
+                merged_list = list(dict.fromkeys([*(llm_concepts.get(key) or ()), *(extracted.get(key) or ())]))
+                extracted[key] = merged_list[:14]
+            mode_used = 'llm_plus_rules'
+
+        with self.connect() as conn:
+            saved_concepts = _merge_concepts_into_types(
+                conn,
+                type_ids=target_types,
+                raw_concepts=extracted,
+                book_id=book_id,
+            )
+        synced_types = self.sync_corpus_to_type_kb(target_types)
+        return {
+            'book_id': book_id,
+            'book_title': row['title'],
+            'mode': mode_used,
+            'target_types': target_types,
+            'extracted': extracted,
+            'saved_concepts': saved_concepts,
+            'synced_type_kb': synced_types,
+        }

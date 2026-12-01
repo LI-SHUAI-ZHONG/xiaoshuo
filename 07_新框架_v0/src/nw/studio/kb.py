@@ -18,6 +18,7 @@ def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dic
     for ident in dict.fromkeys(types):
         knowledge = deepcopy(library.get_type(ident))
         bound = knowledge.pop('bound_corpus', None)
+        concept = knowledge.pop('concept_knowledge', None)
         original = originals[ident]
         knowledge['origin'] = 'editorial' if knowledge['version'] else 'workflow'
         if knowledge['origin'] == 'editorial':
@@ -26,6 +27,8 @@ def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dic
             knowledge['original_definition'] = original.get('definition', '')
         if parent := original.get('parent_id'):
             knowledge['parent_id'] = parent
+        if isinstance(concept, dict) and concept.get('has_concepts') and concept.get('prompt_summary'):
+            knowledge['concept_guide'] = str(concept['prompt_summary'])[:700]
         if isinstance(bound, dict) and bound.get('has_bound_materials'):
             knowledge['corpus_binding'] = {
                 'book_count': bound.get('book_count', 0),
@@ -77,10 +80,12 @@ class KnowledgeMixin:
             raise FileNotFoundError('类型不存在')
         with self.connect() as conn:
             stored = conn.execute('SELECT * FROM type_kb WHERE type_id=?', (ident,)).fetchone()
+            from nw.studio.type_concepts import get_type_concepts
+            concept = get_type_concepts(conn, ident, type_name=original['name'])
         result = {'type_id': ident, 'id': ident, 'name': original['name'],
                   'definition': original.get('definition', ''), 'includes': [], 'excludes': [],
                   'features': [], 'examples': [], 'counterexamples': [], 'version': 0,
-                  'source_ref': original['source_ref']}
+                  'source_ref': original['source_ref'], 'concept_knowledge': concept}
         if stored:
             result.update(definition=stored['definition'], version=stored['version'], updated_at=stored['updated_at'])
             for field, column in [('includes', 'includes'), ('excludes', 'excludes'), ('features', 'features_json'),
@@ -178,6 +183,23 @@ class KnowledgeMixin:
                                 if txt and txt not in suggested_counterexamples:
                                     suggested_counterexamples.append(txt)
 
+                if 'type_concept_knowledge' in tables:
+                    from nw.studio.type_concepts import get_type_concepts
+                    ck = get_type_concepts(conn, canonical_id)
+                    if ck.get('has_concepts'):
+                        for item in (ck.get('public_canon_reusables') or ())[:3]:
+                            if item not in suggested_includes:
+                                suggested_includes.append(item[:200])
+                        for item in (ck.get('item_mechanics') or ())[:4]:
+                            if item not in suggested_includes:
+                                suggested_includes.append(item[:200])
+                        for item in (*(ck.get('power_factions') or ()), *(ck.get('role_archetypes') or ()))[:4]:
+                            if item not in suggested_features:
+                                suggested_features.append(item[:200])
+                        for item in (ck.get('anti_drift_cues') or ())[:3]:
+                            if item not in suggested_excludes:
+                                suggested_excludes.append(item[:200])
+
                 if 'verified_corpus_excerpts' in tables:
                     for row in conn.execute(
                         "SELECT type_tags_json FROM verified_corpus_excerpts WHERE status='approved'"
@@ -254,7 +276,10 @@ class KnowledgeMixin:
         except Exception:
             pass
 
-        has_any = bool(books or methods or fingerprints or excerpt_count or deconstruct_modules)
+        has_any = bool(
+            books or methods or fingerprints or excerpt_count or deconstruct_modules
+            or suggested_includes or suggested_features or suggested_excludes
+        )
         return {
             'type_id': canonical_id,
             'has_bound_materials': has_any,
@@ -328,6 +353,9 @@ class KnowledgeMixin:
                          (ident, definition.strip(), encode(fields['includes']), encode(fields['excludes']),
                           encode(fields['features']), encode(fields['examples']), encode(fields['counterexamples']),
                           version + 1, timestamp()))
+            if isinstance(body.get('concept_knowledge'), dict):
+                from nw.studio.type_concepts import save_type_concepts
+                save_type_concepts(conn, ident, body['concept_knowledge'], merge=False)
         return self.get_type(ident)
 
     def _open_gaps(self) -> list[dict]:

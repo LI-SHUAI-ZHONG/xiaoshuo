@@ -818,15 +818,33 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                     if added_here > 0 or prior is None:
                         synced_domains.append(dom)
                         added_total += added_here
-            if synced_domains:
+                # Also refresh frozen type knowledge & concept_guide in project_card.json from latest type_kb!
+                type_knowledge_refreshed = False
+                if genre_ids:
+                    from nw.studio.kb import freeze_type_knowledge
+                    refreshed_types = freeze_type_knowledge(self.library, genre_ids)
+                    plan = dict(wiz.get('creation_plan') or {})
+                    if plan.get('types') != refreshed_types:
+                        plan['types'] = refreshed_types
+                        updated_wiz = {**wiz, 'creation_plan': plan}
+                        self.db.update(ident, wizard=updated_wiz)
+                        save_project_card(store, updated_wiz)
+                        type_knowledge_refreshed = True
+            if synced_domains or type_knowledge_refreshed:
+                msg_parts = []
+                if synced_domains:
+                    msg_parts.append(f'同步 {added_total} 项脱剧情指纹至 {len(synced_domains)} 个创作基座')
+                if type_knowledge_refreshed:
+                    msg_parts.append('刷新项目卡类型概念知识提示词')
                 self.db.event(
                     ident, 'craft_spec:sync_corpus',
-                    f'已从同题材拆解资料同步 {added_total} 项脱剧情指纹至 {len(synced_domains)} 个创作基座',
-                    {'synced_domains': synced_domains, 'added_fingerprints': added_total},
+                    '已从同题材拆解资料' + '并'.join(msg_parts),
+                    {'synced_domains': synced_domains, 'added_fingerprints': added_total, 'type_knowledge_refreshed': type_knowledge_refreshed},
                 )
             result = self.craft_specs(ident)
             result['synced_domains'] = synced_domains
             result['added_fingerprints'] = added_total
+            result['type_knowledge_refreshed'] = type_knowledge_refreshed
             return result
 
     def save_craft_spec(self, ident: str, domain: str, body: dict) -> dict:

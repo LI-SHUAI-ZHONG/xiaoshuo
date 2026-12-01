@@ -622,13 +622,22 @@ def _synthesize_messages(
             '    "scene_function_notes": {"confrontation": "对抗/试探戏的语感要点", "opening_hook": "开场戏的语感要点"}\n'
             '  }'
         )
+    fp_schemas.append(
+        '  "genre_concepts": {\n'
+        '    "public_canon_reusables": ["仅限历史/三国/神话等公域题材：可直接沿用的公域历史人物/官制/格局说明；纯原创虚构题材留空数组 []"],\n'
+        '    "item_mechanics": ["将该类型常见道具/器物/资源转化为模糊概念提示：类别 + 大致用途 + 获取/催动方式 + 消耗与反噬边界（严禁原作专有宝物名，<=140字）"],\n'
+        '    "power_factions": ["该类型常见能力梯队、规则机制或势力组织架构模糊概念（<=140字）"],\n'
+        '    "role_archetypes": ["该类型常见角色功能位与关系原型模糊概念（<=120字）"],\n'
+        '    "anti_drift_cues": ["防止模型写偏的类型概念红线提示（<=120字）"]\n'
+        '  }'
+    )
     voice_fp_schema = (',\n' + ',\n'.join(fp_schemas) + '\n') if fp_schemas else '\n'
     system = (
-        '你是小说工作流方法总编。请将以下带有原作铁证的章节观察，合并提炼为可直接接入下游制作步骤的【高质量可复用创作方法】。\n'
-        '只返回一个合法 JSON 对象：{"book_overview": {...}, "methods": [...]}\n'
+        '你是小说工作流方法总编。请将以下带有原作铁证的章节观察，合并提炼为可直接接入下游制作步骤的【高质量可复用创作方法】与【类型概念知识提示词】。\n'
+        '只返回一个合法 JSON 对象：{"book_overview": {...}, "methods": [...], "genre_concepts": {...}}\n'
         '硬规则：\n'
         '1. 每个已观察到的维度（track）提炼 1–3 条最精华、不重复的方法（总数不超过 12 条）；尽量覆盖六步工作流（书纲 main_plot / 卡片 world_rules,character_arc,relationships / 卷纲 volume_outline / 章卡 hook,chapter_outline,foreshadow,information / 正文 narration,expression,anchors,pacing / 审稿更新 method_binding,state_change）。\n'
-        '2. 严禁把原作人名、地名、功法名、具体情节写进方法标题、适用条件、操作步骤、验收标准或语感指纹；全部转化为新小说可执行的通用写法！\n'
+        '2. 严禁把原作私有原创人名、虚构地名、专有功法/宝物名、具体情节写进方法或概念提示；全部转化为新小说可执行的通用写法或模糊概念提示词！但若样本属三国/历史/封神/西游等公域题材，可将公域历史/神话人物与官制背景明确写入 genre_concepts.public_canon_reusables 供新书直接调用。\n'
         '3. 每条方法必须通过 obs_ids 引用至少 1 条输入观察编号（只引同一 track 的 obs_id）。\n'
         '4. 方法的 applicability（适用范围）、non_applicability（不适用边界）、operation（具体操作步骤）、'
         'output_desc（本步应产出什么）、acceptance_check（审稿如何核验正文真正写出效果）必须具体可操作。\n'
@@ -723,7 +732,7 @@ def _validate_synthesis(raw: dict[str, Any], obs_count: int) -> dict[str, Any]:
             'evidence_required': str(row.get('evidence_required') or '').strip()[:400],
         })
     result: dict[str, Any] = {'book_overview': overview, 'methods': methods}
-    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint'):
+    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint', 'genre_concepts'):
         if isinstance(raw.get(fp_key), dict):
             result[fp_key] = raw[fp_key]
     return result
@@ -1576,6 +1585,32 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                 "UPDATE staging_books SET status='archived',progress=1,error='',updated_at=? WHERE id=? AND status!='rejected'",
                 (now, job['book_id']),
             )
+            # Distill & bind fuzzy genre conceptual knowledge (`type_concept_knowledge`) with 0 extra LLM calls!
+            if confirmed_types:
+                try:
+                    from nw.studio.type_concepts import extract_concepts_rule_based, merge_concepts_into_types
+                    synth_dict = state.get('synthesis') if isinstance(state.get('synthesis'), dict) else {}
+                    llm_gc = synth_dict.get('genre_concepts') if isinstance(synth_dict.get('genre_concepts'), dict) else {}
+                    rule_gc = extract_concepts_rule_based(
+                        book_title=book_title,
+                        raw_text=content,
+                        confirmed_types=confirmed_types,
+                    )
+                    combined_gc = {
+                        k: list(dict.fromkeys([*(llm_gc.get(k) or ()), *(rule_gc.get(k) or ())]))[:14]
+                        for k in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues')
+                    }
+                    saved_gc = merge_concepts_into_types(
+                        conn, type_ids=confirmed_types, raw_concepts=combined_gc, book_id=job['book_id'],
+                    )
+                    if saved_gc:
+                        state['published_type_concepts'] = [{'type_id': c['type_id'], 'version': c['version']} for c in saved_gc]
+                        conn.execute(
+                            'UPDATE corpus_jobs SET state_json=?,updated_at=? WHERE id=?',
+                            (encode(state), now, job['id']),
+                        )
+                except Exception:
+                    pass
         # Automatically bind plot-free distilled insights onto the confirmed genre options in `type_kb`!
         if confirmed_types and hasattr(service, 'sync_corpus_to_type_kb'):
             try:
