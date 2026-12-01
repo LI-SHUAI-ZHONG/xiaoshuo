@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "content_sha256": "cd1c56147fc805e7ce4f032905d97704df37ee67f397200f9bc18590d377f4b2",
+  "content_sha256": "72f87d5d7d4d6df64019ff5e38ef8bf8c099627c0e8896e52fef8426e4be1f9f",
   "entries": [
     {
       "path": "library/corpus_calls/0c9b88f1757f4024a5b10a75e5fe0125/00001.input.json",
@@ -173,52 +173,92 @@
       "sha256": "4a8aa500247bd21359d086d54e7d76c0c2a000dbc77a2454a67f53baf4fc4dfa"
     },
     {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00001.input.json",
+      "bytes": 28490,
+      "sha256": "70b5333bbb8eddbcc32abc563b5f0035541456731af65da2601698999e85997b"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00001.output.json",
+      "bytes": 40948,
+      "sha256": "124ade1c262c6562b0359f9ace8e8c95e48600aa77c548841a148aedaec88004"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00002.input.json",
+      "bytes": 21877,
+      "sha256": "af11df185266bdd47f2834f6f1471e61528dc527ceeb7d176376b3be28deac09"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00002.output.json",
+      "bytes": 27370,
+      "sha256": "f6d95a4bbeac3d363e0be717534a747ce3a59dc4be63a5332ab3c1a7795f2221"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00003.input.json",
+      "bytes": 24343,
+      "sha256": "8270aa5d556eb5a85b015297d2edf96ef49b218ee8ac61df5ac3add9a04f062d"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00003.output.json",
+      "bytes": 27450,
+      "sha256": "59a707be58cc8544625fa5eddb3e5864fb5b39b7f4618fcd1f588565de24ca61"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00004.input.json",
+      "bytes": 17935,
+      "sha256": "9c97f34516045682165924cffbb846469780520d850dc48957d863d9861fd7a8"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00004.output.json",
+      "bytes": 23082,
+      "sha256": "4f3c6b8444b4e384921ae42cc4cf6a1d347e4fdd6cae372c5de82f53c60318d1"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00005.input.json",
+      "bytes": 16214,
+      "sha256": "f4d7c43524660ebc1f8bb08091338a441681341fc01105a9388b49b69a045a7b"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00005.output.json",
+      "bytes": 35190,
+      "sha256": "67fc358dac9e0c217659743d6146bc8a40d8dfabed6cdd37b69ac6abd34de2c6"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00006.input.json",
+      "bytes": 17584,
+      "sha256": "e09977a7530a18556b9516fb120fbd1a505b45b1abd044a792044729617f2a9d"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00006.output.json",
+      "bytes": 42514,
+      "sha256": "8b87448de07c860a85ed38b51892af78d3a289b54d49dd4bba508c8f2463400a"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00007.input.json",
+      "bytes": 62515,
+      "sha256": "0227483d9ef2b136ed9ac97c2be10de50f97c9e98fa30b2e14603ef96bdb0b34"
+    },
+    {
+      "path": "library/corpus_calls/baa5693c980b4661870096c82bb678e8/00007.output.json",
+      "bytes": 55224,
+      "sha256": "62c166858973ad12a2d3a75dd59a0fe0521b2a7eb8436a7d55a218b28f108b36"
+    },
+    {
       "path": "library/imports/3de88fc0652143078b4737f95b449201.txt",
       "bytes": 1864326,
       "sha256": "1ea9e2d933f90be18bec8a98e0506da7dadd3e7cb60fec4d742734a7a7e36c4d"
     },
     {
       "path": "library/library.db",
-      "bytes": 6070272,
-      "sha256": "509ecd24fc0e20a3fc9ab153bb40055d5e1c2cde8eb0ff1f572de5548931e556"
-    },
-    {
-      "path": "novel-07a94c60225b/cast_spec.json",
-      "bytes": 4315,
-      "sha256": "66923c9bdde401e2b96518bbebc60b031ffa9d91807a2e723440979819c775fd"
-    },
-    {
-      "path": "novel-07a94c60225b/nw.db",
-      "bytes": 589824,
-      "sha256": "28b510150f27af335282c111efa2897efe5f9cdfb2dcdbb72bf33eff70bfe927"
-    },
-    {
-      "path": "novel-07a94c60225b/plot_pacing_spec.json",
-      "bytes": 6573,
-      "sha256": "1c74fb4de5b28c7655c41234036119592ca831ed0a6aa58f434625de3884f098"
-    },
-    {
-      "path": "novel-07a94c60225b/voice_spec.json",
-      "bytes": 4979,
-      "sha256": "e513fcc451812fd8a44b49bbc8c164ce76a68348aad7b6e90b7cc3aa07e1fe0b"
-    },
-    {
-      "path": "novel-07a94c60225b/world_spec.json",
-      "bytes": 4019,
-      "sha256": "608071092b89b243d868c709e36ae07582d72949310da2c2407d02402f72e0b3"
-    },
-    {
-      "path": "novel-07a94c60225b/成品/project_card.json",
-      "bytes": 2870,
-      "sha256": "822c762632607a83930c93b06a25c2d9acc16fa41ec04872d40270c5071fa0bd"
+      "bytes": 6893568,
+      "sha256": "cc3e3c009ceca3565931ddfb27d1ce696162658fbcdaa1bc0da23d4a2629ff13"
     }
   ],
-  "archive_sha256": "199c7ebfa76b00bbe0e2b649b4cbf5d7938d37e6387a289cf341acf0c321f0d1",
+  "archive_sha256": "02e61ca6c8f630a074c99a3a93d08027eeff671bd329b671a88b283d782c4c67",
   "parts": [
     {
       "path": "runtime.zip.part001",
-      "bytes": 2927910,
-      "sha256": "199c7ebfa76b00bbe0e2b649b4cbf5d7938d37e6387a289cf341acf0c321f0d1"
+      "bytes": 3260408,
+      "sha256": "02e61ca6c8f630a074c99a3a93d08027eeff671bd329b671a88b283d782c4c67"
     }
   ]
 }
