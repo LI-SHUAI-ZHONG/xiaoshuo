@@ -58,7 +58,7 @@ FIXES = {'situated_evidence':'用本场实际可辨认的言行或细节补足�
 
 
 def schema_fields(stage: str) -> dict:
-    from nw.materials.phase_schema import TEXT, array, obj, strings
+    from nw.materials.schema_helpers import TEXT, array, obj, strings
     if stage == 'scene_design':
         extras = {kind: obj(strings(*parties)) for kind,parties in PARTIES.items()}
         need = {**strings('scene','event','need_quote','reason'), 'kind':{'enum':list(KINDS)},

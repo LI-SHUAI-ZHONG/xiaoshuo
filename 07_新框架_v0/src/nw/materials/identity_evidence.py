@@ -50,6 +50,24 @@ def _source_proof(draft: Draft, rule: dict, review: dict, source: dict) -> dict 
             'source_checks': clauses, 'evidence': spans, 'paragraph_evidence': _paragraphs(draft, spans)}
 
 
+_CAST_RESULT_PREFIX = 'work:cast-result:'
+
+
+def _cast_performance(check: dict, checks: list[dict]) -> dict:
+    design = check['method_artifact']
+    if 'actor' in design:
+        return design
+    action = next((row for row in checks if row['id'] == check['action_check']), None)
+    if action is None or action['method_artifact'].get('id') != design['action_ref']:
+        raise ValueError('人物职责依据缺少正式选定的同场行动')
+    visible = json.loads(action['binding']['observable'])
+    index = design['step_index']
+    if type(index) is not int or not (0 <= index < len(visible['steps'])):
+        raise ValueError('人物职责引用了不存在的动作节拍')
+    step = visible['steps'][index]
+    return {**design, 'actor': visible['actor'], 'action': step['action'], 'candidate_result': step['result']}
+
+
 def accepted_scene_checks(store: Store, draft: Draft, delta: StateDelta, *, identity: bool,
                           cast_work: list[dict] | None = None, appearances: dict | None = None) -> tuple[list[dict], list[dict]]:
     """Read proof from the accepted delta without consulting today's design or catalog."""
@@ -66,9 +84,11 @@ def accepted_scene_checks(store: Store, draft: Draft, delta: StateDelta, *, iden
     sources = {rule['id']: (rule, refs) for rule in contract['checks'] if identity and (refs := _identity_sources(rule))}
     progress = {rule['id']: rule for rule in contract['checks'] if rule['id'].startswith('work:progress:')}
     effects = {rule['id']: rule for rule in contract['checks'] if rule.get('paragraph_effects')}
-    from nw.materials.cast_fulfillment import PREFIX
-    roles = {rule['id']: rule for rule in contract['checks'] if (cast_work is not None or appearances is not None)
-             and rule['id'].startswith(PREFIX)}
+    roles = {
+        rule['id']: rule
+        for rule in contract['checks']
+        if (cast_work is not None or appearances is not None) and rule['id'].startswith(_CAST_RESULT_PREFIX)
+    }
     from nw.materials import cast_appearances
     census = next((r for r in contract['checks'] if appearances is not None and r['id'].startswith(cast_appearances.PREFIX)), None)
     beats = {r['id']: r for r in contract['checks'] if appearances is not None and not census
@@ -99,8 +119,7 @@ def accepted_scene_checks(store: Store, draft: Draft, delta: StateDelta, *, iden
         if census and check['id'] == census['id']:
             appearances.update(complete=True, review_run_id=run.id, people=cast_appearances.checked_people(census, check))
         if check['id'] in roles:
-            from nw.materials.cast_fulfillment import performance
-            design = performance(roles[check['id']], contract['checks'])
+            design = _cast_performance(roles[check['id']], contract['checks'])
             role = {'scene_id': draft.scene_id, 'draft_ref': ref, 'delta_id': delta.id,
                 'review_run_id': run.id, 'disclosure_order': manifest['disclosure_order'],
                 'actor': design['actor'], 'demand': design['demand'], 'event': design['event'],

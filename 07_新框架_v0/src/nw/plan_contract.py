@@ -177,7 +177,7 @@ def validate_plan(output: dict, scope: str, existing: dict[str, str], materials:
                 raise ValueError('卷纲只交付阶段设计，正文绑定在具体场景环节完成')
         else:
             validate_bindings(candidate, scope, members, existing, materials, material_deferrals)
-        from nw.materials.work_application import validate_work
-        validate_work(candidate,material_work)
+        if material_work:
+            raise ValueError('LEGACY_14_STEP_RETIRED: 旧版 14 步阶段设计 work_application 已退役，请改用新版六步工作流')
         if scope == 'volume' and not any(row['kind'] == 'volume' for row in members.values()):
             raise ValueError('Volume scope requires a volume card')

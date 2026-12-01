@@ -101,8 +101,8 @@ def source_options(context: dict) -> dict:
         if _text(brief.get('text')):
             result['brief:text'] = brief['text']
     if gap := context.get('plot_cast_gap'):
-        from nw.materials.cast_gap import sources
-        result.update(sources(gap))
+        if isinstance(gap, dict) and isinstance(gap.get('sources'), dict):
+            result.update(gap['sources'])
     return result
 
 
@@ -182,7 +182,7 @@ def validate_assignments(value: dict, products: dict, context: dict) -> None:
 
 
 def add_schema(stage: str, fields: dict) -> None:
-    from nw.materials.phase_schema import TEXT, array, obj, strings
+    from nw.materials.schema_helpers import TEXT, array, obj, strings
     if stage == 'world_design':
         fields['cast_demands'] = array(obj({**strings(*sorted(FIELDS - {'assessments', 'reuse_actor'})),
             'reuse_actor': {'type': ['string', 'null']},

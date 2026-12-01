@@ -4,7 +4,37 @@ import json
 from typing import Any
 
 from nw.llm.base import GenResult
-from nw.materials.phase_contract import output_refs
+
+
+def output_refs(stage: str, value: dict) -> set[str]:
+    refs = {f'member:{row["key"]}' for row in value.get('members', [])}
+    if stage == 'character_design':
+        refs.update(f'assignment:{row["demand"]}' for row in value.get('cast_assignments', []))
+    if stage == 'character_design' and 'cast_assignments' in value:
+        created = {m['key'] for m in value.get('members', ())}
+        refs.update('capability:' + r['entity'] for r in value.get('capabilities', ()) if r['entity'] not in created)
+    refs |= {f'scene:{row["scene"]}' for key in ('patches', 'transitions', 'beats', 'guidance') for row in value.get(key, [])}
+    if stage == 'scene_design':
+        refs |= {f'scene:{row["key"]}' for row in value.get('members', [])}
+    refs |= {f'direction:{index}' for index, _ in enumerate(value.get('directions', []))}
+    refs |= {f'relation:{row["id"]}' for row in value.get('relations', [])}
+    refs |= {f'relation:{row["id"]}' for row in value.get('static_bindings', [])}
+    for key in ('selection', 'boundaries', 'limitations', 'unknowns', 'reader_plan', 'promise_plan'):
+        if value.get(key):
+            refs.add(key)
+    if stage == 'bind_scope':
+        if value.get('material_bindings') or value.get('process_bindings'):
+            refs.add('bindings')
+        refs |= {'guidance:' + row['scene'] for row in value.get('method_guidance', [])}
+    return refs
+
+
+def _writing_sources(products: dict, current_uses: list[dict]) -> set[str]:
+    result = {u['source_id'] for u in current_uses}
+    for record in products.values():
+        for use in record.get('products', {}).get('_uses', []):
+            result.add(use['source_id'])
+    return result
 
 TEST_STAGES = ('type_selection', 'type_adaptation', 'world_design', 'character_design',
     'static_relations', 'plot_design', 'event_design', 'action_design', 'scene_design',
@@ -240,8 +270,7 @@ def project_products(stage: str, candidates: list[dict], inputs: dict, sources: 
                     guide['narration']['witnesses'] = []
             guidance.append(guide)
         return {'guidance': guidance}
-    from nw.materials.phase_lifecycle import writing_sources
-    used = sorted(writing_sources(inputs, []) | set(ids))
+    used = sorted(_writing_sources(inputs, []) | set(ids))
     actual_scenes = _input(inputs, 'scene_design').get('members', [])
     return {'material_bindings': candidate.get('material_bindings', {}),
         'process_bindings': _process_bindings(candidate, inputs, scope, data.get('book_creation_targets')),

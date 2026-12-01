@@ -153,8 +153,9 @@ def availability(key: str, valid_types: object, products: dict, context: dict) -
     from nw.materials.network_workflow import type_matches
     from nw.materials.world_advancement import RULES as ADVANCEMENT_RULES, approved_advancement
     from functools import partial
-    from nw.materials.design_network_catalog import POLICY as DESIGN_POLICY
     from nw.materials.world_conversion import RULES as CONVERSION_RULES, approved_conversion
+
+    DESIGN_POLICY = 'frozen-design-prerequisites-v2'
 
     if key not in enabled_rules(context):
         return None, []

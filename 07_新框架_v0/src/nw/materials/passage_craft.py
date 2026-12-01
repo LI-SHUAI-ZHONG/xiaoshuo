@@ -13,7 +13,7 @@ FIXES = {'craft_source':'按选中的方法和适用边界落实本拍，指出�
 
 
 def schema_fields(stage: str, effect_kinds=None) -> dict:
-    from nw.materials.phase_schema import array, obj, strings
+    from nw.materials.schema_helpers import array, obj, strings
     fields = {}
     for module in (situated_passage,passage_people):
         fields.update(module.schema_fields(stage))

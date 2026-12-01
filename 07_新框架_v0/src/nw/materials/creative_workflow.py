@@ -404,12 +404,8 @@ def compile_stage_record(
     governance: dict | None,
     method_plan: dict | None,
 ) -> dict:
-    """Deterministically compile a stage record without invoking any LLM."""
-    from nw.materials.governance_runtime import check_stage_governance, freeze_report
-    from nw.materials.phase_contract import validate_phase
-    from nw.materials.semantic_handoff import input_stages
-    from nw.production_methods import runtime as project_methods
-    from nw.production_methods.selection import finalize
+    """Retired 14-step deterministic compiler; active workflows execute through `nw.workflow_v2`."""
+    raise RuntimeError('LEGACY_14_STEP_RETIRED: 旧版 14 步阶段编译记录已退役，请使用新版六步工作流 workflow_v2')
 
     scope = package['scope']
     hierarchy = bool(package.get('planning_hierarchy'))
@@ -507,7 +503,7 @@ def extra_plot_field_names(scope: str, context: dict) -> set[str]:
 
 
 def plot_schema_fields(scope: str) -> dict[str, dict]:
-    from nw.materials.phase_schema import TEXT, array, obj, strings
+    from nw.materials.schema_helpers import TEXT, array, obj, strings
 
     arc_item = obj({
         **strings('character', 'start_state', 'trigger_event', 'choice', 'cost', 'new_state', 'target_span'),
@@ -623,7 +619,7 @@ def plot_instructions(scope: str, handoff: dict | None = None) -> str:
 def validate_plot_deliverables(value: dict, products: dict, context: dict) -> None:
     if context.get('creative_workflow_policy') != POLICY:
         return
-    from nw.materials.phase_contract import require
+    from nw.materials.semantic_application import require
     from nw.task_models import _text
 
     scope = context.get('scope', 'chapter')

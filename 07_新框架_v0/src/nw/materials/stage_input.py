@@ -358,9 +358,21 @@ def model_package(package: dict) -> dict:
     if package.get('materials'):
         result['materials']=[model_material(row,book=package['scope']=='book') for row in package['materials']]
         result['material_input']={'policy':POLICY,'full_sources_frozen_for_verification':True}
-    if package.get('material_work'):
-        from nw.materials.work_contract import compact_session
-        result['material_work']=compact_session(package['material_work'])
+    if isinstance(material_work := package.get('material_work'), dict):
+        if material_work.get('policy') in {'artifact-stage-binding-v3', 'artifact-stage-binding-v4'}:
+            compact_work_stages = []
+            for st in material_work.get('stages', ()):
+                if isinstance(st, dict):
+                    entry = {k: st[k] for k in ('stage', 'task_id', 'sha256', 'source_ids', 'inputs') if k in st}
+                    if isinstance(prods := st.get('products'), dict):
+                        entry['products'] = {k: v for k, v in prods.items() if k != '_criteria'}
+                    compact_work_stages.append(entry)
+            result['material_work'] = {
+                **{key: material_work[key] for key in ('id', 'scope', 'policy', 'candidates') if key in material_work},
+                'stages': compact_work_stages,
+            }
+        else:
+            result['material_work'] = {key: material_work[key] for key in ('id', 'scope', 'policy', 'result') if key in material_work}
     if isinstance(parent_work := package.get('parent_material_work'), dict):
         compact_stages = []
         for st in parent_work.get('stages', ()):

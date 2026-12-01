@@ -19,7 +19,7 @@ def resolution_keys(packet: dict) -> list[str]:
 
 
 def add_resolution_schema(shape: dict, keys: list[str]) -> None:
-    from nw.materials.phase_schema import TEXT, array, obj
+    from nw.materials.schema_helpers import TEXT, array, obj
 
     row = obj({'key': {'enum': keys}, 'reason': TEXT, 'output_ref': {'type': 'string'},
                'status': {'enum': ['applied', 'deferred']}})

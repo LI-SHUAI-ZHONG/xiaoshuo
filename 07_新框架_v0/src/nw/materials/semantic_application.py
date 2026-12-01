@@ -277,5 +277,4 @@ def validate_semantic_applications(stage: str, value: dict, products: dict,
 
 
 def make_semantic_checks(session: dict, scene: str, ids: dict | None = None) -> list[dict]:
-    from nw.materials.semantic_checks import make_semantic_checks as make
-    return make(session, scene, ids)
+    raise RuntimeError('LEGACY_14_STEP_RETIRED: 旧版 14 步语义检查生成器已退役，请使用新版六步审稿流程')

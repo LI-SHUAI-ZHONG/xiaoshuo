@@ -80,10 +80,22 @@ def _direction(key: str, evidence: str) -> bool:
     return key not in _DIRECTED or left.search(evidence).start() < right.search(evidence).start()
 
 
+_DESIGN_POLICY = 'frozen-design-prerequisites-v2'
+
+
+def _world_eligible(key: str, rule: str, limit: str, body: dict) -> bool:
+    if key == 'C00738':
+        from nw.materials import authority_semantics as module
+    else:
+        from nw.materials import energy_semantics as module
+    return module.eligible(key, rule, limit, full_rule=body['rule'], full_limits=body['limits'])
+
+
 def _world_evidence(key: str, body: dict, *, strict: bool = False):
-    from nw.materials.design_semantics import world_eligible, SPECIAL_WORLD
+    from nw.materials.energy_semantics import RULES as ENERGY
+    special_world = {'C00738', *ENERGY}
     left, right, detail = _TERMS[key]
-    if strict and key in SPECIAL_WORLD:
+    if strict and key in special_world:
         if any(_UNSET.search(s) and left.search(s) and right.search(s)
                for s in _parts(body.get('rule')) + _parts(body.get('limits'))):
             return
@@ -91,7 +103,7 @@ def _world_evidence(key: str, body: dict, *, strict: bool = False):
             if _UNSET.search(clause) or clause == SPECS[key]['condition']:
                 continue
             for limit in _parts(body.get('limits')):
-                if not _UNSET.search(limit) and world_eligible(key, clause, limit, body):
+                if not _UNSET.search(limit) and _world_eligible(key, clause, limit, body):
                     yield clause, limit
         return
     limits = [s for s in _parts(body.get('limits')) if not _UNSET.search(s) and _BOUND.search(s)]
@@ -145,7 +157,7 @@ def _acts(value, ability, actor, cast, names):
 
 
 def _action_refs(key: str, products: dict, rule: str, context: dict):
-    from nw.materials.design_network_catalog import POLICY
+    POLICY = _DESIGN_POLICY
     character = products.get('character_design')
     if not character:
         return
@@ -219,7 +231,7 @@ def matches(key: str, product: dict, *, products: dict, context: dict) -> list[d
         if card.get('kind') != 'world' or not card.get('key') or not isinstance(card.get('body'), dict):
             continue
         seen = set()
-        from nw.materials.design_network_catalog import POLICY
+        POLICY = _DESIGN_POLICY
         for rule, limit in _world_evidence(key, card['body'], strict=context.get('design_network_policy') == POLICY):
             if key in _ACTION_ONLY:
                 choices = _action_refs(key, products, rule, context)

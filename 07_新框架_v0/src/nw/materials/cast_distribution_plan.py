@@ -141,7 +141,7 @@ def validate(value: dict, products: dict, context: dict) -> None:
 
 
 def schema() -> dict:
-    from nw.materials.phase_schema import TEXT, array, obj, strings
+    from nw.materials.schema_helpers import TEXT, array, obj, strings
     people = obj({**strings('actor', 'scene', 'event', 'basis_quote', 'reason'),
                   'appearance': {'enum': ['first', 'returning', 'unknown']},
                   'functions': array({'enum': list(FUNCTIONS)}, 1)})

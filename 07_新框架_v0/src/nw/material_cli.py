@@ -98,14 +98,7 @@ def dispatch(workspace: Path, args: argparse.Namespace) -> dict:
         from nw.materials.semantic_catalog import audit_semantic_sources
         return audit_semantic_sources(workspace,write_index=args.write_index,details_path=args.details_path)
     if args.action=='check-governance':
-        import json
-        from nw.materials.dynamic_refs import current_rule_proofs
-        from nw.materials.governance_runtime import load_governance
-        from nw.materials.governance_checks import evaluate_governance
-        runtime=load_governance(workspace)
-        if runtime is None:raise ValueError('MATERIAL_GOVERNANCE: exact governance source is absent')
-        inputs=json.loads(args.inputs.read_text(encoding='utf-8-sig'))
-        return evaluate_governance(runtime['contract'],inputs,current_rules=current_rule_proofs(workspace,inputs))
+        raise ValueError('MATERIAL_GOVERNANCE: 旧版 14 步治理运行时已退役，请改用新版六步工作流')
     if args.action == 'recall':
         from nw.materials.recall import recall_materials
         materials, report = recall_materials(workspace, args.text, scope=args.scope)

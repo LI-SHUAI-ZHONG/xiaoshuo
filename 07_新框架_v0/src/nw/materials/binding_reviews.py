@@ -162,9 +162,7 @@ def verify_session_bindings(session: dict,workspace: Path,*,test_mode: bool=Fals
         if typed:
             require(context.get('type_network_families') == families, 'verified main-type families changed')
         if design_proofs:
-            from nw.materials.design_network_catalog import verify_pins
-            from nw.materials.work_catalog import SourceDesk
-            verify_pins(session, SourceDesk(workspace, test_mode=test_mode))
+            raise ValueError('LEGACY_14_STEP_RETIRED: 旧版设计网固定校验模块已退役，请使用新版六步工作流')
         proof_by_stage = {}
         if typed:
             proof_by_stage['type_adaptation'] = context.get('type_network_bases', {})
@@ -173,13 +171,7 @@ def verify_session_bindings(session: dict,workspace: Path,*,test_mode: bool=Fals
         offered = [(ident, proof) for row in session['stages'] if row['stage'] in proof_by_stage
                    for ident, proof in proof_by_stage[row['stage']].items() if ident in row['source_ids']]
         if offered:
-            from nw.materials.type_network_catalog import edge_proof
-            from nw.materials.work_catalog import SourceDesk
-
-            desk = SourceDesk(workspace, test_mode=test_mode)
-            for ident, proof in offered:
-                require(edge_proof(sources[ident], desk.read(proof['static_id'])) == proof,
-                        'design static source changed or could no longer be verified')
+            raise ValueError('LEGACY_14_STEP_RETIRED: 旧版类型网/世界网静态源校验已退役，请使用新版六步工作流')
     if control:
         review=reviewed_source(control['source'],fresh,test_mode=test_mode,stage='retrieval')
         require(review is not None and canonical(review)==canonical(control['review']),'retrieval control changed')

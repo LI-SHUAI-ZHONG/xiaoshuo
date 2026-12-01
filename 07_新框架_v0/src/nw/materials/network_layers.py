@@ -28,9 +28,14 @@ def uses_fields(source: dict, contract: dict, context: dict) -> bool:
             and bool(contract.get('application_guidance')))
 
 
-def _output_owner(stage: str, tokens: list[str], products: dict) -> str | None:
-    from nw.materials.phase_lifecycle import CANDIDATE_SELECTION
+_CANDIDATE_SELECTION = {
+    'event_design': ('scene_design', 'selected_events', 'event', 'event_candidate'),
+    'action_design': ('scene_design', 'selected_actions', 'action', 'action'),
+    'state_propagation': ('anchor_design', 'selected_propagations', 'propagation', 'propagation'),
+}
 
+
+def _output_owner(stage: str, tokens: list[str], products: dict) -> str | None:
     if len(tokens) < 2 or not tokens[1].isdigit() or not isinstance(products[tokens[0]], list):
         return None
     field, index = tokens[:2]
@@ -41,8 +46,8 @@ def _output_owner(stage: str, tokens: list[str], products: dict) -> str | None:
         return 'guidance:' + row['scene']
     if field in ('relations', 'static_bindings'):
         return 'relation:' + row['id']
-    if field == 'candidates' and stage in CANDIDATE_SELECTION:
-        return CANDIDATE_SELECTION[stage][3] + ':' + row['id']
+    if field == 'candidates' and stage in _CANDIDATE_SELECTION:
+        return _CANDIDATE_SELECTION[stage][3] + ':' + row['id']
     if field == 'directions':
         return 'direction:' + index
     if field == 'members':

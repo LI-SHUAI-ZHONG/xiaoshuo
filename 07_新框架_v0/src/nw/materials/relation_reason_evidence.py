@@ -66,9 +66,12 @@ def grounded(reason,source,obligation,value,upstream,context,input_refs):
                 quote=casting.get('need_quote')
                 ref=casting.get('need_ref','')
                 if isinstance(quote,str) and quote and ref.startswith('confirmed-direction:'):
-                    from nw.materials.direction_evidence import references
-                    origin=references('static_relations',context).get('direction:/'+ref.split(':',1)[1],'')
-                    if quote in origin: body+='\n'+quote
+                    from nw.materials.book_direction import stage_input as _direction_stage_input
+                    _dir = _direction_stage_input(context, 'static_relations')
+                    _cand = _dir.get('candidate', {}) if isinstance(_dir, dict) else {}
+                    origin = _cand.get(ref.split(':', 1)[1], '') if isinstance(_cand, dict) else ''
+                    if isinstance(origin, str) and quote in origin:
+                        body += '\n' + quote
             if _terms(actual,body,4):
                 return True
     except (ValueError,KeyError,TypeError):

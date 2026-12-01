@@ -80,68 +80,12 @@ def require_approved(review: dict, context: dict, demands: list[dict], calls: li
 
 def review_demands(store: Store, request: TaskRequest, provider: LLMProvider, config: Config, desk: SourceDesk,
                    context: dict, demands: list[dict], *, retry_failed: bool, verify: Callable | None) -> tuple[dict, dict]:
-    from nw.materials.work_session import _study_call
-
-    payload = _inputs(context, demands)
-    digest = content_sha256(payload)
-    cfg, editor = resolve_stage_runtime(config, provider, 'review')
-    if editor.name == 'ollama':
-        item = {'type': 'object', 'properties': {
-            'id': {'type': 'string', 'enum': [d['id'] for d in demands]},
-            'verdict': {'type': 'string', 'enum': ['accept', 'redesign']}, 'reason': {'type': 'string'}},
-            'required': ['id', 'verdict', 'reason'], 'additionalProperties': False}
-        shape = {'type': 'object', 'properties': {'judgments': {'type': 'array', 'items': item}},
-                 'required': ['judgments'], 'additionalProperties': False}
-        cfg = replace(cfg, params={**cfg.params, 'format': shape})
-    raw, receipt = _study_call(store, request, cfg, editor, 0, payload, [], desk, retry_failed, verify,
-        version='cast-editor-v1:' + digest, prompt=PROMPT, validator=lambda raw: _judgments(raw, demands))
-    return {**receipt, 'input_sha256': digest, 'judgments': raw['judgments']}, receipt
+    raise RuntimeError('LEGACY_14_STEP_RETIRED: 旧版 14 步 cast editor 运行时已退役，请使用新版六步工作流')
 
 
 def edit_world_demands(store: Store, request: TaskRequest, provider: LLMProvider, config: Config, desk: SourceDesk,
                        context: dict, record: dict, calls: list[dict], *, retry_failed: bool, verify: Callable | None) -> dict:
-    from nw.materials import cast_demands
-    from nw.materials.phase_routes import product_ref
-    from nw.materials.phase_schema import obj
-    from nw.materials.work_session import _study_call
-
-    demands = record['products']['cast_demands']
-    if not demands:
-        return record
-    review, receipt = review_demands(store, request, provider, config, desk, context, demands,
-                                     retry_failed=retry_failed, verify=verify)
-    calls.append(receipt)
-    if corrections := revisions(review):
-        source = product_ref(record)
-        feedback = {**_inputs(context, demands), 'world_ref': source, 'corrections': corrections}
-        cfg, author = resolve_stage_runtime(config, provider, 'world_design')
-        if author.name == 'ollama':
-            fields = {}
-            cast_demands.add_schema('world_design', fields)
-            cfg = replace(cfg, params={**cfg.params, 'format': obj(fields)})
-
-        def validate(raw: dict) -> None:
-            if set(raw) != {'cast_demands'}:
-                raise ValueError('CASTING_EDITOR: 本次只重设用人需求')
-            cast_demands.validate_demands(raw['cast_demands'], feedback['plot_sources'], feedback['current_cast'])
-
-        prompt = ('[CASTING_REDESIGN] 按独立编辑指出的具体问题重设用人需求。返回 {"cast_demands":[...]}。'
-                  '保留有效职责，可以合并、改作复用或撤销多余职责。' + cast_demands.world_instruction(context))
-        amended, receipt = _study_call(store, request, cfg, author, 0, feedback, [], desk, retry_failed, verify,
-            version='cast-demand-redesign-v1', prompt=prompt, validator=validate)
-        calls.append(receipt)
-        products = {**record['products'], **amended}
-        record = {**record, 'products': products, 'task_id': receipt['task_id'], 'sha256': content_sha256(products),
-                  'cast_demand_revision': {'basis': source, 'demands': demands, 'rejected_review': review, 'call': receipt}}
-        demands = amended['cast_demands']
-        if not demands:
-            return record
-        review, receipt = review_demands(store, request, provider, config, desk, context, demands,
-                                         retry_failed=retry_failed, verify=verify)
-        if receipt not in calls:
-            calls.append(receipt)
-    require_approved(review, context, demands, calls)
-    return {**record, 'cast_editor_review': review}
+    raise RuntimeError('LEGACY_14_STEP_RETIRED: 旧版 14 步 cast editor 运行时已退役，请使用新版六步工作流')
 
 
 def verify_world(record: dict, context: dict, calls: list[dict]) -> None:

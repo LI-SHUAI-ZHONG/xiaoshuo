@@ -53,7 +53,7 @@ _FORMAT = {
 
 
 def schema_fields(stage: str) -> dict:
-    from nw.materials.phase_schema import TEXT, array, obj, strings
+    from nw.materials.schema_helpers import TEXT, array, obj, strings
     if stage == 'scene_design':
         return {'people_needs': array(obj({**strings('scene','need_quote'), 'kind':{'enum':list(KINDS)}}))}
     if stage != 'expression_design':

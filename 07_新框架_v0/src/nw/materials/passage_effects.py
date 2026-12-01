@@ -62,7 +62,7 @@ def prompt(stage: str, payload: dict, products: dict, context: dict) -> str:
 def schema_fields(stage: str, kinds=None) -> dict:
     if stage not in ('scene_design','expression_design'):
         return {}
-    from nw.materials.phase_schema import array, obj, strings
+    from nw.materials.schema_helpers import array, obj, strings
     if stage=='scene_design':
         return {'effect_needs':array(obj({**strings('scene','need_quote'),'kind':{'enum':list(KINDS)}}))}
     number = {'type':'integer','minimum':1}

@@ -107,8 +107,7 @@ def apply_plan(store: Store, proposal_id: str, decision_id: str, *,
         if frozen['material_work'].get('policy') in STAGED_POLICIES:
             from nw.materials.binding_reviews import verify_session_bindings
             verify_session_bindings(frozen['material_work'],store.directory.parent,test_mode=store.test_mode)
-            from nw.materials.governance_runtime import verify_session_governance
-            verify_session_governance(frozen['material_work'],store.directory.parent,adopting=True)
+            raise ValueError('LEGACY_14_STEP_RETIRED: 旧版 14 步治理验收已退役，请使用新版六步工作流')
     with store.connection:
         store.connection.execute('BEGIN IMMEDIATE')
         previous = planning._application(store, proposal_id)

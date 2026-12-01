@@ -112,8 +112,8 @@ def prepare_plan_task(store: Store, brief_ref: Ref | int, scope: str, provider: 
         store.connection.execute('BEGIN')
         head, parent = _plan_scope(store, scope, branch, parent_id)
         if parent:
-            from nw.materials.work_application import validate_saved_work
-            validate_saved_work(store, parent_id, parent.get('material_design', {}), parent['root'])
+            if parent.get('material_design', {}).get('work_application'):
+                raise ValueError('LEGACY_14_STEP_RETIRED: 旧版 14 步父级阶段设计已退役，请在新版六步工作流中继续设计')
         inherited = parent.get('material_design', {}) if parent else {}
         by_id = {row['source']['id']: row for row in inherited.get('materials', [])}
         brief = _brief(store, brief_ref.version if isinstance(brief_ref, Ref) else brief_ref)
@@ -179,13 +179,6 @@ def prepare_plan_task(store: Store, brief_ref: Ref | int, scope: str, provider: 
                    if carry_volume_parents or any(p.get('world_design_basis') for p in parent_deliveries) else {}),
                 'stages':session.get('stages',[]),'work_plan':session.get('result',{}).get('work_plan',[]),
                 'selected_direction':{k:v for k,v in parent_card['body'].items() if k not in ('members','unknowns')}}
-            if session.get('context', {}).get('design_network_policy'):
-                from nw.materials.design_network import inherited as parent_design_uses
-                approved = {a['card_id']: {'card_id': a['card_id'], 'version': a['version']} for a in parent['approvals']}
-                member_refs = {key: approved[ident] for key, ident in inherited.get('process_context', {}).get('ids', {}).items()
-                               if ident in approved}
-                package['parent_design_network'] = parent_design_uses(package['parent_material_work'],
-                    {**parent.get('members', {}), **member_refs}, cards)
         if production_method_policy:
             from nw.production_methods.policy import normalize
             package['production_method_policy']=normalize(production_method_policy)
@@ -293,10 +286,14 @@ def prepare_plan_task(store: Store, brief_ref: Ref | int, scope: str, provider: 
             if (store.directory.parent / 'materials/catalog.db').is_file():
                 from nw.materials.phase_context import ACTION_STATE_POLICY
                 from nw.materials.story_policies import current as current_story_policies
-                from nw.materials.phase_flow import STAGE_MATERIALS
                 from nw.materials.phase_routes import phase_order
-                from nw.materials.scene_source_bindings import POLICY as SCENE_SOURCE_BINDING_POLICY
-                from nw.materials.scene_actions import MULTI_ACTION_POLICY
+                from nw.studio.step_material_blueprint import STEP_BLUEPRINTS
+                STAGE_MATERIALS = {
+                    bp['step_id']: f"{bp['title']}：{bp['purpose']}"
+                    for bp in STEP_BLUEPRINTS
+                }
+                SCENE_SOURCE_BINDING_POLICY = 'scene-source-binding-v1'
+                MULTI_ACTION_POLICY = 'scene-multi-action-v1'
                 package['type_hierarchy_enabled'] = True
                 package['type_source_scope_enabled'] = True
                 package['type_name_evidence_enabled'] = True
@@ -361,8 +358,7 @@ def prepare_plan_task(store: Store, brief_ref: Ref | int, scope: str, provider: 
                     package['world_conversion_policy'] = WORLD_CONVERSION_POLICY
                     package['world_resource_policy'] = WORLD_RESOURCE_POLICY
                     package['world_market_policy'] = WORLD_MARKET_POLICY
-                    from nw.materials.design_network_catalog import POLICY as DESIGN_NETWORK_POLICY
-                    package['design_network_policy'] = DESIGN_NETWORK_POLICY
+                    package['design_network_policy'] = 'frozen-design-prerequisites-v2'
                     package['world_history_policy'] = WORLD_HISTORY_POLICY
                     package['network_layer_policy'] = NETWORK_LAYER_POLICY
         if approved_direction is not None:
@@ -381,14 +377,10 @@ def prepare_plan_task(store: Store, brief_ref: Ref | int, scope: str, provider: 
         from nw.length_settings import effective_brief_text
         from nw.length_plan import design_context, instructions
         if not existing and package.get('production_method_policy'):
-            from nw.materials.phase_flow import _reference_method_portfolio
             from nw.production_methods.sources import MethodReader, task_routes
             routes=task_routes(MethodReader(store.directory.parent), package)
             if routes:
                 package['method_task_stages']=routes
-            portfolio=_reference_method_portfolio(store.directory.parent, package, {})
-            if portfolio:
-                package['reference_method_portfolio']=portfolio
         if not existing:
             genre_ids = list(
                 package.get('production_method_policy', {}).get('type_ids')
@@ -461,15 +453,21 @@ def retry_plan(store: Store, ident: str, provider: LLMProvider, config: Config) 
     return _run_plan(store, request, package, provider, config)
 
 
+def _expand_output(raw: dict, package: dict) -> dict:
+    from nw.materials.story_policies import verify_plan
+    verify_plan(package)
+    session = package.get('material_work')
+    if not session or session.get('policy') not in {'artifact-stage-binding-v3', 'artifact-stage-binding-v4'}:
+        return raw
+    raise ValueError('LEGACY_14_STEP_RETIRED: 旧版 14 步阶段装配会话已退役，请改用新版六步工作流')
+
+
 def _run_plan(store: Store, request: TaskRequest, package: dict, provider: LLMProvider,
               config: Config,*,retry_failed: bool=False) -> PlanProposal:
-    from nw.materials.work_session import drive_plan
-    try:request,package=drive_plan(store,request,package,provider,config,retry_failed=retry_failed)
-    except ValueError as exc:
-        raise ValueError(f'{exc}; plan_checkpoint={request.id}; resume with plan retry --id {request.id}') from exc
-    from nw.materials.phase_projection import expand_output
+    if package.get('material_work') or package.get('production_method_policy'):
+        raise ValueError('LEGACY_14_STEP_RETIRED: 旧版 14 步设计流水线已退役，请通过新版六步工作流执行设计任务')
     result = run_task(store, request, provider, config,
-                      validate=lambda output: validate_plan(expand_output(output,package), package['scope'], _known_cards(package),
+                      validate=lambda output: validate_plan(_expand_output(output,package), package['scope'], _known_cards(package),
                                                             package.get('materials', ()),
                                                             package.get('material_deferrals'),package.get('material_work'),package.get('length_context'),
                                                             approved_direction=package.get('approved_direction'),
@@ -512,8 +510,7 @@ def _translate(body: dict, refs: dict[str, CardRef]) -> dict:
 
 
 def _save_candidates(store: Store, ident: str, raw: dict, package: dict) -> PlanProposal:
-    from nw.materials.phase_projection import expand_output
-    raw=expand_output(raw,package)
+    raw=_expand_output(raw,package)
     materials = package.get('materials', ())
     validate_plan(raw, package['scope'], _known_cards(package), materials, package.get('material_deferrals'),
                   package.get('material_work'),package.get('length_context'), approved_direction=package.get('approved_direction'),
