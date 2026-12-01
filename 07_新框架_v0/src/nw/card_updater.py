@@ -177,14 +177,24 @@ def apply_post_acceptance_card_updates(
             # 0c. Advance core character arc_milestones if this accepted chapter executed an arc_beat.
             arc_beat_txt = str(ch_body.get('arc_beat') or '').strip()
             if arc_beat_txt:
+                matched_arc_cids: list[str] = []
                 for cid in char_ids:
                     c_orig = active_by_id[cid]['body']
                     raw_arcs = c_orig.get('arc_milestones')
                     if not isinstance(raw_arcs, list) or not raw_arcs:
                         continue
                     cname = char_names.get(cid, '')
-                    if cid not in arc_beat_txt and (not cname or cname not in arc_beat_txt):
-                        continue
+                    if cid in arc_beat_txt or (cname and cname in arc_beat_txt):
+                        matched_arc_cids.append(cid)
+                if not matched_arc_cids:
+                    pov_cid = str(ch_body.get('pov') or '').strip()
+                    if pov_cid in char_ids:
+                        pov_arcs = active_by_id[pov_cid]['body'].get('arc_milestones')
+                        if isinstance(pov_arcs, list) and pov_arcs:
+                            matched_arc_cids.append(pov_cid)
+                for cid in matched_arc_cids:
+                    c_orig = active_by_id[cid]['body']
+                    raw_arcs = c_orig.get('arc_milestones')
                     c_body = get_mut_body(cid, ch_idx)
                     c_body['updated_at_chapter'] = ch_idx
                     arcs = [dict(a) for a in (c_body.get('arc_milestones') or raw_arcs) if isinstance(a, dict)]

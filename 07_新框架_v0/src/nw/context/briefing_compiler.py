@@ -187,8 +187,10 @@ def compile_writer_briefing(
             s1.append(f'- 本场标题：{title}')
         s1.append(f'- 叙述视角（POV）：{pov_name}' + (f'（{scene_data["narrative_person"]}）' if scene_data.get('narrative_person') else ''))
         for key, label in (
+            ('function', '本场在章内定位'),
             ('time_and_span', '故事时间与跨度'),
             ('location', '场景地点'),
+            ('entering_state', '开场承接与转场锚点'),
             ('goal', '本场目标'),
             ('conflict', '核心阻力与冲突'),
             ('choice', '关键抉择与代价'),
@@ -198,7 +200,7 @@ def compile_writer_briefing(
             ('reader_gains', '读者本场收获'),
             ('chapter_hook', '章尾追读钩子目标'),
             ('emotional_arc', '本章情绪节奏走向'),
-            ('arc_beat', '本章核心人物弧光落点（通过细节、犹豫与选择自然演出，禁旁白说教）'),
+            ('arc_beat', '本章核心人物成长/弧光落点（用旧我对照、更稳/更狠的选择、实打实的新本事或他人态度变化当场演出，禁旁白说教）'),
             ('allowed_disclosure', '允许披露边界'),
             ('outcome', '本场候选推进落点'),
             ('target_words_hint', '本章参考字数'),
@@ -249,6 +251,8 @@ def compile_writer_briefing(
             ('anti_checklist_note', '写前提醒'),
             ('craft_reminder', '写前提醒'),
         ):
+            if key == 'entering_state' and scene_data and scene_data.get('entering_state'):
+                continue
             val = _format_value(situation_data.get(key), 240)
             if val:
                 s1.append(f'- {label}：{val}')
@@ -326,8 +330,10 @@ def compile_writer_briefing(
             ('situation', '当前处境'),
             ('current_state', '当前状态'),
             ('current_mood', '当前心情/情绪余波'),
-            ('speech_and_habits', '说话与行为特点'),
+            ('speech_and_habits', '说话腔调与处事习惯'),
             ('voice', '声线口吻'),
+            ('memory_anchor', '核心辨识与内外反差'),
+            ('ooc_redline', '绝不OOC红线'),
             ('ability_limits', '能力与权限限制'),
             ('golden_finger', '金手指与硬限制'),
             ('knowledge_scope', '知情范围'),
@@ -348,12 +354,19 @@ def compile_writer_briefing(
             s3.append('  · 人物设定：' + text)
         arcs = body.get('arc_milestones')
         if isinstance(arcs, list) and arcs:
+            arc_lbl = {'positive': '正向成长弧', 'negative': '负向堕落弧', 'flat': '平坦坚守弧'}.get(str(body.get('arc_type') or ''), '')
+            prefix = f'[{arc_lbl}] ' if arc_lbl else ''
+            done_arcs = [a for a in arcs if isinstance(a, dict) and a.get('status') == 'done']
+            if done_arcs:
+                done_txt = ' → '.join(
+                    f"{a.get('stage', '')}" + (f"(第{a['chapter']}章)" if a.get('chapter') else '')
+                    for a in done_arcs[-2:]
+                )
+                s3.append(f"  · 已跨过成长里程碑（可作旧我 vs 新我对照）：{done_txt}")
             active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') == 'active'), None)
             if active_arc is None:
                 active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') != 'done'), None)
             if active_arc:
-                arc_lbl = {'positive': '正向成长弧', 'negative': '负向堕落弧', 'flat': '平坦坚守弧'}.get(str(body.get('arc_type') or ''), '')
-                prefix = f'[{arc_lbl}] ' if arc_lbl else ''
                 trig = f"（触发：{active_arc['trigger']}）" if active_arc.get('trigger') else ''
                 s3.append(f"  · 当前弧光阶段：{prefix}{active_arc.get('stage', '')}{trig}")
         rels = body.get('asymmetric_relations')

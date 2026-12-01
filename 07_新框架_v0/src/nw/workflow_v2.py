@@ -723,11 +723,15 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
 STORY_CARDS_PROMPT = (
     '根据书纲给出短而具体、能直接用于写作的世界卡和人物卡。'
     '世界卡聚焦会影响选择的制度、地点、资源、权限和代价。'
-    '人物卡写会影响剧情的动机、处境、行为与说话习惯、底线和变化可能。'
+    '人物卡写会影响剧情的动机、处境、说话腔调与处事习惯、底线和变化可能。'
     '把关系和知情范围写在对应人物卡上。写清谁知道、谁不知道、谁误以为知道，以及信息可能怎样传递。'
-    '其他视角需要观察到的公开特征或口吻，可以另附 public_persona 或 speech_and_habits。'
+    '为主要角色补齐可公开观察的辨识锚点与一致性底线：'
+    'speech_and_habits（独有的说话腔调/用词节奏与遇事本能习惯，删掉名字也能分清谁在说话，不靠硬造口头禅）、'
+    'memory_anchor（自然融进言行决策的外在/内在反差或过目不忘的真实细节）、'
+    'ooc_redline（一致性红线：此人绝不会怎么说话、绝不会做什么）及 public_persona（公开面具），避免把配角可观察特征全塞进 text。'
+    '为主角（及关键成长配角）附 3–5 步清晰可感的成长阶梯 arc_milestones（[{"stage":"从起点困境/盲区到新阶段的能力、心境或地位跃迁","trigger":"触发此次成长的压力或两难抉择"}]），让读者一路能真切看到其成长。'
     '每位人物按实际剧情需要写，人物关系和状态随定稿发展更新。临时出场的人可留在当章安排里。'
-    '以 JSON 对象交付，例如 {"character_cards":[{"name":"人物名","text":"人物设定"}],'
+    '以 JSON 对象交付，例如 {"character_cards":[{"name":"人物名","role":"身份","speech_and_habits":"腔调与处事习惯","memory_anchor":"核心反差或辨识细节","ooc_redline":"绝不OOC红线","arc_milestones":[{"stage":"阶段成长","trigger":"触发压力"}],"text":"人物设定"}],'
     '"world_cards":[{"title":"规则名称","text":"世界设定"}]}。篇幅和细节由本书需要决定。'
 )
 
@@ -806,7 +810,8 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                     'world_binding', 'story_function',
                     'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
-                    'speech_and_habits', 'arc_start', 'arc_direction', 'current_state', 'current_mood',
+                    'speech_and_habits', 'memory_anchor', 'ooc_redline',
+                    'arc_start', 'arc_direction', 'current_state', 'current_mood',
                     'voice', 'behavior', 'boundaries'):
             if _nonempty(c.get(opt)):
                 body[opt] = _nonempty(c.get(opt))
@@ -1016,11 +1021,12 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 CHAPTER_CARD_PROMPT = (
     '沿书纲、本卷、相关设定、前文定稿和已确认事实，交付一张正文写手可以照着写的章节卡。'
     '写清这一章发生什么，怎样承接前情，人物遇到的选择和后果，以及读者通过当前视角新知道什么。'
-    '同时写清本章爽点/看点（chapter_payoff：具体让读者爽到、解气、反转或获得收益的落点）、章尾钩子（chapter_hook），'
+    '同时写清本章爽点/看点（chapter_payoff：具体让读者代入主角后爽到、解气、反转或实利落袋的落点，须由主角凭自身眼界、筹码或付出代价挣得，绝不靠反派降智或配角代打）、章尾钩子（chapter_hook），'
+    '当本章推进主角或核心人物的成长、认知升级或身份抬升时写清 arc_beat（本章可见的成长/弧光落点，注明具体比从前长进在何处、通过何种局面或他人态度变化体现），'
     '以及主要出场人物在本章开场时的初始心情与心绪状态（character_initial_moods，对象映射 {"人物ID或姓名":"承接前文后的入场心情、戒备/烦躁/期待等心绪与当下认知执念"}，需衔接人物卡里的最新心情状态）。'
     '按剧情需要交代时间、地点、伏笔、权限、信息差和章末去向。动作和对白让正文写手现场组织。'
-    '以 JSON 对象交付，可直接用 {"title":"章名","pov":"已有的人物卡 ID 或姓名","text":"本章安排","chapter_payoff":"本章爽点落点","chapter_hook":"章尾钩子","character_initial_moods":{"人物ID":"入场心情"}}。'
-    '视角必须能对应一张人物卡。本章确有同一视角下的时间或空间转场时，可用 scene_splits 文本列表交代各场推进。'
+    '以 JSON 对象交付，可直接用 {"title":"章名","pov":"已有的人物卡 ID 或姓名","text":"本章安排","chapter_payoff":"主角亲手挣得的本章爽点落点","arc_beat":"本章可见成长/弧光落点（可选）","chapter_hook":"章尾钩子","character_initial_moods":{"人物ID":"入场心情"}}。'
+    '视角必须能对应一张人物卡。本章确有同一视角下的时间或空间转场时，可用 scene_splits 文本列表交代各场新时空与推进（单场直推则无需拆场）。'
     '故事确实需要新增人物或世界规则时，可附 new_character_cards 或 new_world_cards，并沿用短设定卡的写法。'
 )
 
@@ -1277,12 +1283,14 @@ def run_chapter_card(
         for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance',
                     'public_persona', 'fear_and_bottom_line', 'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'world_binding', 'story_function',
-                    'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits', 'arc_start',
-                    'arc_direction', 'current_state', 'current_mood', 'voice'):
+                    'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits', 'memory_anchor', 'ooc_redline',
+                    'arc_start', 'arc_direction', 'current_state', 'current_mood', 'voice'):
             if _nonempty(c.get(opt)):
                 cbody[opt] = _nonempty(c[opt])
         if not {'role', 'want'} <= cbody.keys():
             cbody['text'] = _model_text(c, 'want', 'situation', 'personality', 'role', 'knowledge_scope', 'speech_and_habits')
+        if _nonempty(c.get('speech_and_habits')) and 'voice' not in cbody:
+            cbody['voice'] = _nonempty(c.get('speech_and_habits'))
         if arcs := _normalize_arc_milestones(c.get('arc_milestones')):
             cbody['arc_milestones'] = arcs
         if isinstance(c.get('asymmetric_relations'), list):
@@ -1342,22 +1350,36 @@ def run_chapter_card(
     scene_entries_for_mat: list[dict] = []
     base_order = _next_story_order(j.store)
     effective_splits = splits if len(splits) > 1 else [ch_body.get('core_event') or ch_body['goal']]
+    total_scenes = len(effective_splits)
     for s_idx, split_desc in enumerate(effective_splits, 1):
         sc_card_id = f'scene_ch{ch_idx}_{s_idx}'
-        sc_title = f"{ch_body['title']}" if len(effective_splits) == 1 else f"{ch_body['title']} · 场{s_idx}"
+        sc_title = f"{ch_body['title']}" if total_scenes == 1 else f"{ch_body['title']} · 场{s_idx}"
         sc_body: dict[str, Any] = {
             'title': sc_title,
-            'goal': split_desc if len(effective_splits) > 1 else ch_body['goal'],
+            'goal': split_desc if total_scenes > 1 else ch_body['goal'],
             'pov': pov,
             'characters': scene_chars,
             'allowed_disclosure': ch_body.get('knowledge_boundary') or '仅限当前POV人物可知事实，不得越界剧透',
             'story_time': str(base_order + s_idx - 1),
             'visibility': 'public',
         }
+        if total_scenes > 1:
+            if s_idx == 1:
+                sc_body['function'] = f'本章第 1/{total_scenes} 场（开篇承接场，收尾自然过渡到下一场）'
+            elif s_idx == total_scenes:
+                sc_body['function'] = f'本章第 {s_idx}/{total_scenes} 场（转场收束场，承接前场并落稳章尾钩子）'
+            else:
+                sc_body['function'] = f'本章第 {s_idx}/{total_scenes} 场（中段转场推进场）'
         for key, chapter_key in (('entering_state', 'inherits_from'), ('conflict', 'core_event'),
                                  ('choice', 'key_choice_and_cost'), ('planned_result', 'consequence')):
             if value := ch_body.get(chapter_key):
                 sc_body[key] = value
+        if total_scenes > 1 and s_idx > 1:
+            prev_split = effective_splits[s_idx - 2][:80]
+            sc_body['entering_state'] = (
+                f'承接前一场（场{s_idx - 1}：「{prev_split}」）转场而来；'
+                '直接跳过无效赶路过场，前两句自然落稳新时间跨度、新地点与人物站位，勿重复前场已写铺垫。'
+            )
         if ch_body.get('time_and_span'):
             sc_body['time_and_span'] = ch_body['time_and_span']
         if ch_body.get('location'):
@@ -1375,7 +1397,7 @@ def run_chapter_card(
             sc_body['chapter_payoff'] = ch_body['chapter_payoff']
         if ch_body.get('reader_gains'):
             sc_body['reader_gains'] = ch_body['reader_gains']
-        if ch_body.get('chapter_hook'):
+        if ch_body.get('chapter_hook') and s_idx == total_scenes:
             sc_body['chapter_hook'] = ch_body['chapter_hook']
         if ch_body.get('character_initial_moods'):
             sc_body['character_initial_moods'] = dict(ch_body['character_initial_moods'])

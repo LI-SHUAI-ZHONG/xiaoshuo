@@ -33,7 +33,8 @@ PRE_WRITE_CRAFT_GUIDE = (
     '开场与困境戏优先从当下生理直觉与五感切入（渴、冷、疼、闷、刺耳声），禁用上帝视角空洞写景与大段背景科普；'
     '每个出场人物都带着各自的入场初始心情与当下认知（含偏见、顾忌或误判）入戏——当他人的言行、挑衅、试探、利好或局势异动落到眼前时，'
     '人物必须产生即时的情绪波动与活人内心戏（猜疑、暗怒、动摇、窃喜、憋火或自嘲），并让变化后的心绪与新认知真实牵引下一句台词的语气、反击力度与后续抉择，严禁照剧本无情绪念词；'
-    '先写人物此刻最强烈的真实冲击与情绪反应，再写动作与台词，并用人物标志性小动作、口头禅与外在/内在反差立住角色，严禁用“高冷/病娇/疯批”等标签词贴脸概括；'
+    '先写人物此刻最强烈的真实冲击与情绪反应，再写动作与台词；靠人物独有的说话腔调与用词脾气（删掉名字也能分清谁在说话）、'
+    '融进决策的处事习惯及外在/内在反差立住角色，严守各自 OOC 红线；严禁硬造口头禅、每章打卡式复读固定小动作或用“高冷/病娇/疯批”等标签词贴脸概括；'
     '大事发生要像天塌了，小事不必人人如临大敌；'
     '关键交锋、核心转折与能力亮相给足一整拍当场展开，不挪到场外转述。'
     '3. 后台状态机负责记账，正文绝不报账：用完物件的去向、钱数进出、本事不能做什么，读者当下不关心就不要在正文逐项清点防挑刺。'
@@ -41,7 +42,17 @@ PRE_WRITE_CRAFT_GUIDE = (
     '不刻意切碎成电报体，也严禁在正文出现方法名、锚点编号或内部检查术语。'
     '5. 写活戏味与追读张力：拒绝按章纲直线平推流水账——每场至少让主角目标遭遇一次眼前的意外受阻、信息错位或对手反制；'
     '对白须带着各自算计、试探、锋芒或性格反差交锋，拒绝礼貌问答式传话；紧扣本章爽点落点，借旁人失态、具体筹码落袋或局势逆转当场演实，章尾留一个具体可追问的悬念落点。'
-    '6. 若附带写前语感参照（style-reference）或三检实文范例（verified-excerpts），只学习其行文呼吸、长短句节奏与对白脾气，严禁照搬其中人名、设定、事件或原句。'
+    '6. 守住主角认同感、主体爽感与看得见的成长：关键破局的判断、筹码运用与临门一脚必须握在主角手里，让读者真切感到“这局离了他转不动”，'
+    '严禁配角抢高光代打、机械降神白送或反派强行降智送菜；写爽感须走完「切身受压/被轻视 → 主角凭眼界、谋划或付过代价的本事反制 → 实利落袋（资源/底牌/话语权）+ 旁人失态、改口或忌惮倒转」的代入兑现链，'
+    '严禁刚挣来的成果下一拍被莫名清零；主角成长与弧光必须用文字演给读者看见——借「旧我 vs 新我」同类处境对照、新掌握的本事或看穿的局势、以及旧识与对手态度称呼的真实变化，'
+    '让读者像自己在一步步变强一样感受到成长，严禁旁白空喊“他成熟了/变强了”。'
+    '7. 写出电影级画面感、空间镜头与无痕转场：入场前两三句先落稳空间坐标、人物相对站位/高低距离与 1–2 个能随剧情起作用的现场实景或物件，'
+    '让对白始终贴着站位、动作和手里物件发生，严禁写成“黑屋子广播剧”式的真空白板对白；'
+    '平时以贴身中景随视角人物的目光、声响或动作自然移焦，到了关键交锋、能力爆发、反杀翻盘或情绪击穿瞬间，拉近给足「起势前兆 → 实拍特写（触觉/声响/物理后果）→ 旁人反应」一拍写透；'
+    '无关赶路、换乘与重复寒暄直接留白跳过，不写“起身出门—上车—半小时后到达”的流水账过场；'
+    '单章内转场优先借物件、声响、未落的话头或动作去向自然切入，凡跨时间或跨空间硬切，新场前两句内必自然点明时间跨度、新地点与迎面而来的处境，绝不让读者迷失时空；'
+    '一切画面须经视角人物当下所见所感带出，禁用电影剧本术语、无关风景散文或无内心的机械摄像机动作清单。'
+    '8. 若附带写前语感参照（style-reference）或三检实文范例（verified-excerpts），只学习其行文呼吸、长短句节奏与对白脾气，严禁照搬其中人名、设定、事件或原句。'
 )
 
 ANTI_AI_REVIEW_GUIDE = (
@@ -122,6 +133,8 @@ def build_situation_card(
         ('boundaries', 'bottom_line'),
         ('speech_and_habits', 'voice'),
         ('voice', 'voice'),
+        ('memory_anchor', 'memory_anchor'),
+        ('ooc_redline', 'ooc_redline'),
     ):
         if pov_card.get(field) and out_key not in pov_stance:
             pov_stance[out_key] = _clip(pov_card[field], 100)
@@ -133,6 +146,8 @@ def build_situation_card(
         entry: dict[str, str] = {'id': cid, 'name': str(body.get('name') or cid)}
         if body.get('role'):
             entry['role'] = _clip(body['role'], 60)
+        if body.get('public_persona'):
+            entry['public_persona'] = _clip(body['public_persona'], 80)
         c_mood = initial_moods.get(cid) or initial_moods.get(entry['name']) or body.get('current_mood')
         if c_mood:
             entry['initial_mood'] = _clip(c_mood, 100)
@@ -140,8 +155,13 @@ def build_situation_card(
             entry['emotional_traits'] = _clip(body['emotional_traits'], 80)
         if body.get('decision_and_bias'):
             entry['cognition_bias'] = _clip(body['decision_and_bias'], 80)
-        if body.get('voice'):
-            entry['voice'] = _clip(body['voice'], 80)
+        voice_val = body.get('speech_and_habits') or body.get('voice')
+        if voice_val:
+            entry['voice'] = _clip(voice_val, 80)
+        if body.get('memory_anchor'):
+            entry['memory_anchor'] = _clip(body['memory_anchor'], 90)
+        if body.get('ooc_redline'):
+            entry['ooc_redline'] = _clip(body['ooc_redline'], 90)
         present_characters.append(entry)
 
     known_items: list[str] = []

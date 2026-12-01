@@ -381,3 +381,248 @@ def test_chapter_payoff_initial_mood_and_cross_chapter_mood_inheritance(tmp_path
     assert sit['chapter_hook'] == '暗记铜牌落地'
 
 
+def test_character_memory_anchor_ooc_redline_and_non_pov_preservation(tmp_path: Path) -> None:
+    """Verify natural memory_anchor + ooc_redline + non-POV public trait preservation without catchphrase gimmicks."""
+    from copy import deepcopy
+    from nw.context.story import _filter_settings_for_pov
+    from nw.studio.production import ProductionService
+    from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE, build_situation_card
+    from six_step_fixture import STORY_CARDS, desktop_config
+
+    assert '严禁硬造口头禅' in PRE_WRITE_CRAFT_GUIDE
+    assert '删掉名字也能分清谁在说话' in PRE_WRITE_CRAFT_GUIDE
+    assert 'OOC 红线' in PRE_WRITE_CRAFT_GUIDE
+
+    # 1. Verify _filter_settings_for_pov preserves observable memory_anchor/ooc_redline/current_mood
+    #    for non-POV characters while still stripping private text/want/knowledge_scope.
+    filtered = _filter_settings_for_pov(
+        [
+            {
+                'card_id': 'qiao',
+                'kind': 'character',
+                'body': {
+                    'name': '老乔',
+                    'role': '老船户',
+                    'visibility': 'public',
+                    'public_persona': '和气怕事的老码头人',
+                    'speech_and_habits': '开口慢半拍、先问银子再谈交情，进屋习惯先扫门闩',
+                    'memory_anchor': '表面最怕惹事，真被踩到底线反而笑得越和气越狠',
+                    'ooc_redline': '绝不当众慷慨激昂讲大道理，也不替陌生人白白冒死',
+                    'current_mood': '第1章末：心虚忌惮旧账外泄',
+                    'want': '私有欲望不应泄给POV',
+                    'knowledge_scope': '私有秘密知情范围',
+                    'text': '含私有剧透的整段说明',
+                },
+            }
+        ],
+        {'pov': 'ren', 'characters': ['ren', 'qiao']},
+        'ren',
+    )
+    qiao_body = filtered[0]['body']
+    assert qiao_body['memory_anchor'].startswith('表面最怕惹事')
+    assert qiao_body['ooc_redline'].startswith('绝不当众慷慨激昂')
+    assert qiao_body['current_mood'].startswith('第1章末：')
+    assert qiao_body['speech_and_habits'].startswith('开口慢半拍')
+    # Private fields remain strictly isolated from POV!
+    assert 'want' not in qiao_body
+    assert 'knowledge_scope' not in qiao_body
+    assert 'text' not in qiao_body
+
+    # 2. build_situation_card propagates speech_and_habits (even without `voice`), public_persona, memory_anchor, ooc_redline
+    sit = build_situation_card(
+        {'title': '码头夜谈', 'goal': '套话', 'conflict': '互相试探', 'characters': ['ren', 'qiao']},
+        'ren',
+        [
+            {
+                'card_id': 'ren',
+                'kind': 'character',
+                'body': {
+                    'name': '小任',
+                    'want': '查账',
+                    'memory_anchor': '看似冷淡，记账本上却留着每个船工家小名字',
+                    'ooc_redline': '绝不轻信口头承诺，必见白纸黑字',
+                },
+            },
+            {'card_id': 'qiao', 'kind': 'character', 'body': qiao_body},
+        ],
+        [],
+    )
+    assert sit is not None
+    assert '记账本' in sit['pov_stance']['memory_anchor']
+    assert '绝不轻信' in sit['pov_stance']['ooc_redline']
+    p_qiao = sit['present_characters'][0]
+    assert '开口慢半拍' in p_qiao['voice']
+    assert '和气怕事' in p_qiao['public_persona']
+    assert '笑得越和气越狠' in p_qiao['memory_anchor']
+    assert '绝不当众慷慨激昂' in p_qiao['ooc_redline']
+    assert '心虚忌惮旧账外泄' in p_qiao['initial_mood']
+
+    # 3. End-to-end Step 2 -> Step 5 -> Step 6 propagation for BOTH POV and non-POV characters!
+    cards = deepcopy(STORY_CARDS)
+    cards['character_cards'][0]['memory_anchor'] = '看似冷淡，暗地记下每个受损船工的去向'
+    cards['character_cards'][0]['ooc_redline'] = '绝不轻信空口保证，必拿实证才肯收手'
+    cards['character_cards'][1]['memory_anchor'] = '平时笑眯眯怕担责，一提旧账就眼神发冷'
+    cards['character_cards'][1]['ooc_redline'] = '绝不主动撕破脸硬碰硬，总先留一条退路'
+    cards['character_cards'][1]['current_mood'] = '心虚试探、随时准备推责'
+
+    model = RecordingModel(book_replies(cards=cards) + chapter_replies())
+    book = DesktopBook(tmp_path / 'memory_ooc_flow', model)
+
+    def nat_runtime():
+        cfg = desktop_config(book.studio.workspace)
+        object.__setattr__(cfg, 'natural_briefing', True)
+        return cfg, model
+
+    book.app = ProductionService(book.studio, book.library, test_mode=True, runtime_factory=nat_runtime)
+    book.start(genre_ids=['GENRE_XIANXIA'], length_mode='tiered', target_words=500000)
+
+    step5_user = model.calls[5][-1]['content']
+    step6_sys = model.calls[6][0]['content']
+    step6_user = model.calls[6][-1]['content']
+
+    # Both POV ('ren') and non-POV ('qiao') memory_anchor & ooc_redline reach Step 5 & Step 6!
+    assert '核心辨识与内外反差' in step5_user
+    assert '绝不OOC红线' in step5_user
+    assert '暗地记下每个受损船工的去向' in step5_user
+    assert '一提旧账就眼神发冷' in step5_user
+    assert '总先留一条退路' in step5_user
+    assert '心虚试探、随时准备推责' in step5_user
+    assert 'ooc_redline' in step6_sys
+    assert '刻意复读廉价口头禅' in step6_sys
+    assert '总先留一条退路' in step6_user
+
+
+def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp_path: Path) -> None:
+    """Verify protagonist identification/agency craft rules and cross-chapter arc_milestones progression."""
+    from copy import deepcopy
+    from nw.cards import read_card
+    from nw.scene_messages import REVIEW_PROMPT
+    from nw.story_models import CardRef
+    from nw.story_state import current_head, revision_state
+    from nw.studio.production import ProductionService
+    from nw.workflow_v2 import CHAPTER_CARD_PROMPT, STORY_CARDS_PROMPT
+    from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE
+    from six_step_fixture import CHAPTER, FINAL_GATE, STORY_CARDS, desktop_config
+
+    # 1. Prompts & craft rules cover protagonist agency, self-earned payoff, and visible growth
+    assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
+    assert '守住主角认同感、主体爽感与看得见的成长' in PRE_WRITE_CRAFT_GUIDE
+    assert '旧我 vs 新我' in PRE_WRITE_CRAFT_GUIDE
+    assert 'arc_milestones' in STORY_CARDS_PROMPT
+    assert 'arc_beat' in CHAPTER_CARD_PROMPT
+    assert '主角主体性' in REVIEW_PROMPT
+    assert '旧我对照' in REVIEW_PROMPT
+
+    # 2. Seed protagonist with 3 growth arc stages; Chapter 1 arc_beat intentionally omits character name/id
+    cards = deepcopy(STORY_CARDS)
+    cards['character_cards'][0]['arc_type'] = 'positive'
+    cards['character_cards'][0]['arc_milestones'] = [
+        {'stage': '被动挨打的码头小吏→第一次敢凭账目硬顶老油条', 'trigger': '停航栽赃逼迫'},
+        {'stage': '看清暗线布局→主动设局反夺码头话语权', 'trigger': '铜牌暗记浮出水面'},
+        {'stage': '独当一面掌局立规矩', 'trigger': '全码头利益重构'},
+    ]
+    ch1_card = {
+        **CHAPTER,
+        'chapter_payoff': '当场反拿账簿逼得老乔松口改称呼，拿回主动权',
+        'arc_beat': '第一次顶住当众施压不退让，凭账目底单反客为主',
+    }
+    ch2_card = {
+        'title': '暗记铜牌',
+        'pov': 'ren',
+        'characters': ['ren', 'qiao'],
+        'text': '小任顺着铜牌暗记设局试探老乔。',
+        'chapter_payoff': '一语拆穿假口谕，老乔彻底收起轻视',
+        'arc_beat': '从被动核账升级为主动设局拿捏对手软肋',
+    }
+
+    model = RecordingModel(
+        book_replies(cards=cards, chapter=ch1_card)
+        + chapter_replies()
+        + [ch2_card]
+        + chapter_replies()
+    )
+    book = DesktopBook(tmp_path / 'protagonist_growth_arc', model)
+
+    def nat_runtime():
+        cfg = desktop_config(book.studio.workspace)
+        object.__setattr__(cfg, 'natural_briefing', True)
+        return cfg, model
+
+    book.app = ProductionService(book.studio, book.library, test_mode=True, runtime_factory=nat_runtime)
+    book.start(genre_ids=['GENRE_XIANXIA'], length_mode='tiered', target_words=500000)
+
+    # Approve Chapter 1 -> POV fallback advances arc_milestones[0] to done & activates [1], then runs Ch2!
+    ch2_start_idx = len(model.calls)
+    res = book.decide(FINAL_GATE, 'accept')
+    assert res['status'] == 'WAITING' and res['job']['step'] == FINAL_GATE, res
+
+    with book.open() as store:
+        snap = revision_state(store, current_head(store, 'main'))
+        ren_ref = next(s for s in snap['settings'] if s['card_id'] == 'ren')
+        ren_card = read_card(store, CardRef(ren_ref['card_id'], ren_ref['version']))
+        arcs = ren_card['body']['arc_milestones']
+        assert arcs[0]['status'] == 'done' and arcs[0]['chapter'] == 1
+        assert arcs[1]['status'] == 'active'
+
+    # Chapter 2 Step 5 writing briefing shows BOTH completed milestone (old-self contrast) AND current active stage!
+    ch2_step5_user = model.calls[ch2_start_idx + 1][-1]['content']
+    assert '已跨过成长里程碑（可作旧我 vs 新我对照）' in ch2_step5_user
+    assert '第一次敢凭账目硬顶老油条(第1章)' in ch2_step5_user
+    assert '当前弧光阶段：[正向成长弧] 看清暗线布局→主动设局反夺码头话语权' in ch2_step5_user
+
+
+def test_camera_imagery_rules_and_multi_scene_transition_anchoring(tmp_path: Path) -> None:
+    """Verify visual framing/transition rules and multi-scene split continuity in Step 4 -> Step 5 -> Step 6."""
+    from nw.scene_messages import REVIEW_PROMPT
+    from nw.studio.production import ProductionService
+    from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE
+    from six_step_fixture import CHAPTER, desktop_config
+
+    assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
+    assert '空间坐标' in PRE_WRITE_CRAFT_GUIDE
+    assert '真空白板对白' in PRE_WRITE_CRAFT_GUIDE
+    assert '起势前兆 → 实拍特写' in PRE_WRITE_CRAFT_GUIDE
+    assert '新场前两句内必自然点明时间跨度、新地点与迎面而来的处境' in PRE_WRITE_CRAFT_GUIDE
+    assert '真空白板对白' in REVIEW_PROMPT
+    assert '新场前两句是否落稳新时空与处境' in REVIEW_PROMPT
+
+    ch_multi = {
+        **CHAPTER,
+        'chapter_hook': '客栈窗外骤然亮起两盏禁航红灯',
+        'scene_splits': [
+            '清晨码头账房：小任当众摊开旧账簿，与老乔对质逼出停航真相',
+            '当夜客栈偏房：小任借油灯摩挲铜牌暗记，识破幕后传话人落款',
+        ],
+    }
+    # 2 scenes inside chapter 1 -> 2x chapter_replies()!
+    model = RecordingModel(book_replies(chapter=ch_multi) + chapter_replies() + chapter_replies())
+    book = DesktopBook(tmp_path / 'multi_scene_transition', model)
+
+    def nat_runtime():
+        cfg = desktop_config(book.studio.workspace)
+        object.__setattr__(cfg, 'natural_briefing', True)
+        return cfg, model
+
+    book.app = ProductionService(book.studio, book.library, test_mode=True, runtime_factory=nat_runtime)
+    book.start(genre_ids=['GENRE_XIANXIA'], length_mode='tiered', target_words=500000)
+
+    # Call indices: 0=dir, 1=outline, 2=cards, 3=vol, 4=chapter_card,
+    # 5=scene1_draft, 6=scene1_review, 7=scene1_extract, 8=scene1_fact_review,
+    # 9=scene2_draft, 10=scene2_review, ...
+    sc1_user = model.calls[5][-1]['content']
+    sc2_user = model.calls[9][-1]['content']
+
+    # Scene 1 is opening split and does NOT prematurely consume chapter_hook
+    assert '本场在章内定位：本章第 1/2 场（开篇承接场' in sc1_user
+    assert '客栈窗外骤然亮起两盏禁航红灯' not in sc1_user
+
+    # Scene 2 carries explicit transition entering_state referencing Scene 1 + chapter_hook!
+    assert '本场在章内定位：本章第 2/2 场（转场收束场' in sc2_user
+    assert '开场承接与转场锚点：承接前一场（场1：「清晨码头账房' in sc2_user
+    assert '前两句自然落稳新时间跨度、新地点与人物站位' in sc2_user
+    assert '章尾追读钩子目标：客栈窗外骤然亮起两盏禁航红灯' in sc2_user
+
+
+
+
+

@@ -39,6 +39,7 @@ _OPTIONAL = {
                   'world_binding', 'story_function',
                   'decision_and_bias', 'moral_stance', 'physical_state', 'character_tier', 'arc_type', 'golden_finger',
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
+                  'memory_anchor', 'ooc_redline',
                   'personality', 'emotional_traits',
                   'arc_start', 'arc_direction', 'current_state', 'current_mood'),
     'style': ('reference', 'pov', 'syntax', 'avoid'),

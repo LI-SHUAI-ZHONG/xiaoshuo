@@ -162,6 +162,7 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
     if mode == 'roster':
         fields = (
             ('want', '欲望'), ('fear_and_bottom_line', '底线'), ('situation', '处境'),
+            ('speech_and_habits', '腔调习惯'), ('memory_anchor', '辨识反差'), ('ooc_redline', 'OOC红线'),
             ('current_state', '当前状态'), ('current_mood', '当前心情'),
             ('arc_direction', '弧光方向'), ('knowledge_scope', '知情边界'), ('text', '概述'),
         )
@@ -173,7 +174,8 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
             ('emotional_traits', '情绪特点'), ('decision_and_bias', '决策偏差'),
             ('situation', '当前处境'), ('current_state', '当前状态'), ('current_mood', '最新心情/情绪余波'),
             ('knowledge_scope', '知情范围'), ('ability_limits', '能力与限制'),
-            ('golden_finger', '特殊能力/金手指'), ('speech_and_habits', '言行习惯'),
+            ('golden_finger', '特殊能力/金手指'), ('speech_and_habits', '腔调与处事习惯'),
+            ('memory_anchor', '核心辨识与反差'), ('ooc_redline', '绝不OOC红线'),
             ('arc_start', '弧光起点'), ('arc_direction', '弧光走向'), ('text', '设定说明'),
         )
         max_len = 190
