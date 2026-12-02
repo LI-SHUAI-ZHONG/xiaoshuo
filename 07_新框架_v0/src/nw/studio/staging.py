@@ -92,8 +92,10 @@ class StagingMixin:
             book['total_story_chapters'] = int(state_d.get('total_story_chapters') or len(book.get('chapters') or ()))
             book['extract_cursor'] = int(state_d.get('extract_cursor') or 0)
             book['spans_total'] = len(spans_d)
+            book['queue_scope'] = str(book.get('queue_scope') or 'decomp')
             books.append(book)
-        return {'books': books, 'states': list(STATES)}
+        auto_snap = self._auto_pipeline.snapshot() if hasattr(self, '_auto_pipeline') else {}
+        return {'books': books, 'states': list(STATES), 'auto': auto_snap}
 
     def get_staging(self, ident: str, *, include_text: bool = True) -> dict:
         row = self._staging_row(ident)

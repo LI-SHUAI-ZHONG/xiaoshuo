@@ -50,6 +50,7 @@ from nw.studio.chart_radar import (
     diff_chart_snapshots as _diff_chart_snapshots,
     fetch_live_chart as _fetch_live_chart,
     fetch_public_book_sample as _fetch_public_book_sample,
+    find_local_book_file as _find_local_book_file,
     format_radar_book_text as _format_radar_book_text,
     generate_topic_decisions as _generate_topic_decisions,
     get_chart_snapshot as _get_chart_snapshot,
@@ -104,6 +105,20 @@ from nw.studio.character_atlas import (
     upsert_atlas_entry as _upsert_atlas_entry,
     upsert_attitude_card as _upsert_attitude_card,
 )
+from nw.studio.auto_pipeline import (
+    AutoPipelineManager as _AutoPipelineManager,
+    apply_cluster_fix as _apply_cluster_fix,
+    enqueue_reverse_book as _enqueue_reverse_book,
+    ensure_auto_pipeline_tables as _ensure_auto_pipeline_tables,
+    extract_representative_excerpts_for_reverse as _extract_representative_excerpts,
+    get_kv_setting as _get_kv_setting,
+    ingest_probe_report_into_clusters as _ingest_probe_report_into_clusters,
+    list_reverse_issue_warehouse as _list_reverse_issue_warehouse,
+    list_reverse_queue as _list_reverse_queue,
+    optimize_and_verify_clusters as _optimize_and_verify_clusters,
+    rollback_cluster_fix as _rollback_cluster_fix,
+    set_kv_setting as _set_kv_setting,
+)
 
 
 SCHEMA = '''
@@ -156,6 +171,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         self.ledger_path = ledger_path
         self._tasks: dict[str, threading.Thread] = {}
         self._task_lock = threading.RLock()
+        self._auto_pipeline = _AutoPipelineManager()
         with self.connect() as conn:
             conn.executescript(SCHEMA)
             columns = {row['name'] for row in conn.execute('PRAGMA table_info(staging_books)')}
@@ -176,6 +192,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             _ensure_builtin_expression_cards(conn)
             conn.executescript(CHARACTER_ATLAS_SCHEMA)
             _ensure_builtin_atlas_and_attitudes(conn)
+            _ensure_auto_pipeline_tables(conn)
         migrate_legacy(self)
         recover_corpus_jobs(self)
         from nw.studio.staging_model import recover_decompositions
@@ -416,6 +433,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             aggregation = _aggregate_chart_snapshots(conn, platform=platform) if snapshots else {'snapshot_count': 0, 'skipped_duplicates': [], 'platforms': []}
             topics = _list_topic_decisions(conn, limit=30)
             _attach_staging_links(conn, aggregation=aggregation, topics=topics)
+            local_txt_dir = _get_kv_setting(conn, 'radar_local_txt_dir', '')
         return {
             'platforms': list(RADAR_PLATFORMS.values()),
             'playbooks': list_platform_playbooks(),
@@ -423,7 +441,24 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'snapshots': snapshots,
             'aggregation': aggregation,
             'topics': topics,
+            'local_txt_dir': local_txt_dir,
         }
+
+    def get_radar_settings(self) -> dict:
+        with self.connect() as conn:
+            return {'local_txt_dir': _get_kv_setting(conn, 'radar_local_txt_dir', '')}
+
+    def save_radar_settings(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError('配置体必须是 JSON 对象')
+        local_dir = str(body.get('local_txt_dir') or '').strip()
+        if local_dir:
+            p = Path(local_dir)
+            if not p.is_dir():
+                raise ValueError(f'本地书库文件夹不存在：{local_dir}')
+        with self.connect() as conn:
+            _set_kv_setting(conn, 'radar_local_txt_dir', local_dir)
+        return {'local_txt_dir': local_dir}
 
     def radar_playbooks(self, *, scale: str = 'long', experience: str = 'beginner', types: list[str] | None = None) -> dict:
         from nw.platform_playbooks import PLAYBOOK_UPDATED_PERIOD, list_platform_playbooks, recommend_monetization_platforms
@@ -468,45 +503,62 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
         pasted_text = str(body.get('text') or '').strip()
         mode = str(body.get('mode') or ('text' if pasted_text else 'fetch')).strip().lower()
-        max_chapters = int(body.get('max_chapters') or 8)
+        target = str(body.get('target') or 'decomp').strip().lower()
+        if target not in ('decomp', 'reverse', 'both'):
+            target = 'decomp'
+        max_chapters = int(body.get('max_chapters') or 500)
         grade = str(body.get('grade') or 'A').strip().upper()
         if grade not in ('S', 'A', 'B'):
             grade = 'A'
 
         chapters_fetched = 0
         stopped_at_vip = False
+        matched_local_file = ''
         source_note = ''
         if mode == 'fetch' and not pasted_text:
-            fetched = _fetch_public_book_sample(
-                title=title,
-                author=author,
-                platform=platform,
-                book_url=book_url,
-                desc_text=desc_text,
-                max_chapters=max_chapters,
-                fetcher=fetcher,
-            )
-            if not fetched.get('ok'):
-                return {
-                    'ok': False,
-                    'blocked': bool(fetched.get('blocked')),
-                    'needs_manual_text': True,
-                    'reason': str(fetched.get('reason') or '未能自动抓取公开试读章节，请改为粘贴正文或上传本地 TXT'),
-                    'prefill': {
-                        'title': title,
-                        'author': author,
-                        'platform': pid,
-                        'platform_name': pname,
-                        'book_url': book_url,
-                        'desc_text': str(fetched.get('intro') or desc_text),
-                        'mapped_type_ids': confirmed_types,
-                    },
-                }
-            final_text = fetched['text']
-            chapters_fetched = int(fetched.get('chapters_fetched') or 0)
-            stopped_at_vip = bool(fetched.get('stopped_at_vip'))
-            source_note = str(fetched.get('source_note') or f'扫榜雷达公开免费试读抓取（{pname}）')
-            extent = 'partial' if (stopped_at_vip or chapters_fetched > 0) else 'complete'
+            # First check user-configured local whole-book TXT folder for an instant full-novel match!
+            local_dir = str(body.get('local_txt_dir') or '').strip()
+            if not local_dir:
+                with self.connect() as conn:
+                    local_dir = _get_kv_setting(conn, 'radar_local_txt_dir', '')
+            local_match = _find_local_book_file(local_dir, title) if local_dir else None
+            if local_match:
+                final_text = local_match['text']
+                matched_local_file = local_match['filename']
+                source_note = f'扫榜雷达匹配本地整本（{matched_local_file}）'
+                extent = 'complete'
+            else:
+                fetched = _fetch_public_book_sample(
+                    title=title,
+                    author=author,
+                    platform=platform,
+                    book_url=book_url,
+                    desc_text=desc_text,
+                    max_chapters=max_chapters,
+                    fetcher=fetcher,
+                )
+                if not fetched.get('ok'):
+                    return {
+                        'ok': False,
+                        'blocked': bool(fetched.get('blocked')),
+                        'needs_manual_text': True,
+                        'reason': str(fetched.get('reason') or '未能自动抓取公开试读章节，请配置本地整本 TXT 文件夹或手动上传/粘贴正文'),
+                        'prefill': {
+                            'title': title,
+                            'author': author,
+                            'platform': pid,
+                            'platform_name': pname,
+                            'book_url': book_url,
+                            'desc_text': str(fetched.get('intro') or desc_text),
+                            'mapped_type_ids': confirmed_types,
+                            'target': target,
+                        },
+                    }
+                final_text = fetched['text']
+                chapters_fetched = int(fetched.get('chapters_fetched') or 0)
+                stopped_at_vip = bool(fetched.get('stopped_at_vip'))
+                source_note = str(fetched.get('source_note') or f'扫榜雷达公开免费章抓取（{pname}）')
+                extent = 'partial' if stopped_at_vip else 'complete'
         else:
             if not pasted_text:
                 raise ValueError('请提供要导入的小说试读正文或本地文件内容')
@@ -519,7 +571,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 raw_body=pasted_text,
             )
             source_note = f'扫榜雷达联动导入（{pname}）'
-            extent = str(body.get('extent') or 'partial')
+            extent = str(body.get('extent') or 'complete')
 
         safe_stem = _re.sub(r'[\\/:*?"<>|\r\n]+', '_', title)[:80] or '雷达导入小说'
         imported = self.import_book(
@@ -528,6 +580,22 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         )
         book_id = imported['id']
         duplicate = bool(imported.get('duplicate'))
+        # Merge queue_scope cleanly so reverse-only books don't clutter 待拆解仓库
+        with self.connect() as conn:
+            cur_row = conn.execute('SELECT queue_scope FROM staging_books WHERE id=?', (book_id,)).fetchone()
+            old_scope = str(cur_row['queue_scope'] or 'decomp') if (cur_row and duplicate) else ''
+            if not old_scope:
+                new_scope = target
+            elif old_scope == target:
+                new_scope = old_scope
+            else:
+                new_scope = 'both'
+            conn.execute('UPDATE staging_books SET queue_scope=?, note=?, updated_at=? WHERE id=?',
+                         (new_scope, source_note, timestamp(), book_id))
+            reverse_item = None
+            if target in ('reverse', 'both'):
+                reverse_item = _enqueue_reverse_book(conn, book_id, source_note=source_note)
+
         auto_typed = False
         if confirmed_types and not imported.get('confirmed_types'):
             try:
@@ -546,13 +614,14 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
         started_job = None
         auto_decompose_error = ''
-        if bool(body.get('auto_decompose')) and imported.get('confirmed_types'):
+        if target in ('decomp', 'both') and bool(body.get('auto_decompose')) and imported.get('confirmed_types'):
             try:
                 started_job = self.decompose_book(book_id, {
                     'mode': 'targeted',
                     'options': {
-                        'extent': extent if extent in ('complete', 'partial', 'unknown') else 'partial',
+                        'extent': extent if extent in ('complete', 'partial', 'unknown') else 'complete',
                         'note': source_note,
+                        'sample_mode': 'all_chapters',
                         'auto_approve': True,
                     },
                 })
@@ -562,15 +631,80 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         book = self.get_staging(book_id, include_text=False)
         return {
             'ok': True,
+            'target': target,
             'book': book,
+            'reverse_item': reverse_item,
             'duplicate': duplicate,
+            'matched_local_file': matched_local_file,
             'chapters_fetched': chapters_fetched,
             'stopped_at_vip': stopped_at_vip,
             'auto_typed': auto_typed,
             'job': started_job,
             'auto_decompose_error': auto_decompose_error,
             'source_note': source_note,
-            'next_hash': f'#/staging/{book_id}?view=jobs',
+            'next_hash': '#/reverse' if target == 'reverse' else '#/staging',
+        }
+
+    def radar_batch_send(self, body: dict, *, fetcher: object | None = None) -> dict:
+        """Batch-send a list of Radar books into 待拆解仓库 or 待反推仓库."""
+        if not isinstance(body, dict):
+            raise ValueError('请求体必须是对象')
+        items = body.get('items')
+        if not isinstance(items, list) or not items:
+            raise ValueError('请提供要批量送入仓库的小说列表')
+        target = str(body.get('target') or 'decomp').strip().lower()
+        if target not in ('decomp', 'reverse', 'both'):
+            target = 'decomp'
+        max_chapters = int(body.get('max_chapters') or 500)
+        imported_cnt = 0
+        dup_cnt = 0
+        local_cnt = 0
+        manual_cnt = 0
+        results: list[dict] = []
+        for raw_item in items[:60]:
+            if not isinstance(raw_item, dict) or not str(raw_item.get('title') or '').strip():
+                continue
+            item_title = str(raw_item.get('title') or '').strip()
+            try:
+                res = self.radar_send_to_staging(
+                    {**raw_item, 'target': target, 'max_chapters': max_chapters, 'auto_decompose': False},
+                    fetcher=fetcher,
+                )
+                if res.get('ok'):
+                    if res.get('duplicate'):
+                        dup_cnt += 1
+                    else:
+                        imported_cnt += 1
+                    if res.get('matched_local_file'):
+                        local_cnt += 1
+                    results.append({
+                        'title': item_title,
+                        'ok': True,
+                        'duplicate': bool(res.get('duplicate')),
+                        'matched_local_file': res.get('matched_local_file', ''),
+                        'chapters_fetched': int(res.get('chapters_fetched') or 0),
+                        'book_id': (res.get('book') or {}).get('id', ''),
+                    })
+                else:
+                    manual_cnt += 1
+                    results.append({
+                        'title': item_title,
+                        'ok': False,
+                        'needs_manual_text': True,
+                        'reason': res.get('reason', '需手动导入正文'),
+                    })
+            except Exception as exc:
+                manual_cnt += 1
+                results.append({'title': item_title, 'ok': False, 'reason': str(exc)})
+        return {
+            'ok': True,
+            'target': target,
+            'total': len(results),
+            'imported': imported_cnt,
+            'duplicates': dup_cnt,
+            'matched_local': local_cnt,
+            'needs_manual': manual_cnt,
+            'results': results,
         }
 
     def radar_fetch_live(self, body: dict) -> dict:
@@ -1225,3 +1359,155 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'sections': sections,
             'total_items': sum(s['count'] for s in sections),
         }
+
+    # ---------- Independent Reverse Hub & Autonomous Batch Queues ----------
+
+    def reverse_hub_state(self) -> dict:
+        with self.connect() as conn:
+            queue = _list_reverse_queue(conn)
+            warehouse = _list_reverse_issue_warehouse(conn)
+            local_dir = _get_kv_setting(conn, 'radar_local_txt_dir', '')
+        return {
+            'queue': queue,
+            'warehouse': warehouse,
+            'auto': self._auto_pipeline.snapshot(),
+            'local_txt_dir': local_dir,
+        }
+
+    def import_book_for_reverse(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError('请求体必须是 JSON 对象')
+        imported = self.import_book(body, queue_for_decomposition=True)
+        book_id = imported['id']
+        duplicate = bool(imported.get('duplicate'))
+        with self.connect() as conn:
+            cur_row = conn.execute('SELECT queue_scope FROM staging_books WHERE id=?', (book_id,)).fetchone()
+            old_scope = str(cur_row['queue_scope'] or 'decomp') if (cur_row and duplicate) else ''
+            new_scope = 'both' if (old_scope and old_scope != 'reverse') else 'reverse'
+            conn.execute('UPDATE staging_books SET queue_scope=?, updated_at=? WHERE id=?', (new_scope, timestamp(), book_id))
+            q_item = _enqueue_reverse_book(conn, book_id, source_note='本地导入反推库')
+        return {'book': self.get_staging(book_id, include_text=False), 'reverse_item': q_item, 'duplicate': duplicate}
+
+    def enqueue_book_for_reverse(self, book_id: str, *, source_note: str = '') -> dict:
+        self._staging_row(book_id)
+        with self.connect() as conn:
+            cur_row = conn.execute('SELECT queue_scope FROM staging_books WHERE id=?', (book_id,)).fetchone()
+            old_scope = str(cur_row['queue_scope'] or 'decomp') if cur_row else 'decomp'
+            new_scope = 'both' if old_scope == 'decomp' else old_scope
+            conn.execute('UPDATE staging_books SET queue_scope=?, updated_at=? WHERE id=?', (new_scope, timestamp(), book_id))
+            q_item = _enqueue_reverse_book(conn, book_id, source_note=source_note or '手动送入反推库')
+        return {'reverse_item': q_item}
+
+    def run_reverse_queue_book(
+        self,
+        book_id: str,
+        *,
+        use_llm: bool = False,
+        provider: object | None = None,
+        model: str = '',
+        params: dict | None = None,
+        max_excerpts: int = 3,
+    ) -> dict:
+        row = self._staging_row(book_id)
+        text = self._book_text(row)
+        genre_ids = json.loads(row['confirmed_types_json'] or '[]')
+        if not genre_ids:
+            detected = json.loads(row['detected_types_json'] or '[]')
+            genre_ids = [d['id'] for d in detected if isinstance(d, dict) and d.get('id')][:2]
+        excerpts = _extract_representative_excerpts(text, max_excerpts=max_excerpts)
+        if not excerpts:
+            raise ValueError('本书正文过短，未抽取到可供反推压测的片段')
+
+        now = timestamp()
+        with self.connect() as conn:
+            _enqueue_reverse_book(conn, book_id)
+            conn.execute(
+                "UPDATE reverse_queue_items SET status='running', last_error='', updated_at=? WHERE book_id=?",
+                (now, book_id),
+            )
+
+        report_ids: list[str] = []
+        gaps_total = 0
+        clusters_touched: list[dict] = []
+        try:
+            for ex in excerpts:
+                res = self.corpus_run_reverse_probe(
+                    {
+                        'excerpt_text': ex['text'],
+                        'genre_ids': genre_ids,
+                        'scene_slot': ex['scene_slot'],
+                        'book_id': book_id,
+                        'mode': 'deep' if (use_llm and provider is not None) else 'fast',
+                        'use_llm': bool(use_llm and provider is not None),
+                    },
+                    provider=provider,
+                    model=model,
+                    params=params,
+                )
+                rep = res['report']
+                report_ids.append(rep['id'])
+                gaps_total += len(rep.get('gaps') or ())
+                with self.connect() as conn:
+                    touched = _ingest_probe_report_into_clusters(conn, rep, book_id=book_id, book_title=row['title'])
+                    clusters_touched.extend(touched)
+
+            with self.connect() as conn:
+                conn.execute(
+                    "UPDATE reverse_queue_items SET status='done', report_ids_json=?, gaps_found=?, last_error='', updated_at=? WHERE book_id=?",
+                    (encode(report_ids), gaps_total, timestamp(), book_id),
+                )
+            return {
+                'book_id': book_id,
+                'book_title': row['title'],
+                'excerpts_tested': len(excerpts),
+                'report_ids': report_ids,
+                'gaps_found': gaps_total,
+                'clusters_touched': len(clusters_touched),
+            }
+        except Exception as exc:
+            with self.connect() as conn:
+                conn.execute(
+                    "UPDATE reverse_queue_items SET status='failed', last_error=?, updated_at=? WHERE book_id=?",
+                    (str(exc)[:600], timestamp(), book_id),
+                )
+            raise
+
+    def optimize_reverse_warehouse(self, *, require_cross_book: bool = True, cluster_id: str | None = None) -> dict:
+        with self.connect() as conn:
+            res = _optimize_and_verify_clusters(conn, require_cross_book=require_cross_book, cluster_id=cluster_id)
+            wh = _list_reverse_issue_warehouse(conn)
+        return {**res, 'warehouse': wh}
+
+    def apply_reverse_cluster_fix(self, cluster_id: str) -> dict:
+        with self.connect() as conn:
+            res = _apply_cluster_fix(conn, cluster_id)
+            wh = _list_reverse_issue_warehouse(conn)
+        return {**res, 'warehouse': wh}
+
+    def rollback_reverse_cluster_fix(self, cluster_id: str) -> dict:
+        with self.connect() as conn:
+            res = _rollback_cluster_fix(conn, cluster_id)
+            wh = _list_reverse_issue_warehouse(conn)
+        return {**res, 'warehouse': wh}
+
+    def auto_pipeline_status(self) -> dict:
+        return {'auto': self._auto_pipeline.snapshot()}
+
+    def start_auto_decompose(self, *, fast_12: bool = False) -> dict:
+        return {'auto': self._auto_pipeline.start_auto_decompose(self, fast_12=fast_12)}
+
+    def start_auto_update_materials(self, *, use_llm: bool = False) -> dict:
+        return {'auto': self._auto_pipeline.start_auto_update_materials(self, use_llm=use_llm)}
+
+    def start_auto_reverse(
+        self,
+        *,
+        use_llm: bool = False,
+        provider: object | None = None,
+        model: str = '',
+        params: dict | None = None,
+    ) -> dict:
+        return {'auto': self._auto_pipeline.start_auto_reverse(self, use_llm=use_llm, provider=provider, model=model, params=params)}
+
+    def stop_auto_pipeline(self, name: str) -> dict:
+        return {'auto': self._auto_pipeline.stop(name)}

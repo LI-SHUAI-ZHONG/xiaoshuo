@@ -73,6 +73,14 @@
 .decomp-warehouse-trigger .wh-badge{position:absolute;top:8px;right:8px;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
 .decomp-warehouse-trigger .wh-badge.running{background:var(--success);animation:whPulse 1.8s infinite}
 @keyframes whPulse{0%,100%{opacity:1}50%{opacity:.55}}
+.decomp-auto-rail-btn{width:96px;padding:7px 8px;border-radius:12px;border:1px solid var(--border);background:var(--bg-panel);color:var(--text);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:4px;transition:border-color .16s,background .16s,transform .16s}
+.decomp-auto-rail-btn:hover:not(:disabled){border-color:var(--accent);background:var(--bg-hover);transform:translateY(-1px)}
+.decomp-auto-rail-btn.active{border-color:var(--success);background:color-mix(in srgb,var(--success) 18%,var(--bg-panel));color:var(--success)}
+.decomp-auto-rail-btn.danger-stop{border-color:var(--danger);background:color-mix(in srgb,var(--danger) 16%,var(--bg-panel));color:var(--danger)}
+.decomp-auto-rail-btn svg{width:13px;height:13px}
+.decomp-big-btn.reverse-run{border-color:color-mix(in srgb,#d29922 48%,var(--border));background:radial-gradient(circle at 28% 22%,color-mix(in srgb,#d29922 24%,var(--bg-panel)),var(--bg-panel) 72%)}
+.decomp-big-btn.reverse-run:hover:not(:disabled){border-color:#d29922;box-shadow:0 20px 44px #d2992232}
+.decomp-big-btn.reverse-run .decomp-big-icon{background:#d2992222;color:#e3b341;border-color:#d2992244}
 
 .decomp-center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;min-width:0;z-index:10}
 .decomp-hero-actions{display:flex;align-items:flex-start;justify-content:center;gap:42px;flex-wrap:wrap}

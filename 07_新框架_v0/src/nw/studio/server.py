@@ -215,7 +215,7 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                 if page_source and page_source != repository.loaded_source:
                     return self._send_json(409, {'error': '页面来自旧版客户端，请重新载入页面后再提交。'})
                 segs = [unquote(s) for s in path.strip('/').split('/')][1:]
-                body = self._read_json(24 if segs == ['staging'] else 8)
+                body = self._read_json(24 if segs in (['staging'], ['reverse-hub', 'import'], ['radar', 'send-to-staging'], ['radar', 'batch-send']) else 8)
                 if segs == ['runtime', 'reload']:
                     if self.client_address[0] not in ('127.0.0.1', '::1'):
                         return self._send_json(403, {'error': '请从本机桌面快捷方式重新打开客户端。'})

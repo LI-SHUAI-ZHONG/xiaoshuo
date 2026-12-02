@@ -134,6 +134,12 @@ class ProductionRoutes:
             data = lib.book_deconstruct_breakdown(segs[1])
         elif segs == ['radar']:
             data = lib.radar_overview(platform=first(query, 'platform'))
+        elif segs == ['radar', 'settings']:
+            data = lib.get_radar_settings()
+        elif segs == ['reverse-hub']:
+            data = lib.reverse_hub_state()
+        elif segs == ['auto-pipeline', 'status']:
+            data = lib.auto_pipeline_status()
         elif segs == ['radar', 'playbooks']:
             types = [t for t in first(query, 'types').split(',') if t]
             data = lib.radar_playbooks(
@@ -396,6 +402,57 @@ class ProductionRoutes:
                     data = lib.radar_title_workshop(body)
             elif segs[1] == 'send-to-staging':
                 data = lib.radar_send_to_staging(body)
+            elif segs[1] == 'batch-send':
+                data = lib.radar_batch_send(body)
+            elif segs[1] == 'settings':
+                data = lib.save_radar_settings(body)
+        elif segs == ['reverse-hub', 'import']:
+            data, status = lib.import_book_for_reverse(body), 201
+        elif segs == ['reverse-hub', 'enqueue']:
+            data = lib.enqueue_book_for_reverse(str(body.get('book_id') or ''), source_note=str(body.get('source_note') or ''))
+        elif segs == ['reverse-hub', 'run-book']:
+            use_llm = bool(body.get('use_llm', False))
+            if use_llm:
+                from dataclasses import replace as _dc_replace
+                from nw.config import make_provider as _make_provider
+                from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+                cfg, prov = app._runtime()
+                if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
+                    cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
+                    prov = _make_provider(cfg)
+                data = lib.run_reverse_queue_book(str(body.get('book_id') or ''), use_llm=True, provider=prov, model=cfg.model, params=dict(cfg.params))
+            else:
+                data = lib.run_reverse_queue_book(str(body.get('book_id') or ''), use_llm=False)
+        elif segs == ['reverse-hub', 'optimize']:
+            data = lib.optimize_reverse_warehouse(
+                require_cross_book=bool(body.get('require_cross_book', True)),
+                cluster_id=body.get('cluster_id') or None,
+            )
+        elif len(segs) == 4 and segs[:2] == ['reverse-hub', 'clusters']:
+            if segs[3] == 'apply':
+                data = lib.apply_reverse_cluster_fix(segs[2])
+            elif segs[3] == 'rollback':
+                data = lib.rollback_reverse_cluster_fix(segs[2])
+        elif len(segs) == 2 and segs[0] == 'auto-pipeline':
+            if segs[1] == 'decompose':
+                data = lib.start_auto_decompose(fast_12=bool(body.get('fast_12', False)))
+            elif segs[1] == 'update-materials':
+                data = lib.start_auto_update_materials(use_llm=bool(body.get('use_llm', False)))
+            elif segs[1] == 'reverse':
+                use_llm = bool(body.get('use_llm', False))
+                if use_llm:
+                    from dataclasses import replace as _dc_replace
+                    from nw.config import make_provider as _make_provider
+                    from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+                    cfg, prov = app._runtime()
+                    if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
+                        cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
+                        prov = _make_provider(cfg)
+                    data = lib.start_auto_reverse(use_llm=True, provider=prov, model=cfg.model, params=dict(cfg.params))
+                else:
+                    data = lib.start_auto_reverse(use_llm=False)
+            elif segs[1] == 'stop':
+                data = lib.stop_auto_pipeline(str(body.get('name') or ''))
         elif len(segs) == 3 and segs[:2] == ['kb', 'types']:
             data = lib.save_type(segs[2], body)
         elif len(segs) == 4 and segs[:2] == ['kb', 'types'] and segs[3] == 'sync-corpus':

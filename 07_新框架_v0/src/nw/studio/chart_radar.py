@@ -1901,6 +1901,68 @@ def _extract_qidian_ssr(html: str) -> dict[str, Any] | None:
         return None
 
 
+def find_local_book_file(local_dir: str, title: str) -> dict[str, Any] | None:
+    """Safely look up a user-owned local .txt/.md full novel matching `title` inside `local_dir`."""
+    from pathlib import Path
+
+    raw_dir = str(local_dir or '').strip()
+    clean_title = str(title or '').strip()
+    if not raw_dir or not clean_title:
+        return None
+    root = Path(raw_dir)
+    if not root.is_dir():
+        return None
+    norm_target = re.sub(r'[\s《》【】\[\]()（）·\-_—:：]+', '', clean_title).lower()
+    if not norm_target:
+        return None
+
+    candidates: list[tuple[int, Path]] = []
+    try:
+        entries = list(root.iterdir())
+        for p in list(entries):
+            if p.is_dir():
+                try:
+                    entries.extend(p.iterdir())
+                except Exception:
+                    pass
+    except Exception:
+        return None
+
+    for p in entries:
+        if not p.is_file() or p.suffix.lower() not in ('.txt', '.md'):
+            continue
+        try:
+            if p.stat().st_size > 12 * 1024 * 1024 or p.stat().st_size < 100:
+                continue
+        except Exception:
+            continue
+        norm_stem = re.sub(r'[\s《》【】\[\]()（）·\-_—:：]+', '', p.stem).lower()
+        if not norm_stem:
+            continue
+        if norm_stem == norm_target:
+            candidates.append((0, p))
+        elif norm_target in norm_stem:
+            candidates.append((1, p))
+        elif len(norm_stem) >= 3 and norm_stem in norm_target:
+            candidates.append((2, p))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (x[0], len(x[1].name)))
+    chosen = candidates[0][1]
+    raw = chosen.read_bytes()
+    text = ''
+    for enc_name in ('utf-8-sig', 'utf-8', 'gb18030', 'gbk'):
+        try:
+            text = raw.decode(enc_name)
+            break
+        except UnicodeDecodeError:
+            continue
+    if not text.strip():
+        return None
+    return {'path': str(chosen), 'filename': chosen.name, 'text': text}
+
+
 def fetch_public_book_sample(
     *,
     title: str,
@@ -1928,7 +1990,7 @@ def fetch_public_book_sample(
             'needs_manual_text': True,
             'reason': '该榜单条目没有公开书籍链接（如手工粘贴榜单），请直接粘贴公开试读正文或上传本地 TXT 导入。',
         }
-    cap = max(1, min(20, int(max_chapters or 8)))
+    cap = max(1, min(500, int(max_chapters or 500)))
     pid = _detect_platform_from_url(clean_url, fallback=platform)
     pname = platform_display_name(pid, fallback=platform)
     http_get = fetcher or (lambda u, h, t: _http_get_bytes(u, headers=h, timeout=t))

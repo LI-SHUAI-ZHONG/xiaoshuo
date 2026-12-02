@@ -1,0 +1,454 @@
+import {api,enc} from '../api.js';
+import {$,$$,esc,icon,loading,modal,busy,toast,fail,number} from '../ui.js';
+
+const SIDE_LINKS=[
+  ['reverse','反推工作台','reverse'],
+  ['staging?tab=reverse','单段反推实验室','search'],
+  ['staging','前往拆解库','decompose'],
+  ['radar','扫榜雷达','spark'],
+];
+
+const STATUS_META={
+  observing:{label:'观察中（孤例·防污染）',cls:''},
+  common_defect:{label:'高频共性缺陷',cls:'amber'},
+  verified_fix:{label:'已验证最佳方案',cls:'green'},
+  conflict_blocked:{label:'冲突拦截（禁止入库）',cls:'error'},
+  applied:{label:'已启用生效',cls:'blue'},
+  rolled_back:{label:'已停用回滚',cls:''},
+};
+
+function openImportReverse(refresh){
+  modal('导入小说到待反推仓库',`<div class="stack">
+    <label class="field"><span>选择 TXT / Markdown 文件，可多选（只进待反推仓库，不打扰待拆解仓库）</span><input type="file" id="revFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label>
+    <label class="field"><span>文本编码</span><select id="revEnc"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label>
+    <div id="revImportRes" role="status"></div>
+  </div>`,'<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmRevImport">导入到待反推仓库</button>');
+  $('#confirmRevImport').onclick=ev=>busy(ev.currentTarget,async()=>{
+    const files=[...$('#revFiles').files];
+    if(!files.length)throw new Error('请先选择文件');
+    const encName=$('#revEnc').value;
+    let count=0;
+    const errors=[];
+    for(const file of files){
+      try{
+        if(file.size>12*1024*1024)throw new Error('文件超过 12 MiB');
+        const text=new TextDecoder(encName,{fatal:true}).decode(await file.arrayBuffer());
+        await api.post('/reverse-hub/import',{filename:file.name,text});
+        count++;
+      }catch(err){errors.push(`${file.name}：${err.message}`);}
+    }
+    if(count)await refresh();
+    if(errors.length){
+      $('#revImportRes').textContent=`已导入 ${count} 本。${errors.join('；')}`;
+      return;
+    }
+    $('#modalBackdrop').close();
+    toast(`已导入 ${count} 本小说到待反推仓库`);
+  });
+}
+
+export async function render(ctx){
+  ctx.sidebar('反推库',SIDE_LINKS,'<strong>四层防污染修复闭环</strong>待反推仓库自动逐本压测 → 6 大根因聚类 → 跨书共性过滤 + 局部资产优先 → 隔离沙盒零退化验证 → 一键启用与随时回滚。');
+
+  let queue=[];
+  let warehouse={buckets:[],total_clusters:0,verified_total:0,applied_total:0,blocked_total:0};
+  let autoState={reverse:{running:false}};
+  let selectedBookId='';
+  let deepReverse=false;        // 不勾=0-Token 极速反推；勾=AI深度复刻盲评
+  let requireCrossBook=true;    // 默认勾选：仅限跨书共性(≥2书)防个案过拟合污染
+  let openPanel='';             // '' | 'pending' | 'issues'
+  let activeBucketId='';        // 右侧反推问题仓库中当前点开的问题分类 id
+  let timer=null;
+
+  ctx.content.innerHTML=`<div class="page decomp-hub">
+    <div class="decomp-hub-head">
+      <div>
+        <div class="eyebrow">REVERSE PROBE HUB · 自动反推压测 & 四层防污染修复</div>
+        <h1>反推库</h1>
+      </div>
+      <div class="row wrap">
+        <a class="secondary" href="#/staging?tab=reverse">单段手工反推</a>
+        <button class="button" id="importReverseBooks">${icon('plus')} 导入待反推小说</button>
+      </div>
+    </div>
+
+    <div class="decomp-stage" id="revStage">
+      <div class="decomp-rail">
+        <button type="button" class="decomp-warehouse-trigger" id="btnRevPending" aria-expanded="false">
+          <span class="wh-badge" id="revPendingBadge">0</span>
+          ${icon('inbox')}
+          <strong>待反推<br>仓库</strong>
+        </button>
+        <button type="button" class="decomp-auto-rail-btn" id="btnAutoReverseRail" title="按顺序自动反推待反推仓库里的全部小说，直到库存清空">
+          ${icon('play')} <span>自动反推</span>
+        </button>
+      </div>
+
+      <div class="decomp-center">
+        <div class="decomp-hero-actions">
+          <div class="decomp-action-col">
+            <button type="button" class="decomp-big-btn reverse-run" id="btnOneClickReverse">
+              <span class="decomp-big-icon">${icon('reverse')}</span>
+              <span class="decomp-big-title">一键反推</span>
+              <span class="decomp-big-sub" id="revRunSub">0-Token 管线与门禁压测</span>
+            </button>
+            <label class="decomp-option-toggle" title="不勾选=0-Token 极速压测；勾选=调用 AI 逆向蓝图 + 沙盒复刻盲评">
+              <input type="checkbox" id="chkDeepReverse">
+              <span>AI 深度复刻评判</span>
+            </label>
+            <span class="decomp-option-hint" id="revRunHint">未勾选：极速抽取 3 段代表场景压测并聚类</span>
+          </div>
+
+          <div class="decomp-action-col">
+            <button type="button" class="decomp-big-btn extract" id="btnOneClickOptimize">
+              <span class="decomp-big-icon">${icon('shield')}</span>
+              <span class="decomp-big-title">智能寻优修复</span>
+              <span class="decomp-big-sub" id="revOptSub">跨书聚类 + 沙盒零退化验证</span>
+            </button>
+            <label class="decomp-option-toggle" title="默认勾选：同类问题需在同题材至少 2 本书反复出现才生成修复，防止单本孤例带偏正常写作">
+              <input type="checkbox" id="chkCrossBook" checked>
+              <span>仅限跨书共性（≥2书）</span>
+            </label>
+            <span class="decomp-option-hint" id="revOptHint">已开启防污染护栏：孤例仅观察，不改正常写作</span>
+          </div>
+        </div>
+
+        <div class="decomp-active-pill" id="revTargetPill">
+          <span>正在读取反推库…</span>
+        </div>
+      </div>
+
+      <div class="decomp-rail">
+        <button type="button" class="decomp-warehouse-trigger" id="btnRevIssues" aria-expanded="false">
+          <span class="wh-badge" id="revIssuesBadge">0</span>
+          ${icon('warehouse')}
+          <strong>反推问题<br>仓库</strong>
+        </button>
+        <button type="button" class="decomp-auto-rail-btn" id="btnQuickVerifyRail" title="对反推问题仓库执行沙盒零退化寻优验证">
+          ${icon('shield')} <span>沙盒寻优</span>
+        </button>
+      </div>
+
+      <aside class="decomp-popover left-narrow" id="revPendingPop" hidden aria-label="待反推小说仓库"></aside>
+      <aside class="decomp-popover right-medium" id="revIssuesPop" hidden aria-label="反推问题修复仓库"></aside>
+    </div>
+  </div>`;
+
+  const pendingPop=$('#revPendingPop',ctx.content);
+  const issuesPop=$('#revIssuesPop',ctx.content);
+  const btnPending=$('#btnRevPending',ctx.content);
+  const btnIssues=$('#btnRevIssues',ctx.content);
+  const btnAutoRail=$('#btnAutoReverseRail',ctx.content);
+
+  function getQueued(){
+    return queue.filter(q=>q.status==='queued'||q.status==='failed');
+  }
+
+  function resolveTargetBook(){
+    if(selectedBookId){
+      const found=queue.find(q=>q.book_id===selectedBookId);
+      if(found)return found;
+    }
+    return queue.find(q=>q.status==='queued')||queue[0]||null;
+  }
+
+  function closePopovers(){
+    if(!openPanel)return;
+    openPanel='';
+    pendingPop.hidden=true;
+    issuesPop.hidden=true;
+    btnPending.classList.remove('active');
+    btnIssues.classList.remove('active');
+    btnPending.setAttribute('aria-expanded','false');
+    btnIssues.setAttribute('aria-expanded','false');
+  }
+
+  function openPopover(which){
+    if(openPanel===which){closePopovers();return;}
+    openPanel=which;
+    pendingPop.hidden=which!=='pending';
+    issuesPop.hidden=which!=='issues';
+    btnPending.classList.toggle('active',which==='pending');
+    btnIssues.classList.toggle('active',which==='issues');
+    btnPending.setAttribute('aria-expanded',String(which==='pending'));
+    btnIssues.setAttribute('aria-expanded',String(which==='issues'));
+    if(which==='pending')renderPendingPopover();
+    if(which==='issues')renderIssuesPopover();
+  }
+
+  const onDocPointerDown=e=>{
+    if(!openPanel)return;
+    if($('#modalBackdrop')?.open||$('#drawer')?.open)return;
+    const t=e.target;
+    if(pendingPop.contains(t)||issuesPop.contains(t)||btnPending.contains(t)||btnIssues.contains(t))return;
+    closePopovers();
+  };
+  const onKeyDown=e=>{if(e.key==='Escape'&&openPanel)closePopovers();};
+  document.addEventListener('pointerdown',onDocPointerDown);
+  document.addEventListener('keydown',onKeyDown);
+  ctx.onCleanup(()=>{
+    clearTimeout(timer);
+    document.removeEventListener('pointerdown',onDocPointerDown);
+    document.removeEventListener('keydown',onKeyDown);
+  });
+
+  function updateModeLabels(){
+    $('#revRunSub').textContent=deepReverse?'AI 逆向蓝图 + 沙盒复刻盲评':'0-Token 管线与门禁压测';
+    $('#revRunHint').textContent=deepReverse?'已勾选：深度找文风/态度/用词缺口并入问题库':'未勾选：极速抽取 3 段代表场景压测并聚类';
+    $('#revOptHint').textContent=requireCrossBook?'已开启防污染护栏：孤例仅观察，≥2书共性才寻优':'已放宽：允许对单书发现的问题也执行沙盒验证';
+  }
+
+  function renderSummary(){
+    const qPending=getQueued();
+    const revAuto=autoState.reverse||{};
+    const isAutoRunning=Boolean(revAuto.running);
+    $('#revPendingBadge').textContent=String(qPending.length);
+    $('#revPendingBadge').classList.toggle('running',isAutoRunning);
+    $('#revIssuesBadge').textContent=String(warehouse.total_clusters||0);
+    $('#revIssuesBadge').classList.toggle('running',(warehouse.verified_total||0)>0);
+
+    btnAutoRail.classList.toggle('danger-stop',isAutoRunning);
+    btnAutoRail.innerHTML=isAutoRunning?`${icon('pause')} <span>停止自动</span>`:`${icon('play')} <span>自动反推</span>`;
+
+    const pill=$('#revTargetPill');
+    if(isAutoRunning){
+      pill.innerHTML=`<span class="tag blue">自动顺序反推中</span><strong>${esc(revAuto.current_book_title||'队列运行中')}</strong><span>已完成 ${revAuto.processed||0}/${revAuto.total||'?'} 本（成功 ${revAuto.succeeded||0}）</span>`;
+      return;
+    }
+    const target=resolveTargetBook();
+    if(!target){
+      pill.innerHTML=`<span>待反推仓库暂无小说 · 请点击右上角导入，或从 <a class="text-link" href="#/radar">扫榜雷达</a> 批量送入待反推仓库</span>`;
+      return;
+    }
+    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong><span>${number(target.words)} 字 · ${target.chapter_count||0} 章 · 已聚类问题 ${warehouse.total_clusters||0} 项（可安全启用 ${warehouse.verified_total||0} 项）</span>`;
+  }
+
+  function renderPendingPopover(){
+    const revAuto=autoState.reverse||{};
+    const isAutoRunning=Boolean(revAuto.running);
+    const scrollTop=pendingPop.querySelector('.decomp-pop-body')?.scrollTop||0;
+    const statusMap={queued:'待反推',running:'反推中',done:'已反推',failed:'失败'};
+    pendingPop.innerHTML=`
+      <div class="decomp-pop-head">
+        <h3>待反推仓库（待跑 ${getQueued().length} / 共 ${queue.length}）</h3>
+        <button type="button" class="ghost" style="padding:2px 6px" id="closeRevPending">×</button>
+      </div>
+      <div class="decomp-pop-body">
+        ${queue.length?queue.map(q=>{
+          const isSel=resolveTargetBook()?.book_id===q.book_id;
+          return `<button type="button" class="wh-book-item ${isSel?'selected':''}" data-pick-rev="${esc(q.book_id)}">
+            <div class="wh-book-row">
+              <span class="wh-book-title">${esc(q.title)}</span>
+              ${q.from_radar?'<span class="tag blue" style="font-size:10px;padding:1px 5px">扫榜</span>':''}
+            </div>
+            <div class="wh-book-meta">
+              <span>${number(q.words)} 字 · ${q.chapter_count||0} 章</span>
+              <span class="tag ${q.status==='done'?'green':q.status==='running'?'blue':q.status==='failed'?'amber':''}" style="font-size:10px;padding:1px 5px">${esc(statusMap[q.status]||q.status)}${q.gaps_found?` · ${q.gaps_found}问题`:''}</span>
+            </div>
+            ${q.last_error?`<div class="error" style="font-size:10px">${esc(q.last_error.slice(0,70))}</div>`:''}
+          </button>`;
+        }).join(''):`<div class="empty-state" style="padding:28px 12px"><p class="muted" style="font-size:12px">待反推仓库为空<br>可在扫榜雷达点「进待反推」或「批量进待反推」。</p><a class="secondary" href="#/radar" style="margin-top:8px">去扫榜雷达选书</a></div>`}
+      </div>
+      <div class="decomp-pop-footer">
+        <button type="button" class="${isAutoRunning?'danger':'button'}" style="padding:5px 10px;font-size:11px;width:100%" id="popAutoRevBtn">${isAutoRunning?'⏹ 停止自动顺序反推':'▶ 自动顺序反推全部库存'}</button>
+      </div>`;
+    $('#closeRevPending',pendingPop).onclick=closePopovers;
+    $('#popAutoRevBtn',pendingPop).onclick=e=>busy(e.currentTarget,()=>toggleAutoReverse());
+    $$('[data-pick-rev]',pendingPop).forEach(el=>{
+      el.onclick=()=>{
+        selectedBookId=el.dataset.pickRev;
+        renderSummary();
+        renderPendingPopover();
+        toast(`已选中《${queue.find(x=>x.book_id===selectedBookId)?.title||''}》`);
+      };
+    });
+    const body=pendingPop.querySelector('.decomp-pop-body');
+    if(body)body.scrollTop=scrollTop;
+  }
+
+  function renderIssuesPopover(){
+    const buckets=warehouse.buckets||[];
+    const scrollTop=issuesPop.querySelector('.decomp-pop-body')?.scrollTop||0;
+
+    // 视图 2：某问题根因分类下的聚类条目 + 四层防污染沙盒报告 + 一键启用/回滚
+    if(activeBucketId){
+      const b=buckets.find(x=>x.id===activeBucketId);
+      const items=b?.items||[];
+      issuesPop.innerHTML=`
+        <div class="decomp-pop-head">
+          <button type="button" class="ghost" style="padding:2px 8px;font-size:12px" id="backToBuckets">← 返回分类</button>
+          <h3>${esc(b?.name||'问题详情')}（${items.length}）</h3>
+          <button type="button" class="ghost" style="padding:2px 6px" id="closeRevIssues">×</button>
+        </div>
+        <div class="decomp-pop-body">
+          ${items.length?items.map(c=>{
+            const sm=STATUS_META[c.status]||{label:c.status,cls:''};
+            const bf=c.best_fix||{};
+            const sb=c.sandbox_check||{};
+            const canApply=c.status==='verified_fix'||c.status==='rolled_back';
+            const canRollback=c.status==='applied';
+            return `<div class="wh-detail-card">
+              <div class="row spread wrap">
+                <strong>${esc(c.title)}</strong>
+                <span class="tag ${sm.cls}" style="font-size:10px">${esc(sm.label)}</span>
+              </div>
+              <div class="wh-book-meta">
+                <span>命中 ${c.evidence_count} 次 · 涉及 ${c.book_count} 本书</span>
+                ${(c.genre_tags||[]).length?`<span>· 题材 ${esc(c.genre_tags.join(','))}</span>`:''}
+              </div>
+              ${(c.book_titles||[]).length?`<p style="font-size:11px">来源书目：${esc(c.book_titles.slice(0,4).join('、'))}</p>`:''}
+              ${c.description?`<p>${esc(c.description)}</p>`:''}
+              ${bf.summary?`<div class="wh-after-box">
+                <div><strong>最佳局部修复方案（${esc(bf.layer_label||bf.fix_layer||'')}）</strong></div>
+                <div>${esc(bf.summary)}</div>
+                ${bf.rationale?`<small class="muted">${esc(bf.rationale)}</small>`:''}
+              </div>`:''}
+              ${sb.checks?.length?`<div style="font-size:11px;padding:6px 8px;border-radius:6px;background:var(--bg-panel);border:1px solid var(--border)">
+                <strong>沙盒零退化验证：${sb.passed?`通过（${sb.before_score} → ${sb.after_score}，+${sb.delta}）`:'已拦截（存在污染/冲突风险）'}</strong>
+                ${sb.checks.map(ck=>`<div style="margin-top:2px;color:${ck.passed?'var(--success)':'var(--danger)'}">${ck.passed?'✓':'✗'} ${esc(ck.name)}：${esc(ck.detail)}</div>`).join('')}
+              </div>`:''}
+              <div class="row wrap" style="gap:6px;margin-top:4px">
+                ${canApply?`<button type="button" class="button" style="padding:4px 10px;font-size:11px" data-apply-cluster="${esc(c.id)}">一键启用最佳方案</button>`:''}
+                ${canRollback?`<button type="button" class="secondary" style="padding:4px 10px;font-size:11px" data-rollback-cluster="${esc(c.id)}">停用并回滚</button>`:''}
+                ${!canApply&&!canRollback?`<button type="button" class="secondary" style="padding:4px 10px;font-size:11px" data-verify-cluster="${esc(c.id)}">单独沙盒寻优验证</button>`:''}
+              </div>
+            </div>`;
+          }).join(''):'<p class="muted" style="padding:14px">该分类暂未发现反推问题。</p>'}
+        </div>
+        <div class="decomp-pop-footer">
+          <span>仅通过沙盒零退化验证的局部方案才允许启用</span>
+        </div>`;
+      $('#backToBuckets',issuesPop).onclick=()=>{activeBucketId='';renderIssuesPopover();};
+      $('#closeRevIssues',issuesPop).onclick=closePopovers;
+      $$('[data-verify-cluster]',issuesPop).forEach(btn=>btn.onclick=e=>busy(e.currentTarget,async()=>{
+        const res=await api.post('/reverse-hub/optimize',{require_cross_book:false,cluster_id:btn.dataset.verifyCluster});
+        warehouse=res.warehouse;
+        renderSummary();
+        renderIssuesPopover();
+        toast(res.verified_count?'沙盒零退化验证通过，已生成可启用最佳方案！':'沙盒检测到冲突或退化风险，已自动拦截',!res.verified_count);
+      }));
+      $$('[data-apply-cluster]',issuesPop).forEach(btn=>btn.onclick=e=>busy(e.currentTarget,async()=>{
+        const res=await api.post(`/reverse-hub/clusters/${enc(btn.dataset.applyCluster)}/apply`,{});
+        warehouse=res.warehouse;
+        renderSummary();
+        renderIssuesPopover();
+        toast('已按题材与槽位隔离启用该最佳方案（随时可一键回滚）');
+      }));
+      $$('[data-rollback-cluster]',issuesPop).forEach(btn=>btn.onclick=e=>busy(e.currentTarget,async()=>{
+        const res=await api.post(`/reverse-hub/clusters/${enc(btn.dataset.rollbackCluster)}/rollback`,{});
+        warehouse=res.warehouse;
+        renderSummary();
+        renderIssuesPopover();
+        toast('已一键停用并回滚，正常写作已恢复原状');
+      }));
+      return;
+    }
+
+    // 视图 1：6 大问题根因分类竖排列表 + 右侧数量
+    issuesPop.innerHTML=`
+      <div class="decomp-pop-head">
+        <h3>反推问题修复仓库（共 ${warehouse.total_clusters||0} 项）</h3>
+        <button type="button" class="ghost" style="padding:2px 6px" id="closeRevIssues">×</button>
+      </div>
+      <div class="decomp-pop-body">
+        <div class="wh-detail-card" style="margin-bottom:8px">
+          <div class="row wrap" style="gap:6px">
+            <span class="tag green">已验证可启用 ${warehouse.verified_total||0}</span>
+            <span class="tag blue">已生效 ${warehouse.applied_total||0}</span>
+            <span class="tag amber">冲突拦截 ${warehouse.blocked_total||0}</span>
+          </div>
+          <p style="font-size:11px">按问题根因自动聚类：单书孤例只观察不修改；跨书共性经沙盒零退化验证后才可一键局部启用，且支持随时回滚。</p>
+        </div>
+        <div class="wh-cat-list">
+          ${buckets.map(b=>`
+            <button type="button" class="wh-cat-row ${b.count===0?'is-empty':''}" data-open-bucket="${esc(b.id)}">
+              <div style="min-width:0">
+                <div class="wh-cat-name">${esc(b.name)}</div>
+                <small class="muted" style="display:block;font-size:10.5px">${esc(b.desc)}</small>
+              </div>
+              <span class="wh-cat-count">${b.count} 项${b.verified_count?` · ${b.verified_count}待启`:''} ${icon('chevron')}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      <div class="decomp-pop-footer">
+        <button type="button" class="button" style="padding:5px 10px;font-size:11px;width:100%" id="popRunOptimize">🛡 一键执行跨书寻优与沙盒零退化验证</button>
+      </div>`;
+    $('#closeRevIssues',issuesPop).onclick=closePopovers;
+    $('#popRunOptimize',issuesPop).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+    $$('[data-open-bucket]',issuesPop).forEach(btn=>{
+      btn.onclick=()=>{activeBucketId=btn.dataset.openBucket;renderIssuesPopover();};
+    });
+    const body=issuesPop.querySelector('.decomp-pop-body');
+    if(body)body.scrollTop=scrollTop;
+  }
+
+  async function runOneClickReverse(){
+    const target=resolveTargetBook();
+    if(!target){
+      toast('待反推仓库里还没有小说，请先导入或从扫榜雷达送入',true);
+      openImportReverse(refresh);
+      return;
+    }
+    const res=await api.post('/reverse-hub/run-book',{book_id:target.book_id,use_llm:deepReverse});
+    toast(`《${res.book_title}》反推完成：压测 ${res.excerpts_tested} 段，归入问题库 ${res.gaps_found} 项`);
+    await refresh();
+    openPanel='';
+    openPopover('issues');
+  }
+
+  async function runOptimize(){
+    const res=await api.post('/reverse-hub/optimize',{require_cross_book:requireCrossBook});
+    warehouse=res.warehouse;
+    renderSummary();
+    if(openPanel==='issues')renderIssuesPopover();
+    else openPopover('issues');
+    toast(`沙盒寻优完成：已验证最佳方案 ${res.verified_count} 项 · 冲突拦截 ${res.blocked_count} 项 · 孤例观察 ${res.observing_kept} 项`);
+  }
+
+  async function toggleAutoReverse(){
+    if(autoState.reverse?.running){
+      await api.post('/auto-pipeline/stop',{name:'reverse'});
+      toast('已发送停止自动反推指令');
+    }else{
+      if(!getQueued().length){
+        toast('待反推仓库暂无待跑库存小说',true);
+        return;
+      }
+      await api.post('/auto-pipeline/reverse',{use_llm:deepReverse});
+      toast('已启动自动顺序反推队列，将逐本反推直到库存清空');
+    }
+    await refresh();
+  }
+
+  $('#chkDeepReverse',ctx.content).onchange=e=>{deepReverse=e.target.checked;updateModeLabels();};
+  $('#chkCrossBook',ctx.content).onchange=e=>{requireCrossBook=e.target.checked;updateModeLabels();};
+  btnPending.onclick=()=>openPopover('pending');
+  btnIssues.onclick=()=>{activeBucketId='';openPopover('issues');};
+  btnAutoRail.onclick=e=>busy(e.currentTarget,()=>toggleAutoReverse());
+  $('#btnQuickVerifyRail',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+  $('#btnOneClickReverse',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickReverse());
+  $('#btnOneClickOptimize',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+  $('#importReverseBooks',ctx.content).onclick=()=>openImportReverse(refresh);
+  updateModeLabels();
+
+  async function refresh(){
+    clearTimeout(timer);
+    const data=await api.get('/reverse-hub',ctx.signal);
+    if(!ctx.alive())return;
+    queue=data.queue||[];
+    warehouse=data.warehouse||warehouse;
+    autoState=data.auto||{reverse:{running:false}};
+    renderSummary();
+    if(openPanel==='pending')renderPendingPopover();
+    if(openPanel==='issues')renderIssuesPopover();
+    if(autoState.reverse?.running||queue.some(q=>q.status==='running')){
+      timer=setTimeout(poll,2500);
+    }
+  }
+  async function poll(){
+    try{await refresh();}
+    catch(err){if(ctx.alive()&&err.name!=='AbortError')timer=setTimeout(poll,5000);}
+  }
+  await refresh();
+}

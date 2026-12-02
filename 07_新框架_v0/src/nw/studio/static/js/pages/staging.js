@@ -201,6 +201,7 @@ export async function render(ctx){
   }
 
   let books=[];
+  let autoState={decompose:{running:false},update_materials:{running:false}};
   let selectedBookId='';
   let fastMode=false;      // 未勾选=拆全书(100%打包通拆)，勾选=快速精拆(12章)
   let deepExtract=false;   // 未勾选=0-Token瞬提，勾选=AI深度提取
@@ -226,6 +227,9 @@ export async function render(ctx){
           <span class="wh-badge" id="pendingBadge">0</span>
           ${icon('inbox')}
           <strong>待拆解<br>仓库</strong>
+        </button>
+        <button type="button" class="decomp-auto-rail-btn" id="btnAutoDecompRail" title="按顺序自动把待拆解仓库里的全部小说推送到拆解，直到库存清空">
+          ${icon('play')} <span>自动拆解</span>
         </button>
       </div>
 
@@ -269,6 +273,9 @@ export async function render(ctx){
           ${icon('warehouse')}
           <strong>拆解<br>仓库</strong>
         </button>
+        <button type="button" class="decomp-auto-rail-btn" id="btnAutoUpdateRail" title="自动扫描拆解仓库全部已拆解小说，批量更新概念知识、实文范例与 4D 技法库">
+          ${icon('refresh')} <span>自动更新</span>
+        </button>
       </div>
 
       <aside class="decomp-popover left-narrow" id="pendingPopover" hidden aria-label="待拆解小说仓库"></aside>
@@ -281,9 +288,11 @@ export async function render(ctx){
   const donePop=$('#donePopover',ctx.content);
   const btnPending=$('#btnPendingWarehouse',ctx.content);
   const btnDone=$('#btnDoneWarehouse',ctx.content);
+  const btnAutoDecompRail=$('#btnAutoDecompRail',ctx.content);
+  const btnAutoUpdateRail=$('#btnAutoUpdateRail',ctx.content);
 
   function getPartitions(){
-    const included=books.filter(b=>b.status!=='rejected');
+    const included=books.filter(b=>b.status!=='rejected'&&b.queue_scope!=='reverse');
     const running=included.filter(b=>activeJob(b.job_status)||b.status==='decomposing');
     const pending=included.filter(b=>!activeJob(b.job_status)&&b.status!=='decomposing'
       &&(!b.has_decomposition||['paused','failed'].includes(b.job_status)));
@@ -355,14 +364,30 @@ export async function render(ctx){
 
   function renderSummaryBar(){
     const parts=getPartitions();
+    const autoDec=autoState.decompose||{};
+    const autoUpd=autoState.update_materials||{};
     $('#pendingBadge').textContent=String(parts.pending.length);
+    $('#pendingBadge').classList.toggle('running',Boolean(autoDec.running));
     const doneTotal=parts.running.length+parts.done.length;
     const doneBadge=$('#doneBadge');
     doneBadge.textContent=String(doneTotal);
-    doneBadge.classList.toggle('running',parts.running.length>0);
+    doneBadge.classList.toggle('running',parts.running.length>0||Boolean(autoUpd.running));
+
+    btnAutoDecompRail.classList.toggle('danger-stop',Boolean(autoDec.running));
+    btnAutoDecompRail.innerHTML=autoDec.running?`${icon('pause')} <span>停止自动</span>`:`${icon('play')} <span>自动拆解</span>`;
+    btnAutoUpdateRail.classList.toggle('danger-stop',Boolean(autoUpd.running));
+    btnAutoUpdateRail.innerHTML=autoUpd.running?`${icon('pause')} <span>停止更新</span>`:`${icon('refresh')} <span>自动更新</span>`;
 
     const target=resolveTargetBook('pending');
     const pill=$('#activeTargetPill');
+    if(autoUpd.running){
+      pill.innerHTML=`<span class="tag green">自动更新资料中</span><strong>${esc(autoUpd.current_book_title||'批量同步中')}</strong><span>已更新 ${autoUpd.processed||0}/${autoUpd.total||'?'} 本</span>`;
+      return;
+    }
+    if(autoDec.running){
+      pill.innerHTML=`<span class="tag blue">自动顺序拆解中</span><strong>${esc(autoDec.current_book_title||'队列运行中')}</strong><span>已完成 ${autoDec.processed||0}/${autoDec.total||'?'} 本 · 直到库存清空</span>`;
+      return;
+    }
     if(!target){
       pill.innerHTML=`<span>仓库暂无小说 · 请点击右上角「导入小说」或从 <a class="text-link" href="#/radar">扫榜雷达</a> 传书入库</span>`;
       return;
@@ -404,11 +429,12 @@ export async function render(ctx){
           </button>`;
         }).join(''):`<div class="empty-state" style="padding:28px 12px"><p class="muted" style="font-size:12px">暂无待拆解小说<br>可导入本地 TXT/MD，或从扫榜雷达直接传书入库。</p><a class="secondary" href="#/radar" style="margin-top:8px">去扫榜雷达选书</a></div>`}
       </div>
-      <div class="decomp-pop-footer">
-        <span>点选书目后按「一键拆书」</span>
+      <div class="decomp-pop-footer" style="gap:6px">
+        <button type="button" class="${autoState.decompose?.running?'danger':'button'}" style="padding:4px 8px;font-size:11px;flex:1" id="popAutoDecompBtn">${autoState.decompose?.running?'⏹ 停止自动拆解':'▶ 自动顺序拆解全部'}</button>
         <button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="popImportBtn">+ 导入</button>
       </div>`;
     $('#closePendingPop',pendingPop).onclick=closePopovers;
+    $('#popAutoDecompBtn',pendingPop).onclick=e=>busy(e.currentTarget,()=>toggleAutoDecompose());
     $('#popImportBtn',pendingPop).onclick=()=>openImport(refresh);
     $$('[data-pick-pending]',pendingPop).forEach(el=>{
       el.onclick=()=>{
@@ -566,10 +592,11 @@ export async function render(ctx){
           }).join('')}`:''}
         ${!running.length&&!done.length?'<div class="empty-state" style="padding:36px 14px"><p class="muted" style="font-size:12px">尚无拆解记录。<br>选好待拆解小说后点击「一键拆书」即可开始。</p></div>':''}
       </div>
-      <div class="decomp-pop-footer">
-        <span>点击书目查看竖排拆解明细与数量</span>
+      <div class="decomp-pop-footer" style="gap:8px">
+        <button type="button" class="${autoState.update_materials?.running?'danger':'button'}" style="padding:4px 10px;font-size:11px;flex:1" id="popAutoUpdateBtn">${autoState.update_materials?.running?'⏹ 停止自动更新资料':'🔄 自动更新全部拆解资料到知识库'}</button>
       </div>`;
     $('#closeDonePop',donePop).onclick=closePopovers;
+    $('#popAutoUpdateBtn',donePop).onclick=e=>busy(e.currentTarget,()=>toggleAutoUpdate());
     $$('[data-open-done]',donePop).forEach(btn=>{
       btn.onclick=()=>openBookBreakdown(btn.dataset.openDone);
     });
@@ -650,10 +677,44 @@ export async function render(ctx){
     }
   }
 
+  async function toggleAutoDecompose(){
+    if(autoState.decompose?.running){
+      await api.post('/auto-pipeline/stop',{name:'decompose'});
+      toast('已发送停止自动顺序拆解指令');
+    }else{
+      const parts=getPartitions();
+      if(!parts.pending.length){
+        toast('待拆解仓库暂无库存小说',true);
+        return;
+      }
+      await api.post('/auto-pipeline/decompose',{fast_12:fastMode});
+      toast(`已启动自动顺序拆解（${fastMode?'12章快拆':'全书打包通拆'}），将按顺序拆完仓库全部 ${parts.pending.length} 本小说`);
+    }
+    await refresh();
+  }
+
+  async function toggleAutoUpdate(){
+    if(autoState.update_materials?.running){
+      await api.post('/auto-pipeline/stop',{name:'update_materials'});
+      toast('已发送停止自动更新指令');
+    }else{
+      const parts=getPartitions();
+      if(!parts.done.length){
+        toast('拆解仓库暂无已拆解小说可供更新资料',true);
+        return;
+      }
+      await api.post('/auto-pipeline/update-materials',{use_llm:deepExtract});
+      toast(`已启动自动更新资料，将批量同步 ${parts.done.length} 本已拆解小说到知识库`);
+    }
+    await refresh();
+  }
+
   $('#chkFast12',ctx.content).onchange=e=>{fastMode=e.target.checked;updateModeLabels();};
   $('#chkDeepExtract',ctx.content).onchange=e=>{deepExtract=e.target.checked;updateModeLabels();};
   btnPending.onclick=()=>openPopover('pending');
   btnDone.onclick=()=>{detailBookId='';detailData=null;detailSectionKey='';openPopover('done');};
+  btnAutoDecompRail.onclick=e=>busy(e.currentTarget,()=>toggleAutoDecompose());
+  btnAutoUpdateRail.onclick=e=>busy(e.currentTarget,()=>toggleAutoUpdate());
   $('#btnOneClickDecompose',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickDecompose(e.currentTarget));
   $('#btnOneClickExtract',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickExtract(e.currentTarget));
   $('#importBooks',ctx.content).onclick=()=>openImport(refresh);
@@ -664,6 +725,7 @@ export async function render(ctx){
     const data=await api.get('/staging',ctx.signal);
     if(!ctx.alive())return;
     books=data.books||[];
+    autoState=data.auto||{decompose:{running:false},update_materials:{running:false}};
     renderSummaryBar();
     if(openPanel==='pending')renderPendingPopover();
     if(openPanel==='done'){
@@ -674,7 +736,7 @@ export async function render(ctx){
       renderDonePopover();
     }
     const parts=getPartitions();
-    if(parts.running.length>0){
+    if(parts.running.length>0||autoState.decompose?.running||autoState.update_materials?.running){
       timer=setTimeout(poll,2500);
     }
   }
