@@ -196,6 +196,7 @@ def compile_writer_briefing(
             ('function', '本场在章内定位'),
             ('time_and_span', '故事时间与跨度'),
             ('location', '场景地点'),
+            ('spatial_anchor', '空间站位、遮挡与感官感知边界'),
             ('entering_state', '开场承接与转场锚点'),
             ('goal', '本场目标'),
             ('conflict', '核心阻力与冲突'),
@@ -208,6 +209,7 @@ def compile_writer_briefing(
             ('emotional_arc', '本章情绪节奏走向'),
             ('arc_beat', '本章核心人物成长/弧光落点（用旧我对照、更稳/更狠的选择、实打实的新本事或他人态度变化当场演出，禁旁白说教）'),
             ('allowed_disclosure', '允许披露边界'),
+            ('disclosure_order', '信息逐层释放与悬置顺序'),
             ('outcome', '本场候选推进落点'),
             ('target_words_hint', '本章参考字数'),
         ):
@@ -324,6 +326,7 @@ def compile_writer_briefing(
         for field, lbl in (
             ('identity_and_appearance', '身份与外貌'),
             ('public_persona', '外在人设'),
+            ('appellations', '称呼体系与场合落差'),
             ('want', '欲望'),
             ('fear_and_bottom_line', '软肋与底线'),
             ('personality', '性格特点'),
@@ -389,6 +392,7 @@ def compile_writer_briefing(
                     f'背地态度:{rel["true_attitude"]}' if rel.get('true_attitude') else '',
                     f'态度:{rel["attitude"]}' if (rel.get('attitude') and rel.get('attitude') != rel.get('surface_attitude')) else '',
                     f'信任:{rel["trust"]}' if rel.get('trust') else '',
+                    f'实证往事:{rel["shared_history"]}' if rel.get('shared_history') else '',
                     f'对其认知:{rel["knows_about_target"]}' if rel.get('knows_about_target') else '',
                 ]
                 rel_txt = '，'.join(p for p in rel_parts if p)

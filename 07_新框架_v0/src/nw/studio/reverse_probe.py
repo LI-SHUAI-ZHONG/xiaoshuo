@@ -126,6 +126,103 @@ _EXTRA_ALLOWED: dict[str, set[str]] = {
     'scene': {'word_budget', 'chapter_word_budget', 'length_policy', 'visibility', 'creation_reason'},
 }
 
+# Semantic aliases for fields ALREADY supported by our real card schemas / state machine.
+# Prevents LLM reverse-probes from reporting already-implemented capabilities as schema gaps.
+_COVERED_SCHEMA_CONCEPTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
+    'character': (
+        (('appellation', '称呼', '俗称', '绰号', '尊称'), 'character.appellations'),
+        (('relationship_receipt', 'shared_history', '关系往事', '实证往事', '跨代关系', '旧日记录'), 'character.asymmetric_relations[].shared_history + memory_anchor'),
+        (('信息边界', '情报来源', '知情范围', '知情边界', 'knowledge_scope', 'knowledge_boundary', 'info_scope'), 'character.knowledge_scope + pov_facts'),
+        (('未公开', '隐藏身份', '身份真相', 'secret_identity', '真实身份'), 'card.visibility + casting.secret_identity + story_state'),
+        (('态度', '位阶', '认知', 'perceived_tier', 'surface_attitude'), 'character.asymmetric_relations'),
+    ),
+    'chapter': (
+        (('payoff_checkpoint', '回报节点', '兑现节点', '爽点节点'), 'chapter.chapter_payoff + reader_gains + chapter_hook + promise'),
+        (('信息释放顺序', '揭示顺序', 'disclosure_order', 'reveal_order'), 'chapter.disclosure_order'),
+        (('背景变化因果链', '因果链', '前情承接'), 'chapter.inherits_from + plot_beats + world.history'),
+        (('知情边界', '信息边界', 'knowledge_boundary'), 'chapter.knowledge_boundary'),
+        (('空间', '遮挡', '感官', 'spatial_anchor', 'sensory_access'), 'chapter.spatial_anchor + location'),
+    ),
+    'scene': (
+        (('sensory_access', 'spatial_anchor', '感官', '感知上限', '遮挡物', '空间位置', '镜头位置'), 'scene.spatial_anchor + location'),
+        (('悬置边界', '未解释事件', '信息释放顺序', '揭示顺序', 'disclosure_order', 'handoff_and_knowledge_gap'), 'scene.allowed_disclosure + disclosure_order + entering_state'),
+        (('并行焦点', '切换触发', '围观者反馈', '情绪证据', 'emotional_evidence_sequence'), 'scene.plot_beats + emotional_arc + character_initial_moods'),
+    ),
+}
+
+_ANCIENT_OR_XIANXIA_GENRES = frozenset({
+    'GENRE_XIANXIA', 'GENRE_WUXIA', 'GENRE_LISHI', 'GENRE_GUDAI_YANQING',
+    'GENRE_QUANMOU', 'GENRE_GONGTING', 'GENRE_XUANHUAN', 'GENRE_QIHUAN',
+})
+_MODERN_DRIFT_IN_ANCIENT_RE = re.compile(
+    r'(?:外埠船|渡棚|班筹|潮口|炭买少了|收错的油|漏发的工钱|试工名额|退掉的班|票根|那张票|船钱|工时|去程一个戳|外婆|'
+    r'手机|微信|地铁|电梯|写字楼|工位|物业监控|PPT|KPI|打卡|公司前台|空调外机)'
+)
+_GENERIC_SANDBOX_NAMES = frozenset({
+    '甲主角', '乙对手', '丙配角', '主角', '对手', '配角', '长辈', '执事', '来客', '师兄', '师弟', '掌柜', '路人',
+})
+
+
+def _covered_by_existing_schema(kind: str, field_name: str, reason: str = '') -> str:
+    """Return the existing schema capability name if `field_name` is already supported, else ''."""
+    clean_kind = str(kind or 'scene').strip().lower()
+    raw_name = str(field_name or '').strip()
+    if not raw_name:
+        return ''
+    allowed = _allowed_fields_for_kind(clean_kind)
+    if raw_name in allowed:
+        return f'{clean_kind}.{raw_name}'
+    name_low = raw_name.lower()
+    for keywords, covered_by in _COVERED_SCHEMA_CONCEPTS.get(clean_kind, ()):
+        if any(kw.lower() in name_low for kw in keywords):
+            return covered_by
+    probe = f'{raw_name} {reason}'.lower()
+    for keywords, covered_by in _COVERED_SCHEMA_CONCEPTS.get(clean_kind, ()):
+        if any(kw.lower() in probe for kw in keywords):
+            return covered_by
+    return ''
+
+
+def _extract_sandbox_proper_names(blueprint: dict[str, Any]) -> list[str]:
+    """Collect fictional proper names invented in the anonymized blueprint so they never leak into reusable KB cards."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for c in (blueprint.get('character_cards') or ()):
+        if not isinstance(c, dict):
+            continue
+        nm = str(c.get('name') or '').strip()
+        if not nm or nm in _GENERIC_SANDBOX_NAMES or len(nm) < 2 or len(nm) > 5:
+            continue
+        if nm not in seen:
+            seen.add(nm)
+            names.append(nm)
+        # 3-char Chinese names (e.g. 岑小满) frequently appear by 2-char given name (小满) in dialogue!
+        if len(nm) == 3 and re.fullmatch(r'[\u4e00-\u9fff]{3}', nm):
+            short_nm = nm[1:]
+            if short_nm not in seen and short_nm not in _GENERIC_SANDBOX_NAMES:
+                seen.add(short_nm)
+                names.append(short_nm)
+    return names
+
+
+def _detect_reusable_card_pollution(
+    text_blob: str,
+    *,
+    sandbox_names: list[str],
+    genre_ids: list[str],
+) -> str:
+    """Return a non-empty pollution reason if a reusable card leaks synthetic blueprint names or cross-era drift."""
+    blob = str(text_blob or '').strip()
+    if not blob:
+        return ''
+    leaked_names = [nm for nm in sandbox_names if nm in blob]
+    if leaked_names:
+        return f"卡片泄漏了测试蓝图虚构人名（{'、'.join(leaked_names[:3])}），不可直接作为通用素材入库"
+    if any(g in _ANCIENT_OR_XIANXIA_GENRES for g in genre_ids):
+        if m := _MODERN_DRIFT_IN_ANCIENT_RE.search(blob):
+            return f"古风/仙侠题材卡片混入了跨时代/渡口职场串味词「{m.group(0)}」"
+    return ''
+
 
 def _allowed_fields_for_kind(kind: str) -> set[str]:
     return (
@@ -219,8 +316,8 @@ def probe_excerpt_against_gate(
         })
     return {
         'passed': bool(gate_res.get('passed', True)),
-        'voice_base_id': voice_spec.get('base_id', ''),
-        'voice_base_name': voice_spec.get('base_name', ''),
+        'voice_base_id': voice_spec.get('base_voice_id') or voice_spec.get('base_id', ''),
+        'voice_base_name': voice_spec.get('base_voice_name') or voice_spec.get('base_name', ''),
         'triggered_count': len(issues),
         'hard_count': int(gate_res.get('hard_count') or 0),
         'review_required_count': int(gate_res.get('review_required_count') or 0),
@@ -467,14 +564,27 @@ def audit_blueprint_against_client(
     if sc_unsupported:
         schema_gaps.append({'kind': 'scene', 'card': scene_card.get('title', 'scene'), 'unsupported_fields': sc_unsupported})
 
-    # Also capture any extra capabilities the LLM explicitly reported as missing from client cards
+    # Also capture any extra capabilities the LLM explicitly reported as missing from client cards,
+    # filtering out false positives that are ALREADY covered by our real cards.py schema / state machine.
+    covered_extra_fields: list[dict[str, str]] = []
     for extra in (blueprint.get('required_extra_fields') or ())[:6]:
         if isinstance(extra, dict) and extra.get('field_name'):
+            ekind = str(extra.get('card_kind') or 'scene').strip().lower()
+            ename = str(extra['field_name']).strip()
+            ewhy = str(extra.get('why') or '').strip()
+            covered_by = _covered_by_existing_schema(ekind, ename, ewhy)
+            if covered_by:
+                covered_extra_fields.append({
+                    'kind': ekind,
+                    'field_name': ename,
+                    'covered_by': covered_by,
+                })
+                continue
             schema_gaps.append({
-                'kind': str(extra.get('card_kind') or 'scene'),
+                'kind': ekind,
                 'card': 'LLM反推需求',
-                'unsupported_fields': [str(extra['field_name'])],
-                'reason': str(extra.get('why') or ''),
+                'unsupported_fields': [ename],
+                'reason': ewhy,
             })
 
     for sg in schema_gaps:
@@ -588,6 +698,8 @@ def audit_blueprint_against_client(
         ('chapter_hook', '章尾钩子'),
         ('arc_beat', '主角成长弧光落点'),
         ('entering_state', '开场承接与转场锚点'),
+        ('disclosure_order', '信息逐层释放与悬置顺序'),
+        ('spatial_anchor', '空间站位与感知边界'),
     ):
         raw_v = str(clean_scene.get(check_key) or '').strip()
         if raw_v and raw_v[:14] not in compiled_briefing:
@@ -754,6 +866,7 @@ def audit_blueprint_against_client(
 
     return {
         'schema_gaps': schema_gaps,
+        'covered_extra_fields': covered_extra_fields,
         'pov_filter_drops': pov_drops,
         'briefing_drops': briefing_drops,
         'situation_card_ok': sit_card is not None,
@@ -772,24 +885,30 @@ def _llm_reverse_blueprint_messages(excerpt_text: str, genre_ids: list[str], sce
     system = (
         '你是顶级网文总编兼写作系统架构师。只返回一个合法 JSON 对象，不要额外解释。\n'
         '任务：对输入的高质量标杆小说片段进行【逆向反推】——\n'
-        '1. 严格脱敏：严禁照搬原作人名、地名、门派、书名或原句剧情！反推生成的上游测试蓝图必须换用全新虚构代称（如“甲主角/乙对手”或全新原创人名）和同构冲突。\n'
+        '1. 同题材严格脱敏：严禁照搬原作人名、地名、门派、书名或原句剧情！反推生成的上游测试蓝图必须换用全新原创人名与同构冲突，'
+        '且【必须保持与 target_genres 一致的世界观时代与语域】（例如仙侠保持山村/宗门/坊市/腰牌/灵石语境，严禁把古风仙侠改写成现代公司或民国渡口码头！）。\n'
         '2. 深度拆解这段标杆文本为何好看（覆盖开场、语言交锋、情绪内心戏、空间镜头、转场、爽点兑现、剧情信息差、用词呼吸等实际体现的维度）。\n'
-        '3. 反推“为了让 AI 写手写出同等水准，动笔前上游卡片（character_cards / chapter_card / scene_card / pov_facts）必须提供哪些信息”，'
-        '如果标杆片段依赖了某种现有常规字段装不下的前置信息，请列入 required_extra_fields。\n'
-        '4. 提炼 1–3 条脱敏、可直接入库复用的四维技法卡（distilled_techniques）。\n'
+        '3. 反推上游卡片：本客户端当前【已完整支持】以下字段，请优先直接填入，切勿重复上报为缺失：\n'
+        '   - character_cards：id, name, role, visibility(public|holders|author_only), identity_and_appearance, public_persona, appellations(不同圈子称呼与场合落差), want, fear_and_bottom_line, personality, emotional_traits, decision_and_bias, situation, knowledge_scope(知情边界与情报范围), ability_limits, speech_and_habits, memory_anchor, ooc_redline, current_state, current_mood, arc_milestones, asymmetric_relations([{target_id, target_name, perceived_tier, surface_attitude, true_attitude, trust, knows_about_target, shared_history(亲历/听闻实证往事)}])\n'
+        '   - chapter_card：title, pov, characters, goal, inherits_from, time_and_span, location, spatial_anchor(空间站位与遮挡感知边界), core_event, key_choice_and_cost, consequence, chapter_payoff, reader_gains, chapter_hook, knowledge_boundary, disclosure_order(信息逐层释放与悬置顺序), emotional_arc, arc_beat, plot_beats, character_initial_moods\n'
+        '   - scene_card：title, pov, characters, location, spatial_anchor, time_and_span, entering_state, goal, conflict, choice, planned_result, chapter_payoff, reader_gains, chapter_hook, emotional_arc, arc_beat, plot_beats, character_initial_moods, allowed_disclosure, disclosure_order\n'
+        '   - 外加独立模块：pov_facts(fact|suspicion|belief 区分真相与误判)、promise 伏笔卡、fact_ledger 设定与道具台账。\n'
+        '   【严格限制】只有在上述已有字段和模块均无法承载、且属于【跨题材跨书通用】的结构性缺口时，才允许写入 required_extra_fields；'
+        '单场具体道具/单书桥段（如腰牌、供桌暗格、口粮账本等）严禁造字段；无真实缺口必须返回空数组 []。\n'
+        '4. 提炼可跨书复用的技法/图鉴/态度/灵动用词卡时，【严禁在卡片正文或例句中出现本次测试蓝图里虚构的人名】（统一用“主角/执事/长辈/对手/来客/他/她”等泛称），并严格契合 target_genres 语域。\n'
         '返回 JSON 格式：\n'
         '{\n'
         '  "pov": "char_lead",\n'
-        '  "character_cards": [{"id":"char_lead","name":"全新原创名","role":"主角","visibility":"public","want":"...","public_persona":"...","speech_and_habits":"...","memory_anchor":"...","ooc_redline":"...","current_mood":"..."}],\n'
-        '  "chapter_card": {"title":"...","pov":"char_lead","characters":["char_lead","char_other"],"goal":"...","core_event":"...","key_choice_and_cost":"...","consequence":"...","chapter_payoff":"...","chapter_hook":"...","arc_beat":"...","character_initial_moods":{"char_lead":"..."}},\n'
-        '  "scene_card": {"title":"...","pov":"char_lead","characters":["char_lead","char_other"],"location":"...","time_and_span":"...","entering_state":"...","goal":"...","conflict":"...","choice":"...","planned_result":"...","chapter_payoff":"...","chapter_hook":"...","arc_beat":"...","character_initial_moods":{"char_lead":"..."},"allowed_disclosure":"..."},\n'
+        '  "character_cards": [{"id":"char_lead","name":"全新原创名","role":"主角","visibility":"public","appellations":"俗称/同门称呼与反应","want":"...","public_persona":"...","knowledge_scope":"...","speech_and_habits":"...","memory_anchor":"...","ooc_redline":"...","current_mood":"...","asymmetric_relations":[{"target_id":"char_other","target_name":"...","perceived_tier":"...","surface_attitude":"...","true_attitude":"...","trust":"...","knows_about_target":"...","shared_history":"..."}]}],\n'
+        '  "chapter_card": {"title":"...","pov":"char_lead","characters":["char_lead","char_other"],"goal":"...","core_event":"...","key_choice_and_cost":"...","consequence":"...","chapter_payoff":"...","reader_gains":"...","chapter_hook":"...","arc_beat":"...","disclosure_order":"...","spatial_anchor":"...","character_initial_moods":{"char_lead":"..."}},\n'
+        '  "scene_card": {"title":"...","pov":"char_lead","characters":["char_lead","char_other"],"location":"...","spatial_anchor":"...","time_and_span":"...","entering_state":"...","goal":"...","conflict":"...","choice":"...","planned_result":"...","chapter_payoff":"...","reader_gains":"...","chapter_hook":"...","arc_beat":"...","character_initial_moods":{"char_lead":"..."},"allowed_disclosure":"...","disclosure_order":"..."},\n'
         '  "pov_facts": [{"holder":"char_lead","entity_id":"char_other","predicate":"...","value":"...","claim":"fact | suspicion | belief"}],\n'
-        '  "required_extra_fields": [{"card_kind":"character | chapter | scene","field_name":"字段名","why":"为何标杆片段强依赖此信息"}],\n'
+        '  "required_extra_fields": [],\n'
         '  "craft_breakdown": [{"dimension":"opening_hook|verbal_duel|inner_monologue_shift|spatial_camera|transition_craft|payoff_chain|plot_turn_design|diction_cadence","why_it_works":"标杆片段高明之处（<=120字）"}],\n'
-        '  "distilled_techniques": [{"title":"技法名（<=30字，无原作名）","craft_dimension":"8维之一","scene_slot":"场景槽位","target_steps":["draft_chapter"],"usage_mode":"write_technique|hard_guardrail|review_check","pattern_text":"可执行写法（<=180字）","boundary_text":"适用与禁用边界（<=100字）"}],\n'
+        '  "distilled_techniques": [{"title":"技法名（<=30字，无任何具体人名）","craft_dimension":"8维之一","scene_slot":"场景槽位","target_steps":["draft_chapter"],"usage_mode":"write_technique|hard_guardrail|review_check","pattern_text":"可执行写法（<=180字，无具体人名）","boundary_text":"适用与禁用边界（<=100字）"}],\n'
         '  "atlas_archetypes": [{"role_function":"protagonist|low_tier_antagonist|core_antagonist|key_ally|power_broker|authority_figure","title":"脱敏生态位原型名","self_tier":"自身位阶","gender_profile":"性别/气质","vs_superior":"对上位表里态度","vs_peer":"对平级表里态度","vs_subordinate":"对下位表里态度","leverage_root":"态度依仗根源","shift_trigger_and_action":"态度反转动作","relation_chain_hint":"关系链参考"}],\n'
-        '  "attitude_expressions": [{"lineage":"cold_pressure|probing_game|deference_pressure|affinity_tension|attitude_shift","name":"分题材态度写法名","trigger_cognition":"主观认知触发条件","perceived_tier_scope":"适用眼中位阶","keywords":["关键词1","关键词2"],"dialogue_channel":"语言写法","action_channel":"细小动作与物件距离","behavior_channel":"行为写法","inner_channel":"真实内心与破绽"}],\n'
-        '  "expression_contrasts": [{"category":"persona_register|scene_rendering|dialogue_craft|action_precision|twist_surprise|emotion_evocation|inner_vs_outer","title":"灵动用词手法名","persona_tags":["适用身份/性别"],"before_ai":"常见平庸AI写法","after_craft":"脱敏灵动巧妙写法（禁抄原句）","why_better":"为何更好"}]\n'
+        '  "attitude_expressions": [{"lineage":"cold_pressure|probing_game|deference_pressure|affinity_tension|attitude_shift","name":"分题材态度写法名","trigger_cognition":"主观认知触发条件","perceived_tier_scope":"适用眼中位阶","keywords":["关键词1","关键词2"],"dialogue_channel":"语言写法（无具体人名）","action_channel":"细小动作与物件距离","behavior_channel":"行为写法","inner_channel":"真实内心与破绽"}],\n'
+        '  "expression_contrasts": [{"category":"persona_register|scene_rendering|dialogue_craft|action_precision|twist_surprise|emotion_evocation|inner_vs_outer","title":"灵动用词手法名","persona_tags":["适用身份/性别"],"before_ai":"常见平庸AI写法（无具体人名）","after_craft":"脱敏灵动巧妙写法（禁抄原句、无蓝图人名、契合题材语域）","why_better":"为何更好"}]\n'
         '}'
     )
     user = {
@@ -922,12 +1041,24 @@ def run_reverse_probe(
     all_gaps.extend(gate_audit.get('false_positive_gaps') or ())
     all_gaps.extend(plumbing.get('gaps') or ())
 
+    sandbox_names = _extract_sandbox_proper_names(blueprint)
+    filtered_polluted_cards: list[dict[str, str]] = []
+
+    def _is_polluted(kind: str, label: str, blob: str) -> bool:
+        reason = _detect_reusable_card_pollution(blob, sandbox_names=sandbox_names, genre_ids=norm_genres)
+        if reason:
+            filtered_polluted_cards.append({'kind': kind, 'title': str(label or '')[:60], 'reason': reason})
+            return True
+        return False
+
     # Attach any LLM-distilled techniques from reverse blueprint as promotable KB cards.
     # (In heuristic_0token mode, distilled techniques are already exposed in `blueprint['distilled_techniques']`
     # and `plumbing_audit['replicability_audit']['extracted_techniques']`, and attached to missing-pillar gaps.)
     if blueprint.get('source') == 'llm_reverse':
         for tech in (blueprint.get('distilled_techniques') or ())[:4]:
             if not isinstance(tech, dict) or not str(tech.get('pattern_text') or '').strip():
+                continue
+            if _is_polluted('technique', str(tech.get('title') or ''), f"{tech.get('title', '')} {tech.get('pattern_text', '')}"):
                 continue
             dim = str(tech.get('craft_dimension') or '')
             if dim not in MICRO_CRAFT_MAP:
@@ -960,6 +1091,12 @@ def run_reverse_probe(
         for att in (raw_list or ())[:4]:
             if not isinstance(att, dict) or not str(att.get('name') or '').strip():
                 continue
+            att_blob = ' '.join(
+                str(att.get(k) or '')
+                for k in ('name', 'trigger_cognition', 'dialogue_channel', 'action_channel', 'behavior_channel', 'inner_channel')
+            )
+            if _is_polluted('attitude', str(att.get('name') or ''), att_blob):
+                continue
             lin = str(att.get('lineage') or 'probing_game')
             if lin not in ATTITUDE_LINEAGE_MAP:
                 lin = 'probing_game'
@@ -981,6 +1118,12 @@ def run_reverse_probe(
     for ae in (blueprint.get('atlas_archetypes') or ())[:3]:
         if not isinstance(ae, dict) or not str(ae.get('title') or '').strip():
             continue
+        ae_blob = ' '.join(
+            str(ae.get(k) or '')
+            for k in ('title', 'leverage_root', 'shift_trigger_and_action', 'vs_superior', 'vs_peer', 'vs_subordinate')
+        )
+        if _is_polluted('atlas', str(ae.get('title') or ''), ae_blob):
+            continue
         rf = str(ae.get('role_function') or 'key_ally')
         if rf not in ROLE_FUNCTION_MAP:
             rf = 'key_ally'
@@ -1001,6 +1144,9 @@ def run_reverse_probe(
     _append_attitude_gaps(blueprint.get('attitude_expressions'))
     for ec in (blueprint.get('expression_contrasts') or ())[:4]:
         if not isinstance(ec, dict) or not ec.get('before_ai') or not ec.get('after_craft'):
+            continue
+        ec_blob = f"{ec.get('title', '')} {ec.get('before_ai', '')} {ec.get('after_craft', '')} {ec.get('why_better', '')}"
+        if _is_polluted('expression', str(ec.get('title') or ''), ec_blob):
             continue
         cat = str(ec.get('category') or 'dialogue_craft')
         if cat not in EXPRESSION_CATEGORY_MAP:
@@ -1039,8 +1185,15 @@ def run_reverse_probe(
             {'role': 'system', 'content': '\n\n'.join(sys_parts)},
             {'role': 'user', 'content': plumbing['compiled_writer_briefing']},
         ]
-        rep_res = provider.generate(rep_msgs, **(params or {}))
+        rep_params = dict(params or {})
+        if model and 'model' not in rep_params and getattr(provider, 'name', '') != 'fake':
+            rep_params['model'] = model
+        rep_res = provider.generate(rep_msgs, **rep_params)
         replication_draft = str(getattr(rep_res, 'text', '') or '').strip()
+        if not replication_draft:
+            comparison = {
+                'replication_error': f"沙盒复刻调用未返回有效正文（finish_reason={getattr(rep_res, 'finish_reason', 'unknown')}）",
+            }
 
         if replication_draft:
             judge_msgs = _llm_judge_messages(raw_text, replication_draft, norm_genres, slot, plumbing)
@@ -1077,6 +1230,9 @@ def run_reverse_probe(
                 for ec in (judge_raw.get('expression_contrasts') or ())[:5]:
                     if not isinstance(ec, dict) or not ec.get('before_ai') or not ec.get('after_craft'):
                         continue
+                    ec_blob = f"{ec.get('title', '')} {ec.get('before_ai', '')} {ec.get('after_craft', '')} {ec.get('why_better', '')}"
+                    if _is_polluted('judge_expression', str(ec.get('title') or ''), ec_blob):
+                        continue
                     cat = str(ec.get('category') or 'dialogue_craft')
                     if cat not in EXPRESSION_CATEGORY_MAP:
                         cat = 'dialogue_craft'
@@ -1101,6 +1257,8 @@ def run_reverse_probe(
                         },
                     })
                 _append_attitude_gaps(judge_raw.get('attitude_expressions'))
+
+    plumbing['filtered_polluted_cards'] = filtered_polluted_cards
 
     # Deduplicate gaps by (bucket, title)
     dedup_gaps: list[dict[str, Any]] = []

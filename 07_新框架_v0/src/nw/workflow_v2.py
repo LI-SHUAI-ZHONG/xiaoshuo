@@ -725,8 +725,9 @@ STORY_CARDS_PROMPT = (
     '世界卡聚焦会影响选择的制度、地点、资源、权限和代价。'
     '人物卡写会影响剧情的动机、处境、说话腔调与处事习惯、底线和变化可能。'
     '把关系和知情范围写在对应人物卡上。写清谁知道、谁不知道、谁误以为知道，以及信息可能怎样传递。'
-    '每条关系（asymmetric_relations）须从发出态度者自身认知出发写清：target_id/target_name、perceived_tier（我眼中的对方位阶，如“视对方低于自己/平级/高于自己”——主角客观实力会变，位阶完全取决于旁人当下的主观认知）、surface_attitude（表面态度）、true_attitude（背地真实态度）与 knows_about_target（他以为自己知道的对方底细）。'
+    '每条关系（asymmetric_relations）须从发出态度者自身认知出发写清：target_id/target_name、perceived_tier（我眼中的对方位阶，如“视对方低于自己/平级/高于自己”——主角客观实力会变，位阶完全取决于旁人当下的主观认知）、surface_attitude（表面态度）、true_attitude（背地真实态度）、knows_about_target（他以为自己知道的对方底细）以及可选 shared_history（支撑这份信任或戒心的具体亲历/听闻往事）。'
     '为主要角色补齐可公开观察的辨识锚点与一致性底线：'
+    'appellations（不同人群/场合对此人的称呼体系、俗称与改口落差，如小名/官称/尊称及本人反应，可选）、'
     'speech_and_habits（独有的说话腔调/用词节奏与遇事本能习惯，删掉名字也能分清谁在说话，不靠硬造口头禅）、'
     'memory_anchor（自然融进言行决策的外在/内在反差或过目不忘的真实细节）、'
     'ooc_redline（一致性红线：此人绝不会怎么说话、绝不会做什么）及 public_persona（公开面具），避免把配角可观察特征全塞进 text。'
@@ -824,7 +825,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+        for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance', 'public_persona', 'appellations', 'fear_and_bottom_line',
                     'world_binding', 'story_function',
                     'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
@@ -853,6 +854,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                         **({'true_attitude': _nonempty(r.get('true_attitude'))} if _nonempty(r.get('true_attitude')) else {}),
                         'attitude': _nonempty(r.get('attitude'), r.get('surface_attitude')),
                         'trust': _nonempty(r.get('trust')),
+                        **({'shared_history': _nonempty(r.get('shared_history'))} if _nonempty(r.get('shared_history')) else {}),
                         'knows_about_target': _nonempty(r.get('knows_about_target')),
                         'updated_at_chapter': 0,
                     })
@@ -1045,7 +1047,7 @@ CHAPTER_CARD_PROMPT = (
     '同时写清本章爽点/看点（chapter_payoff：具体让读者代入主角后爽到、解气、反转或实利落袋的落点，须由主角凭自身眼界、筹码或付出代价挣得，绝不靠反派降智或配角代打）、章尾钩子（chapter_hook），'
     '当本章推进主角或核心人物的成长、认知升级或身份抬升时写清 arc_beat（本章可见的成长/弧光落点，注明具体比从前长进在何处、通过何种局面或他人态度变化体现），'
     '以及主要出场人物在本章开场时的初始心情与心绪状态（character_initial_moods，对象映射 {"人物ID或姓名":"承接前文后的入场心情、戒备/烦躁/期待等心绪与当下认知执念"}，需衔接人物卡里的最新心情状态）。'
-    '按剧情需要交代时间、地点、伏笔、权限、信息差和章末去向。动作和对白让正文写手现场组织。'
+    '按剧情需要交代时间、地点、伏笔、权限、信息差和章末去向；若本章有悬念逐层揭示或反转可附 disclosure_order（信息释放与悬置顺序），若强依赖空间遮挡/近远感官边界可附 spatial_anchor（空间站位与感知边界）。动作和对白让正文写手现场组织。'
     '以 JSON 对象交付，可直接用 {"title":"章名","pov":"已有的人物卡 ID 或姓名","text":"本章安排","chapter_payoff":"主角亲手挣得的本章爽点落点","arc_beat":"本章可见成长/弧光落点（可选）","chapter_hook":"章尾钩子","character_initial_moods":{"人物ID":"入场心情"}}。'
     '视角必须能对应一张人物卡。本章确有同一视角下的时间或空间转场时，可用 scene_splits 文本列表交代各场新时空与推进（单场直推则无需拆场）。'
     '故事确实需要新增人物或世界规则时，可附 new_character_cards 或 new_world_cards，并沿用短设定卡的写法。'
@@ -1302,7 +1304,7 @@ def run_chapter_card(
     for cid, c in new_cast:
         cbody = {'name': _nonempty(c['name']), 'visibility': 'public', 'updated_at_chapter': ch_idx}
         for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance',
-                    'public_persona', 'fear_and_bottom_line', 'decision_and_bias', 'moral_stance', 'physical_state',
+                    'public_persona', 'appellations', 'fear_and_bottom_line', 'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'world_binding', 'story_function',
                     'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits', 'memory_anchor', 'ooc_redline',
                     'arc_start', 'arc_direction', 'current_state', 'current_mood', 'voice'):
@@ -1347,8 +1349,8 @@ def run_chapter_card(
         'visibility': 'public',
         'updated_at_chapter': ch_idx,
     }
-    for opt in ('text', 'consequence', 'inherits_from', 'time_and_span', 'location', 'core_event', 'chapter_synopsis',
-                'key_choice_and_cost', 'emotional_arc', 'arc_beat', 'chapter_payoff', 'knowledge_boundary',
+    for opt in ('text', 'consequence', 'inherits_from', 'time_and_span', 'location', 'spatial_anchor', 'core_event', 'chapter_synopsis',
+                'key_choice_and_cost', 'emotional_arc', 'arc_beat', 'chapter_payoff', 'knowledge_boundary', 'disclosure_order',
                 'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes'):
         if _nonempty(parsed.get(opt)):
             ch_body[opt] = _nonempty(parsed.get(opt))
@@ -1405,6 +1407,10 @@ def run_chapter_card(
             sc_body['time_and_span'] = ch_body['time_and_span']
         if ch_body.get('location'):
             sc_body['location'] = ch_body['location']
+        if ch_body.get('spatial_anchor'):
+            sc_body['spatial_anchor'] = ch_body['spatial_anchor']
+        if ch_body.get('disclosure_order'):
+            sc_body['disclosure_order'] = ch_body['disclosure_order']
         synopsis = ch_body.get('chapter_synopsis') or ch_body.get('text')
         if synopsis and synopsis != sc_body['goal']:
             sc_body['chapter_synopsis'] = synopsis

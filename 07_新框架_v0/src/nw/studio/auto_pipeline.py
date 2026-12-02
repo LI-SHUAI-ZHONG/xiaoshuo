@@ -260,16 +260,18 @@ def classify_gap_bucket(gap: dict[str, Any]) -> str:
     explicit_bucket = str(gap.get('bucket') or '').strip().lower()
     if explicit_bucket in ISSUE_BUCKET_MAP:
         return explicit_bucket
+    if explicit_bucket == 'schema_or_plumbing_gap':
+        return 'pipeline_gap'
     kind = str(gap.get('kind') or explicit_bucket).lower()
     text = f"{gap.get('title', '')} {gap.get('detail', '')} {gap.get('fix_hint', '')} {gap.get('suggested_fix', '')}".lower()
+    if kind in ('gate_false_positive', 'gate_over_strict') or any(k in text for k in ('门禁', '误杀', '误伤', '机检', 'pre_review', 'pre_', 'gate', '拦截')):
+        return 'gate_false_positive'
+    if kind in ('schema_or_plumbing_gap', 'plumbing_missing', 'context_missing', 'field_missing', 'client_plumbing') or any(k in text for k in ('漏送', '未注入', '缺字段', '缺少反推所需字段', '卡片缺少', '管线', 'plumbing', 'context')):
+        return 'pipeline_gap'
     if gap.get('promotable_attitude') or gap.get('promotable_atlas') or any(k in text for k in ('态度', '人设', '原型', '位阶', '微动作', '人物张力', 'attitude', 'atlas')):
         return 'attitude_character_flat'
     if gap.get('promotable_expression') or any(k in text for k in ('用词', '灵动', 'ai味', '套话', '平淡', '文风', '对白', '感官', 'expression', 'voice')):
         return 'prose_flatness'
-    if kind in ('gate_false_positive', 'gate_over_strict') or any(k in text for k in ('门禁', '误杀', '误伤', '机检', 'pre_review', 'pre_', 'gate', '拦截')):
-        return 'gate_false_positive'
-    if kind in ('plumbing_missing', 'context_missing', 'field_missing', 'client_plumbing') or any(k in text for k in ('漏送', '未注入', '缺字段', '管线', 'plumbing', 'context')):
-        return 'pipeline_gap'
     if any(k in text for k in ('pov', '视角', '越界', '逻辑', '因果', '漏洞', '信息差', '锚点')):
         return 'logic_pov_drift'
     return 'pacing_hook_weak'
@@ -539,15 +541,23 @@ def _run_shadow_regression_sandbox(conn: sqlite3.Connection, cluster: dict[str, 
     if not c2_ok:
         passed_all = False
 
-    # Check 3: Cross-Genre Firewall & Scope Isolation Check
+    # Check 3: Cross-Genre Firewall, Register Consistency & Scope Isolation Check
+    from nw.studio.reverse_probe import _detect_reusable_card_pollution
     is_local_asset = layer in ('attitude_card', 'expression_card', 'technique_card', 'atlas_entry')
-    firewall_ok = (not is_local_asset) or bool(genre_tags) or layer == 'expression_card'
+    payload_blob = ' '.join(
+        str(payload.get(k) or '')
+        for k in ('title', 'name', 'pattern_text', 'before_ai', 'after_craft', 'dialogue_channel', 'action_channel', 'leverage_root', 'shift_trigger_and_action')
+    )
+    drift_err = _detect_reusable_card_pollution(payload_blob, sandbox_names=[], genre_ids=genre_tags) if is_local_asset else ''
+    firewall_ok = ((not is_local_asset) or bool(genre_tags) or layer == 'expression_card') and not drift_err
     checks.append({
         'name': '跨题材防火墙与局部作用域校验',
         'passed': firewall_ok,
         'detail': (
-            f"严格限定题材范围（{', '.join(genre_tags)}）与局部槽位，不污染其他题材" if genre_tags
-            else ('仅作用于非破坏性诊断建议或通用用词正反对照' if firewall_ok else '缺少题材隔离标签，禁止作为全局规则入库')
+            f'拦截跨语域/串味污染：{drift_err}' if drift_err else (
+                f"严格限定题材范围（{', '.join(genre_tags)}）与局部槽位，不污染其他题材" if genre_tags
+                else ('仅作用于非破坏性诊断建议或通用用词正反对照' if firewall_ok else '缺少题材隔离标签，禁止作为全局规则入库')
+            )
         ),
     })
     if not firewall_ok:
@@ -751,6 +761,137 @@ def list_reverse_issue_warehouse(conn: sqlite3.Connection) -> dict[str, Any]:
         'verified_total': sum(1 for c in clusters if c['status'] == 'verified_fix'),
         'applied_total': sum(1 for c in clusters if c['status'] == 'applied'),
         'blocked_total': sum(1 for c in clusters if c['status'] == 'conflict_blocked'),
+    }
+
+
+_SINGLE_SCENE_OVERFIT_PATTERNS: tuple[str, ...] = (
+    '身份凭证及核验反应',
+    'survival_ledger',
+    '攻防结果的可见性与伤害边界',
+    '并行焦点与切换触发',
+    '藏匿线索的镜头位置',
+    '围观者反馈曲线',
+    'emotional_evidence_sequence',
+)
+
+
+def audit_and_clean_reverse_warehouse(conn: sqlite3.Connection, *, dry_run: bool = False) -> dict[str, Any]:
+    """Re-verify every cluster in `reverse_issue_clusters` against current code, real gates,
+    real card schemas, and anti-pollution rules, removing resolved/false-positive/polluted noise.
+    """
+    from nw.studio.reverse_probe import (
+        _covered_by_existing_schema,
+        _detect_reusable_card_pollution,
+        _extract_sandbox_proper_names,
+        probe_excerpt_against_gate,
+    )
+
+    ensure_auto_pipeline_tables(conn)
+    rows = conn.execute('SELECT * FROM reverse_issue_clusters ORDER BY id').fetchall()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    report_cache: dict[str, dict[str, Any]] = {}
+    if 'reverse_gap_reports' in tables:
+        for rr in conn.execute('SELECT id, excerpt_text, blueprint_json, genre_ids_json FROM reverse_gap_reports').fetchall():
+            report_cache[rr['id']] = {
+                'excerpt_text': rr['excerpt_text'] or '',
+                'blueprint': json.loads(rr['blueprint_json'] or '{}'),
+                'genre_ids': json.loads(rr['genre_ids_json'] or '[]'),
+            }
+
+    removed_gate_resolved: list[dict[str, str]] = []
+    removed_schema_covered: list[dict[str, str]] = []
+    removed_schema_overfit: list[dict[str, str]] = []
+    removed_polluted_cards: list[dict[str, str]] = []
+    reclassified: list[dict[str, str]] = []
+    kept: list[dict[str, str]] = []
+
+    schema_title_re = re.compile(r'^(character|chapter|scene)\s*卡片缺少反推所需字段：(.+)$')
+
+    for row in rows:
+        cl = _cluster_row_to_dict(row)
+        cid = cl['id']
+        raw_gaps = cl['raw_gaps'] or []
+        g0 = raw_gaps[0] if raw_gaps and isinstance(raw_gaps[0], dict) else {}
+        raw_bkt = str(g0.get('bucket') or '')
+        gtags = list(cl['genre_tags'] or ())
+        rids = list(cl['report_ids'] or ())
+
+        # Collect linked sandbox names & excerpts from source reports
+        sandbox_names: list[str] = []
+        linked_excerpts: list[str] = []
+        for rid in rids:
+            rep_info = report_cache.get(rid)
+            if not rep_info:
+                continue
+            if rep_info['excerpt_text']:
+                linked_excerpts.append(rep_info['excerpt_text'])
+            for nm in _extract_sandbox_proper_names(rep_info['blueprint']):
+                if nm not in sandbox_names:
+                    sandbox_names.append(nm)
+
+        # 1. Re-verify gate_false_positive against current REAL pre_review_gate
+        if cl['bucket'] == 'gate_false_positive' or raw_bkt == 'gate_false_positive':
+            code = str(g0.get('code') or '')
+            if not code:
+                m_code = re.search(r'(PRE_[A-Z0-9_]+)', cl['title'])
+                code = m_code.group(1) if m_code else ''
+            if linked_excerpts and code:
+                still_triggers = False
+                for ex_txt in linked_excerpts:
+                    ga = probe_excerpt_against_gate(ex_txt, gtags)
+                    if any(i.get('code') == code for i in (ga.get('issues') or ())):
+                        still_triggers = True
+                        break
+                if not still_triggers:
+                    removed_gate_resolved.append({'id': cid, 'title': cl['title'], 'reason': f'规则 {code} 经语体校准后已不再误伤原标杆片段'})
+                    if not dry_run:
+                        conn.execute('DELETE FROM reverse_issue_clusters WHERE id=?', (cid,))
+                    continue
+
+        # 2. Re-verify schema_or_plumbing_gap against real cards.py + single-scene overfit list
+        m_schema = schema_title_re.match(cl['title'].strip())
+        if raw_bkt == 'schema_or_plumbing_gap' or m_schema:
+            card_kind = m_schema.group(1) if m_schema else 'scene'
+            field_name = m_schema.group(2).strip() if m_schema else cl['title']
+            covered_by = _covered_by_existing_schema(card_kind, field_name, cl['description'])
+            if covered_by:
+                removed_schema_covered.append({'id': cid, 'title': cl['title'], 'reason': f'已由现有真实结构覆盖：{covered_by}'})
+                if not dry_run:
+                    conn.execute('DELETE FROM reverse_issue_clusters WHERE id=?', (cid,))
+                continue
+            if any(pat.lower() in f'{field_name} {cl["title"]}'.lower() for pat in _SINGLE_SCENE_OVERFIT_PATTERNS):
+                removed_schema_overfit.append({'id': cid, 'title': cl['title'], 'reason': '属单场特化桥段/道具过拟合，不应污染通用卡片 Schema'})
+                if not dry_run:
+                    conn.execute('DELETE FROM reverse_issue_clusters WHERE id=?', (cid,))
+                continue
+            # Genuine remaining schema gap: ensure it lives in pipeline_gap!
+            if cl['bucket'] != 'pipeline_gap':
+                reclassified.append({'id': cid, 'title': cl['title'], 'from': cl['bucket'], 'to': 'pipeline_gap'})
+                if not dry_run:
+                    conn.execute("UPDATE reverse_issue_clusters SET bucket='pipeline_gap', updated_at=? WHERE id=?", (timestamp(), cid))
+            kept.append({'id': cid, 'bucket': 'pipeline_gap', 'title': cl['title']})
+            continue
+
+        # 3. Check reusable craft/atlas/attitude/expression candidates for synthetic name or cross-era drift
+        blob = f"{cl['title']} {cl['description']} {json.dumps(raw_gaps, ensure_ascii=False)}"
+        poll_reason = _detect_reusable_card_pollution(blob, sandbox_names=sandbox_names, genre_ids=gtags)
+        if poll_reason:
+            removed_polluted_cards.append({'id': cid, 'title': cl['title'], 'reason': poll_reason})
+            if not dry_run:
+                conn.execute('DELETE FROM reverse_issue_clusters WHERE id=?', (cid,))
+            continue
+
+        kept.append({'id': cid, 'bucket': cl['bucket'], 'title': cl['title']})
+
+    return {
+        'total_before': len(rows),
+        'total_after': len(kept),
+        'removed_gate_resolved': removed_gate_resolved,
+        'removed_schema_covered': removed_schema_covered,
+        'removed_schema_overfit': removed_schema_overfit,
+        'removed_polluted_cards': removed_polluted_cards,
+        'reclassified': reclassified,
+        'kept_count': len(kept),
     }
 
 
@@ -1022,11 +1163,13 @@ class AutoPipelineManager:
                 prov = provider
                 mdl = model
                 prm = params
+                use_llm_eff = False
                 if use_llm and prov is None:
                     try:
                         cfg, prov = service._corpus_runtime()
                         mdl = getattr(cfg, 'model', '')
                         prm = dict(getattr(cfg, 'params', {}) or {})
+                        use_llm_eff = bool(prov is not None)
                     except Exception as exc:
                         self._log('reverse', f'未配置真实 AI，自动回退为 0-Token 极速反推：{exc}')
                         prov = None

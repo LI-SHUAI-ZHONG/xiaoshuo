@@ -135,6 +135,7 @@ def build_situation_card(
         ('boundaries', 'bottom_line'),
         ('speech_and_habits', 'voice'),
         ('voice', 'voice'),
+        ('appellations', 'appellations'),
         ('memory_anchor', 'memory_anchor'),
         ('ooc_redline', 'ooc_redline'),
     ):
@@ -160,6 +161,8 @@ def build_situation_card(
         voice_val = body.get('speech_and_habits') or body.get('voice')
         if voice_val:
             entry['voice'] = _clip(voice_val, 80)
+        if body.get('appellations'):
+            entry['appellations'] = _clip(body['appellations'], 80)
         if body.get('memory_anchor'):
             entry['memory_anchor'] = _clip(body['memory_anchor'], 90)
         if body.get('ooc_redline'):
@@ -207,10 +210,11 @@ def build_situation_card(
             '重点展开本场最抓人的核心交锋/转变，钱物去向与能力禁区由后台记账、不在正文清点。'
         ),
     }
-    if scene_body.get('location') or scene_body.get('time_and_span') or scene_body.get('story_time'):
+    if scene_body.get('location') or scene_body.get('spatial_anchor') or scene_body.get('time_and_span') or scene_body.get('story_time'):
         card['setting'] = {
             **({'time_and_span': _clip(scene_body['time_and_span'], 100)} if scene_body.get('time_and_span') else {}),
             **({'location': _clip(scene_body['location'], 80)} if scene_body.get('location') else {}),
+            **({'spatial_anchor': _clip(scene_body['spatial_anchor'], 140)} if scene_body.get('spatial_anchor') else {}),
             **({'story_time': str(scene_body['story_time'])} if scene_body.get('story_time') is not None else {}),
         }
     if scene_body.get('entering_state'):
@@ -221,6 +225,8 @@ def build_situation_card(
         card['chapter_hook'] = _clip(scene_body['chapter_hook'], 160)
     if scene_body.get('allowed_disclosure'):
         card['allowed_disclosure'] = _clip(scene_body['allowed_disclosure'], 180)
+    if scene_body.get('disclosure_order'):
+        card['disclosure_order'] = _clip(scene_body['disclosure_order'], 180)
     if known_items:
         card['pov_known'] = known_items[:8]
     if belief_items:

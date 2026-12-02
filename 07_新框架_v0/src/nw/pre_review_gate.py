@@ -116,6 +116,13 @@ _CAUSAL_THOUGHT_SENT_RE = re.compile(
 _COLLOQUIAL_CONNECTIVE_RE = re.compile(
     r'(?:因为|所以|省得|免得|索性|偏偏|反正|好在|幸好|倒是|倒也|干脆|罢了|横竖|左右|本就|原是|却说|偏生|不料|谁知|却是|不过|只是|毕竟|显然|居然|竟然|旋即|于是|可如今|哪知|哪曾想|难怪|多半|想必|其实|终究|总归|只得|只怕)'
 )
+_CLASSICAL_FLOW_CONNECTIVE_RE = re.compile(
+    r'(?:便|随即|当下|此时|只见|哪料|原来|正要|刚要|连忙|急忙|顿时|不由|顺势|却也|哪肯|岂料|只顾|方才|这才|一面|一边)'
+)
+_CLASSICAL_OR_LAYERED_REGISTERS = frozenset({'semi_classical', 'atmospheric_poetic', 'hard_documentary'})
+_CLASSICAL_OR_LAYERED_VOICES = frozenset({
+    'VOICE_CLASSICAL_EDGE', 'VOICE_STRATEGIC_GROUP', 'VOICE_EPIC_ATMOSPHERE', 'VOICE_HARD_REALISM',
+})
 
 # Knob-triggered extra checks
 _MODERN_SLANG_RE = re.compile(
@@ -587,6 +594,8 @@ def _scan_empirical_ai_patterns(
     narration_text: str,
     stats: dict[str, Any],
     issues: list[dict[str, Any]],
+    *,
+    voice_spec: dict[str, Any] | None = None,
 ) -> None:
     """150k-chapter empirically calibrated AI-rhetoric and micro-action checks (Fusion I)."""
     if not raw_text:
@@ -745,14 +754,39 @@ def _scan_empirical_ai_patterns(
             tier='advisory',
         ))
 
-    if stats['chars'] >= 400 and stats['colloquial_connective_per_1k'] <= 5.5 and stats['narration_sentence_median'] >= 28.0:
-        issues.append(_issue(
-            'PRE_DRY_NARRATION', 'voice_balance', 'warning',
-            f'叙述偏干硬（口语连接词 {stats["colloquial_connective_per_1k"]:.1f}/千字，纯叙述中位句长 {stats["narration_sentence_median"]:.0f} 字，人类手机端常模约 23 字）。',
-            fix_hint='补入自然的人物内心因果算账（因为/所以/省得/免得/索性/偏偏）并拉短过长说明句。',
-            overridable=True,
-            tier='advisory',
-        ))
+    is_classical_or_layered = False
+    if isinstance(voice_spec, dict):
+        knobs = voice_spec.get('knobs') if isinstance(voice_spec.get('knobs'), dict) else {}
+        reg = str(knobs.get('register') or '').strip()
+        cad = str(knobs.get('cadence') or '').strip()
+        base_vid = str(voice_spec.get('base_voice_id') or voice_spec.get('base_id') or '').strip()
+        is_classical_or_layered = (
+            reg in _CLASSICAL_OR_LAYERED_REGISTERS
+            or cad == 'measured_layered'
+            or base_vid in _CLASSICAL_OR_LAYERED_VOICES
+        )
+    if stats['chars'] >= 400:
+        eff_connective = float(stats['colloquial_connective_per_1k'])
+        if is_classical_or_layered:
+            narr_clean_len = len(re.sub(r'\s+', '', narration_text))
+            denom = narr_clean_len if narr_clean_len >= 200 else max(1, stats['chars'])
+            classical_hits = len(_CLASSICAL_FLOW_CONNECTIVE_RE.findall(narration_text))
+            eff_connective = round(eff_connective + classical_hits * 1000.0 / max(1, denom), 2)
+            dry_median_limit = 34.0
+            dry_conn_limit = 3.5
+            norm_hint = '古典/厚重语体常模约 26–32 字'
+        else:
+            dry_median_limit = 28.0
+            dry_conn_limit = 5.5
+            norm_hint = '人类手机端常模约 23 字'
+        if eff_connective <= dry_conn_limit and stats['narration_sentence_median'] >= dry_median_limit:
+            issues.append(_issue(
+                'PRE_DRY_NARRATION', 'voice_balance', 'warning',
+                f'叙述偏干硬（衔接词 {eff_connective:.1f}/千字，纯叙述中位句长 {stats["narration_sentence_median"]:.0f} 字，{norm_hint}）。',
+                fix_hint='补入自然的人物内心因果算账（因为/所以/省得/免得/索性/偏偏/便/随即）并拉短过长说明句。',
+                overridable=True,
+                tier='advisory',
+            ))
 
 
 def run_pre_review_gate(
@@ -925,7 +959,7 @@ def run_pre_review_gate(
                     tier='advisory',
                 ))
 
-        _scan_empirical_ai_patterns(stripped, scan_text, narration_text, stats, issues)
+        _scan_empirical_ai_patterns(stripped, scan_text, narration_text, stats, issues, voice_spec=voice_spec)
 
         if 'no_modern_slang' in active_bans:
             if m := _MODERN_SLANG_RE.search(scan_text):

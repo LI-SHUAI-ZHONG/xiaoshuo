@@ -165,6 +165,7 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
     head = f'- 人物「{name}」' + (f'（ID: {cid}' + (f' · {role}' if role else '') + '）' if cid else (f'（{role}）' if role else ''))
     if mode == 'roster':
         fields = (
+            ('appellations', '称呼体系'),
             ('want', '欲望'), ('fear_and_bottom_line', '底线'), ('situation', '处境'),
             ('speech_and_habits', '腔调习惯'), ('memory_anchor', '辨识反差'), ('ooc_redline', 'OOC红线'),
             ('current_state', '当前状态'), ('current_mood', '当前心情'),
@@ -174,6 +175,7 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
     else:
         fields = (
             ('identity_and_appearance', '身份外貌'), ('public_persona', '公开人设'),
+            ('appellations', '称呼体系与场合落差'),
             ('want', '欲望'), ('fear_and_bottom_line', '软肋与底线'), ('personality', '性格'),
             ('emotional_traits', '情绪特点'), ('decision_and_bias', '决策偏差'),
             ('situation', '当前处境'), ('current_state', '当前状态'), ('current_mood', '最新心情/情绪余波'),
@@ -194,12 +196,14 @@ def _render_character_card(card: dict[str, Any], *, mode: str = 'full') -> str:
             tier = _nonempty(r.get('perceived_tier'))
             surf = _nonempty(r.get('surface_attitude') or r.get('attitude'))
             true_att = _nonempty(r.get('true_attitude'))
+            hist = _nonempty(r.get('shared_history'))
             kn = _nonempty(r.get('knows_about_target'))
             if tgt:
                 bits = [x for x in (
                     f"眼中位阶:{tier}" if tier else '',
                     f"表:{surf}" if surf else '',
                     f"里:{true_att}" if true_att else '',
+                    f"实证往事:{hist[:60]}" if hist else '',
                     f"知情:{kn[:60]}" if kn else '',
                 ) if x]
                 rel_strs.append(f"对{tgt}[{'｜'.join(bits) or '关系未注'}]")
@@ -627,6 +631,8 @@ def compile_review_or_revise_briefing(
             ('chapter_payoff', '本章爽点落点'), ('reader_gains', '读者收获'), ('chapter_hook', '章尾追读钩子'),
             ('emotional_arc', '情绪走向'), ('arc_beat', '核心弧光落点'),
             ('allowed_disclosure', '允许披露与知情边界'),
+            ('disclosure_order', '信息逐层释放与悬置顺序'),
+            ('spatial_anchor', '空间站位与感知边界'),
         ):
             if val := _nonempty(scene_data.get(k)):
                 bench_lines.append(f'- {lbl}：{val[:260]}')

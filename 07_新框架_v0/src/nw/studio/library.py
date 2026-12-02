@@ -108,6 +108,7 @@ from nw.studio.character_atlas import (
 from nw.studio.auto_pipeline import (
     AutoPipelineManager as _AutoPipelineManager,
     apply_cluster_fix as _apply_cluster_fix,
+    audit_and_clean_reverse_warehouse as _audit_and_clean_reverse_warehouse,
     enqueue_reverse_book as _enqueue_reverse_book,
     ensure_auto_pipeline_tables as _ensure_auto_pipeline_tables,
     extract_representative_excerpts_for_reverse as _extract_representative_excerpts,
@@ -1595,6 +1596,12 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             wh = _list_reverse_issue_warehouse(conn)
         return {**res, 'warehouse': wh}
 
+    def audit_reverse_warehouse(self, *, dry_run: bool = False) -> dict:
+        with self.connect() as conn:
+            audit = _audit_and_clean_reverse_warehouse(conn, dry_run=dry_run)
+            wh = _list_reverse_issue_warehouse(conn)
+        return {**audit, 'warehouse': wh}
+
     def apply_reverse_cluster_fix(self, cluster_id: str) -> dict:
         with self.connect() as conn:
             res = _apply_cluster_fix(conn, cluster_id)
@@ -1778,6 +1785,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         synced = self.sync_corpus_to_type_kb(active_types) if active_types else []
         books = self.list_staging()['books']
         with self.connect() as conn:
+            wh_audit = _audit_and_clean_reverse_warehouse(conn, dry_run=False)
             wh = _list_reverse_issue_warehouse(conn)
         return {
             'ok': True,
@@ -1788,5 +1796,6 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'decomposed_books': sum(1 for b in books if b.get('has_decomposition')),
             'knowledge_books': sum(1 for b in books if b.get('has_knowledge_extract')),
             'reverse_clusters': int(wh.get('total_clusters') or 0),
+            'reverse_audit_cleaned': int(wh_audit.get('total_before', 0)) - int(wh_audit.get('total_after', 0)),
             'updated_at': timestamp(),
         }
