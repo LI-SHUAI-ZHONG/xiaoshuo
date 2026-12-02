@@ -859,8 +859,21 @@ class AutoPipelineManager:
                                 'auto_approve': True,
                             },
                         }
-                        self._log('decompose', f"开始拆解《{bk['title']}》（{'12章快拆' if fast_12 else '全书打包通拆'}，拆解后自动分析归类）")
-                        job = service.start_corpus_job(bk['id'], req)
+                        job = None
+                        if bk.get('job_status') in ('paused', 'failed') and bk.get('latest_job_id'):
+                            try:
+                                self._log('decompose', f"自动续接《{bk['title']}》上次中断的拆解任务")
+                                job = service.control_corpus_job(bk['id'], bk['latest_job_id'], {'action': 'resume', 'retry_failed': True})
+                            except Exception as resume_exc:
+                                self._log('decompose', f"《{bk['title']}》旧任务无法直接续接（{resume_exc}），自动重置后新开")
+                                try:
+                                    service.control_corpus_job(bk['id'], bk['latest_job_id'], {'action': 'cancel'})
+                                except Exception:
+                                    pass
+                                job = None
+                        if job is None:
+                            self._log('decompose', f"开始拆解《{bk['title']}》（{'12章快拆' if fast_12 else '全书打包通拆'}，拆解后自动分析归类）")
+                            job = service.start_corpus_job(bk['id'], req)
                         # Wait until this book's corpus job finishes
                         while True:
                             cur = service.get_corpus_job(bk['id'], job['id'])
@@ -875,13 +888,19 @@ class AutoPipelineManager:
                                         except Exception:
                                             cleaned = False
                                     self._log('decompose', f"已完成《{bk['title']}》" + ('（已自动清理原书缓存）' if cleaned else ''))
+                                elif cur['status'] == 'paused':
+                                    self._log('decompose', f"已暂停《{bk['title']}》，已完成批次已保留，随时可继续。")
                                 else:
                                     with self._lock:
                                         self._runners['decompose']['failed'] += 1
                                     self._log('decompose', f"《{bk['title']}》未完成（{cur['status']}）：{cur.get('error') or ''}")
                                 break
                             if stop_ev.is_set():
-                                self._log('decompose', f"已暂停队列，等待当前《{bk['title']}》自行结束或手动停止。")
+                                try:
+                                    service.control_corpus_job(bk['id'], job['id'], {'action': 'pause'})
+                                except Exception:
+                                    pass
+                                self._log('decompose', f"已请求暂停自动拆解与《{bk['title']}》当前任务（本批结束后安全停住）。")
                                 break
                             time.sleep(0.5)
                     except Exception as exc:

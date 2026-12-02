@@ -340,6 +340,11 @@ export async function render(ctx){
               <span class="decomp-big-title">一键拆书</span>
               <span class="decomp-big-sub" id="decomposeModeSub">全书打包通拆 · 100% 章节</span>
             </button>
+            <div class="row wrap" id="decompCtrlBar" style="gap:6px;justify-content:center;margin-top:4px">
+              <button type="button" class="button" id="btnDecompStart" style="padding:5px 12px;font-size:12px">▶ 开始拆解</button>
+              <button type="button" class="secondary" id="btnDecompPause" style="padding:5px 12px;font-size:12px" disabled>⏸ 暂停</button>
+              <button type="button" class="ghost" id="btnDecompCancel" style="padding:5px 10px;font-size:12px" hidden title="取消当前暂停/异常任务并重置，可重新开始">↺ 重置</button>
+            </div>
             <label class="decomp-option-toggle" title="勾选后仅抽样 12 章快速精拆；不勾选则自动通拆全书所有正文章节">
               <input type="checkbox" id="chkFast12">
               <span>快速精拆（12章）</span>
@@ -353,6 +358,10 @@ export async function render(ctx){
               <span class="decomp-big-title">一键提取知识</span>
               <span class="decomp-big-sub" id="extractModeSub">类型概念 + 实文 + 4D 技法</span>
             </button>
+            <div class="row wrap" id="extractCtrlBar" style="gap:6px;justify-content:center;margin-top:4px">
+              <button type="button" class="button" id="btnExtractStart" style="padding:5px 12px;font-size:12px">▶ 开始提取</button>
+              <button type="button" class="secondary" id="btnExtractPause" style="padding:5px 12px;font-size:12px" disabled>⏸ 停止更新</button>
+            </div>
             <label class="decomp-option-toggle" title="不勾选使用 0-Token 极速提取；勾选将调用 AI 深度提炼类型概念与情绪模块">
               <input type="checkbox" id="chkDeepExtract">
               <span>AI 深度提取</span>
@@ -473,11 +482,32 @@ export async function render(ctx){
     doneBadge.classList.toggle('running',parts.running.length>0||Boolean(autoUpd.running));
 
     btnAutoDecompRail.classList.toggle('danger-stop',Boolean(autoDec.running));
-    btnAutoDecompRail.innerHTML=autoDec.running?`${icon('pause')} <span>停止自动</span>`:`${icon('play')} <span>自动拆解</span>`;
+    btnAutoDecompRail.innerHTML=autoDec.running?`${icon('pause')} <span>暂停自动</span>`:`${icon('play')} <span>开始自动拆解</span>`;
     btnAutoUpdateRail.classList.toggle('danger-stop',Boolean(autoUpd.running));
-    btnAutoUpdateRail.innerHTML=autoUpd.running?`${icon('pause')} <span>停止更新</span>`:`${icon('refresh')} <span>自动更新</span>`;
+    btnAutoUpdateRail.innerHTML=autoUpd.running?`${icon('pause')} <span>暂停更新</span>`:`${icon('refresh')} <span>开始自动更新</span>`;
 
     const target=resolveTargetBook('pending');
+    const runningNow=parts.running[0]||null;
+    const activeTarget=runningNow||target;
+    const isTargetRunning=Boolean(activeTarget&&(activeJob(activeTarget.job_status)||activeTarget.status==='decomposing'));
+    const isTargetPausedOrFailed=Boolean(activeTarget&&['paused','failed'].includes(activeTarget.job_status)&&activeTarget.latest_job_id);
+
+    const btnDS=$('#btnDecompStart',ctx.content);
+    const btnDP=$('#btnDecompPause',ctx.content);
+    const btnDC=$('#btnDecompCancel',ctx.content);
+    if(btnDS&&btnDP&&btnDC){
+      btnDS.disabled=!activeTarget||isTargetRunning;
+      btnDS.textContent=isTargetRunning?'拆解中…':(isTargetPausedOrFailed?'▶ 继续拆解':'▶ 开始拆解');
+      btnDP.disabled=!isTargetRunning;
+      btnDC.hidden=!(isTargetRunning||isTargetPausedOrFailed);
+    }
+    const btnES=$('#btnExtractStart',ctx.content);
+    const btnEP=$('#btnExtractPause',ctx.content);
+    if(btnES&&btnEP){
+      btnES.disabled=!parts.all.length;
+      btnEP.disabled=!autoUpd.running;
+    }
+
     const pill=$('#activeTargetPill');
     if(autoUpd.running){
       pill.innerHTML=`<span class="tag green">自动更新资料中</span><strong>${esc(autoUpd.current_book_title||'批量同步中')}</strong><span>已更新 ${autoUpd.processed||0}/${autoUpd.total||'?'} 本</span>`;
@@ -492,10 +522,13 @@ export async function render(ctx){
       return;
     }
     const chCount=target.total_story_chapters||target.chapters?.length||0;
-    const runningNow=parts.running[0];
     if(runningNow){
       const pct=Math.round(Number(runningNow.progress||0)*100);
-      pill.innerHTML=`<span class="tag blue">拆解中 ${pct}%</span><strong>${esc(runningNow.title)}</strong><span>${runningNow.extract_cursor||0}/${runningNow.spans_total||'?'} 批 · 点击右侧拆解仓库查看</span>`;
+      pill.innerHTML=`<span class="tag blue">拆解中 ${pct}%</span><strong>${esc(runningNow.title)}</strong><span>${runningNow.extract_cursor||0}/${runningNow.spans_total||'?'} 批 · 点击暂停或右侧查看</span>`;
+      return;
+    }
+    if(isTargetPausedOrFailed){
+      pill.innerHTML=`<span class="tag amber">${activeTarget.job_status==='paused'?'已暂停':'拆解中断'}</span><strong>${esc(activeTarget.title)}</strong><span>点「▶ 继续拆解」续跑，或点「↺ 重置」重新开始</span>`;
       return;
     }
     pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong><span>${number(target.words)} 字 · ${chCount} 章${target.has_decomposition?' · 已拆解':' · 待拆解'}</span>`;
@@ -617,7 +650,8 @@ export async function render(ctx){
               <strong>${esc(modeText)} · ${esc(jobLabels[job.status]||(job.status==='completed'?'已完成':job.status))}</strong>
               <span class="tag ${isRun?'blue':'green'}">${job.covered_chapters||0} / ${job.total_story_chapters||0} 章</span>
             </div>
-            ${isRun?`<div class="wh-progress-bar"><i style="width:${Math.max(5,pct)}%"></i></div><div class="row spread" style="font-size:11px"><span class="muted">进度 ${pct}%（第 ${job.extract_cursor}/${job.spans_total||'?'} 批）</span><button type="button" class="ghost" style="padding:1px 6px;font-size:11px" id="cancelDetailJob">停止任务</button></div>`:''}
+            ${isRun?`<div class="wh-progress-bar"><i style="width:${Math.max(5,pct)}%"></i></div><div class="row spread wrap" style="font-size:11px;gap:6px"><span class="muted">进度 ${pct}%（第 ${job.extract_cursor}/${job.spans_total||'?'} 批）</span><span class="row" style="gap:4px"><button type="button" class="secondary" style="padding:1px 7px;font-size:11px" id="pauseDetailJob">⏸ 暂停</button><button type="button" class="ghost" style="padding:1px 6px;font-size:11px" id="cancelDetailJob">↺ 重置</button></span></div>`:''}
+            ${['paused','failed'].includes(job.status)?`<div class="row spread wrap" style="font-size:11px;gap:6px;margin-top:6px"><span class="muted">已完成 ${job.extract_cursor||0}/${job.spans_total||'?'} 批</span><span class="row" style="gap:4px"><button type="button" class="button" style="padding:2px 8px;font-size:11px" id="resumeDetailJob">▶ 继续拆解</button><button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="cancelDetailJob">↺ 取消重置</button></span></div>`:''}
             ${job.error?`<p class="error" style="font-size:11px">${esc(job.error)}</p>`:''}
           </div>`:''}
           <div class="wh-cat-list">
@@ -640,9 +674,21 @@ export async function render(ctx){
         renderSummaryBar();
         $('#btnOneClickDecompose').click();
       };
+      $('#pauseDetailJob',donePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
+        await api.post(`/staging/${enc(detailBookId)}/corpus/jobs/${enc(job.id)}`,{action:'pause'});
+        toast('已请求暂停拆解（当前批次结束后安全暂停）');
+        await refresh();
+        await openBookBreakdown(detailBookId);
+      }));
+      $('#resumeDetailJob',donePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
+        await api.post(`/staging/${enc(detailBookId)}/corpus/jobs/${enc(job.id)}`,{action:'resume',retry_failed:true});
+        toast('已恢复继续拆解（切换其他板块不会中断）');
+        await refresh();
+        await openBookBreakdown(detailBookId);
+      }));
       $('#cancelDetailJob',donePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
         await api.post(`/staging/${enc(detailBookId)}/corpus/jobs/${enc(job.id)}`,{action:'cancel'});
-        toast('已停止拆解任务');
+        toast('已取消旧任务并重置，现在可以重新开始拆解');
         await refresh();
         await openBookBreakdown(detailBookId);
       }));
@@ -711,11 +757,32 @@ export async function render(ctx){
       return;
     }
     if(activeJob(target.job_status)||target.status==='decomposing'){
-      toast(`《${target.title}》正在拆解中，已在右侧拆解仓库为你打开进度`);
+      toast(`《${target.title}》正在后台拆解中，可点击「暂停」或查看右侧进度`);
       openPanel='';
       openPopover('done');
       await openBookBreakdown(target.id);
       return;
+    }
+    // If the book has a paused or failed job (e.g. after client restart), smartly resume it directly!
+    if(['paused','failed'].includes(target.job_status)&&target.latest_job_id){
+      try{
+        await api.post(`/staging/${enc(target.id)}/corpus/jobs/${enc(target.latest_job_id)}`,{
+          action:'resume',
+          retry_failed:true,
+        });
+        selectedBookId=target.id;
+        toast(`已继续拆解《${target.title}》（接续上次进度，切换其他板块不会中断）`);
+        if(ctx.alive()){
+          await refresh();
+          openPanel='';
+          openPopover('done');
+          await openBookBreakdown(target.id);
+        }
+        return;
+      }catch(resumeErr){
+        // If incompatible runtime/config prevented direct resume, cancel the stale job and start fresh cleanly!
+        await api.post(`/staging/${enc(target.id)}/corpus/jobs/${enc(target.latest_job_id)}`,{action:'cancel'}).catch(()=>{});
+      }
     }
     const sampleMode=fastMode?'key_chapters':'all_chapters';
     const req={
@@ -740,6 +807,30 @@ export async function render(ctx){
       openPopover('done');
       await openBookBreakdown(target.id);
     }
+  }
+
+  async function pauseDecomposeTarget(){
+    const parts=getPartitions();
+    const activeTarget=parts.running[0]||resolveTargetBook('pending');
+    if(!activeTarget||!activeTarget.latest_job_id){
+      toast('当前没有正在运行的拆解任务',true);
+      return;
+    }
+    await api.post(`/staging/${enc(activeTarget.id)}/corpus/jobs/${enc(activeTarget.latest_job_id)}`,{action:'pause'});
+    toast(`已请求暂停《${activeTarget.title}》（当前批次完成后安全停住，随时可点「继续拆解」）`);
+    await refresh();
+  }
+
+  async function cancelDecomposeTarget(){
+    const parts=getPartitions();
+    const activeTarget=parts.running[0]||resolveTargetBook('pending');
+    if(!activeTarget||!activeTarget.latest_job_id){
+      toast('当前没有需要重置的拆解任务',true);
+      return;
+    }
+    await api.post(`/staging/${enc(activeTarget.id)}/corpus/jobs/${enc(activeTarget.latest_job_id)}`,{action:'cancel'});
+    toast(`已取消并重置《${activeTarget.title}》的旧任务，现在可以重新开始拆解`);
+    await refresh();
   }
 
   async function runOneClickExtract(btn){
@@ -807,7 +898,12 @@ export async function render(ctx){
   btnAutoDecompRail.onclick=e=>busy(e.currentTarget,()=>toggleAutoDecompose());
   btnAutoUpdateRail.onclick=e=>busy(e.currentTarget,()=>toggleAutoUpdate());
   $('#btnOneClickDecompose',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickDecompose(e.currentTarget));
+  $('#btnDecompStart',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickDecompose(e.currentTarget));
+  $('#btnDecompPause',ctx.content).onclick=e=>busy(e.currentTarget,()=>pauseDecomposeTarget());
+  $('#btnDecompCancel',ctx.content).onclick=e=>busy(e.currentTarget,()=>cancelDecomposeTarget());
   $('#btnOneClickExtract',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickExtract(e.currentTarget));
+  $('#btnExtractStart',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickExtract(e.currentTarget));
+  $('#btnExtractPause',ctx.content).onclick=e=>busy(e.currentTarget,()=>toggleAutoUpdate());
   $('#cleanupStorageBtn',ctx.content).onclick=()=>openStorageCleanupModal(refresh);
   $('#importBooks',ctx.content).onclick=()=>openImport(refresh);
   updateModeLabels();

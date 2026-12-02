@@ -283,7 +283,13 @@ class CorpusJobsMixin:
                 if action=='cancel':
                     conn.execute("UPDATE corpus_jobs SET status='cancelled',control='cancel',updated_at=? WHERE id=?",(timestamp(),ident))
                     conn.execute("UPDATE staging_books SET status=?,updated_at=? WHERE id=? AND status='decomposing'",(job['original_book_status'],timestamp(),book_id))
-                elif current['status']=='running':conn.execute("UPDATE corpus_jobs SET control='pause',updated_at=? WHERE id=?",(timestamp(),ident))
+                elif current['status'] in ('pending','running'):
+                    w_alive = bool(self._tasks.get(ident) and self._tasks[ident].is_alive())
+                    if current['status']=='pending' or not w_alive:
+                        conn.execute("UPDATE corpus_jobs SET status='paused',control='',updated_at=? WHERE id=?",(timestamp(),ident))
+                        conn.execute("UPDATE staging_books SET status=?,updated_at=? WHERE id=? AND status='decomposing'",(job['original_book_status'],timestamp(),book_id))
+                    else:
+                        conn.execute("UPDATE corpus_jobs SET control='pause',updated_at=? WHERE id=?",(timestamp(),ident))
             if worker and worker.is_alive() and worker is not threading.current_thread():
                 worker.join(timeout=2)
         elif action=='resume':
