@@ -274,3 +274,51 @@ def test_reverse_probe_gate_precision_and_clean_excerpt_clipping():
     )
     dry_res = run_pre_review_gate(None, 'dry-ai', dry_ai)
     assert 'PRE_DRY_NARRATION' in [i['code'] for i in dry_res['issues']]
+
+
+def test_large_book_import_and_local_path_direct_import(tmp_path: Path):
+    from nw.studio.chart_radar import find_local_book_file
+
+    # 1. GB18030 local_path direct import into both staging and reverse-hub
+    books_dir = tmp_path / 'books'
+    books_dir.mkdir()
+    gbk_path = books_dir / '大长篇测试.txt'
+    gbk_text = '第1章 起风\n' + ('韩立盘膝坐在石室中，缓缓吐出一口浊气，灵气沿经脉流转一周。\n' * 80)
+    gbk_path.write_bytes(gbk_text.encode('gb18030'))
+
+    found = find_local_book_file(str(books_dir), '大长篇测试')
+    assert found is not None and '韩立盘膝' in found['text']
+
+    studio = StudioService(tmp_path / 'ws_big', config_path=tmp_path / 'missing.toml')
+    server = create_studio_server(studio, port=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+
+    def req(path: str, body: dict):
+        conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=30)
+        conn.request('POST', path, json.dumps(body, ensure_ascii=False).encode('utf-8'), {'Content-Type': 'application/json'})
+        resp = conn.getresponse()
+        raw = resp.read().decode('utf-8')
+        conn.close()
+        return resp.status, json.loads(raw)
+
+    try:
+        # Direct local_path import into reverse-hub (handles GB18030 automatically)
+        st, data = req('/api/reverse-hub/import', {'local_path': str(gbk_path)})
+        assert st == 201, data
+        assert data['book']['title'] == '大长篇测试'
+
+        # 14 MiB UTF-8 novel uploaded over HTTP JSON (> old 12 MiB limit!)
+        big_text = '第1章 巨卷\n' + ('青石山道微雨初歇，外门弟子背负长剑缓步前行，心中暗自盘算今夜宗门大比。\n' * 135000)
+        assert len(big_text.encode('utf-8')) > 13 * 1024 * 1024
+        st2, data2 = req('/api/staging', {'filename': '十四兆超长篇.txt', 'text': big_text})
+        assert st2 == 201, data2
+        assert data2['title'] == '十四兆超长篇'
+
+        # Exceeding 8 MiB limit on a regular non-import route returns clean JSON 400 without TCP reset!
+        st3, data3 = req('/api/radar/import', {'text': '甲' * (3 * 1024 * 1024)})
+        assert st3 == 400 and '上限' in data3.get('error', '')
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)

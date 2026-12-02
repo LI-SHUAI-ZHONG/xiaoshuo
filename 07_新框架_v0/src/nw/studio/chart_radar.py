@@ -1932,7 +1932,7 @@ def find_local_book_file(local_dir: str, title: str) -> dict[str, Any] | None:
         if not p.is_file() or p.suffix.lower() not in ('.txt', '.md'):
             continue
         try:
-            if p.stat().st_size > 12 * 1024 * 1024 or p.stat().st_size < 100:
+            if p.stat().st_size > 64 * 1024 * 1024 or p.stat().st_size < 100:
                 continue
         except Exception:
             continue

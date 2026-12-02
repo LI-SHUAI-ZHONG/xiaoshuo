@@ -141,12 +141,37 @@ class StagingMixin:
         return sorted(candidates, key=lambda x: (-x['match_count'], x['id']))[:5]
 
     def import_book(self, body: dict, *, queue_for_decomposition: bool = False) -> dict:
+        max_bytes = 64 * 1024 * 1024
         text = body.get('text', '')
-        filename = str(body.get('filename') or '导入小说.txt')
+        filename = str(body.get('filename') or '').strip()
+        local_path_raw = str(body.get('local_path') or '').strip().strip('"').strip("'")
+        if (not isinstance(text, str) or not text.strip()) and local_path_raw:
+            lp = Path(local_path_raw)
+            if not lp.is_file():
+                raise ValueError(f'本机文件不存在：{local_path_raw}')
+            if lp.suffix.lower() not in ('.txt', '.md'):
+                raise ValueError('仅支持导入 TXT / Markdown 文件')
+            if lp.stat().st_size > max_bytes:
+                raise ValueError('本机文件超过 64 MiB 上限')
+            raw_bytes = lp.read_bytes()
+            decoded = ''
+            for enc_name in ('utf-8-sig', 'utf-8', 'gb18030', 'gbk'):
+                try:
+                    decoded = raw_bytes.decode(enc_name)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if not decoded.strip():
+                raise ValueError('本机文件内容为空或编码无法识别（支持 UTF-8 / GB18030 / GBK）')
+            text = decoded
+            if not filename:
+                filename = lp.name
+        if not filename:
+            filename = '导入小说.txt'
         if Path(filename).suffix.lower() not in ('.txt', '.md'):
             raise ValueError('初版支持 TXT / Markdown 文件')
-        if not isinstance(text, str) or not text.strip() or len(text.encode('utf-8')) > 12 * 1024 * 1024:
-            raise ValueError('请导入非空、UTF-8 内容不超过 12 MiB 的小说')
+        if not isinstance(text, str) or not text.strip() or len(text.encode('utf-8')) > max_bytes:
+            raise ValueError('请导入非空、UTF-8 内容不超过 64 MiB 的小说')
         title = str(body.get('title') or Path(filename).stem).strip()
         if not title or len(title) > 200:
             raise ValueError('书名不能为空或超过 200 字')

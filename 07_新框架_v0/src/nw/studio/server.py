@@ -70,7 +70,26 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
             if length <= 0:
                 return {}
             if length > limit_mib * 1024 * 1024:
-                raise ValueError(f'请求体超过 {limit_mib}MB 上限')
+                # Drain any already-streaming bytes with a short socket timeout so real browsers
+                # receive the JSON error cleanly instead of TCP RST, without blocking on header-only probes.
+                prev_timeout = self.connection.gettimeout()
+                remaining = min(length, 48 * 1024 * 1024)
+                try:
+                    self.connection.settimeout(0.05)
+                    while remaining > 0:
+                        chunk = self.rfile.read1(min(remaining, 262144)) if hasattr(self.rfile, 'read1') else self.rfile.read(min(remaining, 65536))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        self.connection.settimeout(prev_timeout)
+                    except OSError:
+                        pass
+                self.close_connection = True
+                raise ValueError(f'请求体超过 {limit_mib}MB 上限（超大整本小说请通过拆解库/反推库导入，或直接填写本机路径直导）')
             raw = self.rfile.read(length).decode('utf-8')
             val = json.loads(raw) if raw.strip() else {}
             if not isinstance(val, dict):
@@ -215,7 +234,7 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                 if page_source and page_source != repository.loaded_source:
                     return self._send_json(409, {'error': '页面来自旧版客户端，请重新载入页面后再提交。'})
                 segs = [unquote(s) for s in path.strip('/').split('/')][1:]
-                body = self._read_json(24 if segs in (['staging'], ['reverse-hub', 'import'], ['radar', 'send-to-staging'], ['radar', 'batch-send']) else 8)
+                body = self._read_json(96 if segs in (['staging'], ['reverse-hub', 'import'], ['radar', 'send-to-staging'], ['radar', 'batch-send']) else 8)
                 if segs == ['runtime', 'reload']:
                     if self.client_address[0] not in ('127.0.0.1', '::1'):
                         return self._send_json(403, {'error': '请从本机桌面快捷方式重新打开客户端。'})

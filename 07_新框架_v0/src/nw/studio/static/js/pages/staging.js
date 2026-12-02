@@ -19,21 +19,36 @@ const LAB_TABS={
 const activeJob=status=>['pending','running'].includes(status);
 const jobLabels={pending:'正在启动',running:'正在拆解',paused:'已暂停',failed:'拆解失败'};
 
+function decodeBookBuffer(buf, encoding){
+  try{return new TextDecoder(encoding,{fatal:true}).decode(buf);}
+  catch{
+    const fallback=encoding==='utf-8'?'gb18030':'utf-8';
+    return new TextDecoder(fallback,{fatal:true}).decode(buf);
+  }
+}
+
 function openImport(refresh){
-  modal('导入小说到拆解库',`<div class="stack"><label class="field"><span>选择 TXT / Markdown 文件，可多选</span><input type="file" id="stagingFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label><label class="field"><span>文本编码</span><select id="stagingEncoding"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label><div id="importResult" role="status"></div></div>`,
+  modal('导入小说到拆解库',`<div class="stack"><label class="field"><span>选择 TXT / Markdown 文件，可多选（单本最大 64 MiB）</span><input type="file" id="stagingFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label><label class="field"><span>或直接填写本机文件路径（推荐超长篇大文件秒级直导，支持每行一个路径）</span><textarea id="stagingLocalPaths" rows="2" placeholder="例如：D:\\小说下载\\凡人修仙传.txt"></textarea></label><label class="field"><span>文本编码（解码失败会自动尝试切换 UTF-8 / GB18030）</span><select id="stagingEncoding"><option value="utf-8">UTF-8（自动兼容 GBK）</option><option value="gb18030">GB18030 / GBK</option></select></label><div id="importResult" role="status"></div></div>`,
     '<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmImport">导入到待拆解仓库</button>');
   $('#confirmImport').onclick=event=>busy(event.currentTarget,async()=>{
     const files=[...$('#stagingFiles').files];
-    if(!files.length)throw new Error('请先选择文件');
+    const localPaths=String($('#stagingLocalPaths')?.value||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    if(!files.length&&!localPaths.length)throw new Error('请先选择文件或填写本机 TXT 路径');
     const encoding=$('#stagingEncoding').value,errors=[];
-    let count=0;
+    let count=0,total=files.length+localPaths.length;
     for(const file of files){
       try{
-        if(file.size>12*1024*1024)throw new Error('文件超过 12 MiB');
-        const text=new TextDecoder(encoding,{fatal:true}).decode(await file.arrayBuffer());
+        if(file.size>64*1024*1024)throw new Error('文件超过 64 MiB');
+        const text=decodeBookBuffer(await file.arrayBuffer(),encoding);
         const result=await api.post('/staging',{filename:file.name,text});
         if(!result.duplicate)count++;
       }catch(error){errors.push(`${file.name}：${error.message}`);}
+    }
+    for(const lp of localPaths){
+      try{
+        const result=await api.post('/staging',{local_path:lp});
+        if(!result.duplicate)count++;
+      }catch(error){errors.push(`${lp}：${error.message}`);}
     }
     if(count)await refresh();
     if(errors.length){
@@ -41,7 +56,7 @@ function openImport(refresh){
       return;
     }
     $('#modalBackdrop').close();
-    toast(count===files.length?`已导入 ${count} 本小说到待拆解仓库`:`已导入 ${count} 本，另有 ${files.length-count} 本已存在`);
+    toast(count===total?`已导入 ${count} 本小说到待拆解仓库`:`已导入 ${count} 本，另有 ${total-count} 本已存在`);
   });
 }
 

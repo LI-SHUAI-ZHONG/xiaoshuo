@@ -180,7 +180,7 @@ export async function render(ctx){
         const f=e.target.files?.[0];
         if(!f)return;
         try{
-          if(f.size>12*1024*1024)throw new Error('文件超过 12 MiB');
+          if(f.size>64*1024*1024)throw new Error('文件超过 64 MiB');
           const encName=$('#radarSendEnc')?.value||'utf-8';
           localFileText=new TextDecoder(encName,{fatal:true}).decode(await f.arrayBuffer());
           $('#radarSendStatus').textContent=`已读取「${f.name}」（约 ${localFileText.length} 字），点击右下角按钮即可送入${targetName}。`;
@@ -431,6 +431,11 @@ export async function render(ctx){
     $('#radarFileInput')?.addEventListener('change',async e=>{
       const f=e.target.files?.[0];
       if(!f)return;
+      if(f.size>4*1024*1024){
+        e.target.value='';
+        toast('此处仅用于导入排行榜单快照（≤4MB）；整本小说请前往「拆解库」或「反推库」导入！',true);
+        return;
+      }
       $('#radarImportText').value=await f.text();
       toast(`已读取文件：${f.name}`);
     });

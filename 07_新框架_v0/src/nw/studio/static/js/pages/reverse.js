@@ -17,25 +17,41 @@ const STATUS_META={
   rolled_back:{label:'已停用回滚',cls:''},
 };
 
+function decodeRevBuffer(buf, encName){
+  try{return new TextDecoder(encName,{fatal:true}).decode(buf);}
+  catch{
+    const fb=encName==='utf-8'?'gb18030':'utf-8';
+    return new TextDecoder(fb,{fatal:true}).decode(buf);
+  }
+}
+
 function openImportReverse(refresh){
   modal('导入小说到待反推仓库',`<div class="stack">
-    <label class="field"><span>选择 TXT / Markdown 文件，可多选（只进待反推仓库，不打扰待拆解仓库）</span><input type="file" id="revFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label>
-    <label class="field"><span>文本编码</span><select id="revEnc"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label>
+    <label class="field"><span>选择 TXT / Markdown 文件，可多选（单本最大 64 MiB，只进待反推仓库）</span><input type="file" id="revFiles" accept=".txt,.md,text/plain,text/markdown" multiple></label>
+    <label class="field"><span>或直接填写本机文件路径（推荐超长篇大文件秒级直导，每行一个路径）</span><textarea id="revLocalPaths" rows="2" placeholder="例如：D:\\小说下载\\凡人修仙传.txt"></textarea></label>
+    <label class="field"><span>文本编码（解码失败会自动尝试切换 UTF-8 / GB18030）</span><select id="revEnc"><option value="utf-8">UTF-8（自动兼容 GBK）</option><option value="gb18030">GB18030 / GBK</option></select></label>
     <div id="revImportRes" role="status"></div>
   </div>`,'<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmRevImport">导入到待反推仓库</button>');
   $('#confirmRevImport').onclick=ev=>busy(ev.currentTarget,async()=>{
     const files=[...$('#revFiles').files];
-    if(!files.length)throw new Error('请先选择文件');
+    const localPaths=String($('#revLocalPaths')?.value||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    if(!files.length&&!localPaths.length)throw new Error('请先选择文件或填写本机 TXT 路径');
     const encName=$('#revEnc').value;
     let count=0;
     const errors=[];
     for(const file of files){
       try{
-        if(file.size>12*1024*1024)throw new Error('文件超过 12 MiB');
-        const text=new TextDecoder(encName,{fatal:true}).decode(await file.arrayBuffer());
+        if(file.size>64*1024*1024)throw new Error('文件超过 64 MiB');
+        const text=decodeRevBuffer(await file.arrayBuffer(),encName);
         await api.post('/reverse-hub/import',{filename:file.name,text});
         count++;
       }catch(err){errors.push(`${file.name}：${err.message}`);}
+    }
+    for(const lp of localPaths){
+      try{
+        await api.post('/reverse-hub/import',{local_path:lp});
+        count++;
+      }catch(err){errors.push(`${lp}：${err.message}`);}
     }
     if(count)await refresh();
     if(errors.length){

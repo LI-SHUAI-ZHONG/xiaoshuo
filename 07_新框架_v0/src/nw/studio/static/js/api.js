@@ -6,7 +6,13 @@ export async function request(path, {method = 'GET', body, signal} = {}) {
     const source = document.querySelector('meta[name="studio-source"]')?.content;
     if (source) headers['X-Studio-Source'] = source;
   }
-  const response = await fetch(`/api${path}`, {method, signal, headers, body: body === undefined ? undefined : JSON.stringify(body)});
+  let response;
+  try {
+    response = await fetch(`/api${path}`, {method, signal, headers, body: body === undefined ? undefined : JSON.stringify(body)});
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw err;
+    throw new ApiError('无法连接本地客户端或连接被中断（请确认客户端正在运行、刷新页面后重试；超长篇 TXT 也可直接填写本机路径秒导）', 0, null);
+  }
   let data; try { data = await response.json(); } catch { throw new ApiError('服务器没有返回有效数据', response.status, null); }
   if (!response.ok) throw new ApiError(data.error || data.reason || `请求失败（${response.status}）`, response.status, data);
   return data;
