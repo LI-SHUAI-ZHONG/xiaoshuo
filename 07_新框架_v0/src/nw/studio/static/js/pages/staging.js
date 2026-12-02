@@ -416,11 +416,16 @@ export async function render(ctx){
     // 待拆解仓库：严格只按真正拆书状态（has_decomposition）划分，绝不因点过「一键提取知识」而被踢出待拆队列！
     const pending=included.filter(b=>!activeJob(b.job_status)&&b.status!=='decomposing'
       &&(!b.has_decomposition||['paused','failed'].includes(b.job_status)));
-    // 拆解仓库：只放真正完成过拆书（has_decomposition）的小说
-    const done=included.filter(b=>b.has_decomposition&&!activeJob(b.job_status)&&b.status!=='decomposing');
-    // 知识仓库：独立储存所有已提取过知识（类型概念/黄金三章体检/三检实文）的小说
-    const knowledge=included.filter(b=>Boolean(b.has_knowledge_extract||b.has_anatomy));
-    return {pending,running,done,knowledge,all:included};
+    // 拆解仓库：只展示正在拆解 + 已完成拆书但尚未推送清出的小说（已推送的清出仓库，防重复推送）
+    const doneAll=included.filter(b=>b.has_decomposition&&!activeJob(b.job_status)&&b.status!=='decomposing');
+    const donePending=doneAll.filter(b=>!b.decomp_pushed_at);
+    const donePushed=doneAll.filter(b=>Boolean(b.decomp_pushed_at));
+    // 知识仓库：只展示已提取知识但尚未推送清出的小说（已推送的清出仓库，防重复推送）
+    const kbAll=included.filter(b=>Boolean(b.has_knowledge_extract||b.has_anatomy));
+    const kbPending=kbAll.filter(b=>!b.knowledge_pushed_at);
+    const kbPushed=kbAll.filter(b=>Boolean(b.knowledge_pushed_at));
+    const kbUnextracted=included.filter(b=>!b.has_knowledge_extract&&!b.has_anatomy&&!activeJob(b.job_status)&&b.status!=='decomposing');
+    return {pending,running,done:donePending,donePending,donePushed,knowledge:kbPending,kbPending,kbPushed,kbUnextracted,all:included};
   }
 
   function resolveTargetBook(prefer='pending'){
@@ -503,18 +508,28 @@ export async function render(ctx){
     const autoUpd=autoState.update_materials||{};
     $('#pendingBadge').textContent=String(parts.pending.length);
     $('#pendingBadge').classList.toggle('running',Boolean(autoDec.running));
-    const doneTotal=parts.running.length+parts.done.length;
+    const doneTotal=parts.running.length+parts.donePending.length;
     const doneBadge=$('#doneBadge');
     doneBadge.textContent=String(doneTotal);
-    doneBadge.classList.toggle('running',parts.running.length>0);
+    doneBadge.classList.toggle('running',parts.running.length>0||parts.donePending.length>0);
     const kbBadge=$('#knowledgeBadge');
-    kbBadge.textContent=String(parts.knowledge.length);
-    kbBadge.classList.toggle('running',Boolean(autoUpd.running));
+    kbBadge.textContent=String(parts.kbPending.length);
+    kbBadge.classList.toggle('running',Boolean(autoUpd.running)||parts.kbPending.length>0);
 
     btnAutoDecompRail.classList.toggle('danger-stop',Boolean(autoDec.running));
-    btnAutoDecompRail.innerHTML=autoDec.running?`${icon('pause')} <span>暂停自动</span>`:`${icon('play')} <span>开始自动拆解</span>`;
+    btnAutoDecompRail.disabled=!autoDec.running&&!parts.pending.length;
+    btnAutoDecompRail.innerHTML=autoDec.running?`${icon('pause')} <span>暂停自动</span>`:(parts.pending.length?`${icon('play')} <span>自动拆解</span>`:`${icon('check')} <span>无待拆书</span>`);
+
+    const unpushedTotal=parts.donePending.length+parts.kbPending.length;
     btnAutoUpdateRail.classList.toggle('danger-stop',Boolean(autoUpd.running));
-    btnAutoUpdateRail.innerHTML=autoUpd.running?`${icon('pause')} <span>暂停更新</span>`:`${icon('refresh')} <span>更新知识</span>`;
+    btnAutoUpdateRail.disabled=!autoUpd.running&&unpushedTotal===0&&parts.kbUnextracted.length===0;
+    btnAutoUpdateRail.innerHTML=autoUpd.running
+      ?`${icon('pause')} <span>暂停更新</span>`
+      :unpushedTotal>0
+        ?`${icon('refresh')} <span>推送入库(${unpushedTotal})</span>`
+        :parts.kbUnextracted.length>0
+          ?`${icon('refresh')} <span>提取入库(${parts.kbUnextracted.length})</span>`
+          :`${icon('check')} <span>已全入库</span>`;
 
     const target=resolveTargetBook('pending');
     const runningNow=parts.running[0]||null;
@@ -697,11 +712,18 @@ export async function render(ctx){
             `).join('')}
           </div>
         </div>
-        <div class="decomp-pop-footer">
-          <span>共 ${decompTotal} 项拆书资料 · 点条目查看</span>
-          <button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="reRunThisBook">重新拆此书</button>
+        <div class="decomp-pop-footer" style="gap:6px">
+          <span>共 ${decompTotal} 项拆书资料${detailData.book.decomp_pushed_at?' · 已推送入主库':''}</span>
+          <span class="row" style="gap:4px">
+            ${!isRun&&!detailData.book.decomp_pushed_at?`<button type="button" class="button" style="padding:2px 8px;font-size:11px" id="pushSingleDecompBtn">🚀 推送入主库并清出</button>`:''}
+            <button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="reRunThisBook">重新拆此书</button>
+          </span>
         </div>`;
       $('#backToDoneList',donePop).onclick=()=>{detailBookId='';detailData=null;detailSectionKey='';renderDonePopover();};
+      $('#pushSingleDecompBtn',donePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
+        await pushStagingWarehouse('decomp',detailBookId);
+        detailBookId='';detailData=null;detailSectionKey='';
+      }));
       $('#reRunThisBook',donePop).onclick=()=>{
         selectedBookId=detailBookId;
         closePopovers();
@@ -732,12 +754,13 @@ export async function render(ctx){
       return;
     }
 
-    // 视图 1：拆解仓库书目列表（仅储存「一键拆书」正在拆解 + 已完成拆书的小说）
+    // 视图 1：拆解仓库书目列表（仅保留正在拆解 + 待推送至主库的拆书资料；推送完成后即清出仓库）
     const running=parts.running;
-    const done=parts.done;
+    const donePending=parts.donePending;
+    const donePushed=parts.donePushed;
     donePop.innerHTML=`
       <div class="decomp-pop-head">
-        <h3>拆解仓库（拆解中 ${running.length} · 已拆解 ${done.length}）</h3>
+        <h3>拆解仓库（待推送 ${donePending.length}${running.length?` · 拆解中 ${running.length}`:''}）</h3>
         <button type="button" class="ghost" style="padding:2px 6px" id="closeDonePop" title="关闭">×</button>
       </div>
       <div class="decomp-pop-body">
@@ -754,14 +777,14 @@ export async function render(ctx){
               <div class="wh-book-meta"><span>${esc(modeTag)}</span><span>· 批次 ${b.extract_cursor||0}/${b.spans_total||'?'}</span><span>· 覆盖 ${b.covered_chapters||0}/${b.total_story_chapters||0} 章</span></div>
             </button>`;
           }).join('')}`:''}
-        ${done.length?`<div style="padding:8px 6px 4px;font-size:11px;color:var(--muted);font-weight:600">已完成拆书（写作方法 / 技法 / 指纹 / 人物 / 用词）</div>
-          ${done.map(b=>{
+        ${donePending.length?`<div style="padding:8px 6px 4px;font-size:11px;color:var(--muted);font-weight:600">已完成拆书 · 待推送至主资料库（推送后自动清出仓库）</div>
+          ${donePending.map(b=>{
             const covText=b.covered_chapters?`${b.covered_chapters}/${b.total_story_chapters||b.chapters?.length||0} 章`:`${b.chapters?.length||0} 章`;
             const isFull=b.total_story_chapters>0&&b.covered_chapters>=b.total_story_chapters;
             return `<button type="button" class="wh-book-item" data-open-done="${esc(b.id)}">
               <div class="wh-book-row">
                 <span class="wh-book-title">${esc(b.title)}</span>
-                <span class="tag ${isFull?'green':''}" style="font-size:10px;padding:1px 6px">${esc(covText)}</span>
+                <span class="tag amber" style="font-size:10px;padding:1px 6px">待推送 · ${esc(covText)}</span>
               </div>
               <div class="wh-book-meta">
                 <span>${number(b.words)} 字</span>
@@ -770,12 +793,16 @@ export async function render(ctx){
               </div>
             </button>`;
           }).join('')}`:''}
-        ${!running.length&&!done.length?'<div class="empty-state" style="padding:36px 14px"><p class="muted" style="font-size:12px">拆解仓库尚无已拆书目。<br>请从左侧「待拆解仓库」选书后点击「一键拆书」。</p></div>':''}
+        ${!running.length&&!donePending.length?`<div class="empty-state" style="padding:28px 14px">
+          <p style="font-size:12.5px;color:var(--success);margin:0 0 6px">✓ 拆解仓库已清空</p>
+          <p class="muted" style="font-size:11.5px;margin:0">${donePushed.length?`所有已完成拆书的资料均已推送至主资料库并清出（累计已推送 ${donePushed.length} 本），不会重复推送。`:'尚无待推送拆书资料，请先从左侧「待拆解仓库」选书开始拆解。'}</p>
+        </div>`:''}
       </div>
       <div class="decomp-pop-footer">
-        <span>专存「一键拆书」资料 · 知识提取请看「知识仓库」</span>
+        <button type="button" class="${donePending.length?'button':'secondary'}" style="padding:5px 10px;font-size:11px;width:100%" id="popPushDecompBtn" ${donePending.length?'':'disabled'}>${donePending.length?`🚀 推送全部拆解资料入主库并清出（${donePending.length} 本）`:`✓ 拆解仓库已清空（累计已入主库 ${donePushed.length} 本）`}</button>
       </div>`;
     $('#closeDonePop',donePop).onclick=closePopovers;
+    $('#popPushDecompBtn',donePop).onclick=e=>busy(e.currentTarget,()=>pushStagingWarehouse('decomp'));
     $$('[data-open-done]',donePop).forEach(btn=>{
       btn.onclick=()=>openBookBreakdown(btn.dataset.openDone);
     });
@@ -863,11 +890,18 @@ export async function render(ctx){
             `).join('')}
           </div>
         </div>
-        <div class="decomp-pop-footer">
-          <span>共 ${kbTotal} 项知识资料 · 点条目查看</span>
-          <button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="reExtractThisBook">重新提取知识</button>
+        <div class="decomp-pop-footer" style="gap:6px">
+          <span>共 ${kbTotal} 项知识资料${kbData.book.knowledge_pushed_at?' · 已推送入主库':''}</span>
+          <span class="row" style="gap:4px">
+            ${!kbData.book.knowledge_pushed_at?`<button type="button" class="button" style="padding:2px 8px;font-size:11px" id="pushSingleKbBtn">🚀 推送入主库并清出</button>`:''}
+            <button type="button" class="ghost" style="padding:2px 6px;font-size:11px" id="reExtractThisBook">重新提取知识</button>
+          </span>
         </div>`;
       $('#backToKbList',knowledgePop).onclick=()=>{kbBookId='';kbData=null;kbSectionKey='';renderKnowledgePopover();};
+      $('#pushSingleKbBtn',knowledgePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
+        await pushStagingWarehouse('knowledge',kbBookId);
+        kbBookId='';kbData=null;kbSectionKey='';
+      }));
       $('#closeKbPop',knowledgePop).onclick=closePopovers;
       $('#reExtractThisBook',knowledgePop).onclick=()=>{
         selectedBookId=kbBookId;
@@ -881,20 +915,22 @@ export async function render(ctx){
       return;
     }
 
-    // 视图 1：知识仓库书目列表（所有已提取过类型概念/体检/实文的小说）
-    const kbBooks=parts.knowledge;
+    // 视图 1：知识仓库书目列表（仅保留待推送至类型知识库的书目；推送完成后即清出仓库）
+    const kbPending=parts.kbPending;
+    const kbPushed=parts.kbPushed;
+    const kbUnext=parts.kbUnextracted;
     knowledgePop.innerHTML=`
       <div class="decomp-pop-head">
-        <h3>知识仓库（已提取 ${kbBooks.length} 本）</h3>
+        <h3>知识仓库（待推送 ${kbPending.length} 本）</h3>
         <button type="button" class="ghost" style="padding:2px 6px" id="closeKbPop" title="关闭">×</button>
       </div>
       <div class="decomp-pop-body">
-        ${kbBooks.length?`<div style="padding:4px 6px 6px;font-size:11px;color:var(--muted);font-weight:600">已提取知识书目（类型概念 / 实文范例 / 黄金三章体检）</div>
-          ${kbBooks.map(b=>`
+        ${kbPending.length?`<div style="padding:4px 6px 6px;font-size:11px;color:var(--muted);font-weight:600">已提取知识 · 待推送入主知识库（推送后自动清出仓库）</div>
+          ${kbPending.map(b=>`
             <button type="button" class="wh-book-item" data-open-kb="${esc(b.id)}">
               <div class="wh-book-row">
                 <span class="wh-book-title">${esc(b.title)}</span>
-                <span class="tag ${b.has_decomposition?'blue':'green'}" style="font-size:10px;padding:1px 6px">${b.has_decomposition?'已拆书':'待拆书'}</span>
+                <span class="tag amber" style="font-size:10px;padding:1px 6px">待推送</span>
               </div>
               <div class="wh-book-meta">
                 <span>${number(b.words)} 字</span>
@@ -902,13 +938,19 @@ export async function render(ctx){
                 ${(b.confirmed_types||[]).length?`<span>· 类型 ${b.confirmed_types.length} 项</span>`:''}
               </div>
             </button>
-          `).join('')}`:'<div class="empty-state" style="padding:36px 14px"><p class="muted" style="font-size:12px">知识仓库尚无提取记录。<br>选好小说后点击「一键提取知识」即可瞬时生成并同步类型知识库。</p></div>'}
+          `).join('')}`:`<div class="empty-state" style="padding:28px 14px">
+          <p style="font-size:12.5px;color:var(--success);margin:0 0 6px">✓ 知识仓库已清空</p>
+          <p class="muted" style="font-size:11.5px;margin:0">${kbPushed.length?`全部已提取知识均已推送至类型知识库并清出仓库（累计已推送 ${kbPushed.length} 本），无需重复推送。`:'尚无待推送知识记录；点「一键提取知识」后将先存此仓待你确认推送。'}</p>
+        </div>`}
       </div>
-      <div class="decomp-pop-footer" style="gap:8px">
-        <button type="button" class="${autoState.update_materials?.running?'danger':'button'}" style="padding:4px 10px;font-size:11px;flex:1" id="popAutoUpdateBtn">${autoState.update_materials?.running?'⏹ 停止更新知识库':'🔄 批量提取并更新全部到类型知识库'}</button>
+      <div class="decomp-pop-footer" style="flex-direction:column;gap:6px">
+        ${kbPending.length?`<button type="button" class="button" style="padding:5px 10px;font-size:11px;width:100%" id="popPushKbBtn">🚀 推送全部知识入主库并清出（${kbPending.length} 本）</button>`:''}
+        ${!kbPending.length&&kbUnext.length?`<button type="button" class="${autoState.update_materials?.running?'danger':'button'}" style="padding:5px 10px;font-size:11px;width:100%" id="popAutoUpdateBtn">${autoState.update_materials?.running?'⏹ 停止批量提取':`🔄 提取剩余 ${kbUnext.length} 本新书并直接入主库`}</button>`:''}
+        ${!kbPending.length&&!kbUnext.length?`<button type="button" class="secondary" style="padding:5px 10px;font-size:11px;width:100%" disabled>✓ 全部书籍知识已推送入主库（累计 ${kbPushed.length} 本）</button>`:''}
       </div>`;
     $('#closeKbPop',knowledgePop).onclick=closePopovers;
-    $('#popAutoUpdateBtn',knowledgePop).onclick=e=>busy(e.currentTarget,()=>toggleAutoUpdate());
+    $('#popPushKbBtn',knowledgePop)?.addEventListener('click',e=>busy(e.currentTarget,()=>pushStagingWarehouse('knowledge')));
+    $('#popAutoUpdateBtn',knowledgePop)?.addEventListener('click',e=>busy(e.currentTarget,()=>toggleAutoUpdate()));
     $$('[data-open-kb]',knowledgePop).forEach(btn=>{
       btn.onclick=()=>openKnowledgeBreakdown(btn.dataset.openKb);
     });
@@ -1046,19 +1088,31 @@ export async function render(ctx){
     await refresh();
   }
 
+  async function pushStagingWarehouse(warehouse='all',bookId=''){
+    const res=await api.post('/staging/push-warehouse',{warehouse,book_id:bookId});
+    toast(res.message||(res.already_empty?'仓库已清空，无待推送资料':'已推送至主资料库并清出仓库'),Boolean(res.already_empty));
+    await refresh();
+  }
+
   async function toggleAutoUpdate(){
     if(autoState.update_materials?.running){
       await api.post('/auto-pipeline/stop',{name:'update_materials'});
       toast('已发送停止自动更新指令');
-    }else{
-      const parts=getPartitions();
-      if(!parts.all.length){
-        toast('拆解库暂无小说可供提取或更新知识库',true);
-        return;
-      }
-      await api.post('/auto-pipeline/update-materials',{use_llm:deepExtract});
-      toast(`已启动批量更新知识库，将同步 ${parts.all.length} 本小说的知识到「知识仓库」与类型知识库`);
+      await refresh();
+      return;
     }
+    const parts=getPartitions();
+    // If there are already-extracted/decomposed books waiting in warehouse, push & clear them immediately!
+    if(parts.donePending.length+parts.kbPending.length>0){
+      await pushStagingWarehouse('all');
+      return;
+    }
+    if(!parts.kbUnextracted.length){
+      toast('所有书籍资料均已推送入主知识库，仓库已清空，无需重复推送');
+      return;
+    }
+    await api.post('/auto-pipeline/update-materials',{use_llm:deepExtract});
+    toast(`已启动批量提取并入库，将同步剩余 ${parts.kbUnextracted.length} 本新书至类型知识库并自动清出仓库`);
     await refresh();
   }
 

@@ -89,10 +89,15 @@ _SLOP_CHECK_RE = re.compile(r'(?:不禁|不由得|缓缓开口|空气仿佛凝�
 
 def ensure_auto_pipeline_tables(conn: sqlite3.Connection) -> None:
     conn.executescript(AUTO_PIPELINE_SCHEMA)
-    # Safe non-destructive migration for staging_books.queue_scope
+    # Safe non-destructive migrations on staging_books
     cols = {r[1] for r in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
-    if cols and 'queue_scope' not in cols:
-        conn.execute("ALTER TABLE staging_books ADD COLUMN queue_scope TEXT NOT NULL DEFAULT 'decomp'")
+    if cols:
+        if 'queue_scope' not in cols:
+            conn.execute("ALTER TABLE staging_books ADD COLUMN queue_scope TEXT NOT NULL DEFAULT 'decomp'")
+        if 'decomp_pushed_at' not in cols:
+            conn.execute("ALTER TABLE staging_books ADD COLUMN decomp_pushed_at TEXT NOT NULL DEFAULT ''")
+        if 'knowledge_pushed_at' not in cols:
+            conn.execute("ALTER TABLE staging_books ADD COLUMN knowledge_pushed_at TEXT NOT NULL DEFAULT ''")
 
 
 def get_kv_setting(conn: sqlite3.Connection, key: str, default: str = '') -> str:
@@ -628,7 +633,56 @@ def optimize_and_verify_clusters(
     }
 
 
-def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str) -> dict[str, Any]:
+def _record_reverse_pushed(conn: sqlite3.Connection, entries: list[dict[str, Any]]) -> int:
+    """Persist cumulative count & recent history of reverse fixes pushed to main library and cleared from warehouse."""
+    if not entries:
+        return int(get_kv_setting(conn, 'reverse_pushed_total', '0') or 0)
+    prev_total = int(get_kv_setting(conn, 'reverse_pushed_total', '0') or 0)
+    new_total = prev_total + len(entries)
+    set_kv_setting(conn, 'reverse_pushed_total', str(new_total))
+    try:
+        recent = json.loads(get_kv_setting(conn, 'reverse_pushed_recent_json', '[]') or '[]')
+        if not isinstance(recent, list):
+            recent = []
+    except Exception:
+        recent = []
+    now = timestamp()
+    for e in entries:
+        recent.insert(0, {
+            'title': str(e.get('title') or '')[:80],
+            'asset_kind': str(e.get('asset_kind') or ''),
+            'asset_id': str(e.get('asset_id') or ''),
+            'pushed_at': now,
+        })
+    set_kv_setting(conn, 'reverse_pushed_recent_json', encode(recent[:30]))
+    return new_total
+
+
+def purge_applied_reverse_clusters(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Delete already-applied reverse clusters from `reverse_issue_clusters` once safely promoted to main tables."""
+    ensure_auto_pipeline_tables(conn)
+    rows = conn.execute(
+        "SELECT id, title, applied_asset_kind, applied_asset_id FROM reverse_issue_clusters WHERE status='applied'"
+    ).fetchall()
+    if not rows:
+        return {
+            'purged_count': 0,
+            'pushed_total': int(get_kv_setting(conn, 'reverse_pushed_total', '0') or 0),
+        }
+    entries = [
+        {
+            'title': r['title'],
+            'asset_kind': r['applied_asset_kind'],
+            'asset_id': r['applied_asset_id'],
+        }
+        for r in rows
+    ]
+    conn.execute("DELETE FROM reverse_issue_clusters WHERE status='applied'")
+    pushed_total = _record_reverse_pushed(conn, entries)
+    return {'purged_count': len(rows), 'pushed_total': pushed_total}
+
+
+def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str, *, purge_after_apply: bool = False) -> dict[str, Any]:
     """Layer 4: Apply a sandbox-verified best fix into its strictly scoped local asset table."""
     ensure_auto_pipeline_tables(conn)
     row = conn.execute('SELECT * FROM reverse_issue_clusters WHERE id=?', (cluster_id,)).fetchone()
@@ -636,6 +690,10 @@ def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str) -> dict[str, An
         raise FileNotFoundError('反推问题簇不存在')
     cl = _cluster_row_to_dict(row)
     if cl['status'] == 'applied':
+        if purge_after_apply:
+            conn.execute('DELETE FROM reverse_issue_clusters WHERE id=?', (cluster_id,))
+            _record_reverse_pushed(conn, [{'title': cl['title'], 'asset_kind': cl['applied_asset_kind'], 'asset_id': cl['applied_asset_id']}])
+            return {'cluster': cl, 'already_applied': True, 'purged': True, 'applied_asset_kind': cl['applied_asset_kind'], 'applied_asset_id': cl['applied_asset_id']}
         return {'cluster': cl, 'already_applied': True}
     if cl['status'] not in ('verified_fix', 'rolled_back'):
         raise ValueError('该问题尚未通过隔离沙盒回归验证（或属孤例观察/冲突拦截状态），禁止直接应用到写作主链')
@@ -694,12 +752,26 @@ def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str) -> dict[str, An
         # Advisory-only (gate_advisory / workflow_advisory): acknowledge without mutating global code
         asset_id = f"advisory:{cl['id']}"
 
+    if purge_after_apply:
+        conn.execute('DELETE FROM reverse_issue_clusters WHERE id=?', (cluster_id,))
+        pushed_total = _record_reverse_pushed(conn, [{'title': cl['title'], 'asset_kind': asset_kind, 'asset_id': asset_id}])
+        cl['status'] = 'applied'
+        cl['applied_asset_kind'] = asset_kind
+        cl['applied_asset_id'] = asset_id
+        return {
+            'cluster': cl,
+            'applied_asset_kind': asset_kind,
+            'applied_asset_id': asset_id,
+            'purged': True,
+            'pushed_total': pushed_total,
+        }
+
     conn.execute(
         "UPDATE reverse_issue_clusters SET status='applied', applied_asset_kind=?, applied_asset_id=?, updated_at=? WHERE id=?",
         (asset_kind, asset_id, now, cluster_id),
     )
     fresh = conn.execute('SELECT * FROM reverse_issue_clusters WHERE id=?', (cluster_id,)).fetchone()
-    return {'cluster': _cluster_row_to_dict(fresh), 'applied_asset_kind': asset_kind, 'applied_asset_id': asset_id}
+    return {'cluster': _cluster_row_to_dict(fresh), 'applied_asset_kind': asset_kind, 'applied_asset_id': asset_id, 'purged': False}
 
 
 def rollback_cluster_fix(conn: sqlite3.Connection, cluster_id: str) -> dict[str, Any]:
@@ -755,12 +827,22 @@ def list_reverse_issue_warehouse(conn: sqlite3.Connection) -> dict[str, Any]:
             'observing_count': sum(1 for x in items if x['status'] == 'observing'),
             'items': items,
         })
+    pushed_total = int(get_kv_setting(conn, 'reverse_pushed_total', '0') or 0)
+    try:
+        pushed_recent = json.loads(get_kv_setting(conn, 'reverse_pushed_recent_json', '[]') or '[]')
+        if not isinstance(pushed_recent, list):
+            pushed_recent = []
+    except Exception:
+        pushed_recent = []
     return {
         'buckets': buckets_summary,
         'total_clusters': len(clusters),
+        'pending_total': sum(1 for c in clusters if c['status'] != 'applied'),
         'verified_total': sum(1 for c in clusters if c['status'] == 'verified_fix'),
         'applied_total': sum(1 for c in clusters if c['status'] == 'applied'),
         'blocked_total': sum(1 for c in clusters if c['status'] == 'conflict_blocked'),
+        'pushed_total': pushed_total,
+        'pushed_recent': pushed_recent[:15],
     }
 
 
@@ -899,11 +981,13 @@ def apply_all_verified_clusters(
     conn: sqlite3.Connection,
     *,
     include_single_book_assets: bool = False,
+    purge_applied: bool = True,
 ) -> dict[str, Any]:
     """One-click safe promotion pipeline:
     1) Audit & purge resolved/false-positive/polluted reverse clusters
     2) Run Layer 2+3 Shadow Sandbox verification (either cross-book >=2 OR including single-book clean local assets)
-    3) Apply every `verified_fix` cluster into its strictly genre-scoped local asset table (zero global prompt mutation).
+    3) Apply every `verified_fix` cluster into its strictly genre-scoped local asset table (zero global prompt mutation)
+    4) When `purge_applied=True`, delete pushed clusters from `reverse_issue_clusters` so pushed items never linger or re-push.
     """
     ensure_auto_pipeline_tables(conn)
     audit_res = audit_and_clean_reverse_warehouse(conn, dry_run=False)
@@ -920,7 +1004,7 @@ def apply_all_verified_clusters(
     for r in verified_rows:
         cid = r['id']
         try:
-            res = apply_cluster_fix(conn, cid)
+            res = apply_cluster_fix(conn, cid, purge_after_apply=False)
             kind = str(res.get('applied_asset_kind') or 'unknown')
             by_kind[kind] = by_kind.get(kind, 0) + 1
             applied_items.append({
@@ -935,12 +1019,26 @@ def apply_all_verified_clusters(
         except Exception as exc:
             errors.append(f'{cid}: {exc}')
 
+    purged_count = 0
+    pushed_total = int(get_kv_setting(conn, 'reverse_pushed_total', '0') or 0)
+    if purge_applied:
+        # Collect genres of any previously-applied rows too before deleting them
+        for r in conn.execute("SELECT genre_tags_json FROM reverse_issue_clusters WHERE status='applied'").fetchall():
+            for g in json.loads(r['genre_tags_json'] or '[]'):
+                if g and g not in affected_genres:
+                    affected_genres.append(g)
+        purge_res = purge_applied_reverse_clusters(conn)
+        purged_count = int(purge_res['purged_count'])
+        pushed_total = int(purge_res['pushed_total'])
+
     return {
         'audit': audit_res,
         'verified_count': int(opt_res.get('verified_count') or 0),
         'blocked_count': int(opt_res.get('blocked_count') or 0),
         'observing_kept': int(opt_res.get('observing_kept') or 0),
         'applied_count': len(applied_items),
+        'purged_count': purged_count,
+        'pushed_total': pushed_total,
         'by_asset_kind': by_kind,
         'affected_genres': affected_genres,
         'applied_items': applied_items,
@@ -1137,13 +1235,14 @@ class AutoPipelineManager:
                     if b.get('status') != 'rejected'
                     and b.get('queue_scope', 'decomp') in ('decomp', 'both')
                     and b.get('status') != 'decomposing'
+                    and not b.get('knowledge_pushed_at')
                     and (b.get('has_decomposition') or b.get('has_knowledge_extract') or b.get('status') in ('queued', 'archived', 'pending_verify'))
                 ]
                 books.sort(key=lambda b: (not bool(b.get('has_decomposition')), not bool(b.get('has_knowledge_extract'))))
                 with self._lock:
                     self._runners['update_materials']['total'] = len(books)
                 if not books:
-                    self._log('update_materials', '知识仓库暂无可提取或更新的小说。')
+                    self._log('update_materials', '知识仓库已清空：所有书籍均已推送入主知识库，无需重复推送。')
                     return
                 prov = None
                 model = ''
@@ -1166,7 +1265,7 @@ class AutoPipelineManager:
                     try:
                         res = service.extract_book_knowledge(
                             bk['id'],
-                            {'use_llm': bool(use_llm and prov is not None)},
+                            {'use_llm': bool(use_llm and prov is not None), 'mark_pushed': True},
                             provider=prov,
                             model=model,
                             params=params,
@@ -1176,7 +1275,7 @@ class AutoPipelineManager:
                             self._runners['update_materials']['succeeded'] += 1
                         self._log(
                             'update_materials',
-                            f"已更新《{bk['title']}》：概念 {c.get('type_concepts', 0)} 条 · 实文 {c.get('verified_excerpts', 0)} 段 · 技法 {c.get('reclassified_techniques', 0)} 条",
+                            f"已推送并清出《{bk['title']}》：概念 {c.get('type_concepts', 0)} 条 · 实文 {c.get('verified_excerpts', 0)} 段 · 技法 {c.get('reclassified_techniques', 0)} 条",
                         )
                     except Exception as exc:
                         with self._lock:

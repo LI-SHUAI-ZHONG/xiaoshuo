@@ -137,7 +137,9 @@ async function bootstrap(){
       const info=JSON.parse(updatedRaw);
       const detail=info&&info.books_total!=null
         ?`已同步拆解 ${info.decomposed_books||0} 本 · 知识仓 ${info.knowledge_books||0} 本 · 反推聚类 ${info.reverse_clusters||0} 项`
-        :'拆解、知识库、反推与类型库已全部同步就绪';
+        :info&&info.async
+          ?'新版服务已就绪，正在后台自动刷新全部拆解/知识库/反推资料…'
+          :'拆解、知识库、反推与类型库已全部同步就绪';
       toast(`客户端已更新并重启！${detail}`);
     }
   }catch{}
@@ -146,39 +148,63 @@ async function bootstrap(){
 window.addEventListener('hashchange',navigate);window.addEventListener('studio:created',()=>{api.get('/novels').then(r=>{state.novels=r.novels||[];refreshHeader();}).catch(fail);});
 bootstrap();navigate();
 let restartInProgress=false;
-async function triggerUpdateAndRestart(force=false){
+async function triggerUpdateAndRestart(force=false,pullGit=true){
   if(restartInProgress)return;
   restartInProgress=true;
   const dlg=modal('一键更新并重启客户端',`<div class="stack" style="gap:10px" id="restartStatusBox">
-    <p style="margin:0">正在保存本地资料、拉取最新程序并准备原地重启（重启后自动刷新拆解、知识库、反推与全部 35 大类资料，无需手动 Ctrl+F5）…</p>
+    <p style="margin:0">${force?'正在安全跳过等待并原地重启客户端（重启后会在后台自动同步全部拆解、知识库、反推与 35 大类资料）…':'正在检查更新并准备原地重启（重启后自动刷新拆解、知识库、反推与全部 35 大类资料，无需手动 Ctrl+F5）…'}</p>
     <div class="muted" id="restartSubStatus" style="font-size:12px">步骤 1/3：校验后台任务与同步更新…</div>
   </div>`,'<button class="secondary" data-close-modal id="btnCancelRestartDlg">后台等待</button>');
   const subEl=$('#restartSubStatus',dlg);
+  const setModalButtons=html=>{
+    const ft=dlg.querySelector('#modalFooter')||dlg.querySelector('.modal-footer');
+    if(ft)ft.innerHTML=html;
+  };
+  const bindRefreshOnly=()=>{
+    const btn=$('#btnRefreshMaterialsOnly',dlg);
+    if(!btn)return;
+    btn.onclick=ev=>busy(ev.currentTarget,async()=>{
+      const summary=await api.post('/runtime/refresh-all',{});
+      dlg.close();
+      toast(`已直接刷新全量资料：技法重整 ${summary.reclassified_count||0} 条 · 类型库 ${summary.synced_types_count||0} 个 · 反推 ${summary.reverse_clusters||0} 项`);
+      refreshGitStatus();
+      navigate();
+    });
+  };
   try{
     const resp=await fetch('/api/runtime/update-and-restart',{
       method:'POST',
       headers:{'Content-Type':'application/json','X-Studio-Source':pageSource},
-      body:JSON.stringify({pull_git:true,force}),
+      body:JSON.stringify({pull_git:force?false:pullGit,force}),
     });
     const payload=await resp.json().catch(()=>({}));
     if(!resp.ok){
       restartInProgress=false;
       if(resp.status===409&&payload.busy&&!force){
-        $('#restartStatusBox',dlg).innerHTML=`<p class="error" style="margin:0">${esc(payload.error||'当前有后台任务正在运行')}</p>
-          <p class="muted" style="margin:0;font-size:12px">可以选择等待当前任务结束，或点击下方按钮安全暂停后台任务后立即更新并重启（已完成批次进度不会丢失）。</p>`;
-        dlg.querySelector('.modal-footer').innerHTML='<button class="secondary" data-close-modal>先等等</button><button class="button" id="btnForceRestartNow">安全暂停任务并立即重启</button>';
-        $('#btnForceRestartNow',dlg).onclick=()=>{dlg.close();triggerUpdateAndRestart(true);};
+        $('#restartStatusBox',dlg).innerHTML=`<p class="error" style="margin:0">${esc(payload.error||'当前有后台任务或 GitHub 推送正在运行')}</p>
+          <p class="muted" style="margin:0;font-size:12px">你可以等待当前任务自动完成，或直接跳过等待立即重启（已完成拆解批次进度不会丢失，GitHub 快照会在重启后继续自动同步）。</p>`;
+        setModalButtons('<button class="secondary" data-close-modal>先等等</button><button class="secondary" id="btnRefreshMaterialsOnly">仅刷新资料</button><button class="button" id="btnForceRestartNow">跳过等待并立即重启</button>');
+        bindRefreshOnly();
+        $('#btnForceRestartNow',dlg).onclick=()=>{dlg.close();triggerUpdateAndRestart(true,false);};
         return;
       }
-      $('#restartStatusBox',dlg).innerHTML=`<p class="error" style="margin:0">${esc(payload.error||'更新重启请求失败')}</p>`;
+      $('#restartStatusBox',dlg).innerHTML=`<p class="error" style="margin:0">${esc(payload.error||'更新重启请求失败')}</p>
+        <p class="muted" style="margin:0;font-size:12px">你也可以直接点「仅刷新资料」原地同步全部书库，或强制立即重载。</p>`;
+      setModalButtons('<button class="secondary" data-close-modal>关闭</button><button class="secondary" id="btnRefreshMaterialsOnly">仅刷新资料</button><button class="button" id="btnRetryForceRestart">重试立即重启</button>');
+      bindRefreshOnly();
+      $('#btnRetryForceRestart',dlg).onclick=()=>{dlg.close();triggerUpdateAndRestart(true,false);};
       return;
     }
     const oldBootId=payload.boot_id||'';
-    if(subEl)subEl.textContent=`步骤 2/3：${payload.git_note||'正在以新版代码重启服务'}，等待新版服务就绪…`;
-    const deadline=Date.now()+40000;
+    const note=payload.git_note||'正在以新版代码重启服务';
+    if(subEl)subEl.textContent=`步骤 2/3：${note}，等待新版服务就绪…`;
+    const startedAt=Date.now();
+    const deadline=startedAt+90000;
     let readyData=null;
     while(Date.now()<deadline){
       await new Promise(r=>setTimeout(r,450));
+      const sec=Math.max(1,Math.floor((Date.now()-startedAt)/1000));
+      if(subEl)subEl.textContent=`步骤 2/3：${note}，等待新版服务就绪（已等待 ${sec} 秒）…`;
       try{
         const ping=await fetch('/api/runtime?_t='+Date.now(),{cache:'no-store'});
         if(ping.ok){
@@ -191,16 +217,20 @@ async function triggerUpdateAndRestart(force=false){
       }catch{/* Server is restarting and momentarily closed */}
     }
     if(readyData){
-      if(subEl)subEl.textContent='步骤 3/3：新版客户端与全部资料已就绪，正在自动无缓存重载页面…';
+      if(subEl)subEl.textContent='步骤 3/3：新版客户端已就绪，正在自动无缓存重载页面…';
       try{sessionStorage.setItem('studio_just_updated',JSON.stringify(readyData.post_update_summary||{ok:true}));}catch{}
-      setTimeout(()=>{location.replace(location.pathname+'?_v='+Date.now()+location.hash);},300);
+      setTimeout(()=>{location.replace(location.pathname+'?_v='+Date.now()+location.hash);},250);
       return;
     }
     restartInProgress=false;
-    if(subEl)subEl.innerHTML='<span class="error">等待新版服务响应超时；如客户端终端已退出，请双击桌面快捷方式重新打开。</span>';
+    if(subEl)subEl.innerHTML='<span class="error">等待新版服务响应超时；如客户端终端已退出，请双击桌面快捷方式重新打开，或点击下方直接重载页面。</span>';
+    setModalButtons('<button class="secondary" data-close-modal>关闭</button><button class="button" id="btnReloadPageNow">直接刷新页面</button>');
+    $('#btnReloadPageNow',dlg).onclick=()=>location.replace(location.pathname+'?_v='+Date.now()+location.hash);
   }catch(error){
     restartInProgress=false;
     if(subEl)subEl.innerHTML=`<span class="error">操作中断：${esc(error.message||String(error))}</span>`;
+    setModalButtons('<button class="secondary" data-close-modal>关闭</button><button class="button" id="btnReloadPageNow">刷新页面</button>');
+    $('#btnReloadPageNow',dlg).onclick=()=>location.replace(location.pathname+'?_v='+Date.now()+location.hash);
   }
 }
 async function refreshGitStatus(){

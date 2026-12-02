@@ -223,3 +223,49 @@ def test_desktop_update_and_restart_endpoint_and_post_update_full_refresh(tmp_pa
         server.shutdown()
         thread.join(3)
 
+
+def test_force_restart_succeeds_during_busy_github_sync_and_pause_all_background_work_safe(tmp_path, monkeypatch):
+    project = tmp_path / 'client_force_restart'
+    source = project / 'src/nw/story.py'
+    source.parent.mkdir(parents=True)
+    source.write_text('# v1', encoding='utf-8')
+    service = StudioService(tmp_path / 'ws_force_restart')
+    monkeypatch.setattr('nw.studio.repository.RepositorySync', lambda svc: RepositorySync(svc, project=project))
+    server = create_studio_server(service, port=0)
+    host, port = server.server_address
+    closed = Event()
+
+    def serve():
+        try:
+            server.serve_forever(poll_interval=.05)
+        finally:
+            server.server_close()
+            closed.set()
+
+    thread = Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        # Verify pause_all_background_work does not crash with missing _reverse_stop_lock!
+        ev = Event()
+        server.library._reverse_stop_events['test_book'] = ev
+        server.library.pause_all_background_work()
+        assert ev.is_set()
+
+        # Simulate an active 2-minute GitHub push holding repository._cycle!
+        assert server.repository._cycle.acquire(blocking=False)
+        try:
+            # Non-forced restart gets 409 busy=True
+            st1, body1 = runtime._request(host, port, '/api/runtime/update-and-restart', {'pull_git': True, 'force': False})
+            assert st1 == 409 and body1.get('busy') is True
+
+            # Forced restart MUST succeed immediately without deadlocking on _cycle!
+            st2, body2 = runtime._request(host, port, '/api/runtime/update-and-restart', {'pull_git': False, 'force': True})
+            assert st2 == 200 and body2.get('restarting') is True
+        finally:
+            server.repository._cycle.release()
+        assert server._restart_requested is True
+        assert closed.wait(4)
+    finally:
+        server.shutdown()
+        thread.join(3)
+

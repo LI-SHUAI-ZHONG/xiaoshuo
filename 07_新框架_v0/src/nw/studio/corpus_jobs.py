@@ -254,6 +254,9 @@ class CorpusJobsMixin:
                     original_status=job['original_book_status']
                     conn.execute("UPDATE corpus_jobs SET status='running',control='',error='',updated_at=? WHERE id=?",(timestamp(),ident))
                     conn.execute("UPDATE staging_books SET status='decomposing',error='',updated_at=? WHERE id=? AND status NOT IN ('rejected','archived')",(timestamp(),book_id))
+                    cols = {r[1] for r in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+                    if 'decomp_pushed_at' in cols:
+                        conn.execute("UPDATE staging_books SET decomp_pushed_at='' WHERE id=?", (book_id,))
                 from nw.studio.corpus_pipeline import run_job
                 def worker() -> None:
                     try:run_job(self,ident,config,provider)

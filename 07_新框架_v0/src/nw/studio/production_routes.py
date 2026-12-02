@@ -403,6 +403,11 @@ class ProductionRoutes:
             data, status = lib.import_book(body, queue_for_decomposition=True), 201
         elif segs == ['staging', 'storage', 'cleanup']:
             data = lib.cleanup_staging_storage(body)
+        elif segs == ['staging', 'push-warehouse']:
+            data = lib.push_staging_warehouse(
+                warehouse=str(body.get('warehouse') or 'all'),
+                book_id=str(body.get('book_id') or ''),
+            )
         elif len(segs) == 3 and segs[0] == 'staging':
             if segs[2] == 'anatomy':
                 if body.get('use_llm'):
@@ -565,10 +570,16 @@ class ProductionRoutes:
         elif segs == ['reverse-hub', 'apply-all']:
             data = lib.apply_all_reverse_clusters(
                 include_single_book_assets=bool(body.get('include_single_book_assets', False)),
+                purge_applied=bool(body.get('purge_applied', True)),
             )
+        elif segs == ['reverse-hub', 'purge-applied']:
+            data = lib.purge_applied_reverse_clusters()
         elif len(segs) == 4 and segs[:2] == ['reverse-hub', 'clusters']:
             if segs[3] == 'apply':
-                data = lib.apply_reverse_cluster_fix(segs[2])
+                data = lib.apply_reverse_cluster_fix(
+                    segs[2],
+                    purge_after_apply=bool(body.get('purge_after_apply', True)),
+                )
             elif segs[3] == 'rollback':
                 data = lib.rollback_reverse_cluster_fix(segs[2])
         elif len(segs) == 2 and segs[0] == 'auto-pipeline':

@@ -125,6 +125,8 @@ class StagingMixin:
             book['extract_cursor'] = int(state_d.get('extract_cursor') or 0)
             book['spans_total'] = len(spans_d)
             book['queue_scope'] = str(book.get('queue_scope') or 'decomp')
+            book['decomp_pushed_at'] = str(book.get('decomp_pushed_at') or '')
+            book['knowledge_pushed_at'] = str(book.get('knowledge_pushed_at') or '')
             books.append(book)
         auto_snap = self._auto_pipeline.snapshot() if hasattr(self, '_auto_pipeline') else {}
         return {'books': books, 'states': list(STATES), 'auto': auto_snap}

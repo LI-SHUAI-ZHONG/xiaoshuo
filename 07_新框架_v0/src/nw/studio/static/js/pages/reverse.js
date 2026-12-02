@@ -234,10 +234,11 @@ export async function render(ctx){
     $('#revPendingBadge').textContent=String(qPending.length);
     $('#revPendingBadge').classList.toggle('running',isAutoRunning);
     $('#revIssuesBadge').textContent=String(warehouse.total_clusters||0);
-    $('#revIssuesBadge').classList.toggle('running',(warehouse.verified_total||0)>0);
+    $('#revIssuesBadge').classList.toggle('running',(warehouse.total_clusters||0)>0);
 
     btnAutoRail.classList.toggle('danger-stop',isAutoRunning);
-    btnAutoRail.innerHTML=isAutoRunning?`${icon('pause')} <span>暂停自动</span>`:`${icon('play')} <span>开始自动反推</span>`;
+    btnAutoRail.disabled=!isAutoRunning&&!qPending.length;
+    btnAutoRail.innerHTML=isAutoRunning?`${icon('pause')} <span>暂停自动</span>`:(qPending.length?`${icon('play')} <span>开始自动反推</span>`:`${icon('check')} <span>队列已空</span>`);
 
     const runningItem=queue.find(q=>q.status==='running')||null;
     const target=runningItem||resolveTargetBook();
@@ -251,10 +252,19 @@ export async function render(ctx){
       btnRP.disabled=!isAnyRevRunning;
       btnRR.hidden=!(target&&['running','failed','done'].includes(target.status));
     }
+    const remClusters=warehouse.total_clusters||0;
+    const pushedTotal=warehouse.pushed_total||0;
     const btnOS=$('#btnOptStart',ctx.content);
     if(btnOS){
-      btnOS.disabled=bgOptRunning;
-      btnOS.textContent=bgOptRunning?'寻优中…':'▶ 开始寻优';
+      btnOS.disabled=bgOptRunning||remClusters===0;
+      btnOS.textContent=bgOptRunning?'寻优中…':(remClusters===0?'✓ 无待寻优项':'▶ 开始寻优');
+    }
+    const btnOA=$('#btnOptApplyAll',ctx.content);
+    if(btnOA){
+      btnOA.disabled=bgOptRunning||remClusters===0;
+      btnOA.textContent=remClusters===0
+        ?`✓ 仓库已清空（累计入主库 ${pushedTotal} 项）`
+        :`🚀 一键入库并清出（${remClusters} 项）`;
     }
 
     const pill=$('#revTargetPill');
@@ -267,10 +277,10 @@ export async function render(ctx){
       return;
     }
     if(!target){
-      pill.innerHTML=`<span>待反推仓库暂无小说 · 请点击右上角导入，或从 <a class="text-link" href="#/radar">扫榜雷达</a> 批量送入待反推仓库</span>`;
+      pill.innerHTML=`<span>待反推仓库暂无小说 · 问题仓库剩余 ${remClusters} 项（累计已入主库 ${pushedTotal} 项）· 可从 <a class="text-link" href="#/radar">扫榜雷达</a> 送书</span>`;
       return;
     }
-    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong><span>${number(target.words)} 字 · ${target.chapter_count||0} 章 · 已聚类问题 ${warehouse.total_clusters||0} 项（可安全启用 ${warehouse.verified_total||0} 项）</span>`;
+    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong><span>${number(target.words)} 字 · ${target.chapter_count||0} 章 · 问题仓待推 ${remClusters} 项${pushedTotal?`（累计已入主库 ${pushedTotal} 项）`:''}</span>`;
   }
 
   function renderPendingPopover(){
@@ -300,7 +310,7 @@ export async function render(ctx){
         }).join(''):`<div class="empty-state" style="padding:28px 12px"><p class="muted" style="font-size:12px">待反推仓库为空<br>可在扫榜雷达点「进待反推」或「批量进待反推」。</p><a class="secondary" href="#/radar" style="margin-top:8px">去扫榜雷达选书</a></div>`}
       </div>
       <div class="decomp-pop-footer">
-        <button type="button" class="${isAutoRunning?'danger':'button'}" style="padding:5px 10px;font-size:11px;width:100%" id="popAutoRevBtn">${isAutoRunning?'⏹ 停止自动顺序反推':'▶ 自动顺序反推全部库存'}</button>
+        <button type="button" class="${isAutoRunning?'danger':(getQueued().length?'button':'secondary')}" style="padding:5px 10px;font-size:11px;width:100%" id="popAutoRevBtn" ${!isAutoRunning&&!getQueued().length?'disabled':''}>${isAutoRunning?'⏹ 停止自动顺序反推':(getQueued().length?`▶ 自动顺序反推全部待跑（${getQueued().length} 本）`:'✓ 待反推队列已清空')}</button>
       </div>`;
     $('#closeRevPending',pendingPop).onclick=closePopovers;
     $('#popAutoRevBtn',pendingPop).onclick=e=>busy(e.currentTarget,()=>toggleAutoReverse());
@@ -378,11 +388,11 @@ export async function render(ctx){
         toast(res.verified_count?'沙盒零退化验证通过，已生成可启用最佳方案！':'沙盒检测到冲突或退化风险，已自动拦截',!res.verified_count);
       }));
       $$('[data-apply-cluster]',issuesPop).forEach(btn=>btn.onclick=e=>busy(e.currentTarget,async()=>{
-        const res=await api.post(`/reverse-hub/clusters/${enc(btn.dataset.applyCluster)}/apply`,{});
+        const res=await api.post(`/reverse-hub/clusters/${enc(btn.dataset.applyCluster)}/apply`,{purge_after_apply:true});
         warehouse=res.warehouse;
         renderSummary();
         renderIssuesPopover();
-        toast('已按题材与槽位隔离启用该最佳方案（随时可一键回滚）');
+        toast('已推送至主资料库并从反推仓库清除（防重复推送）');
       }));
       $$('[data-rollback-cluster]',issuesPop).forEach(btn=>btn.onclick=e=>busy(e.currentTarget,async()=>{
         const res=await api.post(`/reverse-hub/clusters/${enc(btn.dataset.rollbackCluster)}/rollback`,{});
@@ -394,22 +404,25 @@ export async function render(ctx){
       return;
     }
 
-    // 视图 1：6 大问题根因分类竖排列表 + 右侧数量
+    // 视图 1：6 大问题根因分类竖排列表（已推送完成的项自动清出仓库，仅展示仍待处理的问题）
+    const remTotal=warehouse.total_clusters||0;
+    const pushedTotal=warehouse.pushed_total||0;
     issuesPop.innerHTML=`
       <div class="decomp-pop-head">
-        <h3>反推问题修复仓库（共 ${warehouse.total_clusters||0} 项）</h3>
+        <h3>反推问题修复仓库（待处理 ${remTotal} 项）</h3>
         <button type="button" class="ghost" style="padding:2px 6px" id="closeRevIssues">×</button>
       </div>
       <div class="decomp-pop-body">
         <div class="wh-detail-card" style="margin-bottom:8px">
           <div class="row wrap" style="gap:6px">
-            <span class="tag green">已验证可启用 ${warehouse.verified_total||0}</span>
-            <span class="tag blue">已生效 ${warehouse.applied_total||0}</span>
-            <span class="tag amber">冲突拦截 ${warehouse.blocked_total||0}</span>
+            <span class="tag ${remTotal?'amber':'green'}">仓库待推 ${remTotal}</span>
+            <span class="tag green">已验证待推 ${warehouse.verified_total||0}</span>
+            <span class="tag blue">累计已入主库 ${pushedTotal}</span>
+            ${warehouse.blocked_total?`<span class="tag error">冲突拦截 ${warehouse.blocked_total}</span>`:''}
           </div>
-          <p style="font-size:11px">按问题根因自动聚类：单书孤例只观察不修改；跨书共性经沙盒零退化验证后才可一键局部启用，且支持随时回滚。</p>
+          <p style="font-size:11px">推送至主资料库成功后会自动从本仓库清除，不会残留或重复推送。</p>
         </div>
-        <div class="wh-cat-list">
+        ${remTotal>0?`<div class="wh-cat-list">
           ${buckets.map(b=>`
             <button type="button" class="wh-cat-row ${b.count===0?'is-empty':''}" data-open-bucket="${esc(b.id)}">
               <div style="min-width:0">
@@ -419,14 +432,17 @@ export async function render(ctx){
               <span class="wh-cat-count">${b.count} 项${b.verified_count?` · ${b.verified_count}待启`:''} ${icon('chevron')}</span>
             </button>
           `).join('')}
-        </div>
+        </div>`:`<div class="empty-state" style="padding:28px 14px">
+          <p style="font-size:12.5px;color:var(--success);margin:0 0 6px">✓ 反推问题仓库已清空</p>
+          <p class="muted" style="font-size:11.5px;margin:0">${pushedTotal?`全部合格反推方案均已推送至主资料库并清出仓库（累计已入主库 ${pushedTotal} 项），不会重复推送。`:'当前无待处理的反推问题。导入新书反推后将自动聚类到此。'}</p>
+        </div>`}
       </div>
       <div class="decomp-pop-footer" style="flex-direction:column;gap:6px">
-        <button type="button" class="secondary" style="padding:5px 10px;font-size:11px;width:100%" id="popRunOptimize">🛡 仅执行沙盒寻优与零退化验证</button>
-        <button type="button" class="button" style="padding:5px 10px;font-size:11px;width:100%" id="popApplyAllVerified">🚀 一键验证并推送全部合格方案至主资料库</button>
+        ${remTotal>0?`<button type="button" class="secondary" style="padding:5px 10px;font-size:11px;width:100%" id="popRunOptimize">🛡 仅执行沙盒寻优与零退化验证</button>`:''}
+        <button type="button" class="${remTotal?'button':'secondary'}" style="padding:5px 10px;font-size:11px;width:100%" id="popApplyAllVerified" ${remTotal?'':'disabled'}>${remTotal?`🚀 一键验证并推送全部合格方案入主库并清出（${remTotal} 项）`:`✓ 仓库已清空（累计已入主库 ${pushedTotal} 项）`}</button>
       </div>`;
     $('#closeRevIssues',issuesPop).onclick=closePopovers;
-    $('#popRunOptimize',issuesPop).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+    $('#popRunOptimize',issuesPop)?.addEventListener('click',e=>busy(e.currentTarget,()=>runOptimize()));
     $('#popApplyAllVerified',issuesPop).onclick=e=>busy(e.currentTarget,()=>runApplyAllVerified());
     $$('[data-open-bucket]',issuesPop).forEach(btn=>{
       btn.onclick=()=>{activeBucketId=btn.dataset.openBucket;renderIssuesPopover();};
@@ -477,18 +493,22 @@ export async function render(ctx){
   }
 
   async function runApplyAllVerified(){
+    if(!(warehouse.total_clusters||0)){
+      toast('反推问题仓库已清空，无待推送方案');
+      return;
+    }
     const includeSingle=!requireCrossBook;
-    const res=await api.post('/reverse-hub/apply-all',{include_single_book_assets:includeSingle});
+    const res=await api.post('/reverse-hub/apply-all',{include_single_book_assets:includeSingle,purge_applied:true});
     warehouse=res.warehouse;
     renderSummary();
     if(openPanel==='issues')renderIssuesPopover();
     else openPopover('issues');
-    if(!res.applied_count&&res.observing_kept>0&&requireCrossBook){
-      toast(`当前勾选了「仅限跨书共性（≥2书）」，有 ${res.observing_kept} 项单书反推方案暂在观察中；取消勾选后再点「一键入库」即可安全推送单书局部卡`,true);
+    if(!res.applied_count&&!res.purged_count&&res.observing_kept>0&&requireCrossBook){
+      toast(`当前勾选了「仅限跨书共性（≥2书）」，有 ${res.observing_kept} 项单书反推方案暂在观察中；取消勾选后再点「一键入库」即可安全推送并清出单书局部卡`,true);
       return;
     }
     const syncedN=(res.synced_type_kb||[]).length;
-    toast(`已安全推送 ${res.applied_count||0} 项反推方案至主资料库（技法重整 ${res.reclassified_count||0} 条 · 同步类型库 ${syncedN} 个 · 拦截 ${res.blocked_count||0} 项）`);
+    toast(`已安全推送 ${res.applied_count||0} 项并清出仓库 ${res.purged_count||0} 项（当前剩余 ${warehouse.total_clusters||0} 项 · 累计入主库 ${warehouse.pushed_total||0} 项 · 同步类型库 ${syncedN} 个）`);
   }
 
   async function toggleAutoReverse(){

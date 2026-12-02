@@ -181,8 +181,25 @@ class RepositorySync:
 
     def prepare_for_restart(self, *, pull_git: bool = True, force: bool = False) -> dict:
         """Safely sync/pull latest GitHub code & data (best-effort) and drain this process for clean in-place restart."""
-        if not self._cycle.acquire(timeout=3.0):
-            raise SyncError('BUSY', 'GitHub 正在同步，请稍候两秒后再点击更新并重启。')
+        acquired = self._cycle.acquire(timeout=1.5 if force else 3.0)
+        if not acquired:
+            if not force:
+                raise SyncError(
+                    'BUSY',
+                    'GitHub 正在后台推送本机资料快照（大文件通常需 1~2 分钟）。可等它自动推完，或直接点下方按钮跳过等待立即重启客户端。',
+                )
+            if self.library is not None and hasattr(self.library, 'pause_all_background_work'):
+                self.library.pause_all_background_work()
+            self._draining = True
+            self._stop.set()
+            self._wake.set()
+            return {
+                'ok': True,
+                'pulled': False,
+                'git_note': '后台 GitHub 快照推送进行中，已跳过等待并立即重载最新程序（重启后会继续自动同步）',
+                'previous_source': self.loaded_source,
+                'target_source': source_digest(self.project),
+            }
         pulled = False
         git_note = ''
         try:
@@ -311,7 +328,7 @@ class RepositorySync:
                             self.saved['runtime_sha'] = stored['content_sha256']
                         self.restore_required = False
                         self._save_marker()
-                self._set('syncing', '正在推送到 GitHub')
+                self._set('syncing', '正在后台向 GitHub 推送本机资料快照（大文件约需 1~2 分钟，不影响当前使用）')
                 self.git.push()
                 head = self.git.run('rev-parse', 'HEAD')
                 now = datetime.now(timezone.utc).isoformat()

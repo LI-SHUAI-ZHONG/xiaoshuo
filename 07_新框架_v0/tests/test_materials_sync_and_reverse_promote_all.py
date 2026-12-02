@@ -265,10 +265,15 @@ def test_apply_all_reverse_clusters_promotes_clean_blocks_polluted_and_syncs_typ
     assert strict_res['applied_count'] == 0
     assert strict_res['observing_kept'] == 5  # 6th cross-era '手机/微信' purged during audit!
 
-    # 2) Explicit include_single_book_assets=True promotes all 4 clean cards, blocks AI-slop, and syncs type_kb!
-    promo_res = lib.apply_all_reverse_clusters(include_single_book_assets=True)
+    # 2) Explicit include_single_book_assets=True promotes all 4 clean cards, DELETES them from reverse warehouse,
+    #    blocks AI-slop, and syncs type_kb!
+    promo_res = lib.apply_all_reverse_clusters(include_single_book_assets=True, purge_applied=True)
     assert promo_res['applied_count'] == 4
+    assert promo_res['purged_count'] == 4
+    assert promo_res['pushed_total'] == 4
     assert promo_res['blocked_count'] == 1
+    assert promo_res['warehouse']['total_clusters'] == 1  # ONLY the 1 blocked AI-slop cluster remains!
+    assert promo_res['warehouse']['pushed_total'] == 4
     assert promo_res['by_asset_kind'] == {
         'attitude_card': 1,
         'atlas_entry': 1,
@@ -290,7 +295,16 @@ def test_apply_all_reverse_clusters_promotes_clean_blocks_polluted_and_syncs_typ
     assert any('旧友家系护卫' in f for f in tkb['features'])
     assert any('口热心防核验态' in e or '结果代替力量标签' in e for e in tkb['examples'])
 
-    # 3) Verify POST /api/reverse-hub/apply-all HTTP endpoint is wired cleanly
+    # 3) Verify POST /api/reverse-hub/apply-all AND POST /api/staging/push-warehouse prevent duplicate pushes!
+    imported_kb = lib.import_book({
+        'title': '待清仓验证书',
+        'text': '第一章 试探\n' + ('韩青摸出青铜令牌递给执事，执事验过印记后立刻收敛傲气双手奉茶。\n' * 30),
+        'types': ['GENRE_XIANXIA'],
+    })
+    lib.extract_book_knowledge(imported_kb['id'], {'types': ['GENRE_XIANXIA'], 'use_llm': False})
+    before_list = {b['id']: b for b in lib.list_staging()['books']}
+    assert before_list[imported_kb['id']]['knowledge_pushed_at'] == ''
+
     studio = StudioService(tmp_path, config_path=tmp_path / 'missing.toml')
     server = create_studio_server(studio, port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -299,16 +313,41 @@ def test_apply_all_reverse_clusters_promotes_clean_blocks_polluted_and_syncs_typ
         port = server.server_port
         req = urllib.request.Request(
             f'http://127.0.0.1:{port}/api/reverse-hub/apply-all',
-            data=json.dumps({'include_single_book_assets': True}).encode('utf-8'),
+            data=json.dumps({'include_single_book_assets': True, 'purge_applied': True}).encode('utf-8'),
             headers={'Content-Type': 'application/json'},
             method='POST',
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             assert resp.status == 200
             payload = json.loads(resp.read().decode('utf-8'))
-        assert payload['applied_count'] == 0  # idempotent: already applied
-        assert payload['warehouse']['applied_total'] == 4
+        assert payload['applied_count'] == 0  # idempotent: already pushed & purged
+        assert payload['purged_count'] == 0
+        assert payload['warehouse']['total_clusters'] == 1
+        assert payload['warehouse']['pushed_total'] == 4
         assert payload['warehouse']['blocked_total'] == 1
+
+        # Push knowledge warehouse once -> clears it; second push -> already_empty=True!
+        req_p1 = urllib.request.Request(
+            f'http://127.0.0.1:{port}/api/staging/push-warehouse',
+            data=json.dumps({'warehouse': 'knowledge'}).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        with urllib.request.urlopen(req_p1, timeout=10) as resp:
+            assert resp.status == 200
+            p1 = json.loads(resp.read().decode('utf-8'))
+        assert p1['already_empty'] is False and p1['pushed_knowledge_count'] == 1
+
+        req_p2 = urllib.request.Request(
+            f'http://127.0.0.1:{port}/api/staging/push-warehouse',
+            data=json.dumps({'warehouse': 'knowledge'}).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        with urllib.request.urlopen(req_p2, timeout=10) as resp:
+            assert resp.status == 200
+            p2 = json.loads(resp.read().decode('utf-8'))
+        assert p2['already_empty'] is True and p2['pushed_count'] == 0
     finally:
         server.shutdown()
         server.server_close()

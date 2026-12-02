@@ -118,6 +118,7 @@ from nw.studio.auto_pipeline import (
     list_reverse_issue_warehouse as _list_reverse_issue_warehouse,
     list_reverse_queue as _list_reverse_queue,
     optimize_and_verify_clusters as _optimize_and_verify_clusters,
+    purge_applied_reverse_clusters as _purge_applied_reverse_clusters,
     rollback_cluster_fix as _rollback_cluster_fix,
     set_kv_setting as _set_kv_setting,
 )
@@ -173,6 +174,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         self.ledger_path = ledger_path
         self._tasks: dict[str, threading.Thread] = {}
         self._task_lock = threading.RLock()
+        self._refresh_lock = threading.Lock()
         self._reverse_stop_events: dict[str, threading.Event] = {}
         self._auto_pipeline = _AutoPipelineManager()
         from nw.studio.bg_tasks import BackgroundTaskManager
@@ -1335,6 +1337,11 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             params=params,
         )
         reclass_res = self.corpus_reclassify_materials()
+        mark_pushed = bool(opts.get('mark_pushed', False))
+        with self.connect() as conn:
+            _ensure_auto_pipeline_tables(conn)
+            pushed_val = timestamp() if mark_pushed else ''
+            conn.execute('UPDATE staging_books SET knowledge_pushed_at=?, updated_at=? WHERE id=?', (pushed_val, timestamp(), book_id))
         auto_cleaned = self.maybe_auto_cleanup_book_txt(book_id)
         ex = concepts_res.get('extracted') or {}
         concept_count = sum(len(ex.get(k) or ()) for k in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues'))
@@ -1758,20 +1765,109 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             wh = _list_reverse_issue_warehouse(conn)
         return {**audit, 'warehouse': wh}
 
-    def apply_reverse_cluster_fix(self, cluster_id: str) -> dict:
+    def push_staging_warehouse(self, *, warehouse: str = 'all', book_id: str = '') -> dict:
+        """Push unpushed books from 拆解仓库 (`decomp`) and/or 知识仓库 (`knowledge`) into the main libraries
+        (`craft_technique_cards` + `type_kb`) and immediately clear them from the warehouse outbox so they
+        cannot be pushed repeatedly.
+        """
+        wh = str(warehouse or 'all').strip().lower()
+        if wh not in ('decomp', 'knowledge', 'all'):
+            raise ValueError('warehouse 参数仅支持 decomp、knowledge 或 all')
+        listed = self.list_staging()['books']
+        candidates = [
+            b for b in listed
+            if b.get('status') != 'rejected'
+            and b.get('queue_scope', 'decomp') != 'reverse'
+            and (not book_id or b['id'] == book_id)
+        ]
+        decomp_targets = [
+            b for b in candidates
+            if wh in ('decomp', 'all')
+            and b.get('has_decomposition')
+            and not b.get('decomp_pushed_at')
+            and b.get('status') != 'decomposing'
+            and b.get('job_status') not in ('pending', 'running')
+        ]
+        kb_targets = [
+            b for b in candidates
+            if wh in ('knowledge', 'all')
+            and (b.get('has_knowledge_extract') or b.get('has_anatomy'))
+            and not b.get('knowledge_pushed_at')
+        ]
+        if not decomp_targets and not kb_targets:
+            return {
+                'ok': True,
+                'warehouse': wh,
+                'already_empty': True,
+                'pushed_decomp_count': 0,
+                'pushed_knowledge_count': 0,
+                'pushed_count': 0,
+                'pushed_titles': [],
+                'reclassified_count': 0,
+                'synced_types_count': 0,
+                'message': '当前仓库已清空，无待推送资料（全部已入主资料库）。',
+            }
+
+        target_types: list[str] = []
+        for b in (*decomp_targets, *kb_targets):
+            for tid in (b.get('confirmed_types') or ()):
+                if tid and tid not in target_types:
+                    target_types.append(tid)
+
+        reclass = self.corpus_reclassify_materials()
+        synced = self.sync_corpus_to_type_kb(target_types) if target_types else []
+        now = timestamp()
         with self.connect() as conn:
-            res = _apply_cluster_fix(conn, cluster_id)
+            _ensure_auto_pipeline_tables(conn)
+            for b in decomp_targets:
+                conn.execute('UPDATE staging_books SET decomp_pushed_at=?, updated_at=? WHERE id=?', (now, now, b['id']))
+            for b in kb_targets:
+                conn.execute('UPDATE staging_books SET knowledge_pushed_at=?, updated_at=? WHERE id=?', (now, now, b['id']))
+        pushed_titles = list(dict.fromkeys(b['title'] for b in (*decomp_targets, *kb_targets)))
+        return {
+            'ok': True,
+            'warehouse': wh,
+            'already_empty': False,
+            'pushed_decomp_count': len(decomp_targets),
+            'pushed_knowledge_count': len(kb_targets),
+            'pushed_count': len(pushed_titles),
+            'pushed_titles': pushed_titles,
+            'reclassified_count': int(reclass.get('reclassified_count') or 0),
+            'synced_types_count': len(synced),
+            'synced_type_kb': synced,
+            'message': f"已安全推送 {len(pushed_titles)} 本书资料入主库并清出仓库（技法重整 {int(reclass.get('reclassified_count') or 0)} 条 · 同步类型库 {len(synced)} 个）。",
+        }
+
+    def apply_reverse_cluster_fix(self, cluster_id: str, *, purge_after_apply: bool = False) -> dict:
+        with self.connect() as conn:
+            res = _apply_cluster_fix(conn, cluster_id, purge_after_apply=purge_after_apply)
             wh = _list_reverse_issue_warehouse(conn)
         gtags = list((res.get('cluster') or {}).get('genre_tags') or ())
         synced = self.sync_corpus_to_type_kb(gtags) if gtags else []
         return {**res, 'synced_type_kb': synced, 'warehouse': wh}
 
-    def apply_all_reverse_clusters(self, *, include_single_book_assets: bool = False) -> dict:
+    def purge_applied_reverse_clusters(self) -> dict:
+        with self.connect() as conn:
+            res = _purge_applied_reverse_clusters(conn)
+            wh = _list_reverse_issue_warehouse(conn)
+        return {**res, 'warehouse': wh}
+
+    def apply_all_reverse_clusters(
+        self,
+        *,
+        include_single_book_assets: bool = False,
+        purge_applied: bool = True,
+    ) -> dict:
         """Audit, verify via Shadow Sandbox, promote all safe reverse fixes into main asset tables,
+        delete pushed clusters from the reverse warehouse (when `purge_applied=True`),
         reclassify decomposed production methods, and sync every affected genre into `type_kb`.
         """
         with self.connect() as conn:
-            res = _apply_all_verified_clusters(conn, include_single_book_assets=include_single_book_assets)
+            res = _apply_all_verified_clusters(
+                conn,
+                include_single_book_assets=include_single_book_assets,
+                purge_applied=purge_applied,
+            )
             active_types: list[str] = list(res.get('affected_genres') or ())
             for row in conn.execute("SELECT confirmed_types_json FROM staging_books WHERE status!='rejected'").fetchall():
                 for tid in json.loads(row['confirmed_types_json'] or '[]'):
@@ -1928,7 +2024,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 self._auto_pipeline.stop(name)
         except Exception:
             pass
-        with self._reverse_stop_lock:
+        with self._task_lock:
             for ev in self._reverse_stop_events.values():
                 ev.set()
         try:
@@ -1948,6 +2044,13 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         3) Sync all active staged/seeded genre insights into `type_kb`
         4) Recover any stale `running` reverse queue items.
         """
+        lock = getattr(self, '_refresh_lock', None)
+        if lock is not None:
+            with lock:
+                return self._refresh_all_studio_data_unlocked()
+        return self._refresh_all_studio_data_unlocked()
+
+    def _refresh_all_studio_data_unlocked(self) -> dict:
         seed_stats = self.seed_all_main_genres()
         reclass = self.corpus_reclassify_materials()
         now = timestamp()

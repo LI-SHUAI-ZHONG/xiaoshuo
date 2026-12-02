@@ -120,7 +120,8 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                 self.close_connection = True
 
         def do_GET(self) -> None:
-            if self.path.startswith('/api/') and not urlsplit(self.path).path.endswith('/events'):
+            req_path = urlsplit(self.path).path
+            if req_path.startswith('/api/') and not req_path.endswith('/events') and req_path not in ('/api/runtime', '/api/repository'):
                 with repository.data_lock:
                     self._get()
             else:
@@ -397,10 +398,23 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
         server._restart_post_sync = False
         server.post_update_summary = None
         if os.environ.get('NW_STUDIO_POST_UPDATE_SYNC') == '1':
-            try:
-                server.post_update_summary = library.refresh_all_studio_data()
-            except Exception as exc:
-                server.post_update_summary = {'ok': False, 'error': str(exc)}
+            def _run_post_update_refresh() -> dict:
+                res = library.refresh_all_studio_data()
+                server.post_update_summary = res
+                return res
+
+            task = library.bg_tasks.submit(
+                kind='post_update_refresh',
+                title='重启后全量刷新资料库',
+                route='staging',
+                dedup_key='post_update_refresh',
+                fn=_run_post_update_refresh,
+                summary_fn=lambda r: (
+                    f"全量资料已同步：拆解 {r.get('decomposed_books', 0)} 本 · 知识仓 {r.get('knowledge_books', 0)} 本"
+                    f" · 技法重整 {r.get('reclassified_count', 0)} 条 · 反推聚类 {r.get('reverse_clusters', 0)} 项"
+                ),
+            )
+            server.post_update_summary = {'ok': True, 'async': True, 'task_id': task['id']}
         repository.start()
     except BaseException:
         server.server_close()
