@@ -856,7 +856,7 @@ def get_combo_bound_assets(conn: sqlite3.Connection, combo_id: str, *, include_i
         ).fetchone()[0])
         if include_items:
             for r in conn.execute(
-                "SELECT id, title, craft_dimension, scene_slot, source_kind, pattern_text FROM craft_technique_cards "
+                "SELECT id, title, craft_dimension, scene_slot, source_kind, target_steps_json, pattern_text, boundary_text FROM craft_technique_cards "
                 "WHERE status='approved' AND combo_id=? AND source_kind NOT IN ('builtin_genre_seed','verified_excerpt') "
                 "ORDER BY updated_at DESC LIMIT 20",
                 (cid,),
@@ -864,7 +864,9 @@ def get_combo_bound_assets(conn: sqlite3.Connection, combo_id: str, *, include_i
                 techniques.append({
                     'id': r['id'], 'title': r['title'], 'dimension': r['craft_dimension'],
                     'scene_slot': r['scene_slot'], 'source_kind': r['source_kind'],
+                    'target_steps': json.loads(r['target_steps_json'] or '[]'),
                     'pattern_text': str(r['pattern_text'] or '')[:160],
+                    'boundary_text': str(r['boundary_text'] or '')[:160],
                 })
 
     atlas_cards: list[dict[str, Any]] = []
@@ -1053,6 +1055,69 @@ def _empty_bound_assets(combo_id: str) -> dict[str, Any]:
     }
 
 
+def _match_curated_desc(
+    channel: str,
+    main_type: str,
+    sub_types: list[str] | tuple[str, ...],
+    tropes: list[str] | tuple[str, ...],
+) -> str:
+    """Return a concise human-readable description for a combo from curated presets or trope metadata."""
+    tset = set(tropes or ())
+    picked = {main_type, *(sub_types or ())}
+    best_desc = ''
+    best_score = -1
+    for preset in CURATED_TROPE_COMBOS:
+        if preset['channel'] != channel:
+            continue
+        if set(preset['tropes']) == tset:
+            overlap = len(picked & set(preset['match_any']))
+            if overlap > best_score:
+                best_score = overlap
+                best_desc = str(preset.get('desc') or '')
+    if best_desc:
+        return best_desc
+    descs = [str(TROPE_MAP[tid].get('desc') or '').strip() for tid in (tropes or ()) if tid in TROPE_MAP]
+    if descs:
+        return '；'.join(d for d in descs[:2] if d)[:72]
+    return ''
+
+
+def curated_catalog_specs(channel: str = '') -> list[dict[str, Any]]:
+    """Build normalized standard combo specs from `CURATED_TROPE_COMBOS` for the combo-list catalog."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, preset in enumerate(CURATED_TROPE_COMBOS):
+        ch = preset['channel']
+        if channel in CHANNEL_MAP and ch != channel:
+            continue
+        main_type = ''
+        for cand in preset['match_any']:
+            info = ATOMIC_TYPE_MAP.get(cand)
+            if info and info.get('as_main') and ch in info.get('channels', ()):
+                main_type = cand
+                break
+        if not main_type:
+            continue
+        try:
+            spec = normalize_combo_spec({
+                'channel': ch,
+                'main_type': main_type,
+                'sub_types': [],
+                'tropes': list(preset['tropes']),
+            })
+        except ValueError:
+            continue
+        if spec['id'] in seen:
+            continue
+        seen.add(spec['id'])
+        spec['preset_id'] = preset['id']
+        spec['desc'] = str(preset.get('desc') or '')
+        spec['is_catalog'] = True
+        spec['_catalog_order'] = idx
+        out.append(spec)
+    return out
+
+
 def list_combo_profiles(conn: sqlite3.Connection, *, channel: str = '') -> list[dict[str, Any]]:
     ensure_combo_tables(conn)
     if channel in CHANNEL_MAP:
@@ -1067,22 +1132,73 @@ def list_combo_profiles(conn: sqlite3.Connection, *, channel: str = '') -> list[
         p['has_assets'] = bound['has_assets']
         p['total_assets'] = bound['total_assets']
         p['counts'] = bound['counts']
+        p['desc'] = _match_curated_desc(p['channel'], p['main_type'], p['sub_types'], p['tropes'])
+        p['in_db'] = True
         out.append(p)
     out.sort(key=lambda x: (-x['total_assets'], x['label']))
     return out
+
+
+def list_combo_catalog(conn: sqlite3.Connection, *, channel: str = '') -> list[dict[str, Any]]:
+    """Unified product combo list: merges all DB-persisted combos with all standard curated catalog combos."""
+    db_items = list_combo_profiles(conn, channel=channel)
+    by_id: dict[str, dict[str, Any]] = {}
+    for item in db_items:
+        item['in_db'] = True
+        item['is_catalog'] = False
+        by_id[item['id']] = item
+
+    catalog_items = curated_catalog_specs(channel=channel)
+    for spec in catalog_items:
+        cid = spec['id']
+        if cid in by_id:
+            by_id[cid]['is_catalog'] = True
+            by_id[cid]['preset_id'] = spec['preset_id']
+            if not by_id[cid].get('desc'):
+                by_id[cid]['desc'] = spec['desc']
+            by_id[cid]['_catalog_order'] = spec['_catalog_order']
+            continue
+        bound = _empty_bound_assets(cid)
+        entry = {
+            **spec,
+            'assets': bound,
+            'has_assets': False,
+            'total_assets': 0,
+            'counts': bound['counts'],
+            'in_db': False,
+            'is_catalog': True,
+        }
+        by_id[cid] = entry
+
+    merged = list(by_id.values())
+    merged.sort(key=lambda x: (
+        not bool(x.get('has_assets')),
+        -int(x.get('total_assets') or 0),
+        not bool(x.get('in_db')),
+        int(x.get('_catalog_order', 9999)),
+        str(x.get('label') or ''),
+    ))
+    return merged
 
 
 def get_combo_profile_detail(conn: sqlite3.Connection, combo_id: str) -> dict[str, Any]:
     ensure_combo_tables(conn)
     row = conn.execute('SELECT * FROM combo_profiles WHERE id=?', (combo_id,)).fetchone()
     if not row:
-        raise FileNotFoundError('精准流派组合方案不存在')
+        matched = next((s for s in curated_catalog_specs() if s['id'] == combo_id), None)
+        if not matched:
+            raise FileNotFoundError('精准流派组合方案不存在')
+        upsert_combo_profile(conn, matched)
+        row = conn.execute('SELECT * FROM combo_profiles WHERE id=?', (combo_id,)).fetchone()
+        if not row:
+            raise FileNotFoundError('精准流派组合方案不存在')
     p = _profile_row_to_dict(row)
     bound = get_combo_bound_assets(conn, combo_id, include_items=True)
     p['assets'] = bound
     p['has_assets'] = bound['has_assets']
     p['total_assets'] = bound['total_assets']
     p['counts'] = bound['counts']
+    p['desc'] = _match_curated_desc(p['channel'], p['main_type'], p['sub_types'], p['tropes'])
     return p
 
 

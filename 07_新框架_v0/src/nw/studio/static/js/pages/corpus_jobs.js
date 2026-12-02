@@ -61,7 +61,8 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted',genres
           <label class="field"><span>参考文本完整性</span><select name="extent">${Object.entries(catalog.source_extents).map(([id,label])=>`<option value="${id}" ${defaultExtentStatus===id?'selected':''}>${esc(label)}</option>`).join('')}</select></label>
           <label class="field"><span>完整性说明</span><textarea name="note" rows="2" required>${esc(defaultExtentNote)}</textarea></label>
           <div class="form-grid">
-            <label class="field"><span>每章最大读取字符数</span><input name="chunk_chars" type="number" min="1000" max="20000" value="8000"></label>
+            <label class="field"><span>每批最大读取字符数</span><input name="chunk_chars" type="number" min="1000" max="20000" value="14000"></label>
+            <label class="field"><span>并发请求路数（1–6）</span><input name="concurrency" type="number" min="1" max="6" value="4"></label>
             <label class="field"><span>调用次数上限</span><input name="max_calls" type="number" min="1" max="30000" value="24"></label>
             <label class="field"><span>单次输入字符预算</span><input name="max_input_chars" type="number" min="8000" max="512000" value="64000"></label>
           </div>
@@ -115,6 +116,7 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted',genres
         base.chapter_end=Number($('[name=chapter_end]',form).value)||base.chapter_start;
       }
       base.tracks=$$('[name=tracks]:checked',form).map(x=>x.value);
+      base.concurrency=Math.max(1,Math.min(6,Number($('[name=concurrency]',form)?.value)||4));
       base.auto_approve=true;
     }
     return base;
@@ -150,7 +152,8 @@ export function openCorpusRun({book,record,catalog,reload,kind='targeted',genres
           callsInput.value=String(t.recommended_max_calls);
         }
       }
-      $('#corpusEstimate').textContent=`全书 ${t.story_chapters} 个正文章节（跳过 ${t.skipped_paratext_count} 个简介/非正文）· 本次覆盖 ${t.covered_chapters||t.sampled_chapters} 章（共 ${t.packed_batches||t.sampled_chapters} 批），预计 ${t.minimum_targeted_calls} 次模型调用。`;
+      const concHint=opts.concurrency>1&&t.estimated_waves?`（${opts.concurrency}路并发约 ${t.estimated_waves} 轮完成）`:'';
+      $('#corpusEstimate').textContent=`全书 ${t.story_chapters} 个正文章节（跳过 ${t.skipped_paratext_count} 个简介/非正文）· 本次覆盖 ${t.covered_chapters||t.sampled_chapters} 章（共 ${t.packed_batches||t.sampled_chapters} 批），预计 ${t.minimum_targeted_calls} 次模型调用${concHint}。`;
       return;
     }
     if(autoAdjust){

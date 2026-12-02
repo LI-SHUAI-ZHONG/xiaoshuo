@@ -37,6 +37,12 @@ def format_project_card_prose(reference: dict[str, Any] | None, *, include_instr
         lines.append(_nonempty(reference['instruction']))
     if title := _nonempty(card.get('title')):
         lines.append(f'- 书名：{title}')
+    if isinstance(cp := card.get('combo_profile'), dict) and _nonempty(cp.get('label')):
+        lines.append(f'- 精准产品组合：{cp["label"]}（频道隔离：{cp.get("channel_name") or cp.get("channel") or ""}）')
+    if isinstance(pb := card.get('combo_playbook'), dict) and isinstance(pb.get('product_dna'), dict):
+        dna = pb['product_dna']
+        if _nonempty(dna.get('core_payoff_formula')):
+            lines.append(f'- 本产品专属看点公式：{dna["core_payoff_formula"]}')
     if idea := _nonempty(card.get('author_idea')):
         lines.append(f'- 作者构想：{idea[:500]}')
     if cons := _nonempty(card.get('author_constraints')):
@@ -289,6 +295,7 @@ def compile_plan_briefing(step_id: str, payload: dict[str, Any]) -> str:
     sections: list[str] = []
     brief = payload.get('brief') if isinstance(payload.get('brief'), dict) else {}
     proj_ref = payload.get('project_card_reference') if isinstance(payload.get('project_card_reference'), dict) else None
+    pb_guidance = _nonempty(payload.get('combo_playbook_guidance'))
 
     if step_id == 'book_outline':
         s1 = ['## 一、立项核心与已选定方向']
@@ -304,6 +311,8 @@ def compile_plan_briefing(step_id: str, payload: dict[str, Any]) -> str:
             if rec := lc.get('reference_recommendation'):
                 s1.append(f'- 参考篇幅建议：{_format_value(rec, 200)}')
         sections.append('\n'.join(s1))
+        if pb_guidance:
+            sections.append(pb_guidance)
 
         if proj_prose := format_project_card_prose(proj_ref):
             sections.append('## 二、本书项目卡与类型概念知识\n' + proj_prose)
@@ -327,6 +336,8 @@ def compile_plan_briefing(step_id: str, payload: dict[str, Any]) -> str:
         if cons := _nonempty(brief.get('constraints')):
             s1.append(f'- 作者硬约束：{cons[:600]}')
         sections.append('\n'.join(s1))
+        if pb_guidance:
+            sections.append(pb_guidance)
 
         if proj_prose := format_project_card_prose(proj_ref):
             sections.append('## 二、项目卡与类型概念知识（公域角色与道具概念参考）\n' + proj_prose)
@@ -371,6 +382,8 @@ def compile_plan_briefing(step_id: str, payload: dict[str, Any]) -> str:
         s1 = [f'## 一、第 {vidx} 卷规划任务与全书主线承诺']
         s1.extend(_render_book_outline_prose(payload.get('book_outline'), focus='volume'))
         sections.append('\n'.join(s1))
+        if pb_guidance:
+            sections.append(pb_guidance)
 
         s2 = ['## 二、已定稿世界规则与人物动力棋盘']
         for w in (payload.get('world_cards') or ())[:10]:
@@ -439,6 +452,8 @@ def compile_plan_briefing(step_id: str, payload: dict[str, Any]) -> str:
                 if _nonempty(bo.get(k))
             ))
         sections.append('\n'.join(s1))
+        if pb_guidance:
+            sections.append(pb_guidance)
 
         # Section 2: Continuity (previous chapters + volume summaries + prose tail)
         s2 = ['## 二、紧邻前章承接与前文尾段']

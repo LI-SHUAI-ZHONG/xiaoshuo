@@ -4,12 +4,14 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import threading
 import time
 from typing import Callable
 
 from nw.studio.library_util import encode, timestamp
 
 
+CORPUS_DB_LOCK = threading.RLock()
 _TRANSIENT_NETWORK_ERRORS = {'timeout', 'connection_lost', 'proxy_tunnel', 'transport'}
 _TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
@@ -57,13 +59,14 @@ class PipelineStop(Exception):
 
 
 def check_control(service: object, job_id: str) -> dict:
-    with service.connect() as conn:row=conn.execute('SELECT * FROM corpus_jobs WHERE id=?',(job_id,)).fetchone()
-    if not row:raise FileNotFoundError('拆解任务不存在')
-    if row['status']=='cancelled' or row['control']=='cancel':raise PipelineStop('任务已取消','cancelled')
-    if row['control']=='pause':raise PipelineStop('任务已在当前调用后暂停')
-    if row['status']!='running':raise PipelineStop('任务当前没有运行')
-    source=service._staging_row(row['book_id'])
-    if source['status']=='rejected' or source['sha256']!=row['source_sha256']:raise ValueError('参考作品已撤回或来源版本改变')
+    with CORPUS_DB_LOCK:
+        with service.connect() as conn:row=conn.execute('SELECT * FROM corpus_jobs WHERE id=?',(job_id,)).fetchone()
+        if not row:raise FileNotFoundError('拆解任务不存在')
+        if row['status']=='cancelled' or row['control']=='cancel':raise PipelineStop('任务已取消','cancelled')
+        if row['control']=='pause':raise PipelineStop('任务已在当前调用后暂停')
+        if row['status']!='running':raise PipelineStop('任务当前没有运行')
+        source=service._staging_row(row['book_id'])
+        if source['status']=='rejected' or source['sha256']!=row['source_sha256']:raise ValueError('参考作品已撤回或来源版本改变')
     service._book_text(source)
     return dict(row)
 
@@ -117,8 +120,9 @@ def model_call(service: object, job_id: str, config: object, provider: object, *
     request={'job_id':job_id,'call_key':key,'phase':phase,'source_sha256':row['source_sha256'],
         'provider':config.provider,'model':config.model,'base_url':config.base_url,'params':config.params,'messages':messages}
     fingerprint=hashlib.sha256(encode(request).encode('utf-8')).hexdigest()
-    with service.connect() as conn:
-        prior=conn.execute('SELECT * FROM corpus_calls WHERE job_id=? AND call_key=? ORDER BY seq DESC LIMIT 1',(job_id,key)).fetchone()
+    with CORPUS_DB_LOCK:
+        with service.connect() as conn:
+            prior=conn.execute('SELECT * FROM corpus_calls WHERE job_id=? AND call_key=? ORDER BY seq DESC LIMIT 1',(job_id,key)).fetchone()
     if prior and prior['status']=='completed':
         if prior['request_sha256']!=fingerprint:raise ValueError('已完成调用的输入发生变化，请新建任务，不能混用旧结果')
         return json.loads(prior['result_json']),prior['seq']
@@ -127,9 +131,11 @@ def model_call(service: object, job_id: str, config: object, provider: object, *
         try:
             value=parse_result(json.loads(artifact(service,prior['output_path']).read_text(encoding='utf-8')),validator)
         except (ValueError,KeyError,TypeError,IndexError) as exc:
-            with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='invalid',error=?,updated_at=? WHERE job_id=? AND seq=?",(str(exc),timestamp(),job_id,prior['seq']))
+            with CORPUS_DB_LOCK:
+                with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='invalid',error=?,updated_at=? WHERE job_id=? AND seq=?",(str(exc),timestamp(),job_id,prior['seq']))
             raise ValueError('已保留的模型结果无效，须明确重试该调用') from exc
-        with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='completed',result_json=?,error='',updated_at=? WHERE job_id=? AND seq=?",(encode(value),timestamp(),job_id,prior['seq']))
+        with CORPUS_DB_LOCK:
+            with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='completed',result_json=?,error='',updated_at=? WHERE job_id=? AND seq=?",(encode(value),timestamp(),job_id,prior['seq']))
         return value,prior['seq']
     if prior and options.get('retry_failed') is not True:
         raise PipelineStop('此前调用失败或结果未知；请明确选择重试，可能重复计费')
@@ -141,22 +147,24 @@ def model_call(service: object, job_id: str, config: object, provider: object, *
 
     max_attempts = 3 if auto_retry_transient else 1
     for attempt in range(max_attempts):
-        with service.connect() as conn:
-            conn.execute('BEGIN IMMEDIATE')
-            total=conn.execute('SELECT COUNT(*) FROM corpus_calls WHERE job_id=?',(job_id,)).fetchone()[0]
-            if total>=options['max_calls']:raise PipelineStop('CALL_LIMIT: 已达调用上限；可明确增加上限后续接')
-            seq=total+1;folder=service.root/'corpus_calls'/job_id;folder.mkdir(parents=True,exist_ok=True)
-            input_path=folder/f'{seq:05}.input.json';output_path=folder/f'{seq:05}.output.json'
-            input_path.write_text(encode({**request,'characters':characters,'created_at':timestamp()}),encoding='utf-8')
-            conn.execute('INSERT INTO corpus_calls VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                (job_id,seq,key,phase,'sending',fingerprint,str(input_path.relative_to(service.root)),str(output_path.relative_to(service.root)),None,'',timestamp(),timestamp()))
+        with CORPUS_DB_LOCK:
+            with service.connect() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                total=conn.execute('SELECT COUNT(*) FROM corpus_calls WHERE job_id=?',(job_id,)).fetchone()[0]
+                if total>=options['max_calls']:raise PipelineStop('CALL_LIMIT: 已达调用上限；可明确增加上限后续接')
+                seq=total+1;folder=service.root/'corpus_calls'/job_id;folder.mkdir(parents=True,exist_ok=True)
+                input_path=folder/f'{seq:05}.input.json';output_path=folder/f'{seq:05}.output.json'
+                input_path.write_text(encode({**request,'characters':characters,'created_at':timestamp()}),encoding='utf-8')
+                conn.execute('INSERT INTO corpus_calls VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (job_id,seq,key,phase,'sending',fingerprint,str(input_path.relative_to(service.root)),str(output_path.relative_to(service.root)),None,'',timestamp(),timestamp()))
         try:
             response=provider.generate(messages,model=config.model,**config.params)
             raw=asdict(response)
         except Exception as exc:
             raw={'finish_reason':'error','error_type':type(exc).__name__,'text':''}
             output_path.write_text(encode(raw),encoding='utf-8')
-            with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='unknown',error=?,updated_at=? WHERE job_id=? AND seq=?",('请求失败，返回结果/计费状态未知',timestamp(),job_id,seq))
+            with CORPUS_DB_LOCK:
+                with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='unknown',error=?,updated_at=? WHERE job_id=? AND seq=?",('请求失败，返回结果/计费状态未知',timestamp(),job_id,seq))
             if attempt + 1 < max_attempts:
                 check_control(service, job_id)
                 time.sleep(min(2.0, 0.5 * (attempt + 1)))
@@ -167,12 +175,17 @@ def model_call(service: object, job_id: str, config: object, provider: object, *
             value=parse_result(raw,validator)
         except (ValueError,KeyError,TypeError,IndexError) as exc:
             _, transient = _diagnose_raw_failure(raw) if raw.get('finish_reason') != 'complete' else ('', False)
-            with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='invalid',error=?,updated_at=? WHERE job_id=? AND seq=?",(str(exc),timestamp(),job_id,seq))
+            inner_raw = raw.get('raw') if isinstance(raw.get('raw'), dict) else {}
+            http_status = inner_raw.get('http_status')
+            with CORPUS_DB_LOCK:
+                with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='invalid',error=?,updated_at=? WHERE job_id=? AND seq=?",(str(exc),timestamp(),job_id,seq))
             if transient and attempt + 1 < max_attempts:
                 check_control(service, job_id)
-                time.sleep(min(3.0, 1.0 * (attempt + 1)))
+                backoff = min(8.0, 2.0 * (attempt + 1)) if http_status == 429 else min(3.0, 1.0 * (attempt + 1))
+                time.sleep(backoff)
                 continue
             raise ValueError('模型结果未通过验证：'+str(exc)) from exc
-        with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='completed',result_json=?,error='',updated_at=? WHERE job_id=? AND seq=?",(encode(value),timestamp(),job_id,seq))
+        with CORPUS_DB_LOCK:
+            with service.connect() as conn:conn.execute("UPDATE corpus_calls SET status='completed',result_json=?,error='',updated_at=? WHERE job_id=? AND seq=?",(encode(value),timestamp(),job_id,seq))
         return value,seq
     raise PipelineStop('模型调用重试耗尽，请稍后续接')

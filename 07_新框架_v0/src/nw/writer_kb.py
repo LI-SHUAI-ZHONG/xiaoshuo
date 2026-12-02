@@ -51,8 +51,10 @@ def retrieve_writing_references(
     limit: int = 4,
     max_chars: int = 360,
     test_mode: bool = False,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_profile: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
-    """Return concise, optional writing-craft excerpts via two-stage recall."""
+    """Return concise, optional writing-craft excerpts via purified two-stage recall."""
     cat = (category or '').strip().lower()
     hint = CATEGORY_HINTS.get(cat, '')
     file_hint = CATEGORY_TO_FILE_HINT.get(cat, '')
@@ -67,6 +69,9 @@ def retrieve_writing_references(
         limit=limit,
         max_chars=max_chars,
         test_mode=test_mode,
+        purify=True,
+        genre_ids=genre_ids,
+        combo_profile=combo_profile,
     )
 
 
@@ -74,16 +79,25 @@ def pre_draft_reference_pack(
     workspace: Path,
     scene_body: dict[str, Any],
     *,
-    limit: int = 4,
+    limit: int = 2,
     test_mode: bool = False,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_profile: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
-    """Build a lightweight optional reference pack from the chapter/scene card."""
+    """Build a lean, purified universal craft reference pack from `资料库.txt`."""
     terms = ' '.join(
         str(scene_body.get(k) or '').strip()
         for k in ('title', 'goal', 'conflict', 'choice', 'core_event')
         if scene_body.get(k)
     )
-    return retrieve_writing_references(workspace, terms, limit=limit, test_mode=test_mode)
+    return retrieve_writing_references(
+        workspace,
+        terms,
+        limit=limit,
+        test_mode=test_mode,
+        genre_ids=genre_ids,
+        combo_profile=combo_profile,
+    )
 
 
 def parse_kb_query(model_text: str) -> dict[str, str] | None:

@@ -91,6 +91,7 @@ def compile_writer_briefing(
     scene_data: dict[str, Any] | None = None
     length_data: dict[str, Any] | None = None
     situation_data: dict[str, Any] | None = None
+    combo_playbook_data: dict[str, Any] | None = None
     voice_data: dict[str, Any] | None = None
     expression_craft_cards: list[dict[str, Any]] = []
     attitude_matrix_cards: list[dict[str, Any]] = []
@@ -132,6 +133,8 @@ def compile_writer_briefing(
             length_data = parsed
         elif src.startswith('situation:') and isinstance(parsed, dict):
             situation_data = parsed
+        elif src == 'combo-playbook' and isinstance(parsed, dict):
+            combo_playbook_data = parsed
         elif src == 'voice-spec' and isinstance(parsed, dict):
             voice_data = parsed
         elif src == 'expression-craft' and isinstance(parsed, list):
@@ -257,9 +260,10 @@ def compile_writer_briefing(
             ('target_outcome_and_stop', '本场推进落点'),
             ('playable_beats', '自然推进节拍'),
             ('anti_checklist_note', '写前提醒'),
-            ('craft_reminder', '写前提醒'),
         ):
             if key == 'entering_state' and scene_data and scene_data.get('entering_state'):
+                continue
+            if key == 'target_outcome_and_stop' and scene_data and scene_data.get('planned_result'):
                 continue
             val = _format_value(situation_data.get(key), 240)
             if val:
@@ -425,8 +429,10 @@ def compile_writer_briefing(
         if summary:
             s3.append(f'- 补充设定{("「" + title + "」") if title else ""}：{summary}')
 
-    # ── Section 4: 本书语感规范与本场微对照 ──
+    # ── Section 4: 本产品专属模板与本书语感规范 ──
     s4: list[str] = ['## 四、本书语感规范与本场微对照']
+    if combo_playbook_data and str(combo_playbook_data.get('guidance') or '').strip():
+        s4.append(str(combo_playbook_data['guidance']).strip())
     if voice_data:
         vname = str(voice_data.get('voice_name') or voice_data.get('base_voice_name') or '').strip()
         if vname:

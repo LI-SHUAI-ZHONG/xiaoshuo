@@ -227,7 +227,11 @@ export async function openWizard({mode, prefill} = {}) {
     footer(true);
     try {
       const selectedTypes = types();
-      const profileQuery = {types: selectedTypes, ...(lengthPlan.target_words ? {target_words: lengthPlan.target_words} : {})};
+      const profileQuery = {
+        types: selectedTypes,
+        ...(comboProfile?.id ? {combo_id: comboProfile.id} : {}),
+        ...(lengthPlan.target_words ? {target_words: lengthPlan.target_words} : {}),
+      };
       const [profileData, tierData, auditData] = await Promise.all([
         selectedTypes.length ? api.get(`/wizard/setup-profile?${query(profileQuery)}`) : null,
         selectedTypes.length && (auto || stepMeta.id === 'genre') ? readTierRecommendation(selectedTypes).catch(() => null) : null,
@@ -305,8 +309,8 @@ export async function openWizard({mode, prefill} = {}) {
     return `<div id="wizardTypeSelection" class="stack" style="gap:10px">
       <div class="row spread wrap">
         <div>
-          <h2>选择频道、多层题材与精准流派组合</h2>
-          <p class="muted" style="margin-top:3px">男女频硬隔离 · 最多 3 层纯原子题材自由叠加（不造混合假词）· 仅使用本精准组合专属参考资料，无参考绝不借用其他类型。</p>
+          <h2>选择流派组合（点击列表直接用于制作）</h2>
+          <p class="muted" style="margin-top:3px">男女频硬隔离 · 点击上方流派组合列表即可一键选定制作方案（自动带入专属模板与同组合资料）；需要拼装新搭配时，可在下方展开自定义手选组合。</p>
         </div>
       </div>
       <div id="wizardComboPickerMount">${loading()}</div>
@@ -323,7 +327,11 @@ export async function openWizard({mode, prefill} = {}) {
       return;
     }
     try {
-      const profileQuery = {types: selectedTypes, ...(lengthPlan.target_words ? {target_words: lengthPlan.target_words} : {})};
+      const profileQuery = {
+        types: selectedTypes,
+        ...(comboProfile?.id ? {combo_id: comboProfile.id} : {}),
+        ...(lengthPlan.target_words ? {target_words: lengthPlan.target_words} : {}),
+      };
       const [profileData, tierData, auditData] = await Promise.all([
         api.get(`/wizard/setup-profile?${query(profileQuery)}`).catch(() => null),
         readTierRecommendation(selectedTypes).catch(() => null),
@@ -352,6 +360,8 @@ export async function openWizard({mode, prefill} = {}) {
       } else {
         const defaults = setupProfile?.ai_auto_defaults || {};
         const cp = defaults.craft_profiles || {};
+        const pb = setupProfile?.combo_playbook || null;
+        const payoffLine = pb?.product_dna?.core_payoff_formula || '';
         const pillarSummary = [
           cp.plot_pacing?.base_name ? `剧情节奏：${cp.plot_pacing.base_name}` : '',
           cp.world?.base_name ? `世界：${cp.world.base_name}` : '',
@@ -360,10 +370,14 @@ export async function openWizard({mode, prefill} = {}) {
         ].filter(Boolean);
         statusEl.innerHTML = `<section class="card stack" id="wizardAutoReadiness" style="margin-bottom:14px">
           <div class="row spread wrap">
-            <strong>六步写作流程与创作基座 · ${esc(comboProfile.label)}</strong>
-            <span class="tag ${stepBlueprint?.material_index_ready ? 'green' : ''}">${stepBlueprint?.material_index_ready ? '六步资料已就绪' : '资料索引待核验'}</span>
+            <strong>六步流水线专属配方 · ${esc(comboProfile.label)}</strong>
+            <div class="row wrap" style="gap:6px">
+              ${pb?.locked ? `<span class="tag green">🔒 已锁定专属模板 v${pb.version || 1}</span>` : (pb ? `<span class="tag blue">配方覆盖 ${pb.ready_steps || 0}/6 工位</span>` : '')}
+              <span class="tag ${stepBlueprint?.material_index_ready ? 'green' : ''}">${stepBlueprint?.material_index_ready ? '通用工艺百科已提纯就绪' : '资料索引待核验'}</span>
+            </div>
           </div>
-          <p class="muted">AI 将按精准组合与篇幅档位编译<strong>四维创作基座卡</strong>${pillarSummary.length ? `（<strong>${esc(pillarSummary.join(' ｜ '))}</strong>）` : ''}；仅召回本精准组合的专属资料（零跨类借用）。</p>
+          ${payoffLine ? `<p style="margin:0;font-size:12.5px"><strong>本产品专属看点公式：</strong>${esc(payoffLine)}</p>` : ''}
+          <p class="muted">AI 将按精准组合与篇幅档位编译<strong>四维创作基座卡</strong>${pillarSummary.length ? `（<strong>${esc(pillarSummary.join(' ｜ '))}</strong>）` : ''}；仅召回本精准组合的专属资料（零跨类借用，通用规则已零偏置提纯）。</p>
           ${workflowPreview()}
         </section>`;
       }
@@ -382,6 +396,7 @@ export async function openWizard({mode, prefill} = {}) {
       initial: comboSpec,
       showAssetBanner: true,
       showPopulatedQuickBar: true,
+      primaryActionLabel: '点击流派组合即可直接用于制作',
       onChange: st => {
         const prevId = comboProfile?.id || '';
         comboSpec = {

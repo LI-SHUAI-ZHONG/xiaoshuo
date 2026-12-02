@@ -34,9 +34,10 @@ def freeze(wizard: dict, library, candidate_titles: dict[str, str]) -> dict:
                         for ident, version in route['versions'].items()]}
         for slot, route in policy.get('recommended_slots', {}).items()]
     return {'version': 1, 'mode': wizard.get('design_mode', 'manual'), 'constraints': wizard['constraints'],
-            'types': freeze_type_knowledge(library, wizard['genre_ids']), 'preferences': preferences,
+            'types': freeze_type_knowledge(library, wizard['genre_ids'], combo_id=wizard.get('combo_id') or None), 'preferences': preferences,
             'references': deepcopy(wizard.get('method_references', [])), 'recommendations': recommendations,
             'preference_interactions': _interactions(seen, 'draft_chapter'),
+            **({'combo_id': wizard['combo_id']} if wizard.get('combo_id') else {}),
             **({'creative_workflow': True} if wizard.get('creative_workflow') else {})}
 
 

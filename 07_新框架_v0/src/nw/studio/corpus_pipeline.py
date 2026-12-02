@@ -2,7 +2,7 @@
 from copy import deepcopy
 import json
 
-from nw.studio.corpus_calls import PipelineStop, check_control, model_call
+from nw.studio.corpus_calls import CORPUS_DB_LOCK, PipelineStop, check_control, model_call
 from nw.studio.corpus_catalog import domains_for
 from nw.studio.corpus_context import choose_window, relation_events, window_payload
 from nw.studio.corpus_contract import normalize_document
@@ -18,7 +18,12 @@ def _job_progress(kind: str, state: dict, options: dict) -> float:
     if kind == 'targeted':
         spans = max(1, len(state.get('spans', [])))
         extract_frac = min(1.0, state.get('extract_cursor', 0) / spans)
-        synth_frac = 1.0 if state.get('synthesis_done') else 0.0
+        if state.get('synthesis_done'):
+            synth_frac = 1.0
+        elif state.get('synth_batches_total'):
+            synth_frac = 0.75 * min(1.0, state.get('synth_batch_cursor', 0) / max(1, int(state['synth_batches_total'])))
+        else:
+            synth_frac = 0.0
         ratio = 0.78 * extract_frac + 0.18 * synth_frac
         return round(min(0.98, max(0.02, ratio)), 3)
     if kind == 'methods':
@@ -41,17 +46,18 @@ def _job_progress(kind: str, state: dict, options: dict) -> float:
 
 def save_state(service: object, job_id: str, state: dict, phase: str) -> None:
     now = timestamp()
-    with service.connect() as conn:
-        row = conn.execute("SELECT book_id,kind,options_json FROM corpus_jobs WHERE id=? AND status='running'", (job_id,)).fetchone()
-        if not row:
-            raise PipelineStop('任务已停止','cancelled')
-        changed=conn.execute("UPDATE corpus_jobs SET state_json=?,phase=?,updated_at=? WHERE id=? AND status='running'",
-                             (encode(state),phase,now,job_id)).rowcount
-        if not changed:
-            raise PipelineStop('任务已停止','cancelled')
-        progress = _job_progress(row['kind'], state, json.loads(row['options_json']))
-        conn.execute("UPDATE staging_books SET progress=?,updated_at=? WHERE id=? AND status='decomposing'",
-                     (progress,now,row['book_id']))
+    with CORPUS_DB_LOCK:
+        with service.connect() as conn:
+            row = conn.execute("SELECT book_id,kind,options_json FROM corpus_jobs WHERE id=? AND status='running'", (job_id,)).fetchone()
+            if not row:
+                raise PipelineStop('任务已停止','cancelled')
+            changed=conn.execute("UPDATE corpus_jobs SET state_json=?,phase=?,updated_at=? WHERE id=? AND status='running'",
+                                 (encode(state),phase,now,job_id)).rowcount
+            if not changed:
+                raise PipelineStop('任务已停止','cancelled')
+            progress = _job_progress(row['kind'], state, json.loads(row['options_json']))
+            conn.execute("UPDATE staging_books SET progress=?,updated_at=? WHERE id=? AND status='decomposing'",
+                         (progress,now,row['book_id']))
 
 
 def do_read(service: object, job: dict, state: dict, config: object, provider: object, content: str, phase: str) -> None:

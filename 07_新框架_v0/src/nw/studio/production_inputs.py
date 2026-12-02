@@ -109,10 +109,11 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
             wizard['idea'] = (f"围绕「{primary['name']}」核心读者承诺与高辨识度冲突，结合内置写作工作流规则"
                               f"与同类型可用参考方法，原创构思主角处境、核心矛盾、代价抉择与全书推进方向。")
             wizard['idea_origin'] = 'auto_brief'
-        # Fill differentiating genre defaults when author left slots blank in AI Auto mode.
+        # Fill differentiating genre/combo defaults when author left slots blank in AI Auto mode.
         defaults = auto_select_genre_preferences(
             selected_types, library=library,
             target_words=raw.get('target_words') if isinstance(raw.get('target_words'), int) else None,
+            combo_id=wizard.get('combo_id') or None,
         )
         for field_name in ('structure_ids', 'mechanism_ids', 'tone_ids', 'style_ids'):
             if not wizard.get(field_name) and defaults.get(field_name):
@@ -232,7 +233,32 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
     if wizard.get('length_mode') == 'tiered' and not wizard.get('target_words'):
         freeze_length_recommendation(wizard, library)
     combo_id_strict = str(wizard.get('combo_id') or '').strip()
-    if not combo_id_strict:
+    locked_playbook_mold: dict[str, Any] = {}
+    if combo_id_strict:
+        from nw.studio.combo_playbooks import compile_product_dna, freeze_playbook_snapshot
+        pb_obj: dict[str, Any] | None = None
+        if library is not None and hasattr(library, 'get_combo_playbook'):
+            try:
+                pb_obj = library.get_combo_playbook(combo_id_strict)
+            except Exception:
+                pb_obj = None
+        if pb_obj is None and isinstance(wizard.get('combo_profile'), dict):
+            dna, qa = compile_product_dna(wizard['combo_profile'])
+            pb_obj = {
+                'combo_id': combo_id_strict,
+                'version': 1,
+                'locked': False,
+                'product_dna': dna,
+                'qa_rubric': qa,
+                'step_slots': {},
+            }
+        if pb_obj is not None:
+            if pb_obj.get('locked') and isinstance(pb_obj.get('pillar_mold'), dict):
+                locked_playbook_mold = dict(pb_obj['pillar_mold'])
+            frozen_pb = freeze_playbook_snapshot(pb_obj)
+            if frozen_pb:
+                wizard['combo_playbook'] = frozen_pb
+    else:
         from nw.studio.cast_samples import design_reference, genre_cast_samples
         if cast := design_reference(genre_cast_samples(library, selected_types)):
             wizard['cast_sample_reference'] = cast
@@ -253,6 +279,10 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         from nw.craft_specs_base import CRAFT_DOMAINS
 
         merged_profiles: dict[str, dict[str, Any]] = {}
+        if locked_playbook_mold:
+            for dom, prof in locked_playbook_mold.items():
+                if dom in CRAFT_DOMAINS and isinstance(prof, dict):
+                    merged_profiles[dom] = dict(prof)
         if isinstance(auto_craft, dict):
             for dom, prof in auto_craft.items():
                 if dom in CRAFT_DOMAINS and isinstance(prof, dict):

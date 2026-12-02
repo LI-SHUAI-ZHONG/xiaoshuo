@@ -42,16 +42,18 @@ def minimum_structure_calls(spans: list[dict], version: int) -> int:
 
 def options_for(raw: dict, *, extent: dict, minimum: int, kind: str = 'structure') -> dict:
     allowed_keys = {'extent','note','chunk_chars','max_calls','max_input_chars','thread_ids','retry_failed',
-                    'sample_mode','sample_count','chapter_start','chapter_end','tracks','auto_approve'}
+                    'sample_mode','sample_count','chapter_start','chapter_end','tracks','auto_approve','concurrency'}
     if not isinstance(raw,dict) or set(raw)-allowed_keys:
         raise ValueError('多层拆解参数无效')
     default_chunk = 8000 if kind == 'targeted' else 6000
     default_calls = 24 if kind == 'targeted' else 128
+    default_concurrency = 4 if kind == 'targeted' else 1
     result={'extent':raw.get('extent',extent.get('status','unknown')),'note':raw.get('note',extent.get('note','')),
         'chunk_chars':raw.get('chunk_chars',default_chunk),'max_calls':raw.get('max_calls',default_calls),
         'max_input_chars':raw.get('max_input_chars',64000),'thread_ids':raw.get('thread_ids',[]),
-        'retry_failed':raw.get('retry_failed',False)}
-    for name,lo,hi in (('chunk_chars',1000,20000),('max_calls',1,30000),('max_input_chars',8000,512000)):
+        'retry_failed':raw.get('retry_failed',False),
+        'concurrency':raw.get('concurrency',default_concurrency)}
+    for name,lo,hi in (('chunk_chars',1000,20000),('max_calls',1,30000),('max_input_chars',8000,512000),('concurrency',1,6)):
         if type(result[name]) is not int or not lo<=result[name]<=hi:raise ValueError(f'{name}须在{lo}–{hi}之间')
     if result['extent'] not in ('complete','excerpt','unknown') or not isinstance(result['note'],str) or not result['note'].strip() or len(result['note'])>4000:
         raise ValueError('请确认参考文本完整性并填写依据；未知也须明确说明')
@@ -127,7 +129,11 @@ class CorpusJobsMixin:
         result=dict(row);state=json.loads(result.pop('state_json'));result['options']=json.loads(result.pop('options_json'))
         result['runtime']=json.loads(result.pop('runtime_json'));result['calls']=calls
         result['structure_schema_version']=state['document'].get('schema_version',1)
-        result['progress']={k:state.get(k) for k in ('survey_cursor','overview_cursor','detail_cursor','domain_index','relation_cursor','method_cursor','extract_cursor','synthesis_done','published_version','published_methods','skipped_methods','published_voice_fingerprint','published_craft_fingerprints','xingyue_notes_count','total_story_chapters','covered_chapters','published_craft_techniques_count','published_atlas_count','published_attitude_count','published_expression_count','harvested_excerpts_count')}
+        result['progress']={
+            **{k:state.get(k) for k in ('survey_cursor','overview_cursor','detail_cursor','domain_index','relation_cursor','method_cursor','extract_cursor','synth_batch_cursor','synth_batches_total','synthesis_done','published_version','published_methods','skipped_methods','published_voice_fingerprint','published_craft_fingerprints','xingyue_notes_count','total_story_chapters','covered_chapters','published_craft_techniques_count','published_atlas_count','published_attitude_count','published_expression_count','harvested_excerpts_count')},
+            'spans_total': len(state.get('spans') or ()),
+            'concurrency': int(result['options'].get('concurrency') or 1),
+        }
         result['coverage']=state.get('coverage',{});result['calls_used']=len(calls)
         return result
 
@@ -297,8 +303,8 @@ class CorpusJobsMixin:
                 worker.join(timeout=2)
         elif action=='resume':
             if job['status'] not in ('paused','failed'):raise ValueError('只有已暂停/失败的任务可以续接')
-            if not isinstance(request.get('options',{}),dict) or set(request.get('options',{}))-{'max_calls','max_input_chars'}:
-                raise ValueError('续接只可调整调用上限和输入预算；其他分析参数改变须新建任务')
+            if not isinstance(request.get('options',{}),dict) or set(request.get('options',{}))-{'max_calls','max_input_chars','concurrency'}:
+                raise ValueError('续接只可调整调用上限、输入预算和并发数；其他分析参数改变须新建任务')
             config,provider=self._corpus_runtime()
             current_runtime=runtime_profile(config,job['structure_schema_version'])
             if not _runtime_compatible(current_runtime,job['runtime']):raise ValueError('模型配置已改变，请恢复原配置续接或取消后新建，不能混用结果')

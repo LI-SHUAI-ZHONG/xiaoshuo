@@ -8,6 +8,8 @@ from nw.llm.transport import post
 
 class OllamaProvider:
     name = 'ollama'
+    supports_concurrency = True
+    max_concurrency = 2
 
     def __init__(self, base_url: str, timeout: float = 120) -> None:
         self.base_url, self.timeout = base_url.rstrip('/'), timeout

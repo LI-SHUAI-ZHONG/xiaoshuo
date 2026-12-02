@@ -29,9 +29,12 @@ class ProductionRoutes:
         elif segs == ['combos', 'taxonomy']:
             data = lib.combo_taxonomy()
         elif segs == ['combos']:
-            data = lib.list_combos(channel=first(query, 'channel'))
+            inc_cat = first(query, 'include_catalog').strip().lower() in ('1', 'true', 'yes')
+            data = lib.list_combos(channel=first(query, 'channel'), include_catalog=inc_cat)
         elif len(segs) == 2 and segs[0] == 'combos':
             data = lib.get_combo(segs[1])
+        elif len(segs) == 3 and segs[0] == 'combos' and segs[2] == 'playbook':
+            data = lib.get_combo_playbook(segs[1])
         elif segs == ['kb', 'review-queue']:
             from nw.studio.review_queue import review_queue
             data = review_queue(lib)
@@ -50,7 +53,8 @@ class ProductionRoutes:
             types = [t for t in first(query, 'types').split(',') if t]
             tw_raw = first(query, 'target_words')
             tw_val = int(tw_raw) if tw_raw.isdigit() else None
-            data = setup_profile_for_types(types or None, library=lib, target_words=tw_val)
+            combo_id = first(query, 'combo_id').strip() or None
+            data = setup_profile_for_types(types or None, library=lib, target_words=tw_val, combo_id=combo_id)
         elif segs == ['wizard', 'preferences']:
             data = app.wizard_preferences()
         elif segs == ['novel-cache']:
@@ -484,6 +488,10 @@ class ProductionRoutes:
                     data = actions[segs[2]](segs[1], body)
         elif segs == ['combos', 'filter']:
             data = lib.filter_combo_options(body)
+        elif len(segs) == 3 and segs[0] == 'combos' and segs[2] == 'playbook':
+            data = lib.save_combo_playbook(segs[1], body)
+        elif len(segs) == 4 and segs[0] == 'combos' and segs[2] == 'playbook' and segs[3] == 'refresh':
+            data = lib.refresh_combo_playbook(segs[1])
         elif len(segs) == 2 and segs[0] == 'radar':
             if segs[1] == 'fetch':
                 if body.get('background'):

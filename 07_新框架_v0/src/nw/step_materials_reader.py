@@ -30,6 +30,73 @@ from nw.task_models import content_sha256
 
 _build_lock = Lock()
 
+_LEGACY_NOISE_FILES = frozenset({'静态网络.txt', '动态网络.txt', '锚点网络.txt', '类型连接.txt'})
+_LEGACY_NOISE_KEY_PREFIXES = ('CONFLICT_COMBO_', 'ADAPT_B_', 'ADAPT_')
+_LEGACY_NOISE_EXCERPT_RE = re.compile(r'(?:经\s*\S+\s*关系连接|从静态绑定推导|来源字段、选型或核验合同)')
+_LEGACY_ANCHOR_CODE_RE = re.compile(r'^[A-D]\d+\.\d+$')
+_SUPERNATURAL_DOMAIN_IDS = frozenset({
+    'GENRE_XUANHUAN', 'GENRE_XIANXIA', 'GENRE_QIHUAN', 'GENRE_WUXIA', 'GENRE_LINGYI',
+    'GENRE_YOUXI', 'GENRE_ZHUTIAN', 'GENRE_ERCIYUAN', 'GENRE_MOSHI', 'GENRE_KONGBU',
+    'AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_WUXIA', 'AT_LINGYI', 'AT_YOUXI',
+    'AT_ZHUTIAN', 'AT_ERCIYUAN', 'AT_MOSHI', 'AT_KONGBU', 'AT_GUDIAN_XX',
+    'AT_YISHI', 'AT_DONGFANG_XH', 'AT_GAOWU', 'AT_XITONG', 'AT_KUAICHUAN',
+})
+_SCIFI_DOMAIN_IDS = frozenset({
+    'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_MOSHI', 'GENRE_YOUXI', 'GENRE_ZHUTIAN',
+    'AT_KEHUAN', 'AT_SAIBO', 'AT_MOSHI', 'AT_YOUXI', 'AT_ZHUTIAN', 'AT_XINGJI',
+})
+_SUPERNATURAL_MAT_RE = re.compile(
+    r'(?:^1[0-8]\.\d+_|能量总量|能量纯度|能量运用|能量公式|能量转化|炼丹|炼器|阵法|御兽|召唤机制|灵力|魔力|灵根|渡劫|飞升|法宝|功法运转)'
+)
+_SCIFI_MAT_RE = re.compile(r'(?:机甲|人工智能|AI对抗|机器人|义体|黑客入侵|异常收容|星际跃迁|赛博)')
+
+
+def _active_domain_tokens(
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_profile: dict[str, Any] | None = None,
+) -> set[str]:
+    tokens = {str(g).strip() for g in (genre_ids or ()) if str(g).strip()}
+    if isinstance(combo_profile, dict):
+        if mt := str(combo_profile.get('main_type') or '').strip():
+            tokens.add(mt)
+        for st in (combo_profile.get('sub_types') or ()):
+            if str(st).strip():
+                tokens.add(str(st).strip())
+        for lt in (combo_profile.get('legacy_type_ids') or ()):
+            if str(lt).strip():
+                tokens.add(str(lt).strip())
+    return tokens
+
+
+def _is_purified_noise(
+    row: dict[str, Any],
+    *,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_profile: dict[str, Any] | None = None,
+) -> bool:
+    """Filter out legacy machine-graph edges, anchor code labels, old combo placeholders,
+    and out-of-domain supernatural/sci-fi entries while keeping genuine writing principles."""
+    path_str = str(row.get('path') or '').replace('\\', '/')
+    src_name = path_str.rsplit('/', 1)[-1] if path_str else ''
+    if src_name in _LEGACY_NOISE_FILES:
+        return True
+    key = str(row.get('key') or '').strip()
+    excerpt = str(row.get('excerpt') or row.get('meaning') or '').strip()
+    if any(key.startswith(pfx) for pfx in _LEGACY_NOISE_KEY_PREFIXES):
+        return True
+    if _LEGACY_NOISE_EXCERPT_RE.search(excerpt):
+        return True
+    if _LEGACY_ANCHOR_CODE_RE.match(key) and len(excerpt) <= 24 and '_' in excerpt:
+        return True
+    tokens = _active_domain_tokens(genre_ids, combo_profile)
+    if tokens:
+        blob = f'{key} {excerpt}'
+        if not (tokens & _SUPERNATURAL_DOMAIN_IDS) and _SUPERNATURAL_MAT_RE.search(blob):
+            return True
+        if not (tokens & _SCIFI_DOMAIN_IDS) and _SCIFI_MAT_RE.search(blob):
+            return True
+    return False
+
 
 def _current(root: Path, workspace: Path, rules: dict) -> bool:
     try:
@@ -133,13 +200,23 @@ def retrieve_step_materials(
     limit: int = 4,
     max_chars: int = 360,
     test_mode: bool = False,
+    purify: bool = False,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_profile: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
-    """Two-stage recall: Step functional files -> General fallback pool -> SourceDesk."""
+    """Two-stage recall: Step functional files -> General fallback pool -> SourceDesk.
+
+    When `purify=True`, filters out legacy machine-graph / anchor-code / old-combo noise
+    and isolates supernatural/sci-fi entries by genre/combo domain so LLMs receive ONLY
+    genuine universal writing principles from `资料库.txt`.
+    """
     q_clean = str(query_text or '').strip()
     q_fold = q_clean.casefold()
     words = _keywords([q_clean, functional_hint]) if (q_clean or functional_hint) else set()
     hint_fold = (functional_hint or '').strip().casefold()
     excluded_fnames = set(exclude_filenames or ())
+    if purify and isinstance(combo_profile, dict) and combo_profile.get('id'):
+        excluded_fnames.update({'多类型组合与冲突.jsonl', '题材类型与读者承诺.jsonl'})
     rules = load_rules()
     step = next((step for step in rules['steps'] if step['step_id'] == step_id), None)
     if step is None:
@@ -176,6 +253,8 @@ def retrieve_step_materials(
             for row in _read_jsonl(step_dir / fname):
                 if row.get('profile') not in set(fspec['profiles']) - blocked:
                     continue
+                if purify and _is_purified_noise(row, genre_ids=genre_ids, combo_profile=combo_profile):
+                    continue
                 sc = _score_row(row, q_fold, words, boost=hint_boost)
                 if sc > 0 or (not q_clean and hint_boost > 0):
                     scored.append((-sc, r_order, str(row.get('id') or row.get('key') or ''), ftitle, row))
@@ -208,6 +287,8 @@ def retrieve_step_materials(
             pr = str(row.get('profile') or '')
             if (ident in seen_ids or pr in blocked or pr in excluded_profiles
                     or pr in known_profiles and pr not in allowed_profiles):
+                continue
+            if purify and _is_purified_noise(row, genre_ids=genre_ids, combo_profile=combo_profile):
                 continue
             sc = _score_row(row, q_fold, words)
             if sc > 0:
@@ -242,6 +323,8 @@ def retrieve_step_materials(
                 ident = str(row.get('id') or '')
                 if (not ident or ident in seen_ids or row.get('profile') not in allowed_profiles - blocked
                         or row.get('state') not in ('design_ready', 'reference')):
+                    continue
+                if purify and _is_purified_noise(row, genre_ids=genre_ids, combo_profile=combo_profile):
                     continue
                 try:
                     full = desk.read(ident)

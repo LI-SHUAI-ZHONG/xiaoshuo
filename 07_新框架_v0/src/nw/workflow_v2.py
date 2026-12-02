@@ -158,7 +158,7 @@ def _run_json_step(
     step_id: str = '',
     max_kb_lookups: int = MAX_PLAN_KB_LOOKUPS,
 ) -> dict:
-    from nw.project_card import project_card_reference, reference_combo_id, reference_genre_ids
+    from nw.project_card import project_card_reference, reference_combo_id, reference_combo_playbook, reference_genre_ids
     from nw.materials.phase_routes import REFERENCE_READING
 
     j = calls.journal
@@ -179,7 +179,14 @@ def _run_json_step(
         if not genre_ids:
             genre_ids = list(prefs_now.get('genre_ids') or ())
         combo_id = reference_combo_id(reference) or str(prefs_now.get('combo_id') or '').strip()
+        combo_playbook = reference_combo_playbook(reference) or (
+            prefs_now.get('combo_playbook') if isinstance(prefs_now.get('combo_playbook'), dict) else None
+        )
         if step_id:
+            if combo_playbook:
+                from nw.studio.combo_playbooks import format_playbook_for_step
+                if pb_txt := format_playbook_for_step(combo_playbook, step_id):
+                    user_payload = {**user_payload, 'combo_playbook_guidance': pb_txt}
             from nw.production_methods.sources import step_deconstruct_references, step_method_references
             if methods := step_method_references(j.store.directory.parent, step_id, genre_ids, combo_id=combo_id or None):
                 user_payload = {**user_payload, 'corpus_method_references': methods}
@@ -240,6 +247,10 @@ def _run_json_step(
         q = str(parsed['kb_query']).strip()
         hint = str(parsed.get('hint') or '').strip()
         from nw.step_materials_reader import retrieve_step_materials
+        _kb_prefs = _wizard_prefs(j)
+        _kb_ref = project_card_reference(j.store)
+        _kb_genres = reference_genre_ids(_kb_ref) if _kb_ref else list(_kb_prefs.get('genre_ids') or ())
+        _kb_cp = (_kb_ref.get('card') or {}).get('combo_profile') if isinstance(_kb_ref, dict) else _kb_prefs.get('combo_profile')
         items = retrieve_step_materials(
             j.store.directory.parent,
             step_id,
@@ -247,6 +258,9 @@ def _run_json_step(
             functional_hint=hint,
             limit=4,
             test_mode=j.store.test_mode,
+            purify=True,
+            genre_ids=_kb_genres,
+            combo_profile=_kb_cp if isinstance(_kb_cp, dict) else None,
         )
         if items:
             lines = [f'以下是本步资料库中与「{q}」相关的参考条目（自由取用，无需回执）：']
@@ -411,13 +425,15 @@ def _validate_book_outline(data: dict) -> None:
 
 
 def _wizard_prefs(journal: Journal) -> dict[str, Any]:
-    gov = journal.request.get('governance_inputs') or {}
+    req = getattr(journal, 'request', None) or {}
+    gov = req.get('governance_inputs') or {}
     prefs = gov.get('wizard_preferences')
     return dict(prefs) if isinstance(prefs, dict) else {}
 
 
 def _studio_signals(journal: Journal, step_id: str) -> dict[str, Any]:
-    gov = journal.request.get('governance_inputs') or {}
+    req = getattr(journal, 'request', None) or {}
+    gov = req.get('governance_inputs') or {}
     sig = gov.get('studio_signals') if isinstance(gov.get('studio_signals'), dict) else {}
     out: dict[str, Any] = {}
     scopes = sig.get('genre_scope_by_step') or gov.get('genre_scope_by_step')
@@ -621,7 +637,12 @@ def _step_materials(
     exclude_ending_only: bool = False,
     exclude_filenames: tuple[str, ...] = (),
 ) -> list[dict[str, str]]:
+    from nw.project_card import project_card_reference, reference_genre_ids
     from nw.step_materials_reader import retrieve_step_materials
+    prefs = _wizard_prefs(journal)
+    ref = project_card_reference(journal.store)
+    genre_ids = reference_genre_ids(ref) if ref else list(prefs.get('genre_ids') or ())
+    combo_prof = (ref.get('card') or {}).get('combo_profile') if isinstance(ref, dict) else prefs.get('combo_profile')
     extra = (4 if exclude_opening_only else 0) + (4 if exclude_ending_only else 0)
     items = retrieve_step_materials(
         journal.store.directory.parent,
@@ -630,6 +651,9 @@ def _step_materials(
         exclude_filenames=exclude_filenames,
         limit=limit + extra,
         test_mode=journal.store.test_mode,
+        purify=True,
+        genre_ids=genre_ids,
+        combo_profile=combo_prof if isinstance(combo_prof, dict) else None,
     )
     if exclude_opening_only:
         items = [it for it in items if not _is_opening_only_material(it)]
@@ -1051,11 +1075,11 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 CHAPTER_CARD_PROMPT = (
     '沿书纲、本卷、相关设定、前文定稿和已确认事实，交付一张正文写手可以照着写的章节卡。'
     '写清这一章发生什么，怎样承接前情，人物遇到的选择和后果，以及读者通过当前视角新知道什么。'
-    '同时写清本章爽点/看点（chapter_payoff：具体让读者代入主角后爽到、解气、反转或实利落袋的落点，须由主角凭自身眼界、筹码或付出代价挣得，绝不靠反派降智或配角代打）、章尾钩子（chapter_hook），'
-    '当本章推进主角或核心人物的成长、认知升级或身份抬升时写清 arc_beat（本章可见的成长/弧光落点，注明具体比从前长进在何处、通过何种局面或他人态度变化体现），'
-    '以及主要出场人物在本章开场时的初始心情与心绪状态（character_initial_moods，对象映射 {"人物ID或姓名":"承接前文后的入场心情、戒备/烦躁/期待等心绪与当下认知执念"}，需衔接人物卡里的最新心情状态）。'
+    '同时写清本章核心看点与情绪兑现落点（chapter_payoff：严格对齐本书专属组合模板的核心看点公式——如情感拉扯糖点、喜剧反差、解谜反转、博弈破局或处境跃升，须由主角主动抉择或互动挣得，绝不靠机械降神、配角抢戏代打或对手降智）、章尾钩子（chapter_hook），'
+    '当本章推进主角或核心人物的成长、心境转变、关系破冰或处境跃升时写清 arc_beat（本章可见的成长/弧光落点，注明具体比从前变化在何处、通过何种局面或他人态度变化体现），'
+    '以及主要出场人物在本章开场时的初始心情与心绪状态（character_initial_moods，对象映射 {"人物ID或姓名":"承接前文后的入场心情、心绪与当下认知执念"}，需衔接人物卡里的最新心情状态）。'
     '按剧情需要交代时间、地点、伏笔、权限、信息差和章末去向；若本章有悬念逐层揭示或反转可附 disclosure_order（信息释放与悬置顺序），若强依赖空间遮挡/近远感官边界可附 spatial_anchor（空间站位与感知边界）。动作和对白让正文写手现场组织。'
-    '以 JSON 对象交付，可直接用 {"title":"章名","pov":"已有的人物卡 ID 或姓名","text":"本章安排","chapter_payoff":"主角亲手挣得的本章爽点落点","arc_beat":"本章可见成长/弧光落点（可选）","chapter_hook":"章尾钩子","character_initial_moods":{"人物ID":"入场心情"}}。'
+    '以 JSON 对象交付，可直接用 {"title":"章名","pov":"已有的人物卡 ID 或姓名","text":"本章安排","chapter_payoff":"对齐本书类型看点的核心兑现落点","arc_beat":"本章可见成长/弧光落点（可选）","chapter_hook":"章尾钩子","character_initial_moods":{"人物ID":"入场心情"}}。'
     '视角必须能对应一张人物卡。本章确有同一视角下的时间或空间转场时，可用 scene_splits 文本列表交代各场新时空与推进（单场直推则无需拆场）。'
     '故事确实需要新增人物或世界规则时，可附 new_character_cards 或 new_world_cards，并沿用短设定卡的写法。'
 )

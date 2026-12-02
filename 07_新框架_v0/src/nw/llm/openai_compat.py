@@ -8,6 +8,8 @@ from nw.llm.transport import post
 
 class OpenAICompatProvider:
     name = 'openai_compat'
+    supports_concurrency = True
+    max_concurrency = 6
 
     def __init__(self, base_url: str, api_key: str, timeout: float = 120) -> None:
         self.base_url, self.api_key, self.timeout = base_url.rstrip('/'), api_key, timeout

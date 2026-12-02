@@ -480,8 +480,8 @@ export async function render(ctx){
   });
 
   function updateModeLabels(){
-    $('#decomposeModeSub').textContent=fastMode?'快速精拆（12章）· 存入「拆解仓库」':'全书打包通拆 · 存入「拆解仓库」';
-    $('#fastModeHint').textContent=fastMode?'已勾选：黄金前 3 章 + 全书均匀 9 章 → 存入右侧「拆解仓库」':'未勾选：自动打包通拆全书所有正文章节 → 存入右侧「拆解仓库」';
+    $('#decomposeModeSub').textContent=fastMode?'快速精拆（12章 · 4路并发）· 存入「拆解仓库」':'全书智能打包 · 4路并发通拆';
+    $('#fastModeHint').textContent=fastMode?'已勾选：黄金前 3 章 + 全书均匀 9 章（4路并发加速）→ 存入右侧「拆解仓库」':'未勾选：短书自动合并少批、长书 4 路并发打包通拆 → 存入右侧「拆解仓库」';
     $('#extractModeSub').textContent=deepExtract?'AI 深度提炼 · 存入「知识仓库」':'类型概念 + 实文 · 存入「知识仓库」';
     $('#extractModeHint').textContent=deepExtract?'已勾选：AI 深度提炼类型概念与情绪模块 → 存入右侧「知识仓库」':'未勾选：0-Token 瞬时提取并同步类型库 → 存入右侧「知识仓库」';
   }
@@ -553,7 +553,9 @@ export async function render(ctx){
     const chCount=target.total_story_chapters||target.chapters?.length||0;
     if(runningNow){
       const pct=Math.round(Number(runningNow.progress||0)*100);
-      pill.innerHTML=`<span class="tag blue">拆解中 ${pct}%</span><strong>${esc(runningNow.title)}</strong><span>${runningNow.extract_cursor||0}/${runningNow.spans_total||'?'} 批 · 点击暂停或右侧查看</span>`;
+      const conc=Number(runningNow.job_concurrency||1);
+      const concTxt=conc>1?` · ${conc}路并发`:'';
+      pill.innerHTML=`<span class="tag blue">拆解中 ${pct}%</span><strong>${esc(runningNow.title)}</strong><span>${runningNow.extract_cursor||0}/${runningNow.spans_total||'?'} 批${concTxt} · 点击暂停或右侧查看</span>`;
       return;
     }
     if(isTargetPausedOrFailed){
@@ -561,7 +563,8 @@ export async function render(ctx){
       $('#btnSetTargetCombo',pill)?.addEventListener('click',()=>openBookComboModal(activeTarget,refresh));
       return;
     }
-    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong>${comboBadgeHtml(target,{compact:true})}<span>${number(target.words)} 字 · ${chCount} 章${target.has_decomposition?' · 已拆解':' · 待拆解'}</span><button type="button" class="secondary" style="padding:2px 8px;font-size:11px" id="btnSetTargetCombo">设定频道/流派</button>`;
+    const megaHint=!fastMode&&Number(target.words||0)>=300000?' · 超长篇建议勾选「快速精拆(12章)」仅需4轮':'';
+    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong>${comboBadgeHtml(target,{compact:true})}<span>${number(target.words)} 字 · ${chCount} 章${target.has_decomposition?' · 已拆解':' · 待拆解'}${megaHint}</span><button type="button" class="secondary" style="padding:2px 8px;font-size:11px" id="btnSetTargetCombo">设定频道/流派</button>`;
     $('#btnSetTargetCombo',pill)?.addEventListener('click',()=>openBookComboModal(target,refresh));
   }
 
@@ -998,6 +1001,7 @@ export async function render(ctx){
         await api.post(`/staging/${enc(target.id)}/corpus/jobs/${enc(target.latest_job_id)}`,{
           action:'resume',
           retry_failed:true,
+          options:{concurrency:4},
         });
         selectedBookId=target.id;
         toast(`已继续拆解《${target.title}》（接续上次进度，切换其他板块不会中断）`);
@@ -1018,10 +1022,11 @@ export async function render(ctx){
       kind:'targeted',
       options:{
         extent:'complete',
-        note:fastMode?'一键快速精拆（12章核心样本）':'一键全书打包通拆（100%正文章节覆盖）',
+        note:fastMode?'一键快速精拆（12章核心样本 · 4路并发）':'一键全书智能打包通拆（100%正文章节覆盖 · 4路并发）',
         sample_mode:sampleMode,
         sample_count:12,
-        chunk_chars:8000,
+        chunk_chars:14000,
+        concurrency:4,
         max_input_chars:64000,
         auto_approve:true,
       },

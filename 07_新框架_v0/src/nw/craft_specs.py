@@ -241,8 +241,10 @@ def recommend_all_craft_setup(
     *,
     target_words: int | None = None,
     library: Any = None,
+    combo_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build wizard/drawer setup profiles for all 4 craft spec domains."""
+    cid = str(combo_id or '').strip()
     result: dict[str, dict[str, Any]] = {}
     for domain in CRAFT_DOMAINS:
         bases = recommend_domain_bases(domain, types)
@@ -254,6 +256,8 @@ def recommend_all_craft_setup(
                     fps = library.craft_fingerprints(domain=domain, types=types or None, status='approved')
                 elif domain == 'voice' and hasattr(library, 'voice_fingerprints'):
                     fps = library.voice_fingerprints(types=types or None, status='approved')
+                if cid:
+                    fps = [fp for fp in fps if str(fp.get('combo_id') or '').strip() == cid]
             except Exception:
                 fps = []
         entry: dict[str, Any] = {
@@ -275,21 +279,25 @@ def auto_select_craft_profiles(
     *,
     target_words: int | None = None,
     library: Any = None,
+    combo_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Deterministically pick non-conflicting genre-aligned profiles for all 4 craft domains."""
+    cid = str(combo_id or '').strip()
     out: dict[str, dict[str, Any]] = {}
     for domain in CRAFT_DOMAINS:
         bid = default_domain_base_id(domain, types)
         meta = domain_base_map(domain)[bid]
         fp_ids: list[str] = []
-        if library is not None and types:
+        if library is not None and (types or cid):
             try:
                 if hasattr(library, 'craft_fingerprints'):
-                    fps = library.craft_fingerprints(domain=domain, types=types, status='approved')
+                    fps = library.craft_fingerprints(domain=domain, types=types or None, status='approved')
                 elif domain == 'voice' and hasattr(library, 'voice_fingerprints'):
-                    fps = library.voice_fingerprints(types=types, status='approved')
+                    fps = library.voice_fingerprints(types=types or None, status='approved')
                 else:
                     fps = []
+                if cid:
+                    fps = [fp for fp in fps if str(fp.get('combo_id') or '').strip() == cid]
                 fp_ids = [fp['id'] for fp in fps[:2] if fp.get('id')]
             except Exception:
                 fp_ids = []

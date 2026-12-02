@@ -11,11 +11,55 @@ from nw.studio.library_util import encode, timestamp
 from nw.task_models import content_sha256
 
 
-def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dict]:
-    """Copy the selected type records so later knowledge edits cannot change a project."""
+def freeze_type_knowledge(library: KnowledgeMixin, types: list[str], *, combo_id: str | None = None) -> list[dict]:
+    """Copy the selected type records so later knowledge edits cannot change a project.
+
+    When `combo_id` is supplied, strictly isolates `concept_guide` and `corpus_binding` to that
+    exact combo_id (zero cross-channel or parent-genre borrowing!).
+    """
     originals = catalog.type_map()
+    cid = str(combo_id or '').strip()
+    combo_concept_summary = ''
+    combo_binding_payload: dict | None = None
+    if cid and library is not None:
+        try:
+            with library.connect() as conn:
+                from nw.studio.type_concepts import get_type_concepts
+                cc = get_type_concepts(conn, cid, type_name=cid)
+                if isinstance(cc, dict) and cc.get('has_concepts') and cc.get('prompt_summary'):
+                    combo_concept_summary = str(cc['prompt_summary'])[:700]
+        except Exception:
+            combo_concept_summary = ''
+        try:
+            if hasattr(library, 'get_combo'):
+                cd = library.get_combo(cid)
+                ca = (cd or {}).get('assets') if isinstance(cd, dict) else None
+                if isinstance(ca, dict) and ca.get('has_assets'):
+                    counts = ca.get('counts') or {}
+                    hl: list[str] = []
+                    for m in (ca.get('methods') or ())[:6]:
+                        if isinstance(m, dict) and m.get('title'):
+                            hl.append(f"「{m['title']}」")
+                    for tc in (ca.get('techniques') or ())[:6]:
+                        if isinstance(tc, dict) and tc.get('title'):
+                            hl.append(f"[{tc.get('craft_dimension_name') or tc.get('craft_dimension') or '技法'}] {tc['title']}")
+                    combo_binding_payload = {
+                        'combo_id': cid,
+                        'book_count': int(counts.get('books') or 0),
+                        'method_count': int(counts.get('methods') or 0),
+                        'technique_count': int(counts.get('techniques') or 0),
+                        'fingerprint_count': int(counts.get('fingerprints') or 0),
+                        'excerpt_count': int(counts.get('excerpts') or 0),
+                        'ready_steps': len({s for m in (ca.get('methods') or ()) for s in (m.get('stages') or ())}),
+                        'method_titles': [m['title'] for m in (ca.get('methods') or ())[:10] if isinstance(m, dict) and m.get('title')],
+                        'fingerprint_titles': [f['title'] for f in (ca.get('fingerprints') or ())[:6] if isinstance(f, dict) and f.get('title')],
+                        'craft_highlights': hl[:8],
+                    }
+        except Exception:
+            combo_binding_payload = None
+
     rows = []
-    for ident in dict.fromkeys(types):
+    for idx, ident in enumerate(dict.fromkeys(types)):
         knowledge = deepcopy(library.get_type(ident))
         bound = knowledge.pop('bound_corpus', None)
         concept = knowledge.pop('concept_knowledge', None)
@@ -27,20 +71,29 @@ def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dic
             knowledge['original_definition'] = original.get('definition', '')
         if parent := original.get('parent_id'):
             knowledge['parent_id'] = parent
-        if isinstance(concept, dict) and concept.get('has_concepts') and concept.get('prompt_summary'):
-            knowledge['concept_guide'] = str(concept['prompt_summary'])[:700]
-        if isinstance(bound, dict) and bound.get('has_bound_materials'):
-            knowledge['corpus_binding'] = {
-                'book_count': bound.get('book_count', 0),
-                'method_count': bound.get('method_count', 0),
-                'technique_count': bound.get('technique_count', 0),
-                'fingerprint_count': bound.get('fingerprint_count', 0),
-                'excerpt_count': bound.get('excerpt_count', 0),
-                'ready_steps': bound.get('ready_steps', 0),
-                'method_titles': [m['title'] for m in (bound.get('methods') or ())[:10]],
-                'fingerprint_titles': [f['title'] for f in (bound.get('fingerprints') or ())[:6]],
-                'craft_highlights': list(bound.get('craft_highlights') or ())[:8],
-            }
+        if cid:
+            # Strict combo isolation: only attach this exact combo's own concepts/bindings on the primary entry,
+            # NEVER borrow parent/cross-channel GENRE_* concepts or bindings!
+            if idx == 0:
+                if combo_concept_summary:
+                    knowledge['concept_guide'] = combo_concept_summary
+                if combo_binding_payload is not None:
+                    knowledge['corpus_binding'] = combo_binding_payload
+        else:
+            if isinstance(concept, dict) and concept.get('has_concepts') and concept.get('prompt_summary'):
+                knowledge['concept_guide'] = str(concept['prompt_summary'])[:700]
+            if isinstance(bound, dict) and bound.get('has_bound_materials'):
+                knowledge['corpus_binding'] = {
+                    'book_count': bound.get('book_count', 0),
+                    'method_count': bound.get('method_count', 0),
+                    'technique_count': bound.get('technique_count', 0),
+                    'fingerprint_count': bound.get('fingerprint_count', 0),
+                    'excerpt_count': bound.get('excerpt_count', 0),
+                    'ready_steps': bound.get('ready_steps', 0),
+                    'method_titles': [m['title'] for m in (bound.get('methods') or ())[:10]],
+                    'fingerprint_titles': [f['title'] for f in (bound.get('fingerprints') or ())[:6]],
+                    'craft_highlights': list(bound.get('craft_highlights') or ())[:8],
+                }
         knowledge['sha256'] = content_sha256(knowledge)
         rows.append(knowledge)
     return rows

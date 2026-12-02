@@ -124,6 +124,7 @@ class StagingMixin:
             book['total_story_chapters'] = int(state_d.get('total_story_chapters') or len(book.get('chapters') or ()))
             book['extract_cursor'] = int(state_d.get('extract_cursor') or 0)
             book['spans_total'] = len(spans_d)
+            book['job_concurrency'] = int(opts_d.get('concurrency') or 1)
             book['queue_scope'] = str(book.get('queue_scope') or 'decomp')
             book['decomp_pushed_at'] = str(book.get('decomp_pushed_at') or '')
             book['knowledge_pushed_at'] = str(book.get('knowledge_pushed_at') or '')

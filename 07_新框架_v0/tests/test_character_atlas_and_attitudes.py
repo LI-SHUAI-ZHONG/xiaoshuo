@@ -71,7 +71,7 @@ def test_cognition_driven_perceived_tier_isolation_and_full_pipeline_integration
        update — uninformed observer `lin` preserves old cognition & old disdain!
     """
     assert 'perceived_tier' in PRE_WRITE_CRAFT_GUIDE
-    assert '架在脖子上的剑挪开' in PRE_WRITE_CRAFT_GUIDE
+    assert '通过贴合本场情境的具体行为细节' in PRE_WRITE_CRAFT_GUIDE
     assert '不知情者不越界提前敬畏主角' in REVIEW_PROMPT
 
     # 1. POV-safe filtering of non-POV asymmetric_relations

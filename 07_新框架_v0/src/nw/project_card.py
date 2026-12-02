@@ -63,6 +63,8 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
         card['combo_id'] = str(wizard['combo_id']).strip()
     if isinstance(wizard.get('combo_profile'), dict) and wizard['combo_profile']:
         card['combo_profile'] = wizard['combo_profile']
+    if isinstance(wizard.get('combo_playbook'), dict) and wizard['combo_playbook']:
+        card['combo_playbook'] = wizard['combo_playbook']
     path = project_card_path(store)
     saved = _stored_card(path)
     if not path.is_file():
@@ -119,3 +121,10 @@ def reference_combo_id(reference: dict[str, Any] | None) -> str:
     if not isinstance(reference, dict):
         return ''
     return str((reference.get('card') or {}).get('combo_id') or '').strip()
+
+
+def reference_combo_playbook(reference: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(reference, dict):
+        return None
+    pb = (reference.get('card') or {}).get('combo_playbook')
+    return pb if isinstance(pb, dict) and pb.get('combo_id') else None

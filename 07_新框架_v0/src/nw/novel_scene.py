@@ -128,6 +128,19 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
         from nw.step_materials_reader import retrieve_step_materials, step_reading_prompt
         if calls.journal.store.require_project_card:
             pre_review_note += step_reading_prompt('review_and_update')
+        from nw.production_methods.sources import step_deconstruct_references, step_method_references
+        from nw.project_card import reference_combo_id, reference_combo_playbook, reference_genre_ids
+        reference = next((json.loads(item['text']) for item in package['items']
+                          if item['source'] == 'project_card_reference'), {})
+        rev_genres = reference_genre_ids(reference) or list(frozen.get('genre_ids') or ())
+        rev_combo_id = reference_combo_id(reference)
+        rev_combo_profile = (reference.get('card') or {}).get('combo_profile') if isinstance(reference, dict) else None
+        rev_playbook = reference_combo_playbook(reference)
+        if rev_playbook:
+            from nw.studio.combo_playbooks import format_playbook_for_step
+            pb_qa_txt = format_playbook_for_step(rev_playbook, 'review_and_update')
+            if pb_qa_txt:
+                pre_review_note = (pb_qa_txt + '\n' + pre_review_note).strip()
         rev_mats = retrieve_step_materials(
             calls.journal.store.directory.parent,
             'review_and_update',
@@ -135,16 +148,18 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
             functional_hint='剧情与人物一致性核查',
             limit=3,
             test_mode=calls.journal.store.test_mode,
+            purify=True,
+            genre_ids=rev_genres,
+            combo_profile=rev_combo_profile if isinstance(rev_combo_profile, dict) else None,
         )
-        from nw.production_methods.sources import step_deconstruct_references, step_method_references
-        from nw.project_card import reference_genre_ids
-        reference = next((json.loads(item['text']) for item in package['items']
-                          if item['source'] == 'project_card_reference'), {})
-        rev_genres = reference_genre_ids(reference) or list(frozen.get('genre_ids') or ())
-        rev_mats.extend(step_method_references(calls.journal.store.directory.parent, 'review_and_update',
-                                               rev_genres, limit=3))
-        rev_mats.extend(step_deconstruct_references(calls.journal.store.directory.parent, 'review_and_update',
-                                                    rev_genres, limit=4))
+        rev_mats.extend(step_method_references(
+            calls.journal.store.directory.parent, 'review_and_update',
+            rev_genres, combo_id=rev_combo_id or None, limit=3,
+        ))
+        rev_mats.extend(step_deconstruct_references(
+            calls.journal.store.directory.parent, 'review_and_update',
+            rev_genres, combo_id=rev_combo_id or None, limit=4,
+        ))
         if rev_mats:
             lines = ['\n【本步审稿参考资料（按需参考，无需交回执）】']
             for item in rev_mats:

@@ -330,9 +330,20 @@ export async function render(ctx){
               ${ctxData.has_style_reference?'<span class="tag blue">附加语感样段：已挂载</span>':''}
             </div>
           </div>
-          <div class="card stack" style="gap:8px">
-            <strong>冻结工作包条目明细（${(ctxData.items||[]).length} 项）</strong>
-            ${(ctxData.items||[]).map(it=>`<details class="details"><summary><strong>${esc(it.key)}</strong> · <span class="muted">${esc(it.reason)}</span> · <span class="tag">${number(it.chars)} 字符</span></summary><pre class="raw-data" style="white-space:pre-wrap;margin-top:8px">${esc(it.content)}</pre></details>`).join('')||'<p class="muted">暂无工作包条目。</p>'}
+          <div class="card stack" style="gap:10px">
+            <strong>流水线三层工作包明细（${(ctxData.items||[]).length} 项）</strong>
+            ${(()=>{
+              const items=ctxData.items||[];
+              if(!items.length)return '<p class="muted">暂无工作包条目。</p>';
+              const isProduct=k=>['combo-playbook','project_card_reference','voice-spec','expression-craft','attitude-matrix','scene-beat','style-reference','calibration-anchor','verified-excerpts'].includes(k);
+              const isUniversal=k=>k==='kb-references'||k.startsWith('rule:')||k.startsWith('material:');
+              const groups=[
+                {title:'① 本书图纸（上游定稿事实、章节卡、人物/世界卡与前文）',tone:'blue',rows:items.filter(it=>!isProduct(it.key)&&!isUniversal(it.key))},
+                {title:'② 本产品专属模板与同组合料（Combo Playbook、语感/用词/态度/实文）',tone:'green',rows:items.filter(it=>isProduct(it.key))},
+                {title:'③ 通用工艺零件（提纯后的写作原理与场景规则）',tone:'',rows:items.filter(it=>isUniversal(it.key))},
+              ].filter(g=>g.rows.length);
+              return groups.map(g=>`<div class="stack" style="gap:6px"><div class="row spread wrap"><span class="tag ${g.tone}">${esc(g.title)}</span><span class="muted" style="font-size:11px">${g.rows.length} 项</span></div>${g.rows.map(it=>`<details class="details"><summary><strong>${esc(it.key)}</strong> · <span class="muted">${esc(it.reason)}</span> · <span class="tag">${number(it.chars)} 字符</span></summary><pre class="raw-data" style="white-space:pre-wrap;margin-top:8px">${esc(it.content)}</pre></details>`).join('')}</div>`).join('');
+            })()}
           </div>
           <details class="details">
             <summary><strong>查看写作提示词与连续性要求（${number(ctxData.prompt_chars)} 字符）</strong></summary>

@@ -1242,6 +1242,7 @@ class AutoPipelineManager:
                         sample_mode = 'key_chapters' if fast_12 else 'all_chapters'
                         est = service.estimate_corpus(bk['id'], {
                             'kind': 'targeted', 'sample_mode': sample_mode, 'sample_count': 12,
+                            'chunk_chars': 14000, 'concurrency': 4,
                             'extent': 'complete', 'note': '自动顺序拆解队列',
                         })
                         rec_calls = max(24, int((est.get('targeted') or {}).get('recommended_max_calls') or 64))
@@ -1249,10 +1250,11 @@ class AutoPipelineManager:
                             'kind': 'targeted',
                             'options': {
                                 'extent': 'complete',
-                                'note': '自动顺序拆解队列（12章快拆）' if fast_12 else '自动顺序拆解队列（全书通拆）',
+                                'note': '自动顺序拆解队列（12章快拆 · 4路并发）' if fast_12 else '自动顺序拆解队列（全书打包通拆 · 4路并发）',
                                 'sample_mode': sample_mode,
                                 'sample_count': 12,
-                                'chunk_chars': 8000,
+                                'chunk_chars': 14000,
+                                'concurrency': 4,
                                 'max_calls': rec_calls,
                                 'max_input_chars': 64000,
                                 'auto_approve': True,
@@ -1262,7 +1264,7 @@ class AutoPipelineManager:
                         if bk.get('job_status') in ('paused', 'failed') and bk.get('latest_job_id'):
                             try:
                                 self._log('decompose', f"自动续接《{bk['title']}》上次中断的拆解任务")
-                                job = service.control_corpus_job(bk['id'], bk['latest_job_id'], {'action': 'resume', 'retry_failed': True})
+                                job = service.control_corpus_job(bk['id'], bk['latest_job_id'], {'action': 'resume', 'retry_failed': True, 'options': {'concurrency': 4}})
                             except Exception as resume_exc:
                                 self._log('decompose', f"《{bk['title']}》旧任务无法直接续接（{resume_exc}），自动重置后新开")
                                 try:

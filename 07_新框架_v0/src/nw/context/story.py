@@ -154,6 +154,9 @@ class StoryProvider:
         if project.get('situation_card'):
             items.append(ContextItem('situation:' + scene['card_id'], canonical(project['situation_card']),
                                      '本场写前处境卡（按处境自然推进，不照剧本报账）'))
+        if project.get('combo_playbook'):
+            items.append(ContextItem('combo-playbook', canonical(project['combo_playbook']),
+                                     '本产品专属写作模板（Combo Playbook · 绑定本精准组合看点与防偏红线）'))
         if project.get('voice_spec'):
             items.append(ContextItem('voice-spec', canonical(project['voice_spec']),
                                      '本书语感规范卡（6维可执行语言指令 + 防漂移红线 + 本场正反微对照）'))
@@ -344,7 +347,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     from nw.card_updater import card_context_at
     model_cards = card_context_at(store, settings, snapshot, scope.story_order, disclosure)
     inputs = {'brief': visible_brief, 'settings': model_cards, 'holder': view.holder, 'facts': facts}
-    from nw.project_card import project_card_reference, reference_combo_id, reference_genre_ids
+    from nw.project_card import project_card_reference, reference_combo_id, reference_combo_playbook, reference_genre_ids
     reference = project_card_reference(store)
     if reference:
         if cast_guards and card['body'].get('narrative_person'):
@@ -355,26 +358,42 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             reference = {**reference, 'card': {**book, 'author_idea': visible['text'],
                                               'author_constraints': visible['constraints']}}
         inputs['project_card_reference'] = reference
+    draft_playbook = reference_combo_playbook(reference)
+    if draft_playbook:
+        from nw.studio.combo_playbooks import format_playbook_for_step
+        pb_draft_txt = format_playbook_for_step(draft_playbook, 'draft_chapter')
+        if pb_draft_txt:
+            inputs['combo_playbook'] = {
+                'combo_id': str(draft_playbook.get('combo_id') or ''),
+                'version': int(draft_playbook.get('version') or 1),
+                'locked': bool(draft_playbook.get('locked')),
+                'guidance': pb_draft_txt,
+            }
     if six_step:
         base_prompt += step_reading_prompt('draft_chapter')
     from nw.writer_kb import pre_draft_reference_pack
-    kb_refs = pre_draft_reference_pack(store.directory.parent, card['body'], test_mode=store.test_mode)
     from nw.production_methods.sources import step_deconstruct_references, step_method_references
     draft_genre_ids = reference_genre_ids(reference) if reference else []
     draft_combo_id = reference_combo_id(reference) if reference else ''
+    draft_combo_profile = (reference.get('card') or {}).get('combo_profile') if isinstance(reference, dict) else None
+    kb_refs = pre_draft_reference_pack(
+        store.directory.parent, card['body'], limit=2, test_mode=store.test_mode,
+        genre_ids=draft_genre_ids,
+        combo_profile=draft_combo_profile if isinstance(draft_combo_profile, dict) else None,
+    )
     scene_query = ' '.join(
         str(card['body'].get(k) or '')[:120]
         for k in ('goal', 'conflict', 'turn', 'summary', 'chapter_synopsis', 'beat_role', 'scene_function', 'text')
         if card['body'].get(k)
     )
     methods = step_method_references(
-        store.directory.parent, 'draft_chapter', draft_genre_ids, combo_id=draft_combo_id or None, limit=4,
+        store.directory.parent, 'draft_chapter', draft_genre_ids, combo_id=draft_combo_id or None, limit=2,
     )
     decon_mods = step_deconstruct_references(
-        store.directory.parent, 'draft_chapter', draft_genre_ids, combo_id=draft_combo_id or None, limit=5, query_text=scene_query,
+        store.directory.parent, 'draft_chapter', draft_genre_ids, combo_id=draft_combo_id or None, limit=3, query_text=scene_query,
     )
     extra_corpus_refs = [*methods, *decon_mods]
-    kb_refs = [*kb_refs[:3], *extra_corpus_refs] if extra_corpus_refs else kb_refs
+    kb_refs = [*extra_corpus_refs, *kb_refs[:2]][:5] if extra_corpus_refs else kb_refs[:3]
     if 'chapter_word_budget' in card['body'] and 'word_budget' in card['body']:
         from nw.length_plan import approved_length_budgets, chapter_progress
         progress = chapter_progress(store, scene_id, snapshot, approved_length_budgets(store, snapshot))
@@ -465,7 +484,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     craft_guide_added = False
     from nw.studio.craft_materials import design_genre_ids, writing_genre_guidance
     active_genre_ids = (design_genre_ids(design) if design else []) or draft_genre_ids
-    if genre_note := writing_genre_guidance(active_genre_ids):
+    if not draft_playbook and (genre_note := writing_genre_guidance(active_genre_ids)):
         base_prompt += ' ' + genre_note
     if design:
         session_stages = (design.get('work_session') or {}).get('stages') or ()

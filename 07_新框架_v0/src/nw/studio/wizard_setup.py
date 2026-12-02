@@ -78,8 +78,18 @@ def setup_profile_for_types(
     *,
     library: Any = None,
     target_words: int | None = None,
+    combo_id: str | None = None,
 ) -> dict[str, Any]:
-    """Build the clean, flat, genre-targeted setup profile for the 4-step Manual & AI Auto wizards."""
+    """Build the clean, flat, genre/combo-targeted setup profile for the 4-step Manual & AI Auto wizards."""
+    cid = str(combo_id or '').strip()
+    combo_playbook: dict[str, Any] | None = None
+    if cid and library is not None and hasattr(library, 'get_combo_playbook'):
+        try:
+            combo_playbook = library.get_combo_playbook(cid)
+        except Exception:
+            combo_playbook = None
+    if not types and isinstance(combo_playbook, dict):
+        types = list((combo_playbook.get('combo_profile') or {}).get('legacy_type_ids') or ())
     normalized = catalog.canonical_types(list(types)) if types else []
     world_bp = world_profile_for_types(normalized)
     char_bp = character_profile_for_types(normalized)
@@ -136,9 +146,18 @@ def setup_profile_for_types(
         default_voice_base_id,
         recommend_voice_bases,
     )
-    craft_specs_setup = recommend_all_craft_setup(normalized, target_words=target_words, library=library)
+    craft_specs_setup = recommend_all_craft_setup(
+        normalized, target_words=target_words, library=library, combo_id=cid or None,
+    )
     ranked_voices = recommend_voice_bases(normalized)
     recommended_voice_id = default_voice_base_id(normalized)
+    if isinstance(combo_playbook, dict) and combo_playbook.get('locked') and isinstance(combo_playbook.get('pillar_mold'), dict):
+        pm = combo_playbook['pillar_mold']
+        for dom in ('world', 'cast', 'plot_pacing', 'voice'):
+            if dom in craft_specs_setup and isinstance(pm.get(dom), dict) and pm[dom].get('base_id'):
+                craft_specs_setup[dom]['recommended_base_id'] = pm[dom]['base_id']
+                if dom == 'voice':
+                    recommended_voice_id = pm[dom]['base_id']
     available_fingerprints = list(craft_specs_setup['voice']['available_fingerprints'])
 
     voice_setup = {
@@ -168,7 +187,39 @@ def setup_profile_for_types(
         'books': [], 'methods': [], 'techniques': [], 'fingerprints': [], 'modules': [],
         'craft_highlights': [],
     }
-    if library is not None and normalized and hasattr(library, 'type_corpus_bindings'):
+    if cid and library is not None and hasattr(library, 'get_combo'):
+        try:
+            cd = library.get_combo(cid)
+            ca = (cd or {}).get('assets') if isinstance(cd, dict) else {}
+            cnt = ca.get('counts') if isinstance(ca, dict) else {}
+            pb_ready = int(combo_playbook.get('ready_steps') or 0) if isinstance(combo_playbook, dict) else 0
+            genre_bound_materials = {
+                'has_bound_materials': bool(ca.get('has_assets')),
+                'book_count': int(cnt.get('books') or 0),
+                'method_count': int(cnt.get('methods') or 0),
+                'technique_count': int(cnt.get('techniques') or 0),
+                'fingerprint_count': int(cnt.get('fingerprints') or 0),
+                'excerpt_count': int(cnt.get('excerpts') or 0),
+                'module_count': 0,
+                'atlas_count': int(cnt.get('atlas') or 0),
+                'attitude_count': int(cnt.get('attitudes') or 0),
+                'expression_count': int(cnt.get('expressions') or 0),
+                'card_count': int(cnt.get('atlas') or 0) + int(cnt.get('attitudes') or 0) + int(cnt.get('expressions') or 0),
+                'ready_steps': pb_ready,
+                'total_steps': 6,
+                'books': list(ca.get('books') or ())[:6],
+                'methods': list(ca.get('methods') or ())[:10],
+                'techniques': list(ca.get('techniques') or ())[:10],
+                'fingerprints': list(ca.get('fingerprints') or ())[:8],
+                'modules': [],
+                'craft_highlights': [
+                    f"[{tc.get('craft_dimension_name') or tc.get('craft_dimension') or '技法'}] {tc.get('title', '')}"
+                    for tc in (ca.get('techniques') or ())[:10] if isinstance(tc, dict) and tc.get('title')
+                ],
+            }
+        except Exception:
+            pass
+    elif library is not None and normalized and hasattr(library, 'type_corpus_bindings'):
         seen_books: dict[str, dict] = {}
         seen_methods: dict[str, dict] = {}
         seen_techs: dict[str, dict] = {}
@@ -233,10 +284,14 @@ def setup_profile_for_types(
             'craft_highlights': seen_highlights[:10],
         }
 
-    ai_defaults = auto_select_genre_preferences(normalized, library=library, target_words=target_words)
+    ai_defaults = auto_select_genre_preferences(
+        normalized, library=library, target_words=target_words, combo_id=cid or None,
+    )
     return {
         'version': 2,
         'types': normalized,
+        **({'combo_id': cid} if cid else {}),
+        **({'combo_playbook': combo_playbook} if combo_playbook else {}),
         'auto_enforced_capabilities': list(deepcopy(AUTO_ENFORCED_CAPABILITIES)),
         'genre_scope': genre_scope,
         'genre_bound_materials': genre_bound_materials,
@@ -260,12 +315,25 @@ def auto_select_genre_preferences(
     *,
     library: Any = None,
     target_words: int | None = None,
+    combo_id: str | None = None,
 ) -> dict[str, Any]:
-    """Deterministically select clean, non-conflicting genre-aligned defaults for AI Auto mode."""
+    """Deterministically select clean, non-conflicting genre/combo-aligned defaults for AI Auto mode."""
     from nw.craft_specs import auto_select_craft_profiles
 
+    cid = str(combo_id or '').strip()
     normalized = catalog.canonical_types(list(types)) if types else []
-    craft_profiles = auto_select_craft_profiles(normalized, target_words=target_words, library=library)
+    craft_profiles = auto_select_craft_profiles(
+        normalized, target_words=target_words, library=library, combo_id=cid or None,
+    )
+    if cid and library is not None and hasattr(library, 'get_combo_playbook'):
+        try:
+            pb = library.get_combo_playbook(cid)
+            if isinstance(pb, dict) and pb.get('locked') and isinstance(pb.get('pillar_mold'), dict):
+                for dom in ('world', 'cast', 'plot_pacing', 'voice'):
+                    if isinstance(pb['pillar_mold'].get(dom), dict) and pb['pillar_mold'][dom].get('base_id'):
+                        craft_profiles[dom] = deepcopy(pb['pillar_mold'][dom])
+        except Exception:
+            pass
     if not normalized:
         return {
             'structure_ids': [], 'mechanism_ids': [], 'tone_ids': [], 'style_ids': [],

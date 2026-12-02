@@ -129,6 +129,7 @@ from nw.studio.combo_taxonomy import (
     filter_tropes_and_combos as _filter_tropes_and_combos,
     get_combo_bound_assets as _get_combo_bound_assets,
     get_combo_profile_detail as _get_combo_profile_detail,
+    list_combo_catalog as _list_combo_catalog,
     list_combo_profiles as _list_combo_profiles,
     list_main_types_for_channel as _list_main_types_for_channel,
     normalize_combo_spec as _normalize_combo_spec,
@@ -214,6 +215,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             _ensure_builtin_atlas_and_attitudes(conn)
             _ensure_auto_pipeline_tables(conn)
             _ensure_combo_tables(conn)
+            from nw.studio.combo_playbooks import ensure_combo_playbook_table as _ensure_combo_playbook_table
+            _ensure_combo_playbook_table(conn)
             # Recover any reverse_queue_items left stuck in 'running' from an interrupted prior process
             conn.execute(
                 "UPDATE reverse_queue_items SET status='queued', last_error='上次进程中断，已自动复位可继续反推', updated_at=? WHERE status='running'",
@@ -228,6 +231,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
     def connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path, timeout=20)
         conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA busy_timeout=20000')
         conn.execute('PRAGMA foreign_keys=ON')
         conn.execute('PRAGMA journal_mode=WAL')
         try:
@@ -2379,11 +2383,39 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'assets': assets,
         }
 
-    def list_combos(self, *, channel: str = '') -> dict:
+    def list_combos(self, *, channel: str = '', include_catalog: bool = False) -> dict:
+        from nw.studio.combo_playbooks import ensure_combo_playbook_table
         with self.connect() as conn:
             _ensure_combo_tables(conn)
-            items = _list_combo_profiles(conn, channel=channel)
-        return {'channel': channel, 'combos': items, 'total': len(items)}
+            ensure_combo_playbook_table(conn)
+            items = _list_combo_catalog(conn, channel=channel) if include_catalog else _list_combo_profiles(conn, channel=channel)
+            pb_rows = {
+                str(r['combo_id']): {'locked': bool(r['locked']), 'version': int(r['version'] or 1)}
+                for r in conn.execute('SELECT combo_id, locked, version FROM combo_playbooks').fetchall()
+            }
+        for item in items:
+            pb = pb_rows.get(str(item.get('id') or ''))
+            item['playbook_locked'] = bool(pb['locked']) if pb else False
+            item['playbook_version'] = int(pb['version']) if pb else 1
+        if include_catalog:
+            items.sort(key=lambda x: (
+                not bool(x.get('playbook_locked')),
+                not bool(x.get('has_assets')),
+                -int(x.get('total_assets') or 0),
+                not bool(x.get('in_db')),
+                int(x.get('_catalog_order', 9999)),
+                str(x.get('label') or ''),
+            ))
+            for item in items:
+                item.pop('_catalog_order', None)
+        return {
+            'channel': channel,
+            'include_catalog': bool(include_catalog),
+            'combos': items,
+            'total': len(items),
+            'populated_count': sum(1 for x in items if x.get('has_assets')),
+            'locked_count': sum(1 for x in items if x.get('playbook_locked')),
+        }
 
     def get_combo(self, combo_id: str) -> dict:
         with self.connect() as conn:
@@ -2392,6 +2424,18 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         if detail is None:
             raise FileNotFoundError('未找到该精准流派组合方案')
         return detail
+
+    def get_combo_playbook(self, combo_id: str) -> dict:
+        from nw.studio.combo_playbooks import get_combo_playbook
+        return get_combo_playbook(self, combo_id)
+
+    def save_combo_playbook(self, combo_id: str, body: dict) -> dict:
+        from nw.studio.combo_playbooks import save_combo_playbook
+        return save_combo_playbook(self, combo_id, body)
+
+    def refresh_combo_playbook(self, combo_id: str) -> dict:
+        from nw.studio.combo_playbooks import refresh_combo_playbook
+        return refresh_combo_playbook(self, combo_id)
 
     def detect_staging_book_combo(self, book_id: str) -> dict:
         """Auto-detect fixed 5-layer `(channel, main_type, sub_types, tropes)` from book title & text."""
