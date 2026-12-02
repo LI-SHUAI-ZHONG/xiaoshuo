@@ -45,7 +45,20 @@ class StagingMixin:
         if status and status not in STATES:
             raise ValueError('未知预存状态')
         with self.connect() as conn:
-            rows = conn.execute("""
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            anat_sql = (
+                "EXISTS(SELECT 1 FROM book_deconstruct_artifacts a WHERE a.book_id=b.id)"
+                if 'book_deconstruct_artifacts' in tables else '0'
+            )
+            ex_sql = (
+                "(SELECT COUNT(*) FROM verified_corpus_excerpts x WHERE x.book_id=b.id)"
+                if 'verified_corpus_excerpts' in tables else '0'
+            )
+            meth_sql = (
+                "(SELECT COUNT(DISTINCT o.method_id) FROM corpus_method_origins o WHERE o.book_id=b.id)"
+                if 'corpus_method_origins' in tables else '0'
+            )
+            rows = conn.execute(f"""
                 SELECT b.*,
                     (SELECT max(v.version) FROM corpus_structure_versions v WHERE v.book_id=b.id AND (
                         json_array_length(v.body_json,'$.characters')>0
@@ -60,8 +73,10 @@ class StagingMixin:
                                   WHERE json_extract(u.value,'$.level')='scene' OR
                                         trim(json_extract(u.value,'$.summary'))!='')
                     )) AS material_version,
-                    (EXISTS(SELECT 1 FROM decomp_items i WHERE i.book_id=b.id AND i.status!='discarded')
-                     OR EXISTS(SELECT 1 FROM book_deconstruct_artifacts a WHERE a.book_id=b.id)) AS other_materials,
+                    EXISTS(SELECT 1 FROM decomp_items i WHERE i.book_id=b.id AND i.status!='discarded') AS has_decomp_items,
+                    {anat_sql} AS has_anatomy_row,
+                    {ex_sql} AS knowledge_excerpt_count,
+                    {meth_sql} AS decomp_method_count,
                     (SELECT j.status FROM corpus_jobs j WHERE j.book_id=b.id
                      AND j.status IN ('pending','running','paused','failed')
                      ORDER BY j.created_at DESC LIMIT 1) AS job_status,
@@ -78,7 +93,18 @@ class StagingMixin:
         books = []
         for row in rows:
             book = self._book(row)
-            book['has_decomposition'] = bool(book.pop('other_materials') or book['material_version'])
+            has_decomp_items = bool(book.pop('has_decomp_items', 0))
+            has_anatomy_row = bool(book.pop('has_anatomy_row', 0))
+            ex_cnt = int(book.pop('knowledge_excerpt_count', 0) or 0)
+            meth_cnt = int(book.pop('decomp_method_count', 0) or 0)
+            # Decoupled warehouse truth:
+            # - has_decomposition: ONLY true when actual book decomposition produced structure/methods/decomp_items!
+            # - has_knowledge_extract: true when 0-Token/AI knowledge extraction populated anatomy/excerpts!
+            book['has_decomposition'] = bool(has_decomp_items or book['material_version'] or meth_cnt > 0)
+            book['has_knowledge_extract'] = bool(has_anatomy_row or ex_cnt > 0)
+            book['has_anatomy'] = has_anatomy_row
+            book['knowledge_excerpt_count'] = ex_cnt
+            book['decomp_method_count'] = meth_cnt
             opts_raw = book.pop('latest_job_options_json', None)
             state_raw = book.pop('latest_job_state_json', None)
             try:

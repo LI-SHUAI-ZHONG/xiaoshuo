@@ -940,12 +940,16 @@ class AutoPipelineManager:
             try:
                 books = [
                     b for b in service.list_staging()['books']
-                    if b.get('status') != 'rejected' and b.get('has_decomposition')
+                    if b.get('status') != 'rejected'
+                    and b.get('queue_scope', 'decomp') in ('decomp', 'both')
+                    and b.get('status') != 'decomposing'
+                    and (b.get('has_decomposition') or b.get('has_knowledge_extract') or b.get('status') in ('queued', 'archived', 'pending_verify'))
                 ]
+                books.sort(key=lambda b: (not bool(b.get('has_decomposition')), not bool(b.get('has_knowledge_extract'))))
                 with self._lock:
                     self._runners['update_materials']['total'] = len(books)
                 if not books:
-                    self._log('update_materials', '拆解仓库暂无已拆解小说需要更新资料。')
+                    self._log('update_materials', '知识仓库暂无可提取或更新的小说。')
                     return
                 prov = None
                 model = ''

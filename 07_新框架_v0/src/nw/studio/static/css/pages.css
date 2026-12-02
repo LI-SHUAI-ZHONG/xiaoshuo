@@ -70,6 +70,8 @@
 .decomp-warehouse-trigger:hover,.decomp-warehouse-trigger.active{border-color:var(--accent);background:var(--bg-hover);transform:translateY(-2px);box-shadow:0 10px 26px #00000028}
 .decomp-warehouse-trigger svg{width:28px;height:28px;color:var(--running)}
 .decomp-warehouse-trigger strong{font-size:12px;font-weight:600;text-align:center;line-height:1.35}
+.decomp-warehouse-trigger.compact{min-height:92px;padding:10px 8px;gap:6px}
+.decomp-warehouse-trigger.knowledge svg{color:var(--success)}
 .decomp-warehouse-trigger .wh-badge{position:absolute;top:8px;right:8px;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
 .decomp-warehouse-trigger .wh-badge.running{background:var(--success);animation:whPulse 1.8s infinite}
 @keyframes whPulse{0%,100%{opacity:1}50%{opacity:.55}}

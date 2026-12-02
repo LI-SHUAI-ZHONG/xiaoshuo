@@ -356,3 +356,34 @@ def test_long_book_excerpt_harvester_scales_across_early_mid_late(tmp_path: Path
         )
     # 150-chapter book scales beyond the old 3-excerpt cap!
     assert len(harvested) >= 4
+
+
+def test_decomp_warehouse_and_knowledge_warehouse_are_strictly_decoupled(tmp_path: Path) -> None:
+    lib = LibraryService(tmp_path / 'ws_dual_wh')
+    text = (
+        '第一章 山村起势\n'
+        '韩立站在青石小径旁，摸了摸袖中仅剩的两块下品灵石，心里早已算清楚宗门外门考核的退路。\n'
+        '“伪灵根散修想在宗门里站稳脚跟，靠的不是嗓门大，而是谁先拿到筑基丹方与灵药资源。”师兄低声提醒。\n'
+        '韩立不动声色点点头，转头便绕去坊市旧摊收集残缺药材，暗自谋划长生之路。\n'
+    )
+    book = lib.import_book({'title': '双仓隔离测试传', 'filename': 'dual.txt', 'text': text}, queue_for_decomposition=True)
+    listed0 = {b['id']: b for b in lib.list_staging()['books']}
+    assert listed0[book['id']]['has_decomposition'] is False
+    assert listed0[book['id']]['has_knowledge_extract'] is False
+
+    # Running ONLY one-click knowledge extraction MUST put the book into Knowledge Warehouse
+    # WITHOUT falsely marking it as decomposed (it MUST stay eligible in Pending Decomposition Warehouse!)
+    lib.extract_book_knowledge(book['id'], {'use_llm': False})
+    listed1 = {b['id']: b for b in lib.list_staging()['books']}
+    assert listed1[book['id']]['has_knowledge_extract'] is True
+    assert listed1[book['id']]['has_decomposition'] is False
+
+    # Breakdown cleanly separates `decomp_sections` (7) vs `knowledge_sections` (3)
+    bd = lib.book_deconstruct_breakdown(book['id'])
+    assert len(bd['decomp_sections']) == 7
+    assert len(bd['knowledge_sections']) == 3
+    assert all(s['warehouse'] == 'decomp' for s in bd['decomp_sections'])
+    assert all(s['warehouse'] == 'knowledge' for s in bd['knowledge_sections'])
+    assert bd['decomp_total_items'] == 0
+    assert bd['knowledge_total_items'] >= 1
+

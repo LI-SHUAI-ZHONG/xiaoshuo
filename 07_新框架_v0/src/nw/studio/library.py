@@ -1387,22 +1387,28 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         em_modules = list(anatomy.get('emotion_modules') or ()) if anatomy else []
 
         sections = [
-            {'key': 'methods', 'label': '可复用写作方法', 'unit': '条', 'count': len(methods_items), 'items': methods_items},
-            {'key': 'fingerprints', 'label': '四维基座指纹（世界/人物/剧情/语感）', 'unit': '张', 'count': len(fp_items), 'items': fp_items},
-            {'key': 'techniques', 'label': '4D 精准微技法卡片', 'unit': '条', 'count': len(tech_items), 'items': tech_items},
-            {'key': 'attitudes', 'label': '角色态度表达卡（按题材）', 'unit': '张', 'count': len(att_items), 'items': att_items},
-            {'key': 'atlas', 'label': '人物原型图鉴（按题材）', 'unit': '条', 'count': len(atlas_items), 'items': atlas_items},
-            {'key': 'expressions', 'label': '灵动用词技巧对照', 'unit': '条', 'count': len(expr_items), 'items': expr_items},
-            {'key': 'excerpts', 'label': '三检实文范例', 'unit': '段', 'count': len(excerpt_items), 'items': excerpt_items},
-            {'key': 'anatomy', 'label': '黄金三章与情绪模块', 'unit': '项', 'count': len(g3_chapters) + len(em_modules), 'items': {'golden_three': g3_chapters, 'emotion_modules': em_modules, 'quantitative': (anatomy or {}).get('quantitative') or {}}},
-            {'key': 'concepts', 'label': '类型概念知识提示', 'unit': '条', 'count': len(concept_items), 'items': concept_items},
-            {'key': 'events', 'label': '原书细拆事件观察', 'unit': '条', 'count': len(events_items), 'items': events_items},
+            {'key': 'methods', 'warehouse': 'decomp', 'label': '可复用写作方法', 'unit': '条', 'count': len(methods_items), 'items': methods_items},
+            {'key': 'fingerprints', 'warehouse': 'decomp', 'label': '四维基座指纹（世界/人物/剧情/语感）', 'unit': '张', 'count': len(fp_items), 'items': fp_items},
+            {'key': 'techniques', 'warehouse': 'decomp', 'label': '多维实战技法卡片（15维/通用+题材）', 'unit': '条', 'count': len(tech_items), 'items': tech_items},
+            {'key': 'attitudes', 'warehouse': 'decomp', 'label': '角色态度表达卡（按题材）', 'unit': '张', 'count': len(att_items), 'items': att_items},
+            {'key': 'atlas', 'warehouse': 'decomp', 'label': '人物原型图鉴（按题材）', 'unit': '条', 'count': len(atlas_items), 'items': atlas_items},
+            {'key': 'expressions', 'warehouse': 'decomp', 'label': '灵动用词技巧对照', 'unit': '条', 'count': len(expr_items), 'items': expr_items},
+            {'key': 'events', 'warehouse': 'decomp', 'label': '原书细拆事件观察', 'unit': '条', 'count': len(events_items), 'items': events_items},
+            {'key': 'concepts', 'warehouse': 'knowledge', 'label': '类型概念知识提示', 'unit': '条', 'count': len(concept_items), 'items': concept_items},
+            {'key': 'anatomy', 'warehouse': 'knowledge', 'label': '黄金三章、量化体检与副本/情绪模块', 'unit': '项', 'count': len(g3_chapters) + len(em_modules), 'items': {'golden_three': g3_chapters, 'emotion_modules': em_modules, 'quantitative': (anatomy or {}).get('quantitative') or {}}},
+            {'key': 'excerpts', 'warehouse': 'knowledge', 'label': '三检匿名实文范例', 'unit': '段', 'count': len(excerpt_items), 'items': excerpt_items},
         ]
+        decomp_sections = [s for s in sections if s['warehouse'] == 'decomp']
+        knowledge_sections = [s for s in sections if s['warehouse'] == 'knowledge']
         return {
             'book': book,
             'job': job_info,
             'sections': sections,
+            'decomp_sections': decomp_sections,
+            'knowledge_sections': knowledge_sections,
             'total_items': sum(s['count'] for s in sections),
+            'decomp_total_items': sum(s['count'] for s in decomp_sections),
+            'knowledge_total_items': sum(s['count'] for s in knowledge_sections),
         }
 
     # ---------- Independent Reverse Hub & Autonomous Batch Queues ----------
