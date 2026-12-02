@@ -108,9 +108,26 @@ class StagingMixin:
         return result
 
     def _detect_types(self, title: str, text: str) -> list[dict]:
-        """Report observed keyword matches, never invented probability estimates."""
+        """Report observed keyword matches (hierarchical Main -> Subgenre detection when Type KB is populated)."""
         with self.connect() as conn:
             knowledge = conn.execute('SELECT * FROM type_kb').fetchall()
+            if len(knowledge) >= 10:
+                from nw.studio.genre_router import detect_book_genres
+                det = detect_book_genres(conn, title, text, max_main=3, max_sub=5)
+                out = []
+                for row in [*det['main_types'], *det['sub_types']]:
+                    out.append({
+                        'id': row['id'],
+                        'name': row['name'],
+                        'level': row['level'],
+                        'parent_id': row.get('parent_id'),
+                        'confidence': None,
+                        'matched_features': row['matched_features'],
+                        'match_count': row['match_count'],
+                        'method': 'hierarchical_main_sub_matches',
+                        'basis': '主类型优先→下属子类型分层特征匹配；未经作者确认',
+                    })
+                return out[:8]
         sample = title + '\n' + text
         candidates = []
         for row in knowledge:

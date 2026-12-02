@@ -221,3 +221,56 @@ def test_http_reverse_hub_and_auto_reverse_queue_drains_all_books(tmp_path: Path
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_reverse_probe_gate_precision_and_clean_excerpt_clipping():
+    from nw.pre_review_gate import _IDIOM_STACK_RE, run_pre_review_gate
+    from nw.studio.auto_pipeline import classify_gap_bucket, extract_representative_excerpts_for_reverse
+
+    # 1. Idiom stacking regex must anchor on full 4-char clauses (no partial-clause misfire)
+    natural_line = '金罡剑馆素来是坐山观虎斗，从不插手，而这一次，林长空却是亲自下场了。'
+    stacked_line = '刹那间，风起云涌，电闪雷鸣，山崩地裂，日月无光，众人皆骇然失色。'
+    assert _IDIOM_STACK_RE.search(natural_line) is None
+    assert _IDIOM_STACK_RE.search(stacked_line) is not None
+
+    # 2. Excerpt clipping must break on clean sentence/line boundaries and preserve quote balance
+    dialogue_para = '“这家伙想干什么？我们雷火馆对他们也算是客气了，从来井水不犯河水，他今日偏要越界！”陆惊雷拍案而起。\n'
+    long_novel = '第1章 试探\n' + (dialogue_para * 60)
+    excerpts = extract_representative_excerpts_for_reverse(long_novel, max_excerpts=3)
+    assert len(excerpts) >= 1
+    for ex in excerpts:
+        txt = ex['text']
+        assert txt.count('“') == txt.count('”'), f'Unbalanced quotes after clipping: {txt[-80:]}'
+
+    # 3. classify_gap_bucket must respect explicit gate_false_positive bucket & Chinese labels
+    assert classify_gap_bucket({
+        'bucket': 'gate_false_positive',
+        'title': '机检规则 PRE_DRY_NARRATION 误伤高质量标杆片段',
+    }) == 'gate_false_positive'
+    assert classify_gap_bucket({
+        'title': '机检规则 PRE_IDIOM_STACKING 误伤标杆章节',
+    }) == 'gate_false_positive'
+
+    # 4. Narration stats must exclude stripped-dialogue spaces and use narration chars denominator,
+    #    while still catching genuinely dry AI prose.
+    dialogue_heavy = (
+        '“你真打算今晚动身？”陆青炎压低声音问。\n'
+        '“不然呢？再拖一天，赤砂馆的人就要把山门堵死了。”陆瑾冷笑一声，点起烟斗，不过神色依旧沉稳。\n'
+        '“可城主府那边未必会坐视不管。”\n'
+        '“毕竟他们也怕撕破脸，所以此刻只会观望，咱们干脆趁夜先下手，省得夜长梦多。”\n'
+    ) * 6
+    good_res = run_pre_review_gate(None, 'dlg-heavy', dialogue_heavy)
+    assert 'PRE_DRY_NARRATION' not in [i['code'] for i in good_res['issues']]
+    assert good_res['metrics']['narration_sentence_median'] < 30.0
+
+    dry_ai = (
+        '林尘站在青石广场中央，目光平静地注视着前方那座高达十丈的测灵碑，周围数百名外门弟子屏息凝神地等待着最终测试结果的公布。'
+        '执事长老缓缓走到高台边缘，手持青铜法印轻点虚空，测灵碑表面立刻浮现出三道清晰的淡蓝色光纹，沿着碑身古老的符文沟槽向上蔓延。'
+        '高台下方的看客们彼此交换着意味深长的眼神，青云宗内门长老坐在红木太师椅上微微颔首，手指轻轻敲击着光滑的扶手表面。'
+        '演武场四周旌旗猎猎作响，微风卷起地面残留的些许浮尘，在午后略显刺眼的阳光下缓缓飘散开来，映照着众人神色各异的脸庞。'
+        '三名负责记录成绩的杂役弟子低头翻开厚重的玄铁名册，提笔蘸满特制朱砂墨汁，工整地将这一轮考核的灵力数值登记在册页之中。'
+        '广场北侧的钟楼适时传来一声沉闷悠长的铜钟回响，宣告着上半场外门小比正式告一段落，晋级名单将在半个时辰之后张贴在功德殿外墙。'
+        '林尘收回停留在石碑表面的视线，转身沿着青石铺就的宽阔石阶缓缓走下高台，准备前往西侧偏殿领取今日份的下品灵石与聚气丹。'
+    )
+    dry_res = run_pre_review_gate(None, 'dry-ai', dry_ai)
+    assert 'PRE_DRY_NARRATION' in [i['code'] for i in dry_res['issues']]

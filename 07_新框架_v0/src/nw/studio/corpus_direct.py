@@ -448,6 +448,7 @@ def _extract_messages(span: dict[str, Any], chapter_text: str, tracks: list[str]
         '3. 只提取本章真正体现出的写作做法，某维度本章没有明显写法则不强凑。\n'
         '4. 必须严格区分“原作发生了什么（what_happened）”与“可复用的抽象写法与作用（reusable_pattern + function_effect + boundary）”。\n'
         '5. 特别留意三类高价值证据：①配角掌握的有用信息如何出于自身理由传给主角并改变决定；②阶段小兑现怎样带来新代价/新局面；③有无重复同一感受的慢段或带剧情任务的缓冲段。\n'
+        '6. 若本书拥有多个主类型/子类型标签（见 confirmed_types），请在每条 observation、atlas_archetype、attitude_expression、expression_contrast 上按需标注 "target_types": ["仅放该条内容真正所属的精准主/子类型ID"]，严禁把通用主类资料胡乱塞进无关子类型，也严禁跨类型混放。\n'
         '返回 JSON 格式：\n'
         '{\n'
         '  "chapter_summary": "一句话说明本章核心推进（<=80字）",\n'
@@ -550,6 +551,7 @@ def _validate_extract(raw: dict[str, Any], content: str, span: dict[str, Any], a
         raw_slot = str(row.get('scene_slot') or '').strip()
         slot = raw_slot if raw_slot in SCENE_SLOT_LABELS else infer_scene_slot(dim, f'{title} {pattern}')
         usage = infer_usage_mode(f'{title} {pattern} {boundary}', explicit=str(row.get('usage_mode') or '').strip())
+        raw_t = [str(x).strip() for x in (row.get('target_types') or ()) if str(x).strip()] if isinstance(row.get('target_types'), list) else []
         obs_out.append({
             'unit_id': span['unit_id'],
             'chapter_index': span['story_chapter_index'],
@@ -564,6 +566,7 @@ def _validate_extract(raw: dict[str, Any], content: str, span: dict[str, Any], a
             'reusable_pattern': pattern or effect,
             'boundary': boundary or '仅适用于同类型及相近冲突场景，不得生搬原作情节。',
             'quotes': verified_quotes,
+            **({'target_types': raw_t} if raw_t else {}),
         })
     def _extract_signal(raw_key: str, allowed_keys: tuple[str, ...]) -> dict[str, Any] | None:
         raw_sig = raw.get(raw_key)
@@ -934,6 +937,7 @@ def _validate_synthesis(raw: dict[str, Any], obs_count: int) -> dict[str, Any]:
         title = str(row.get('title') or '').strip()[:100]
         if not title or not obs_ids:
             continue
+        raw_m_types = [str(x).strip() for x in (row.get('target_types') or ()) if str(x).strip()] if isinstance(row.get('target_types'), list) else []
         methods.append({
             'track': track,
             'task': str(row.get('task') or '').strip(),
@@ -945,9 +949,10 @@ def _validate_synthesis(raw: dict[str, Any], obs_count: int) -> dict[str, Any]:
             'output_desc': str(row.get('output_desc') or '').strip()[:400],
             'acceptance_check': str(row.get('acceptance_check') or '').strip()[:400],
             'evidence_required': str(row.get('evidence_required') or '').strip()[:400],
+            **({'target_types': raw_m_types} if raw_m_types else {}),
         })
     result: dict[str, Any] = {'book_overview': overview, 'methods': methods}
-    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint', 'genre_concepts'):
+    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint', 'genre_concepts', 'genre_concepts_by_type'):
         if isinstance(raw.get(fp_key), dict):
             result[fp_key] = raw[fp_key]
     return result
@@ -1362,6 +1367,7 @@ def build_v5_structure_and_methods(
     }
 
     # 6) Build contract-ready method candidates pointing to the compiled structure
+    from nw.studio.genre_router import route_item_to_genres
     ev_by_id = {e['id']: e for e in evidence_list}
     canonical_book_types = canonical_types(confirmed_types) if confirmed_types else []
     candidates: list[dict[str, Any]] = []
@@ -1403,11 +1409,19 @@ def build_v5_structure_and_methods(
             for eid in item['evidence_ids']
             if eid in ev_by_id
         ]
+        method_route_text = (
+            f"{spec['title']} {' '.join(spec.get('applicability') or ())} "
+            f"{spec.get('operation', '')} {spec.get('output_desc', '')}"
+        )
+        routed_method_types = (
+            route_item_to_genres(method_route_text, canonical_book_types, explicit_tags=spec.get('target_types'))
+            if len(canonical_book_types) > 1 else canonical_book_types
+        )
         body = {
             'title': spec['title'][:120],
             'tasks': [wiring['task']],
             'scopes': wiring['scopes'],
-            'type_tags': canonical_book_types,
+            'type_tags': routed_method_types or canonical_book_types,
             'applicability': spec['applicability'] or [f"适用于同类型小说的{TARGETED_TRACKS[spec['track']]['short_name']}"],
             'non_applicability': spec['non_applicability'] or ['不适用于与本书类型核心前提冲突的题材；严禁套用原作人物与情节'],
             'prerequisites': [{'key': 'p1', 'input_kind': p_kind, 'artifact': p_art, 'requirement': p_req}],
@@ -1867,12 +1881,28 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                 "UPDATE staging_books SET status='archived',progress=1,error='',updated_at=? WHERE id=? AND status!='rejected'",
                 (now, job['book_id']),
             )
-            # Distill & bind fuzzy genre conceptual knowledge (`type_concept_knowledge`) with 0 extra LLM calls!
+            # Hierarchical Multi-Genre Audit + Precision Per-Type Concept Partitioning (0 extra LLM calls!)
+            from nw.studio.genre_router import detect_book_genres, partition_concepts_by_genre, route_item_to_genres
+            routed_breakdown: dict[str, dict[str, int]] = {}
+
+            def _tally(tids: list[str], bucket_key: str) -> None:
+                for t in tids:
+                    routed_breakdown.setdefault(t, {'techniques': 0, 'atlas': 0, 'attitudes': 0, 'expressions': 0, 'concepts': 0})
+                    routed_breakdown[t][bucket_key] += 1
+
+            try:
+                det_audit = detect_book_genres(conn, book_title, content, max_main=3, max_sub=5)
+                state['detected_genre_audit'] = det_audit
+            except Exception:
+                pass
+
+            all_routed_types: list[str] = list(confirmed_types)
             if confirmed_types:
                 try:
-                    from nw.studio.type_concepts import extract_concepts_rule_based, merge_concepts_into_types
+                    from nw.studio.type_concepts import extract_concepts_rule_based, merge_partitioned_concepts
                     synth_dict = state.get('synthesis') if isinstance(state.get('synthesis'), dict) else {}
                     llm_gc = synth_dict.get('genre_concepts') if isinstance(synth_dict.get('genre_concepts'), dict) else {}
+                    llm_gc_by_type = synth_dict.get('genre_concepts_by_type') if isinstance(synth_dict.get('genre_concepts_by_type'), dict) else None
                     rule_gc = extract_concepts_rule_based(
                         book_title=book_title,
                         raw_text=content,
@@ -1882,9 +1912,19 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         k: list(dict.fromkeys([*(llm_gc.get(k) or ()), *(rule_gc.get(k) or ())]))[:14]
                         for k in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues')
                     }
-                    saved_gc = merge_concepts_into_types(
-                        conn, type_ids=confirmed_types, raw_concepts=combined_gc, book_id=job['book_id'],
+                    partitioned = partition_concepts_by_genre(
+                        combined_gc, confirmed_types, conn=conn, explicit_by_type=llm_gc_by_type,
                     )
+                    saved_gc = merge_partitioned_concepts(
+                        conn, partitioned_by_type=partitioned, book_id=job['book_id'],
+                    )
+                    for tid_c, cmap in partitioned.items():
+                        cnt_c = sum(len(v) for v in cmap.values())
+                        if cnt_c:
+                            routed_breakdown.setdefault(tid_c, {'techniques': 0, 'atlas': 0, 'attitudes': 0, 'expressions': 0, 'concepts': 0})
+                            routed_breakdown[tid_c]['concepts'] += cnt_c
+                            if tid_c not in all_routed_types:
+                                all_routed_types.append(tid_c)
                     if saved_gc:
                         state['published_type_concepts'] = [{'type_id': c['type_id'], 'version': c['version']} for c in saved_gc]
                         conn.execute(
@@ -1901,7 +1941,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
             max_att_cap = min(60, max(12, covered_chapters))
             max_expr_cap = min(60, max(12, covered_chapters))
 
-            # Publish 4D-routed micro-craft technique cards (`craft_technique_cards`) with 0 extra LLM calls!
+            # Publish 4D-routed micro-craft technique cards (`craft_technique_cards`) with precision per-item genre routing!
             if all_obs:
                 try:
                     from nw.studio.corpus_audit import upsert_craft_technique_card
@@ -1920,11 +1960,13 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         q_txt = ''
                         if obs.get('quotes') and isinstance(obs['quotes'][0], dict):
                             q_txt = str(obs['quotes'][0].get('quote') or '')[:220]
+                        item_txt = f"{t_title} {obs.get('reusable_pattern', '')} {obs.get('function_effect', '')} {obs.get('boundary', '')} {q_txt}"
+                        routed_tags = route_item_to_genres(item_txt, confirmed_types, conn=conn, explicit_tags=obs.get('target_types'))
                         upsert_craft_technique_card(
                             conn,
                             title=t_title,
                             pattern_text=str(obs.get('reusable_pattern') or obs.get('function_effect') or ''),
-                            genre_tags=confirmed_types,
+                            genre_tags=routed_tags or confirmed_types,
                             target_steps=tr_info.get('target_steps') or ['draft_chapter'],
                             craft_dimension=t_dim,
                             scene_slot=str(obs.get('scene_slot') or ''),
@@ -1935,6 +1977,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                             source_id=f"{job['book_id']}:v{version}:o{idx}",
                             ts=now,
                         )
+                        _tally(routed_tags or confirmed_types, 'techniques')
                         saved_techs += 1
                     if saved_techs:
                         state['published_craft_techniques_count'] = saved_techs
@@ -1944,7 +1987,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         )
                 except Exception:
                     pass
-            # Persist harvested genre-specific Character Atlas, Attitude Expressions, and Expression Craft Contrasts (0 extra calls)!
+            # Persist harvested genre-specific Character Atlas, Attitude Expressions, and Expression Craft Contrasts (precisely routed!)
             try:
                 from nw.studio.character_atlas import upsert_atlas_entry, upsert_attitude_card
                 from nw.studio.expression_craft import upsert_expression_craft_card
@@ -1962,11 +2005,14 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         if akey in seen_atlas:
                             continue
                         seen_atlas.add(akey)
+                        ae_txt = f"{ae.get('title', '')} {ae.get('leverage_root', '')} {ae.get('shift_trigger_and_action', '')} {ae.get('vs_subordinate', '')}"
+                        routed_ae = route_item_to_genres(ae_txt, confirmed_types, conn=conn, explicit_tags=ae.get('target_types'))
                         upsert_atlas_entry(conn, {
                             **ae,
-                            'genre_tags': confirmed_types,
+                            'genre_tags': routed_ae or confirmed_types,
                             'source_kind': 'targeted_decomp',
                         })
+                        _tally(routed_ae or confirmed_types, 'atlas')
                         pub_atlas += 1
                     for idx_t, att in enumerate((rec.get('attitude_expressions') or ())[:4], 1):
                         if pub_att >= max_att_cap or not isinstance(att, dict) or not str(att.get('name') or '').strip():
@@ -1975,11 +2021,14 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         if tkey in seen_att:
                             continue
                         seen_att.add(tkey)
+                        att_txt = f"{att.get('name', '')} {att.get('trigger_cognition', '')} {att.get('dialogue_channel', '')} {att.get('action_channel', '')}"
+                        routed_att = route_item_to_genres(att_txt, confirmed_types, conn=conn, explicit_tags=att.get('target_types'))
                         upsert_attitude_card(conn, {
                             **att,
-                            'genre_tags': confirmed_types,
+                            'genre_tags': routed_att or confirmed_types,
                             'source_kind': 'targeted_decomp',
                         })
+                        _tally(routed_att or confirmed_types, 'attitudes')
                         pub_att += 1
                     for idx_e, ec in enumerate((rec.get('expression_contrasts') or ())[:4], 1):
                         if pub_expr >= max_expr_cap or not isinstance(ec, dict) or not ec.get('before_ai') or not ec.get('after_craft'):
@@ -1989,6 +2038,8 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         if ekey in seen_expr:
                             continue
                         seen_expr.add(ekey)
+                        ec_txt = f"{e_title} {ec.get('after_craft', '')} {ec.get('why_better', '')}"
+                        routed_ec = route_item_to_genres(ec_txt, confirmed_types, conn=conn, explicit_tags=ec.get('target_types'))
                         upsert_expression_craft_card(
                             conn,
                             category=str(ec.get('category') or 'dialogue_craft'),
@@ -1997,26 +2048,28 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                             after_craft=str(ec['after_craft']),
                             why_better=str(ec.get('why_better') or '来自参考书拆解的脱敏灵动表达手法'),
                             persona_tags=ec.get('persona_tags') if isinstance(ec.get('persona_tags'), list) and ec['persona_tags'] else ['通用'],
-                            genre_tags=confirmed_types,
+                            genre_tags=routed_ec or confirmed_types,
                             source_kind='targeted_decomp',
                             source_id=f"{job['book_id']}:v{version}:e{pub_expr + 1}",
                             priority=75,
                         )
+                        _tally(routed_ec or confirmed_types, 'expressions')
                         pub_expr += 1
-                if pub_atlas or pub_att or pub_expr:
+                if pub_atlas or pub_att or pub_expr or routed_breakdown:
                     state['published_atlas_count'] = pub_atlas
                     state['published_attitude_count'] = pub_att
                     state['published_expression_count'] = pub_expr
+                    state['routed_type_breakdown'] = routed_breakdown
                     conn.execute(
                         'UPDATE corpus_jobs SET state_json=?,updated_at=? WHERE id=?',
                         (encode(state), now, job['id']),
                     )
             except Exception:
                 pass
-        # Automatically bind plot-free distilled insights onto the confirmed genre options in `type_kb`!
-        if confirmed_types and hasattr(service, 'sync_corpus_to_type_kb'):
+        # Automatically bind plot-free distilled insights onto each routed genre option in `type_kb`!
+        if all_routed_types and hasattr(service, 'sync_corpus_to_type_kb'):
             try:
-                synced_types = service.sync_corpus_to_type_kb(confirmed_types)
+                synced_types = service.sync_corpus_to_type_kb(all_routed_types)
                 if synced_types:
                     state['synced_type_kb'] = synced_types
                     with service.connect() as conn2:

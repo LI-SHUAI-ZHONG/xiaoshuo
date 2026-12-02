@@ -114,7 +114,7 @@ _CAUSAL_THOUGHT_SENT_RE = re.compile(
     r'(?:因为|所以|省得|免得|索性|偏偏|反正|好在|幸好|亏得|心想|暗想|盘算|掂量|估摸|料到|明白|知道|想来|怕是|保不齐|左右|与其|宁可)'
 )
 _COLLOQUIAL_CONNECTIVE_RE = re.compile(
-    r'(?:因为|所以|省得|免得|索性|偏偏|反正|好在|幸好|倒是|倒也|干脆|罢了|横竖|左右|本就|原是|却说|偏生|不料|谁知)'
+    r'(?:因为|所以|省得|免得|索性|偏偏|反正|好在|幸好|倒是|倒也|干脆|罢了|横竖|左右|本就|原是|却说|偏生|不料|谁知|却是|不过|只是|毕竟|显然|居然|竟然|旋即|于是|可如今|哪知|哪曾想|难怪|多半|想必|其实|终究|总归|只得|只怕)'
 )
 
 # Knob-triggered extra checks
@@ -125,7 +125,7 @@ _MODERN_SLANG_RE = re.compile(
 _PREACHING_RE = re.compile(
     r'(?:其实人生就是这样|他终于明白了一个道理|这或许就是生活的真相|世事无常，人生亦然|命运总是喜欢开玩笑)'
 )
-_IDIOM_STACK_RE = re.compile(r'(?:[\u4e00-\u9fff]{4}[、，,]){3,}[\u4e00-\u9fff]{4}')
+_IDIOM_STACK_RE = re.compile(r'(?<![\u4e00-\u9fff])(?:[\u4e00-\u9fff]{4}[、，,]){3,}[\u4e00-\u9fff]{4}(?![\u4e00-\u9fff])')
 _TELEGRAPH_CHOP_RE = re.compile(r'(?:^|\n)(?:[^。！？\n]{1,6}[。！？]){4,}')
 
 # Common 2-4 CJK words that should never be treated as leaked secret terms or typo candidates
@@ -205,7 +205,12 @@ def compute_prose_stats(text: str) -> dict[str, Any]:
 
     # Narration-only empirical prose balance metrics
     narration_only = _strip_quotes_keep_len(raw)
-    narration_sents = [s.strip() for s in _SENTENCE_SPLIT_RE.split(narration_only) if len(s.strip()) >= 4]
+    narration_chars = len(re.sub(r'\s+', '', narration_only))
+    narration_sents = [
+        cleaned
+        for part in re.split(r'[。！？!?\n]+', narration_only)
+        if len(cleaned := re.sub(r'\s+', '', part)) >= 4
+    ]
     if narration_sents:
         body_sents = sum(1 for s in narration_sents if _BODY_ACTION_SENT_RE.search(s))
         causal_sents = sum(1 for s in narration_sents if _CAUSAL_THOUGHT_SENT_RE.search(s))
@@ -215,7 +220,8 @@ def compute_prose_stats(text: str) -> dict[str, Any]:
     else:
         body_ratio, causal_ratio, narr_median = 0.0, 0.0, 0.0
     connective_hits = len(_COLLOQUIAL_CONNECTIVE_RE.findall(narration_only))
-    connective_per_1k = round(connective_hits * 1000.0 / max(1, total_chars), 2)
+    denom_chars = narration_chars if narration_chars >= 200 else max(1, total_chars)
+    connective_per_1k = round(connective_hits * 1000.0 / max(1, denom_chars), 2)
 
     return {
         'chars': total_chars,

@@ -266,8 +266,10 @@ def upsert_craft_technique_card(
     slot = scene_slot if scene_slot in SCENE_SLOT_LABELS else infer_scene_slot(dim, f'{title_clean} {pattern_clean}')
     mode = infer_usage_mode(f'{title_clean} {pattern_clean} {boundary_text}', explicit=usage_mode)
     steps = normalize_target_steps(list(target_steps), dimension=dim)
-    norm_genres = canonical_types(list(genre_tags)) if genre_tags else []
-    norm_excl = canonical_types(list(excluded_genres)) if excluded_genres else []
+    from nw.studio import catalog as _cat
+    tmap = _cat.type_map()
+    norm_genres = canonical_types(list(dict.fromkeys([g for g in (genre_tags or ()) if g in tmap]))[:8]) if genre_tags else []
+    norm_excl = list(dict.fromkeys([g for g in (excluded_genres or ()) if g in tmap]))
     cid = card_id or _card_id(source_kind, source_id, title_clean, dim)
     now = ts or timestamp()
     existing = conn.execute('SELECT created_at FROM craft_technique_cards WHERE id=?', (cid,)).fetchone()

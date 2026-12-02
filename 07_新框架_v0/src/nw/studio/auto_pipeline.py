@@ -190,9 +190,18 @@ def extract_representative_excerpts_for_reverse(raw_text: str, *, max_excerpts: 
 
     def _clip(u: dict[str, Any]) -> str:
         seg = raw_text[u['start']:u['end']].strip()
-        if len(seg) <= 1350:
+        if len(seg) <= 1400:
             return seg
-        return seg[:1350]
+        # Snap cleanly to a paragraph or sentence boundary so we never chop mid-dialogue!
+        window = seg[:1400]
+        cut = window.rfind('\n')
+        if cut >= 650:
+            return window[:cut].strip()
+        for sep in ('。”', '！”', '？”', '。', '！', '？'):
+            pos = window.rfind(sep)
+            if pos >= 650:
+                return window[:pos + len(sep)].strip()
+        return window.strip()
 
     # 1) Opening hook (Chapter 1)
     u0 = story[0]
@@ -248,15 +257,18 @@ def extract_representative_excerpts_for_reverse(raw_text: str, *, max_excerpts: 
 
 def classify_gap_bucket(gap: dict[str, Any]) -> str:
     """Map any reverse-probe gap dict deterministically into one of the 6 standard root-cause buckets."""
-    kind = str(gap.get('kind') or '').lower()
-    text = f"{gap.get('title', '')} {gap.get('detail', '')} {gap.get('fix_hint', '')}".lower()
+    explicit_bucket = str(gap.get('bucket') or '').strip().lower()
+    if explicit_bucket in ISSUE_BUCKET_MAP:
+        return explicit_bucket
+    kind = str(gap.get('kind') or explicit_bucket).lower()
+    text = f"{gap.get('title', '')} {gap.get('detail', '')} {gap.get('fix_hint', '')} {gap.get('suggested_fix', '')}".lower()
     if gap.get('promotable_attitude') or gap.get('promotable_atlas') or any(k in text for k in ('态度', '人设', '原型', '位阶', '微动作', '人物张力', 'attitude', 'atlas')):
         return 'attitude_character_flat'
     if gap.get('promotable_expression') or any(k in text for k in ('用词', '灵动', 'ai味', '套话', '平淡', '文风', '对白', '感官', 'expression', 'voice')):
         return 'prose_flatness'
-    if kind in ('gate_false_positive', 'gate_over_strict') or any(k in text for k in ('门禁', '误杀', 'pre_review', 'gate', '拦截')):
+    if kind in ('gate_false_positive', 'gate_over_strict') or any(k in text for k in ('门禁', '误杀', '误伤', '机检', 'pre_review', 'pre_', 'gate', '拦截')):
         return 'gate_false_positive'
-    if kind in ('plumbing_missing', 'context_missing', 'field_missing') or any(k in text for k in ('漏送', '未注入', '缺字段', '管线', 'plumbing', 'context')):
+    if kind in ('plumbing_missing', 'context_missing', 'field_missing', 'client_plumbing') or any(k in text for k in ('漏送', '未注入', '缺字段', '管线', 'plumbing', 'context')):
         return 'pipeline_gap'
     if any(k in text for k in ('pov', '视角', '越界', '逻辑', '因果', '漏洞', '信息差', '锚点')):
         return 'logic_pov_drift'

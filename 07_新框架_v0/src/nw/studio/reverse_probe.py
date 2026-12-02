@@ -230,6 +230,112 @@ def probe_excerpt_against_gate(
     }
 
 
+def _distill_heuristic_techniques(
+    excerpt_text: str,
+    *,
+    genre_ids: list[str],
+    scene_slot: str,
+    metrics: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Deterministic 0-Token writing-technique distillation from a benchmark excerpt (plot-free)."""
+    gmap = type_map()
+    primary_gid = genre_ids[0] if genre_ids else 'GENRE_XIANXIA'
+    primary_name = gmap.get(primary_gid, {}).get('name', primary_gid)
+    slot_name = SCENE_SLOT_LABELS.get(scene_slot, scene_slot)
+    dims = list(metrics.get('detected_dimensions') or ('diction_cadence',))
+    dialogue_ratio = float(metrics.get('dialogue_ratio') or 0.0)
+    avg_sent = float(metrics.get('avg_sentence_cjk') or 24.0)
+    inner_hits = int(metrics.get('inner_cue_hits') or 0)
+    spatial_hits = int(metrics.get('spatial_cue_hits') or 0)
+    trans_hits = int(metrics.get('transition_cue_hits') or 0)
+    payoff_hits = int(metrics.get('payoff_cue_hits') or 0)
+
+    dim_recipes: dict[str, tuple[str, str, str, list[str]]] = {
+        'verbal_duel': (
+            f'{primary_name}·对白潜台词交锋法',
+            f'对白占比 {int(dialogue_ratio * 100)}%，靠问答错位与条件交换推高冲突',
+            f'在「{slot_name}」中保持高密度对白交锋：角色不顺着对方问题老实作答，而是用具体利害、时间死限或反问夺回主动权，每两轮对白穿插一次极短神态/停顿反打。',
+            ['draft_chapter', 'review_and_update'],
+        ),
+        'inner_monologue_shift': (
+            f'{primary_name}·表里反差与心理急转法',
+            f'检出 {inner_hits} 处内心算账/情绪转折锚点，外松内紧',
+            f'面对「{slot_name}」压力时，先给一句克制的外在回应，再切入 1–2 句贴合角色利益盘算的短促内心判断，最后用细小动作泄出态度转变，严禁直接堆砌抽象情绪标签。',
+            ['story_cards', 'draft_chapter'],
+        ),
+        'spatial_camera': (
+            f'{primary_name}·空间物件定锚与微动作呼应法',
+            f'检出 {spatial_hits} 处空间站位/道具镜头锚点，画面感强',
+            f'开场前两句先交代站位、出入口或一件可交互随身物件，交锋升级时让人物手部动作/视线与该物件互动，关键破防瞬间借物件异响或停顿外化情绪冲击。',
+            ['chapter_card', 'draft_chapter'],
+        ),
+        'transition_craft': (
+            f'{primary_name}·感官锚点无缝转场法',
+            f'检出 {trans_hits} 处时间/空间切镜衔接，推进丝滑',
+            '切场时不写机械报时或总结过场，直接用时间气候变化、推门动作或上一段遗留的未解悬念/物件作为新场景第一句锚点，迅速把读者拉进下一拍冲突。',
+            ['chapter_card', 'draft_chapter'],
+        ),
+        'payoff_chain': (
+            f'{primary_name}·压迫蓄势→亮牌失态→实利落袋闭环',
+            f'检出 {payoff_hits} 处反杀/失态/筹码兑现节点，爽点闭环完整',
+            '反杀或翻盘不能停在嘴炮占优：先铺足对方依仗与轻视，再抛出前文埋下的实证/实力底牌，紧跟对手具体失态反应，并当场兑现实际筹码或局势改写。',
+            ['chapter_card', 'draft_chapter'],
+        ),
+        'opening_hook': (
+            f'{primary_name}·三句入戏强钩开篇法',
+            '开篇直抛具体压力/异常局面，无冗余背景铺垫',
+            '前 150 字内直接落稳主角当下处境、眼前障碍与紧迫利害，把世界观与前史拆碎藏进动作和对话里，严禁开篇大段说明书式设定灌水。',
+            ['chapter_card', 'draft_chapter'],
+        ),
+        'plot_turn_design': (
+            f'{primary_name}·信息差错位反转法',
+            '靠双方认知不对称制造意外转折，逻辑自洽不降智',
+            '反转前必须在 POV 视野内埋下可回溯的微小伏笔，翻盘时只揭示信息差而非临时改规则或让反派降智自爆，结尾留出牵引下章的新异常线索。',
+            ['volume_outline', 'chapter_card'],
+        ),
+        'diction_cadence': (
+            f'{primary_name}·长短句呼吸与手机端节奏控制',
+            f'平均句长 {avg_sent:.1f} 字，叙述与短句停顿形成明显节奏差',
+            f'在「{slot_name}」中按手机阅读节奏交替使用 18–26 字推进句与 6–12 字关键短句定格，高潮瞬间切短句并独立分段，杜绝连续长难说明句与空泛四字套词堆砌。',
+            ['draft_chapter', 'review_and_update'],
+        ),
+    }
+
+    # Always include at least 2 concrete craft dimensions (detected + cadence/slot fallback)
+    chosen_dims: list[str] = []
+    for d in dims:
+        if d in dim_recipes and d not in chosen_dims:
+            chosen_dims.append(d)
+    slot_dim = infer_craft_dimension('', scene_function=scene_slot)
+    if slot_dim in dim_recipes and slot_dim not in chosen_dims:
+        chosen_dims.append(slot_dim)
+    if 'diction_cadence' not in chosen_dims:
+        chosen_dims.append('diction_cadence')
+
+    breakdown: list[dict[str, Any]] = []
+    techniques: list[dict[str, Any]] = []
+    for dim in chosen_dims[:4]:
+        title, signal, pattern, steps = dim_recipes[dim]
+        dim_name = MICRO_CRAFT_MAP.get(dim, {}).get('name', dim)
+        breakdown.append({
+            'dimension': dim,
+            'dimension_name': dim_name,
+            'signal': signal,
+            'why_it_works': pattern[:120],
+        })
+        techniques.append({
+            'title': title,
+            'craft_dimension': dim,
+            'scene_slot': scene_slot,
+            'target_steps': steps,
+            'usage_mode': 'write_technique',
+            'genre_tags': list(genre_ids),
+            'pattern_text': pattern,
+            'boundary_text': f'仅复用「{primary_name}」的脱敏结构与表达手法，严禁照搬原作人名、设定或原句。',
+        })
+    return breakdown, techniques
+
+
 def _heuristic_blueprint_from_excerpt(
     excerpt_text: str,
     *,
@@ -237,8 +343,14 @@ def _heuristic_blueprint_from_excerpt(
     scene_slot: str,
     metrics: dict[str, Any],
 ) -> dict[str, Any]:
-    """Build a plot-free synthetic upstream blueprint for 0-Token client plumbing verification."""
+    """Build a plot-free synthetic upstream blueprint + deterministic writing-technique distillation."""
     slot_name = SCENE_SLOT_LABELS.get(scene_slot, scene_slot)
+    craft_breakdown, distilled_techniques = _distill_heuristic_techniques(
+        excerpt_text,
+        genre_ids=genre_ids,
+        scene_slot=scene_slot,
+        metrics=metrics,
+    )
     return {
         'source': 'heuristic_0token',
         'scene_slot': scene_slot,
@@ -314,7 +426,8 @@ def _heuristic_blueprint_from_excerpt(
             {'holder': 'probe_pov', 'entity_id': 'probe_rival', 'predicate': '背后另有指使者', 'value': '尚未证实的怀疑', 'claim': 'suspicion'},
         ],
         'required_extra_fields': [],
-        'distilled_techniques': [],
+        'craft_breakdown': craft_breakdown,
+        'distilled_techniques': distilled_techniques,
     }
 
 
@@ -489,31 +602,155 @@ def audit_blueprint_against_client(
                 'suggested_fix': f'检查 briefing_compiler.py 对 {check_key} 的渲染逻辑。',
             })
 
-    # 4. Check KB/Craft Technique Coverage for this genre & scene_slot
+    # 4. Strict Genre-Scoped 4-Pillar Replicability Audit ("能否写出同等水准")
+    gmap = type_map()
+    pillar_coverage: dict[str, dict[str, Any]] = {}
+    extracted_techniques = [
+        t for t in (blueprint.get('distilled_techniques') or ())
+        if isinstance(t, dict) and str(t.get('pattern_text') or '').strip()
+    ]
     if conn is not None:
-        cov = audit_material_coverage(conn, workspace_root, genre_ids=norm_genres)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tech_rows = (
+            [(json.loads(r[0] or '[]'), str(r[1] or '')) for r in conn.execute('SELECT genre_tags_json, craft_dimension FROM craft_technique_cards').fetchall()]
+            if 'craft_technique_cards' in tables else []
+        )
+        expr_rows = (
+            [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM expression_craft_cards').fetchall()]
+            if 'expression_craft_cards' in tables else []
+        )
+        atlas_rows = (
+            [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM character_atlas_entries').fetchall()]
+            if 'character_atlas_entries' in tables else []
+        )
+        atti_rows = (
+            [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM attitude_expression_cards').fetchall()]
+            if 'attitude_expression_cards' in tables else []
+        )
+        type_kb_ids = (
+            {r[0] for r in conn.execute('SELECT type_id FROM type_kb').fetchall()}
+            if 'type_kb' in tables else set()
+        )
+        concept_ids = (
+            {r[0] for r in conn.execute('SELECT type_id FROM type_concept_knowledge').fetchall()}
+            if 'type_concept_knowledge' in tables else set()
+        )
+
+        # Audit primary main genres (prefer explicit GENRE_* tags; map SUB_* to parent if needed)
+        audited_gids: list[str] = []
+        for g in norm_genres:
+            if g.startswith('GENRE_') and g not in audited_gids:
+                audited_gids.append(g)
+        if not audited_gids and norm_genres:
+            audited_gids.append(norm_genres[0])
+
         target_dim = infer_craft_dimension('', scene_function=scene_slot)
-        for gm in cov.get('genre_matrix') or ():
-            if gm['dimension_counts'].get(target_dim, 0) == 0:
+        for gid in audited_gids[:3]:
+            gname = gmap.get(gid, {}).get('name', gid)
+            g_techs = [dim for gtags, dim in tech_rows if gid in gtags]
+            g_dims = sorted(set(d for d in g_techs if d))
+            g_expr = sum(1 for gtags in expr_rows if gid in gtags)
+            g_atlas = sum(1 for gtags in atlas_rows if gid in gtags)
+            g_atti = sum(1 for gtags in atti_rows if gid in gtags)
+            tkb_ok = gid in type_kb_ids
+            ckb_ok = gid in concept_ids
+            pillar_coverage[gid] = {
+                'genre_id': gid,
+                'genre_name': gname,
+                'craft_4d_count': len(g_techs),
+                'craft_4d_dims': g_dims,
+                'expression_count': g_expr,
+                'atlas_count': g_atlas,
+                'attitude_count': g_atti,
+                'type_kb_ok': tkb_ok,
+                'concept_kb_ok': ckb_ok,
+                'pillars_ready': sum(1 for ok in (len(g_techs) > 0, g_expr > 0, g_atlas > 0, g_atti > 0) if ok),
+            }
+
+            # Pick matching distilled technique if available
+            matched_tech = next(
+                (t for t in extracted_techniques if t.get('craft_dimension') == target_dim),
+                extracted_techniques[0] if extracted_techniques else None,
+            )
+            if len(g_techs) == 0:
+                pt = dict(matched_tech) if matched_tech else {
+                    'title': f'{gname}·{MICRO_CRAFT_MAP[target_dim]["name"]}反推技法',
+                    'genre_tags': [gid],
+                    'target_steps': MICRO_CRAFT_MAP[target_dim]['default_steps'],
+                    'craft_dimension': target_dim,
+                    'scene_slot': scene_slot,
+                    'usage_mode': 'write_technique',
+                    'pattern_text': f'面向「{gname}·{SCENE_SLOT_LABELS.get(scene_slot, scene_slot)}」场景，落实空间定锚、即时情绪反应与实利兑现闭环。',
+                    'boundary_text': '仅提炼抽象结构与节奏做法，严禁照搬原作人名、设定或原句。',
+                }
+                pt['genre_tags'] = [gid]
+                gaps.append({
+                    'bucket': 'kb_or_craft_missing',
+                    'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                    'severity': 'high',
+                    'dimension': str(pt.get('craft_dimension') or target_dim),
+                    'title': f'「{gname}」缺少专属四维写作技法卡（当前 0 张）',
+                    'detail': f'当前 4D 技法库中，「{gname}」尚无专属写作手法卡片（仅靠通用兜底无法复刻该题材核心质感）。',
+                    'suggested_fix': '可直接将本次反推提炼出的脱敏写法一键入库至该题材 4D 技法库。',
+                    'promotable_technique': pt,
+                })
+            if g_expr == 0:
                 gaps.append({
                     'bucket': 'kb_or_craft_missing',
                     'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
                     'severity': 'medium',
-                    'dimension': target_dim,
-                    'title': f"「{gm['name']}」在「{MICRO_CRAFT_MAP[target_dim]['name']}」维度尚无精准技法卡片",
-                    'detail': f"当前四维技法库中，「{gm['name']}」针对「{SCENE_SLOT_LABELS.get(scene_slot, scene_slot)}」缺少已验证技法参考。",
-                    'suggested_fix': '可直接将本次反推提炼出的脱敏写法一键入库到对应题材与步骤。',
-                    'promotable_technique': {
-                        'title': f"{gm['name']}·{MICRO_CRAFT_MAP[target_dim]['name']}反推技法",
-                        'genre_tags': norm_genres,
-                        'target_steps': MICRO_CRAFT_MAP[target_dim]['default_steps'],
-                        'craft_dimension': target_dim,
-                        'scene_slot': scene_slot,
-                        'usage_mode': 'write_technique',
-                        'pattern_text': f"面向「{SCENE_SLOT_LABELS.get(scene_slot, scene_slot)}」场景，优先落实空间定锚、即时情绪反应与实利兑现闭环（待结合深度反推细化）。",
-                        'boundary_text': '仅提炼抽象结构与节奏做法，严禁照搬原作人名、设定或原句。',
-                    },
+                    'dimension': 'diction_cadence',
+                    'title': f'「{gname}」缺少专属灵动用词/句级表达对照卡',
+                    'detail': f'「{gname}」在表达技巧库中尚无专属“平庸AI写法→灵动网文写法”对照卡，易写出通用套话。',
+                    'suggested_fix': f'为「{gname}」补充贴合该题材语域的句级灵动用词对照卡。',
                 })
+            if g_atlas == 0:
+                gaps.append({
+                    'bucket': 'kb_or_craft_missing',
+                    'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                    'severity': 'medium',
+                    'dimension': 'inner_monologue_shift',
+                    'title': f'「{gname}」缺少专属人物图鉴生态位原型',
+                    'detail': f'「{gname}」在第 2 步建卡阶段尚无专属人物图鉴参考，配角与对手易趋同脸谱化。',
+                    'suggested_fix': f'为「{gname}」补充核心主角/对手/盟友的脱敏人物图鉴原型。',
+                })
+            if g_atti == 0:
+                gaps.append({
+                    'bucket': 'kb_or_craft_missing',
+                    'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                    'severity': 'medium',
+                    'dimension': 'verbal_duel',
+                    'title': f'「{gname}」缺少专属态度表达与反转动作卡',
+                    'detail': f'「{gname}」在第 5 步正文阶段缺少分题材态度压迫/拉扯/骤转动作卡，易退化为“冷笑/瞳孔地震”。',
+                    'suggested_fix': f'为「{gname}」补充贴合世界观与人物阶层的态度表达卡。',
+                })
+
+    all_pillars_ok = bool(pillar_coverage) and all(v['pillars_ready'] == 4 for v in pillar_coverage.values())
+    hard_plumbing_ok = not schema_gaps and not briefing_drops and (sit_card is not None)
+    if all_pillars_ok and hard_plumbing_ok:
+        can_replicate = 'ready'
+        verdict = (
+            f'当前客户端具备写出同等水准的基础条件（四大手法支柱 4/4 齐全、透传无丢失，本次共反推出 {len(extracted_techniques)} 条可复用写作手法）。'
+        )
+    elif hard_plumbing_ok and pillar_coverage and any(v['pillars_ready'] >= 2 for v in pillar_coverage.values()):
+        can_replicate = 'partial'
+        verdict = (
+            f'当前客户端仅具备部分复刻能力（管线透传正常，但目标题材在四大手法库仍有缺口，已反推出 {len(extracted_techniques)} 条写作手法待补齐入库）。'
+        )
+    else:
+        can_replicate = 'not_ready'
+        verdict = (
+            f'当前客户端尚不足以稳定写出同等水准（目标题材专属手法资料严重不足或存在管线缺口，已反推出 {len(extracted_techniques)} 条基础写作手法供补库）。'
+        )
+
+    replicability_audit = {
+        'can_replicate_level': can_replicate,
+        'verdict': verdict,
+        'pillar_coverage': pillar_coverage,
+        'extracted_techniques_count': len(extracted_techniques),
+        'extracted_techniques': extracted_techniques,
+        'craft_breakdown': list(blueprint.get('craft_breakdown') or ()),
+    }
 
     return {
         'schema_gaps': schema_gaps,
@@ -523,6 +760,7 @@ def audit_blueprint_against_client(
         'briefing_chars': len(compiled_briefing),
         'compiled_writer_briefing': compiled_briefing,
         'voice_spec': voice_spec,
+        'replicability_audit': replicability_audit,
         'gaps': gaps,
     }
 
@@ -684,32 +922,35 @@ def run_reverse_probe(
     all_gaps.extend(gate_audit.get('false_positive_gaps') or ())
     all_gaps.extend(plumbing.get('gaps') or ())
 
-    # Attach any LLM-distilled techniques from reverse blueprint as promotable KB cards
-    for tech in (blueprint.get('distilled_techniques') or ())[:4]:
-        if not isinstance(tech, dict) or not str(tech.get('pattern_text') or '').strip():
-            continue
-        dim = str(tech.get('craft_dimension') or '')
-        if dim not in MICRO_CRAFT_MAP:
-            dim = infer_craft_dimension(f"{tech.get('title', '')} {tech.get('pattern_text', '')}")
-        all_gaps.append({
-            'bucket': 'kb_or_craft_missing',
-            'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
-            'severity': 'medium',
-            'dimension': dim,
-            'title': f"反推提炼技法：{str(tech.get('title') or MICRO_CRAFT_MAP[dim]['name'])[:36]}",
-            'detail': str(tech.get('pattern_text') or '')[:220],
-            'suggested_fix': '可一键入库至对应题材与制作步骤，供后续写正文自动调用。',
-            'promotable_technique': {
-                'title': str(tech.get('title') or f'{MICRO_CRAFT_MAP[dim]["name"]}技法')[:60],
-                'genre_tags': norm_genres,
-                'target_steps': tech.get('target_steps') or MICRO_CRAFT_MAP[dim]['default_steps'],
-                'craft_dimension': dim,
-                'scene_slot': str(tech.get('scene_slot') or slot),
-                'usage_mode': str(tech.get('usage_mode') or 'write_technique'),
-                'pattern_text': str(tech.get('pattern_text') or '')[:500],
-                'boundary_text': str(tech.get('boundary_text') or '脱敏抽象技法，严禁照搬原作人名、设定或原句')[:240],
-            },
-        })
+    # Attach any LLM-distilled techniques from reverse blueprint as promotable KB cards.
+    # (In heuristic_0token mode, distilled techniques are already exposed in `blueprint['distilled_techniques']`
+    # and `plumbing_audit['replicability_audit']['extracted_techniques']`, and attached to missing-pillar gaps.)
+    if blueprint.get('source') == 'llm_reverse':
+        for tech in (blueprint.get('distilled_techniques') or ())[:4]:
+            if not isinstance(tech, dict) or not str(tech.get('pattern_text') or '').strip():
+                continue
+            dim = str(tech.get('craft_dimension') or '')
+            if dim not in MICRO_CRAFT_MAP:
+                dim = infer_craft_dimension(f"{tech.get('title', '')} {tech.get('pattern_text', '')}")
+            all_gaps.append({
+                'bucket': 'kb_or_craft_missing',
+                'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                'severity': 'medium',
+                'dimension': dim,
+                'title': f"反推提炼技法：{str(tech.get('title') or MICRO_CRAFT_MAP[dim]['name'])[:36]}",
+                'detail': str(tech.get('pattern_text') or '')[:220],
+                'suggested_fix': '可一键入库至对应题材与制作步骤，供后续写正文自动调用。',
+                'promotable_technique': {
+                    'title': str(tech.get('title') or f'{MICRO_CRAFT_MAP[dim]["name"]}技法')[:60],
+                    'genre_tags': norm_genres,
+                    'target_steps': tech.get('target_steps') or MICRO_CRAFT_MAP[dim]['default_steps'],
+                    'craft_dimension': dim,
+                    'scene_slot': str(tech.get('scene_slot') or slot),
+                    'usage_mode': str(tech.get('usage_mode') or 'write_technique'),
+                    'pattern_text': str(tech.get('pattern_text') or '')[:500],
+                    'boundary_text': str(tech.get('boundary_text') or '脱敏抽象技法，严禁照搬原作人名、设定或原句')[:240],
+                },
+            })
 
     # Attach blueprint-extracted Character Atlas prototypes, Attitude Expression cards, and Expression Contrasts!
     from nw.studio.character_atlas import ATTITUDE_LINEAGE_MAP, ROLE_FUNCTION_MAP
@@ -886,12 +1127,15 @@ def run_reverse_probe(
         readiness = max(15, 100 - penalty)
 
     bucket_counts = {b: sum(1 for g in dedup_gaps if g['bucket'] == b) for b in GAP_BUCKET_LABELS}
+    rep_audit = plumbing.get('replicability_audit') or {}
+    rep_verdict = str(rep_audit.get('verdict') or '').strip()
     summary = str(comparison.get('overall_verdict') or '').strip() or (
         f"模式[{eff_mode}]完成反推压测（就绪度 {readiness}/100）："
         f"架构/透传缺口 {bucket_counts['schema_or_plumbing_gap']} 项、"
         f"机检误伤 {bucket_counts['gate_false_positive']} 项、"
         f"技法库可补充 {bucket_counts['kb_or_craft_missing']} 项、"
         f"指引盲区 {bucket_counts['prompt_guidance_gap']} 项。"
+        + (f" {rep_verdict}" if rep_verdict else '')
     )
 
     rep_id = f'rvp-{uuid4().hex[:12]}'

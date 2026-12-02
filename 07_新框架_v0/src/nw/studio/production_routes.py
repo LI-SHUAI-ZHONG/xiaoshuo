@@ -454,7 +454,10 @@ class ProductionRoutes:
             elif segs[1] == 'stop':
                 data = lib.stop_auto_pipeline(str(body.get('name') or ''))
         elif len(segs) == 3 and segs[:2] == ['kb', 'types']:
-            data = lib.save_type(segs[2], body)
+            if segs[2] == 'seed-all-35':
+                data = lib.seed_all_main_genres()
+            else:
+                data = lib.save_type(segs[2], body)
         elif len(segs) == 4 and segs[:2] == ['kb', 'types'] and segs[3] == 'sync-corpus':
             synced = lib.sync_corpus_to_type_kb([segs[2]])
             data = {'type': lib.get_type(segs[2]), 'synced': synced}

@@ -855,6 +855,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             existing_fingerprints=existing_fps,
         )
         mode_used = 'rule_0token'
+        llm_by_type = None
         if use_llm and provider is not None and model:
             llm_concepts = _extract_concepts_with_llm(
                 book_title=row['title'],
@@ -865,29 +866,47 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 model=model,
                 params=params,
             )
+            if isinstance(llm_concepts.get('by_type'), dict):
+                llm_by_type = llm_concepts['by_type']
             # Combine LLM fuzzy conceptual prompts (first priority) with deterministic signals
             for key in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues'):
                 merged_list = list(dict.fromkeys([*(llm_concepts.get(key) or ()), *(extracted.get(key) or ())]))
                 extracted[key] = merged_list[:14]
             mode_used = 'llm_plus_rules'
 
+        from nw.studio.genre_router import partition_concepts_by_genre
+        from nw.studio.type_concepts import merge_partitioned_concepts
+
         with self.connect() as conn:
-            saved_concepts = _merge_concepts_into_types(
+            partitioned = partition_concepts_by_genre(
+                extracted, target_types, conn=conn, explicit_by_type=llm_by_type,
+            )
+            saved_concepts = merge_partitioned_concepts(
                 conn,
-                type_ids=target_types,
-                raw_concepts=extracted,
+                partitioned_by_type=partitioned,
                 book_id=book_id,
             )
-        synced_types = self.sync_corpus_to_type_kb(target_types)
+        synced_types = self.sync_corpus_to_type_kb(list(partitioned.keys()) or target_types)
         return {
             'book_id': book_id,
             'book_title': row['title'],
             'mode': mode_used,
             'target_types': target_types,
             'extracted': extracted,
+            'routed_by_type': partitioned,
             'saved_concepts': saved_concepts,
             'synced_type_kb': synced_types,
         }
+
+    def seed_all_main_genres(self) -> dict:
+        """Idempotently populate all 35 Main Genres (`type_kb`, `type_concept_knowledge`,
+        genre-specific atlas/attitudes/expressions/4D techniques) without overwriting user edits.
+        """
+        from nw.studio.genre_kb_seed import ensure_35_main_genres_seed
+        with self.connect() as conn:
+            stats = ensure_35_main_genres_seed(conn)
+        reclass = self.corpus_reclassify_materials()
+        return {'seed_stats': stats, 'reclassify': reclass}
 
     # ── Dual-Engine Super Decomposition: Full Coverage Audit + Reverse Replication Probe ──
 
@@ -1413,7 +1432,19 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         genre_ids = json.loads(row['confirmed_types_json'] or '[]')
         if not genre_ids:
             detected = json.loads(row['detected_types_json'] or '[]')
-            genre_ids = [d['id'] for d in detected if isinstance(d, dict) and d.get('id')][:2]
+            genre_ids = [d['id'] for d in detected if isinstance(d, dict) and d.get('id')][:4]
+        if not genre_ids:
+            from nw.studio.genre_router import detect_book_genres
+            with self.connect() as conn:
+                det_res = detect_book_genres(conn, title=row['title'], text=text)
+                rec_ids = list(det_res.get('recommended_ids') or ())
+                det_items = [*(det_res.get('main_types') or ()), *(det_res.get('sub_types') or ())]
+                if rec_ids:
+                    genre_ids = rec_ids[:5]
+                    conn.execute(
+                        'UPDATE staging_books SET detected_types_json=?, updated_at=? WHERE id=?',
+                        (encode(det_items), timestamp(), book_id),
+                    )
         excerpts = _extract_representative_excerpts(text, max_excerpts=max_excerpts)
         if not excerpts:
             raise ValueError('本书正文过短，未抽取到可供反推压测的片段')
