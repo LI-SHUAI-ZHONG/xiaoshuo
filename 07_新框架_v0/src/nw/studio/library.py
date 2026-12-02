@@ -1732,3 +1732,61 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'recent_tasks': bg_snap['tasks'],
             'auto': auto_snap,
         }
+
+    def pause_all_background_work(self) -> None:
+        """Gracefully signal all auto-pipelines, reverse book workers, and running corpus jobs to pause."""
+        try:
+            for name in ('decompose', 'update_materials', 'reverse'):
+                self._auto_pipeline.stop(name)
+        except Exception:
+            pass
+        with self._reverse_stop_lock:
+            for ev in self._reverse_stop_events.values():
+                ev.set()
+        try:
+            now = timestamp()
+            with self.connect() as conn:
+                conn.execute(
+                    "UPDATE corpus_jobs SET control='pause', updated_at=? WHERE status IN ('pending','running')",
+                    (now,),
+                )
+        except Exception:
+            pass
+
+    def refresh_all_studio_data(self) -> dict:
+        """Idempotently refresh ALL studio data libraries (0-Token, safe on startup or after update):
+        1) 35 main genres + 15-dim universal macro craft baseline seeds
+        2) Reclassify decomposed methods/fingerprints/modules/excerpts into craft_technique_cards
+        3) Sync all active staged/seeded genre insights into `type_kb`
+        4) Recover any stale `running` reverse queue items.
+        """
+        seed_stats = self.seed_all_main_genres()
+        reclass = self.corpus_reclassify_materials()
+        now = timestamp()
+        active_types: list[str] = []
+        with self.connect() as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'reverse_queue_items' in tables:
+                conn.execute(
+                    "UPDATE reverse_queue_items SET status='queued', updated_at=? WHERE status='running'",
+                    (now,),
+                )
+            for row in conn.execute("SELECT confirmed_types_json FROM staging_books WHERE status!='rejected'").fetchall():
+                for tid in json.loads(row['confirmed_types_json'] or '[]'):
+                    if tid not in active_types:
+                        active_types.append(tid)
+        synced = self.sync_corpus_to_type_kb(active_types) if active_types else []
+        books = self.list_staging()['books']
+        with self.connect() as conn:
+            wh = _list_reverse_issue_warehouse(conn)
+        return {
+            'ok': True,
+            'seeded': seed_stats,
+            'reclassified_count': int(reclass.get('reclassified_count') or 0),
+            'synced_types_count': len(synced),
+            'books_total': len(books),
+            'decomposed_books': sum(1 for b in books if b.get('has_decomposition')),
+            'knowledge_books': sum(1 for b in books if b.get('has_knowledge_extract')),
+            'reverse_clusters': int(wh.get('total_clusters') or 0),
+            'updated_at': timestamp(),
+        }

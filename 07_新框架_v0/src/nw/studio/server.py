@@ -4,13 +4,19 @@ from __future__ import annotations
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import socket
 import sqlite3
+import subprocess
+import sys
 import threading
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
+from uuid import uuid4
 import webbrowser
+
+RESTART_EXIT_CODE = 75
 
 from nw.studio.api import StudioService
 from nw.studio import runtime
@@ -37,6 +43,7 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
     from nw.studio.repository import RepositorySync
     repository = RepositorySync(service)
     running = runtime.identity(repository.project, service, repository.loaded_source)
+    running['boot_id'] = uuid4().hex[:12]
     assets = {p.relative_to(STATIC_DIR).as_posix(): p.read_bytes() for p in STATIC_DIR.rglob('*')
               if p.is_file() and p.resolve().is_relative_to(STATIC_DIR)}
     assets['index.html'] = assets['index.html'].replace(
@@ -129,7 +136,11 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
             try:
                 segs = [unquote(s) for s in path.strip('/').split('/')][1:]
                 if segs == ['runtime']:
-                    return self._send_json(200, {**running, 'restart_required': repository.check_running_source()})
+                    return self._send_json(200, {
+                        **running,
+                        'restart_required': repository.check_running_source(),
+                        'post_update_summary': getattr(self.server, 'post_update_summary', None),
+                    })
                 if segs == ['repository']:
                     repository.check_running_source()
                     return self._send_json(200, {**repository.status(), 'running_source_sha256': repository.loaded_source})
@@ -206,7 +217,12 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                 self._send_error(500, f'内部错误: {exc}')
 
         def do_POST(self) -> None:
-            if urlsplit(self.path).path in ('/api/repository/sync', '/api/runtime/reload'):
+            if urlsplit(self.path).path in (
+                '/api/repository/sync',
+                '/api/runtime/reload',
+                '/api/runtime/update-and-restart',
+                '/api/runtime/refresh-all',
+            ):
                 return self._post()
             try:
                 with repository.mutation():
@@ -230,10 +246,10 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                         return self._send_json(403, {'error': '只接受本地客户端的同源操作'})
                 if self.headers.get('Content-Type', '').split(';', 1)[0].strip().lower() != 'application/json':
                     return self._send_json(415, {'error': '请使用 application/json 请求体'})
-                page_source = self.headers.get('X-Studio-Source')
-                if page_source and page_source != repository.loaded_source:
-                    return self._send_json(409, {'error': '页面来自旧版客户端，请重新载入页面后再提交。'})
                 segs = [unquote(s) for s in path.strip('/').split('/')][1:]
+                page_source = self.headers.get('X-Studio-Source')
+                if page_source and page_source != repository.loaded_source and segs != ['runtime', 'update-and-restart']:
+                    return self._send_json(409, {'error': '页面来自旧版客户端，请重新载入页面后再提交。'})
                 body = self._read_json(96 if segs in (['staging'], ['reverse-hub', 'import'], ['radar', 'send-to-staging'], ['radar', 'batch-send']) else 8)
                 if segs == ['runtime', 'reload']:
                     if self.client_address[0] not in ('127.0.0.1', '::1'):
@@ -245,6 +261,25 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
                     self._send_json(200, {'closing': True})
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                     return
+                if segs == ['runtime', 'update-and-restart']:
+                    if self.client_address[0] not in ('127.0.0.1', '::1'):
+                        return self._send_json(403, {'error': '仅允许本机桌面端执行一键更新与重启。'})
+                    try:
+                        info = repository.prepare_for_restart(
+                            pull_git=bool(body.get('pull_git', True)),
+                            force=bool(body.get('force', False)),
+                        )
+                    except ValueError as exc:
+                        return self._send_json(409, {'error': str(exc), 'busy': getattr(exc, 'code', '') == 'BUSY'})
+                    self.server._restart_requested = True
+                    self.server._restart_post_sync = True
+                    self._send_json(200, {'restarting': True, 'boot_id': running['boot_id'], **info})
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
+                if segs == ['runtime', 'refresh-all']:
+                    summary = library.refresh_all_studio_data()
+                    repository.trigger()
+                    return self._send_json(200, summary)
                 if segs == ['repository', 'sync']:
                     return self._send_json(202, repository.trigger())
                 if routes.post(self, segs, body):
@@ -358,6 +393,14 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
         server.production = production
         server.library = library
         server.repository = repository
+        server._restart_requested = False
+        server._restart_post_sync = False
+        server.post_update_summary = None
+        if os.environ.get('NW_STUDIO_POST_UPDATE_SYNC') == '1':
+            try:
+                server.post_update_summary = library.refresh_all_studio_data()
+            except Exception as exc:
+                server.post_update_summary = {'ok': False, 'error': str(exc)}
         repository.start()
     except BaseException:
         server.server_close()
@@ -365,10 +408,42 @@ def create_studio_server(service: StudioService, host: str = '127.0.0.1', port: 
     return server
 
 
+def _spawn_detached_replacement(*, workspace: Path | None, config_path: Path | None, host: str, port: int) -> None:
+    """Spawn a clean replacement studio process after the old socket has closed."""
+    cmd = [sys.executable, '-m', 'nw']
+    if config_path is not None:
+        cmd.extend(['--config', str(config_path)])
+    cmd.extend(['studio', '--host', str(host), '--port', str(port)])
+    if workspace is not None:
+        cmd.extend(['--workspace', str(workspace)])
+    env = {
+        **os.environ,
+        'NW_STUDIO_NO_BROWSER': '1',
+        'NW_STUDIO_POST_UPDATE_SYNC': '1',
+    }
+    src_dir = str(runtime.PROJECT / 'src')
+    prev_py = env.get('PYTHONPATH', '')
+    if src_dir not in prev_py.split(os.pathsep):
+        env['PYTHONPATH'] = src_dir + (os.pathsep + prev_py if prev_py else '')
+    kwargs: dict[str, Any] = {'cwd': str(runtime.PROJECT), 'env': env}
+    if os.name == 'nt':
+        flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'DETACHED_PROCESS', 0)
+        if flags:
+            kwargs['creationflags'] = flags
+        kwargs['stdin'] = subprocess.DEVNULL
+        kwargs['stdout'] = subprocess.DEVNULL
+        kwargs['stderr'] = subprocess.DEVNULL
+    else:
+        kwargs['start_new_session'] = True
+    subprocess.Popen(cmd, **kwargs)
+
+
 def run_studio(workspace: Path | None = None, *, config_path: Path | None = None,
                host: str = '127.0.0.1', port: int = 8765, open_browser: bool = False) -> None:
+    no_browser = os.environ.get('NW_STUDIO_NO_BROWSER') == '1'
+    effective_open = open_browser and not no_browser
     service = StudioService(workspace=workspace, config_path=config_path)
-    if open_browser and runtime.reuse_desktop(host, port, runtime.identity(
+    if effective_open and runtime.reuse_desktop(host, port, runtime.identity(
             runtime.PROJECT, service, runtime.source_digest(runtime.PROJECT))):
         webbrowser.open(f'http://{host}:{port}/')
         return
@@ -378,7 +453,7 @@ def run_studio(workspace: Path | None = None, *, config_path: Path | None = None
     print(f'小说创作工作流客户端已启动: {url}')
     print(f'工作区路径: {service.workspace}')
     print('v3 生产客户端：立项、制作台、书架、图鉴、知识库与预存库。模型密钥仅从环境读取。按 Ctrl+C 停止。')
-    if open_browser:
+    if effective_open:
         try:
             webbrowser.open(url)
         except Exception:
@@ -388,4 +463,9 @@ def run_studio(workspace: Path | None = None, *, config_path: Path | None = None
     except KeyboardInterrupt:
         pass
     finally:
+        restart_requested = bool(getattr(httpd, '_restart_requested', False))
         httpd.server_close()
+    if restart_requested:
+        if os.environ.get('NW_STUDIO_SUPERVISED') == '1':
+            raise SystemExit(RESTART_EXIT_CODE)
+        _spawn_detached_replacement(workspace=workspace, config_path=config_path, host=actual_host, port=actual_port)

@@ -9,11 +9,26 @@ document.documentElement.dataset.theme=store.theme;
 document.documentElement.style.setProperty('--sidebar-width',`${Math.max(240,Math.min(320,store.sidebarWidth))}px`);
 $('#appShell').classList.toggle('sidebar-hidden',!store.sidebar);
 $('#btnSidebarToggle').innerHTML=icon('panel');$('#searchIcon').innerHTML=icon('search');$('#btnNotifications').innerHTML=icon('bell');$('#btnThemeToggle').innerHTML=icon('sun');
+const btnUpdateRestart=$('#btnUpdateRestart');
+if(btnUpdateRestart){
+  btnUpdateRestart.innerHTML=`${icon('refresh')}<span>更新并重启</span>`;
+  btnUpdateRestart.onclick=()=>{
+    if($('#statusGit')?.dataset.reload==='true'){
+      location.replace(location.pathname+'?_v='+Date.now()+location.hash);
+      return;
+    }
+    triggerUpdateAndRestart(false);
+  };
+}
 $('#btnSidebarToggle').onclick=()=>toggleSidebar();
 $('#btnThemeToggle').onclick=()=>{persist({theme:store.theme==='dark'?'light':'dark'});document.documentElement.dataset.theme=store.theme;};
 $('#statusPanel').onclick=()=>togglePanel();
 const pageSource = document.querySelector('meta[name="studio-source"]').content;
-$('#statusGit').onclick=()=>{if($('#statusGit').dataset.reload==='true') location.reload(); else location.hash='#/settings';};
+$('#statusGit').onclick=()=>{
+  if($('#statusGit').dataset.reload==='true'){location.replace(location.pathname+'?_v='+Date.now()+location.hash);return;}
+  if($('#statusGit').dataset.restart==='true'){triggerUpdateAndRestart(false);return;}
+  location.hash='#/settings';
+};
 $('#statusGuards').onclick=()=>{if(['studio','book'].includes(state.route)){persist({inspector:!store.inspector});$('#inspector').hidden=!store.inspector;}};
 function resetNovelSessionState(){state.logs=[];state.outputs=[];state.problems=[];$('#statusTask').textContent='就绪';$('#statusWords').textContent='0 字';$('#statusBudget').textContent='调用 —';$('#statusGuards').textContent='守卫 0';$('#inspectorContent').innerHTML='';renderPanel();}
 function decodeHashParts(path){return path.split('/').map(s=>{try{return decodeURIComponent(s);}catch{return s;}});}
@@ -114,18 +129,95 @@ async function openNotifications(){const d=$('#notificationPanel');if(!d.open)d.
     const rows=[...(novels.novels||[]).filter(n=>Number(n.pending_gates)>0).map(n=>({text:`《${n.title}》有 ${n.pending_gates} 个节点等待确认`,url:`studio/${enc(n.id)}`})),...referenceReviews(queue)];$('#notificationList').innerHTML=rows.length?rows.map(r=>`<a class="todo-row" href="#/${r.url}">${icon('alert')}<span>${esc(r.text)}</span>${icon('chevron')}</a>`).join(''):empty('目前没有待办','需要作者决定的事项会集中显示在这里。','','check');$$('#notificationList a').forEach(a=>a.onclick=()=>d.close());}catch(error){$('#notificationList').innerHTML=`<p class="error">${esc(error.message)}</p>`;}}
 async function navigate(){if($('#drawer').open)$('#drawer').close();sidebarScrim.hidden=true;const version=++generation;controller?.abort();cleanup?.();cleanup=null;controller=new AbortController();const raw=location.hash.slice(2)||'home';const [path,search='']=raw.split('?');const parts=decodeHashParts(path);const page=parts[0];if(![...NAV.map(n=>n[0]),'book'].includes(page)){location.hash='#/home';return;}if(page==='studio'&&parts[1]&&store.activeNovel&&parts[1]!==store.activeNovel)resetNovelSessionState();state.route=page;renderNav();refreshBadges();$('#breadcrumbPage').textContent=NAV.find(n=>n[0]===page)?.[1]||(page==='book'?'作品详情':page);$('#inspector').hidden=true;if(!['studio','book'].includes(page))$('#inspectorContent').innerHTML='';renderRunPill();content.innerHTML=loading();content.scrollTop=0;if(innerWidth<960){persist({sidebar:false});$('#appShell').classList.add('sidebar-hidden');}const ctx={content,signal:controller.signal,id:parts[1]||'',subpage:parts[1]||'',params:new URLSearchParams(search),state,store,sidebar,refreshHeader,renderPanel,alive:()=>version===generation,onCleanup:fn=>{cleanup=fn;},navigate:()=>navigate()};
   try{const module=await import(`./pages/${page}.js`);if(!ctx.alive())return;await module.render(ctx);}catch(error){if(error.name==='AbortError'||!ctx.alive())return;if(page==='studio'&&store.activeNovel&&store.activeNovel===parts[1]&&/不存在|404|未找到/.test(error.message||'')){persist({activeNovel:''});refreshHeader();}content.innerHTML=`<div class="page">${empty('这个页面暂时无法加载',error.message,'<button class="secondary" id="retryPage">重新加载</button>','alert')}</div>`;$('#retryPage').onclick=navigate;state.problems.push({ts:new Date().toISOString(),summary:error.message});renderPanel();} }
-async function bootstrap(){try{const [status,novels,routing]=await Promise.all([api.get('/status'),api.get('/novels'),api.get('/config/routing').catch(()=>null)]);state.status=status;state.novels=novels.novels||[];$('#statusConnection').innerHTML='<span class="status-dot"></span>后端已连接';const rModel=routing?.current?.model;const rName=typeof rModel==='string'?rModel:rModel?.model;$('#statusModel').textContent=routing?.valid&&rName?`模型：${rName}`:(status.config_valid?'API 配置已保存':'API 待配置');refreshHeader();}catch(error){$('#statusConnection').innerHTML='<span class="status-dot offline"></span>后端未连接';fail(error);}renderPanel();}
+async function bootstrap(){
+  try{
+    const updatedRaw=sessionStorage.getItem('studio_just_updated');
+    if(updatedRaw){
+      sessionStorage.removeItem('studio_just_updated');
+      const info=JSON.parse(updatedRaw);
+      const detail=info&&info.books_total!=null
+        ?`已同步拆解 ${info.decomposed_books||0} 本 · 知识仓 ${info.knowledge_books||0} 本 · 反推聚类 ${info.reverse_clusters||0} 项`
+        :'拆解、知识库、反推与类型库已全部同步就绪';
+      toast(`客户端已更新并重启！${detail}`);
+    }
+  }catch{}
+  try{const [status,novels,routing]=await Promise.all([api.get('/status'),api.get('/novels'),api.get('/config/routing').catch(()=>null)]);state.status=status;state.novels=novels.novels||[];$('#statusConnection').innerHTML='<span class="status-dot"></span>后端已连接';const rModel=routing?.current?.model;const rName=typeof rModel==='string'?rModel:rModel?.model;$('#statusModel').textContent=routing?.valid&&rName?`模型：${rName}`:(status.config_valid?'API 配置已保存':'API 待配置');refreshHeader();}catch(error){$('#statusConnection').innerHTML='<span class="status-dot offline"></span>后端未连接';fail(error);}renderPanel();
+}
 window.addEventListener('hashchange',navigate);window.addEventListener('studio:created',()=>{api.get('/novels').then(r=>{state.novels=r.novels||[];refreshHeader();}).catch(fail);});
 bootstrap();navigate();
+let restartInProgress=false;
+async function triggerUpdateAndRestart(force=false){
+  if(restartInProgress)return;
+  restartInProgress=true;
+  const dlg=modal('一键更新并重启客户端',`<div class="stack" style="gap:10px" id="restartStatusBox">
+    <p style="margin:0">正在保存本地资料、拉取最新程序并准备原地重启（重启后自动刷新拆解、知识库、反推与全部 35 大类资料，无需手动 Ctrl+F5）…</p>
+    <div class="muted" id="restartSubStatus" style="font-size:12px">步骤 1/3：校验后台任务与同步更新…</div>
+  </div>`,'<button class="secondary" data-close-modal id="btnCancelRestartDlg">后台等待</button>');
+  const subEl=$('#restartSubStatus',dlg);
+  try{
+    const resp=await fetch('/api/runtime/update-and-restart',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-Studio-Source':pageSource},
+      body:JSON.stringify({pull_git:true,force}),
+    });
+    const payload=await resp.json().catch(()=>({}));
+    if(!resp.ok){
+      restartInProgress=false;
+      if(resp.status===409&&payload.busy&&!force){
+        $('#restartStatusBox',dlg).innerHTML=`<p class="error" style="margin:0">${esc(payload.error||'当前有后台任务正在运行')}</p>
+          <p class="muted" style="margin:0;font-size:12px">可以选择等待当前任务结束，或点击下方按钮安全暂停后台任务后立即更新并重启（已完成批次进度不会丢失）。</p>`;
+        dlg.querySelector('.modal-footer').innerHTML='<button class="secondary" data-close-modal>先等等</button><button class="button" id="btnForceRestartNow">安全暂停任务并立即重启</button>';
+        $('#btnForceRestartNow',dlg).onclick=()=>{dlg.close();triggerUpdateAndRestart(true);};
+        return;
+      }
+      $('#restartStatusBox',dlg).innerHTML=`<p class="error" style="margin:0">${esc(payload.error||'更新重启请求失败')}</p>`;
+      return;
+    }
+    const oldBootId=payload.boot_id||'';
+    if(subEl)subEl.textContent=`步骤 2/3：${payload.git_note||'正在以新版代码重启服务'}，等待新版服务就绪…`;
+    const deadline=Date.now()+40000;
+    let readyData=null;
+    while(Date.now()<deadline){
+      await new Promise(r=>setTimeout(r,450));
+      try{
+        const ping=await fetch('/api/runtime?_t='+Date.now(),{cache:'no-store'});
+        if(ping.ok){
+          const rt=await ping.json();
+          if((oldBootId&&rt.boot_id&&rt.boot_id!==oldBootId)||(rt.source_sha256&&rt.source_sha256!==pageSource)){
+            readyData=rt;
+            break;
+          }
+        }
+      }catch{/* Server is restarting and momentarily closed */}
+    }
+    if(readyData){
+      if(subEl)subEl.textContent='步骤 3/3：新版客户端与全部资料已就绪，正在自动无缓存重载页面…';
+      try{sessionStorage.setItem('studio_just_updated',JSON.stringify(readyData.post_update_summary||{ok:true}));}catch{}
+      setTimeout(()=>{location.replace(location.pathname+'?_v='+Date.now()+location.hash);},300);
+      return;
+    }
+    restartInProgress=false;
+    if(subEl)subEl.innerHTML='<span class="error">等待新版服务响应超时；如客户端终端已退出，请双击桌面快捷方式重新打开。</span>';
+  }catch(error){
+    restartInProgress=false;
+    if(subEl)subEl.innerHTML=`<span class="error">操作中断：${esc(error.message||String(error))}</span>`;
+  }
+}
 async function refreshGitStatus(){
   const button=$('#statusGit');
   try {
     const status=await api.get('/repository');
     const changed=Boolean(status.running_source_sha256 && pageSource!==status.running_source_sha256);
+    const needRestart=Boolean(status.restart_required);
     button.dataset.reload=String(changed);
+    button.dataset.restart=String(!changed && needRestart);
     const names={disabled:'GitHub 未启用',pending:'GitHub 待同步',syncing:'GitHub 同步中',synced:'GitHub 已同步',error:'GitHub 同步未完成'};
-    button.textContent=changed?'页面有新版 · 重新载入':status.restart_required?'工作流已更新 · 请重启':names[status.state]||'GitHub 待检查';
-    button.title=changed?'后台已切换版本。保留需要的输入后，点击载入新版页面。':status.error||status.message;
+    button.textContent=changed?'页面有新版 · 点击载入':needRestart?'工作流已更新 · 点此重启':names[status.state]||'GitHub 待检查';
+    button.title=changed?'后台已切换新版，点击立即无缓存重载。':needRestart?'检测到新代码，点击一键更新并重启客户端。':status.error||status.message;
+    if(btnUpdateRestart){
+      btnUpdateRestart.classList.toggle('has-update',changed||needRestart);
+      btnUpdateRestart.innerHTML=`${icon('refresh')}<span>${changed?'载入新版':needRestart?'有新版 · 重启':'更新并重启'}</span>`;
+    }
   }catch{button.textContent='GitHub 状态待检查';}
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) refreshGitStatus();});

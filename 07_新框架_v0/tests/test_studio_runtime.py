@@ -163,3 +163,63 @@ def test_shortcut_refuses_the_shared_legacy_server_label():
         server.shutdown()
         server.server_close()
         thread.join(3)
+
+
+def test_desktop_update_and_restart_endpoint_and_post_update_full_refresh(tmp_path, monkeypatch):
+    project = tmp_path / 'client_restart'
+    source = project / 'src/nw/story.py'
+    source.parent.mkdir(parents=True)
+    source.write_text('# v1', encoding='utf-8')
+    service = StudioService(tmp_path / 'ws_restart')
+    monkeypatch.setattr('nw.studio.repository.RepositorySync', lambda svc: RepositorySync(svc, project=project))
+    monkeypatch.setenv('NW_STUDIO_POST_UPDATE_SYNC', '1')
+    server = create_studio_server(service, port=0)
+    host, port = server.server_address
+    closed = Event()
+
+    def serve():
+        try:
+            server.serve_forever(poll_interval=.05)
+        finally:
+            server.server_close()
+            closed.set()
+
+    thread = Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        # Startup with NW_STUDIO_POST_UPDATE_SYNC=1 ran full refresh across 35 genres/decomp/knowledge/reverse!
+        st, rt = runtime._request(host, port, '/api/runtime')
+        assert st == 200 and rt.get('boot_id')
+        assert isinstance(rt.get('post_update_summary'), dict) and rt['post_update_summary']['ok'] is True
+
+        # Pure on-demand full refresh endpoint works too
+        st_ref, ref_body = runtime._request(host, port, '/api/runtime/refresh-all', {})
+        assert st_ref == 200 and ref_body['ok'] is True
+        assert 'books_total' in ref_body and 'reverse_clusters' in ref_body
+
+        # Busy guard rejects non-forced restart with 409 + busy=True
+        server.production._workers['busy-test'] = thread
+        st_busy, busy_body = runtime._request(host, port, '/api/runtime/update-and-restart', {'pull_git': False, 'force': False})
+        assert st_busy == 409 and busy_body.get('busy') is True
+        del server.production._workers['busy-test']
+
+        # Stale page source header is STILL allowed to trigger update-and-restart so stale tabs can self-recover!
+        conn = HTTPConnection(host, port, timeout=5)
+        try:
+            conn.request(
+                'POST',
+                '/api/runtime/update-and-restart',
+                json.dumps({'pull_git': False, 'force': False}).encode('utf-8'),
+                {'Content-Type': 'application/json', 'X-Studio-Source': 'stale-old-source'},
+            )
+            resp = conn.getresponse()
+            body = json.loads(resp.read().decode('utf-8'))
+            assert resp.status == 200 and body['restarting'] is True and body['boot_id'] == rt['boot_id']
+        finally:
+            conn.close()
+        assert server._restart_requested is True
+        assert closed.wait(4)
+    finally:
+        server.shutdown()
+        thread.join(3)
+

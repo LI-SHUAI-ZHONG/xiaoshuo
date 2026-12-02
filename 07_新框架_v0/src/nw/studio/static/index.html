@@ -7,10 +7,10 @@
   <meta name="color-scheme" content="dark light">
   <title>叙事 · 小说生产客户端 v3</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234F7CFF'/%3E%3Cpath d='M8 8h6l4 16h6M8 24l4-16h6l6 16' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/css/tokens.css">
-  <link rel="stylesheet" href="/css/layout.css">
-  <link rel="stylesheet" href="/css/components.css">
-  <link rel="stylesheet" href="/css/pages.css">
+  <link rel="stylesheet" href="/css/tokens.css?v=__STUDIO_SOURCE_SHA256__">
+  <link rel="stylesheet" href="/css/layout.css?v=__STUDIO_SOURCE_SHA256__">
+  <link rel="stylesheet" href="/css/components.css?v=__STUDIO_SOURCE_SHA256__">
+  <link rel="stylesheet" href="/css/pages.css?v=__STUDIO_SOURCE_SHA256__">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -20,6 +20,7 @@
       <select id="globalProjectSelect" aria-label="当前小说"><option value="">选择一本小说</option></select>
       <button class="search-trigger" id="searchTrigger"><span id="searchIcon"></span><span>搜索小说、类型与页面</span><kbd>Ctrl K</kbd></button>
       <button class="run-pill" id="runPill" hidden></button>
+      <button class="restart-pill" id="btnUpdateRestart" title="一键同步代码并刷新拆解/知识库/反推全部资料后自动重启客户端"></button>
       <button class="icon-button" id="btnNotifications" title="待你处理" aria-label="待你处理"></button>
       <button class="icon-button" id="btnThemeToggle" title="切换主题" aria-label="切换主题"></button>
     </header>
@@ -39,6 +40,6 @@
   <dialog id="searchOverlay" class="search-overlay"><div class="search-box"><input id="searchInput" placeholder="输入书名、类型或页面…" aria-label="全局搜索"><button class="ghost" data-close-search>Esc</button></div><div id="searchResults" class="search-results"></div></dialog>
   <dialog id="notificationPanel" class="drawer"><header class="modal-header"><h2>待你处理</h2><button class="icon-button" data-close-notifications aria-label="关闭通知">×</button></header><div id="notificationList" class="drawer-body"></div></dialog>
   <div id="toastBanner" class="toast-stack" role="status" aria-live="polite"></div>
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=__STUDIO_SOURCE_SHA256__"></script>
 </body>
 </html>

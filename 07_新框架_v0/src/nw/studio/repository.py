@@ -179,6 +179,59 @@ class RepositorySync:
                 self._state.update(restart_required=True, message='仓库程序已更新，请从桌面快捷方式重新打开客户端')
             return self._state['restart_required']
 
+    def prepare_for_restart(self, *, pull_git: bool = True, force: bool = False) -> dict:
+        """Safely sync/pull latest GitHub code & data (best-effort) and drain this process for clean in-place restart."""
+        if not self._cycle.acquire(timeout=3.0):
+            raise SyncError('BUSY', 'GitHub 正在同步，请稍候两秒后再点击更新并重启。')
+        pulled = False
+        git_note = ''
+        try:
+            with self.data_lock:
+                if not self._idle():
+                    if not force:
+                        raise SyncError('BUSY', '当前有拆解、反推或小说制作任务正在运行；可等待完成，或选择「暂停后台任务并立即重启」。')
+                    if self.library is not None and hasattr(self.library, 'pause_all_background_work'):
+                        self.library.pause_all_background_work()
+                if pull_git and self.enabled and self.git is not None:
+                    try:
+                        with self.git.exclusive(self.workspace):
+                            if self._idle():
+                                try:
+                                    self._capture()
+                                except Exception:
+                                    pass
+                            remote = self.git.fetch()
+                            changed = self.git.integrate(remote)
+                            if changed:
+                                pulled = True
+                                self.restore_required = True
+                                self._materials()
+                                stored = data.load_manifest(self.folder)
+                                if stored:
+                                    data.restore(self.folder, self.workspace, self.projects_root)
+                                    self.saved['runtime_sha'] = stored['content_sha256']
+                                    self._save_marker()
+                                self.restore_required = False
+                                git_note = '已从 GitHub 拉取最新代码与资料快照'
+                            else:
+                                git_note = '代码与远端一致，将重新加载本地最新代码并刷新全量资料'
+                    except Exception as exc:
+                        git_note = f'已跳过远端拉取（{exc}），继续重载本地最新代码与全量资料'
+                else:
+                    git_note = '重新加载本地最新代码并刷新全部拆解/知识库/反推资料'
+                self._draining = True
+                self._stop.set()
+                self._wake.set()
+        finally:
+            self._cycle.release()
+        return {
+            'ok': True,
+            'pulled': pulled,
+            'git_note': git_note,
+            'previous_source': self.loaded_source,
+            'target_source': source_digest(self.project),
+        }
+
     def release_for_reload(self, body: dict) -> None:
         if not self._cycle.acquire(blocking=False):
             raise SyncError('BUSY', 'GitHub 正在同步，请在同步完成后重新打开客户端。')
