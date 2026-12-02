@@ -152,7 +152,14 @@ class StagingMixin:
                                    'basis': '已维护识别特征的原文匹配；未经作者确认'})
         return sorted(candidates, key=lambda x: (-x['match_count'], x['id']))[:5]
 
-    def import_book(self, body: dict, *, queue_for_decomposition: bool = False) -> dict:
+    def import_book(
+        self,
+        body: dict,
+        *,
+        queue_for_decomposition: bool = False,
+        target_scope: str = 'decomp',
+    ) -> dict:
+        scope = target_scope if target_scope in ('decomp', 'reverse', 'both') else 'decomp'
         max_bytes = 64 * 1024 * 1024
         text = body.get('text', '')
         filename = str(body.get('filename') or '').strip()
@@ -192,12 +199,37 @@ class StagingMixin:
             existing = conn.execute('SELECT * FROM staging_books WHERE sha256=?', (digest,)).fetchone()
         if existing:
             ex_dict = dict(existing)
+            ex_id = ex_dict['id']
             ex_path = self._book_file_path(ex_dict)
+            restored = False
             if not ex_path.is_file():
                 ex_path.parent.mkdir(parents=True, exist_ok=True)
                 ex_path.write_bytes(text.encode('utf-8'))
-                return {**self._book(existing), 'duplicate': False, 'restored': True}
-            return {**self._book(existing), 'duplicate': True}
+                restored = True
+            old_scope = str(ex_dict.get('queue_scope') or 'decomp')
+            merged_scope = old_scope if (old_scope == 'both' or old_scope == scope) else 'both'
+            scope_expanded = merged_scope != old_scope
+            now = timestamp()
+            new_status = ex_dict.get('status')
+            status_changed = False
+            if scope in ('decomp', 'both') and queue_for_decomposition and new_status in ('pending_review', 'rejected'):
+                new_status = 'queued'
+                status_changed = True
+            if scope_expanded or status_changed:
+                with self.connect() as conn:
+                    conn.execute(
+                        'UPDATE staging_books SET queue_scope=?, status=?, updated_at=? WHERE id=?',
+                        (merged_scope, new_status, now, ex_id),
+                    )
+            fresh = self._staging_row(ex_id)
+            if scope_expanded or restored or status_changed:
+                return {
+                    **self._book(fresh),
+                    'duplicate': False,
+                    'restored': restored,
+                    'added_to_queue': scope_expanded or status_changed,
+                }
+            return {**self._book(fresh), 'duplicate': True}
         ident = uuid4().hex
         folder = self.root / 'imports'
         folder.mkdir(exist_ok=True)
@@ -214,10 +246,10 @@ class StagingMixin:
         detected = self._detect_types(title, text)
         with self.connect() as conn:
             conn.execute('INSERT INTO staging_books(id,title,file_path,sha256,words,filename,detected_types_json,'
-                         'status,created_at,updated_at,chapters_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                         'status,created_at,updated_at,chapters_json,queue_scope) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                          (ident, title, str(target.relative_to(self.root)), digest,
                           len(re.sub(r'\s', '', text)), Path(filename).name, encode(detected),
-                          'queued' if queue_for_decomposition else 'pending_review', now, now, encode(chapters)))
+                          'queued' if queue_for_decomposition else 'pending_review', now, now, encode(chapters), scope))
         return self._book(self._staging_row(ident))
 
     def review_book(self, ident: str, body: dict) -> dict:

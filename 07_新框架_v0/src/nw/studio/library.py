@@ -577,21 +577,13 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         imported = self.import_book(
             {'title': title, 'filename': f'{safe_stem}.txt', 'text': final_text},
             queue_for_decomposition=True,
+            target_scope=target,
         )
         book_id = imported['id']
         duplicate = bool(imported.get('duplicate'))
-        # Merge queue_scope cleanly so reverse-only books don't clutter 待拆解仓库
         with self.connect() as conn:
-            cur_row = conn.execute('SELECT queue_scope FROM staging_books WHERE id=?', (book_id,)).fetchone()
-            old_scope = str(cur_row['queue_scope'] or 'decomp') if (cur_row and duplicate) else ''
-            if not old_scope:
-                new_scope = target
-            elif old_scope == target:
-                new_scope = old_scope
-            else:
-                new_scope = 'both'
-            conn.execute('UPDATE staging_books SET queue_scope=?, note=?, updated_at=? WHERE id=?',
-                         (new_scope, source_note, timestamp(), book_id))
+            conn.execute('UPDATE staging_books SET note=?, updated_at=? WHERE id=?',
+                         (source_note, timestamp(), book_id))
             reverse_item = None
             if target in ('reverse', 'both'):
                 reverse_item = _enqueue_reverse_book(conn, book_id, source_note=source_note)
@@ -1398,14 +1390,10 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
     def import_book_for_reverse(self, body: dict) -> dict:
         if not isinstance(body, dict):
             raise ValueError('请求体必须是 JSON 对象')
-        imported = self.import_book(body, queue_for_decomposition=True)
+        imported = self.import_book(body, queue_for_decomposition=True, target_scope='reverse')
         book_id = imported['id']
         duplicate = bool(imported.get('duplicate'))
         with self.connect() as conn:
-            cur_row = conn.execute('SELECT queue_scope FROM staging_books WHERE id=?', (book_id,)).fetchone()
-            old_scope = str(cur_row['queue_scope'] or 'decomp') if (cur_row and duplicate) else ''
-            new_scope = 'both' if (old_scope and old_scope != 'reverse') else 'reverse'
-            conn.execute('UPDATE staging_books SET queue_scope=?, updated_at=? WHERE id=?', (new_scope, timestamp(), book_id))
             q_item = _enqueue_reverse_book(conn, book_id, source_note='本地导入反推库')
         return {'book': self.get_staging(book_id, include_text=False), 'reverse_item': q_item, 'duplicate': duplicate}
 

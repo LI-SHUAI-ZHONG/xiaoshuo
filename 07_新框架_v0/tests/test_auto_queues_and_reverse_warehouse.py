@@ -74,7 +74,8 @@ def test_radar_local_dir_match_dual_batch_send_and_queue_isolation(tmp_path: Pat
     res_both = lib.radar_send_to_staging({
         'title': '青云问道', 'platform': 'qidian', 'mapped_type_ids': ['GENRE_XIANXIA'], 'target': 'reverse',
     })
-    assert res_both['ok'] is True and res_both['duplicate'] is True
+    assert res_both['ok'] is True and res_both['duplicate'] is False
+    assert len(list((lib.root / 'imports').glob('*.txt'))) == 3
     by_title2 = {b['title']: b for b in lib.list_staging()['books']}
     assert by_title2['青云问道']['queue_scope'] == 'both'
 
@@ -394,3 +395,48 @@ def test_storage_cleanup_preserves_materials_supports_auto_cleanup_and_reimport_
     ex_res = lib.extract_book_knowledge(bid_d, {'use_llm': False})
     assert ex_res['auto_cleaned_txt'] is True
     assert lib.get_staging(bid_d, include_text=True)['text_purged'] is True
+
+
+def test_same_book_can_be_imported_into_both_decomp_and_reverse_warehouses_in_either_order(tmp_path: Path):
+    lib = LibraryService(tmp_path / 'ws_dual_import')
+
+    # Direction 1: Reverse warehouse FIRST -> then Decomposition warehouse
+    txt1 = _sample_novel('韩立双仓')
+    r1 = lib.import_book_for_reverse({'title': '先反推后拆解', 'filename': 'b1.txt', 'text': txt1})
+    b1_id = r1['book']['id']
+    assert r1['book']['queue_scope'] == 'reverse'
+    assert r1['duplicate'] is False
+    # Not yet in decomp warehouse (frontend filters queue_scope !== 'reverse')
+    assert all(b['queue_scope'] == 'reverse' for b in lib.list_staging()['books'] if b['id'] == b1_id)
+
+    # Now import the SAME book into Decomposition warehouse!
+    d1 = lib.import_book({'title': '先反推后拆解', 'filename': 'b1.txt', 'text': txt1}, queue_for_decomposition=True)
+    assert d1['id'] == b1_id
+    assert d1['duplicate'] is False
+    assert d1.get('added_to_queue') is True
+    assert d1['queue_scope'] == 'both'
+    assert d1['status'] == 'queued'
+    # Re-importing into decomp warehouse a second time IS a genuine duplicate
+    d1_dup = lib.import_book({'title': '先反推后拆解', 'filename': 'b1.txt', 'text': txt1}, queue_for_decomposition=True)
+    assert d1_dup['duplicate'] is True
+
+    # Direction 2: Decomposition warehouse FIRST -> then Reverse warehouse
+    txt2 = _sample_novel('萧炎双仓')
+    d2 = lib.import_book({'title': '先拆解后反推', 'filename': 'b2.txt', 'text': txt2}, queue_for_decomposition=True)
+    b2_id = d2['id']
+    assert d2['queue_scope'] == 'decomp'
+
+    # Even if Book 2's TXT was manually purged before importing into Reverse warehouse,
+    # it must restore TXT AND merge scope to 'both' (never drop 'decomp'!)
+    lib.cleanup_staging_storage({'mode': 'book', 'book_id': b2_id, 'remove_record': False})
+    assert lib.get_staging(b2_id, include_text=True)['text_purged'] is True
+
+    r2 = lib.import_book_for_reverse({'title': '先拆解后反推', 'filename': 'b2.txt', 'text': txt2})
+    assert r2['book']['id'] == b2_id
+    assert r2['book']['queue_scope'] == 'both'
+    assert r2['duplicate'] is False
+    assert lib.get_staging(b2_id, include_text=True)['text_purged'] is False
+    # Both books are present in reverse hub queue AND visible in decomp warehouse, sharing only 2 TXT files total!
+    rev_ids = {q['book_id'] for q in lib.reverse_hub_state()['queue']}
+    assert {b1_id, b2_id}.issubset(rev_ids)
+    assert len(list((lib.root / 'imports').glob('*.txt'))) == 2
