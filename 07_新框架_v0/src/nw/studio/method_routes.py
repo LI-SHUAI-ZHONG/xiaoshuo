@@ -20,8 +20,8 @@ def get(library: Any, segs: list[str], query: dict) -> dict | None:
         return {'structures': approved_structures_summary(library)}
     if segs == ['kb', 'methods']:
         return library.list_methods(task=value('task'), scope=value('scope'), stage=value('stage'),
-            types=value('types').split(',') if value('types') else [], status=value('status'),
-            q=value('q'), limit=int(value('limit', '40')), offset=int(value('offset', '0')))
+            types=value('types').split(',') if value('types') else [], combo_id=value('combo_id'),
+            status=value('status'), q=value('q'), limit=int(value('limit', '40')), offset=int(value('offset', '0')))
     if len(segs) == 3 and segs[:2] == ['kb', 'methods']:
         return library.get_method(segs[2], int(value('version')) if value('version') else None)
     return None

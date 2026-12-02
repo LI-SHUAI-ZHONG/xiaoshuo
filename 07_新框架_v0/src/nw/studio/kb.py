@@ -461,7 +461,8 @@ class KnowledgeMixin:
         }
 
     def sync_corpus_to_type_kb(self, type_ids: list[str] | tuple[str, ...]) -> list[dict]:
-        """Merge plot-free distilled corpus bindings into `type_kb` for each specified type option without overwriting manual edits."""
+        """Merge plot-free distilled corpus bindings into `type_kb` for each specified main `GENRE_*` option
+        without overwriting manual edits. Never creates/pollutes legacy `SUB_*` rows (those live under exact combos)."""
         updated: list[dict] = []
         mapping = catalog.type_map()
         valid: list[str] = []
@@ -472,9 +473,10 @@ class KnowledgeMixin:
             if ident not in mapping:
                 continue
             parent = mapping[ident].get('parent_id')
-            for item in ([parent, ident] if parent else [ident]):
-                if item and item in mapping and item not in valid:
-                    valid.append(item)
+            # Strictly map legacy SUB_* up to its parent GENRE_* only — never write SUB_* rows into type_kb!
+            target = parent if (parent and ident.startswith('SUB_')) else ident
+            if target and target in mapping and target.startswith('GENRE_') and target not in valid:
+                valid.append(target)
         for tid in valid:
             bound = self.type_corpus_bindings(tid)
             dist = bound.get('distilled') or {}

@@ -23,6 +23,7 @@ export function comboAssetCountsHtml(counts = {}) {
     counts.expressions ? `<span class="tag green">灵动用词卡 ${counts.expressions} 条</span>` : '',
     counts.fingerprints ? `<span class="tag green">四维指纹 ${counts.fingerprints} 张</span>` : '',
     counts.excerpts ? `<span class="tag">三检实文 ${counts.excerpts} 段</span>` : '',
+    counts.concepts ? `<span class="tag blue">概念提示 ${counts.concepts} 条</span>` : '',
   ].filter(Boolean);
   return pills.join('');
 }
@@ -61,6 +62,17 @@ export function comboAssetSummaryHtml(assets, {showItems = false} = {}) {
     }
     if ((assets.excerpts || []).length) {
       blocks.push(`<div class="stack" style="gap:6px"><strong style="font-size:12px">专属三检实文范例（共 ${c.excerpts || assets.excerpts.length} 段 · 展示前 ${Math.min(6, assets.excerpts.length)} 段）</strong><div class="stack" style="gap:6px">${assets.excerpts.slice(0, 6).map(ex => `<div class="card" style="padding:10px 12px"><div class="row spread wrap"><span class="tag" style="font-size:10px">${esc(ex.scene_function || '实文')}</span><span class="muted" style="font-size:11px">${esc(ex.learn_what || '')}</span></div><p class="muted" style="font-size:12px;margin-top:4px">${esc(ex.preview || '')}</p></div>`).join('')}</div></div>`);
+    }
+    const ck = assets.concept_knowledge || {};
+    if (ck.has_concepts) {
+      const ckGroups = [
+        ['item_mechanics', '道具/器物/资源机制'],
+        ['power_factions', '能力体系与势力架构'],
+        ['role_archetypes', '角色功能原型'],
+        ['anti_drift_cues', '防跑偏提示词'],
+        ['public_canon_reusables', '公域可用设定'],
+      ].filter(([k]) => (ck[k] || []).length);
+      blocks.push(`<div class="stack" style="gap:6px"><strong style="font-size:12px">本组合专属模糊概念提示词（共 ${c.concepts || 0} 条 · 写作时自动防跑偏）</strong><div class="rec-grid">${ckGroups.map(([k, lbl]) => `<div class="card" style="padding:10px 12px"><span class="tag blue" style="font-size:10px">${esc(lbl)}</span><ul class="muted" style="margin:6px 0 0 16px;font-size:11px">${(ck[k] || []).slice(0, 5).map(v => `<li>${esc(v)}</li>`).join('')}</ul></div>`).join('')}</div></div>`);
     }
     detailHtml = blocks.join('');
   } else {

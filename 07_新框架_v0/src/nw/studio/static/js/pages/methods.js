@@ -18,17 +18,23 @@ function productionStatus(row){
 }
 
 export async function renderMethods(ctx){
-  const [catalog,genres]=await Promise.all([api.get('/kb/method-catalog',ctx.signal),api.get('/genres',ctx.signal)]);
+  const [catalog,genres,combosData]=await Promise.all([
+    api.get('/kb/method-catalog',ctx.signal),
+    api.get('/genres',ctx.signal),
+    api.get('/combos',ctx.signal).catch(()=>({combos:[]})),
+  ]);
   if(!ctx.alive())return;
   const flat=genres.genres.flatMap(g=>[g,...g.children]);
+  const combos=combosData.combos||[];
   const taskNames=Object.fromEntries(catalog.tasks.map(t=>[t.id,t.name]));
   const stageFilterChoices=Object.fromEntries(catalog.stages.map(s=>[s.id,s.name]));
-  $('#kbContent').innerHTML=`<div class="notice">方法按制作步骤、生产任务和制作层级组织，类型用于筛选。从已批准的多层结构提炼方法并独立审核；方法按实际用途指向六步中的相应环节。</div>
+  $('#kbContent').innerHTML=`<div class="notice">方法按制作步骤、生产任务、制作层级与精准流派组合组织。已绑定的精准组合将确保男频/女频与不同流派严格隔离，绝不跨类混用。</div>
     <form id="methodFilters" class="row wrap method-filters">
+    ${field('精准流派组合',`<select name="combo_id"><option value="">全部精准组合</option>${combos.map(c=>`<option value="${esc(c.id)}" ${ctx.params.get('combo_id')===c.id?'selected':''}>${esc(c.label)}（${c.counts?.methods||0}法）</option>`).join('')}</select>`)}
     ${field('制作步骤',`<select name="stage"><option value="">全部制作步骤</option>${options(stageFilterChoices,ctx.params.get('stage')||'')}</select>`)}
     ${field('生产任务',`<select name="task"><option value="">全部生产任务</option>${options(taskNames,ctx.params.get('task')||'')}</select>`)}
     ${field('层级',`<select name="scope"><option value="">全书 / 卷 / 章 / 场景</option>${options(catalog.scopes,ctx.params.get('scope')||'')}</select>`)}
-    ${field('类型',`<select name="types"><option value="">全部类型</option>${flat.map(g=>`<option value="${esc(g.id)}" ${ctx.params.get('type')===g.id?'selected':''}>${g.parent_id?'　':''}${esc(g.name)}</option>`).join('')}</select>`)}
+    ${field('底层题材',`<select name="types"><option value="">全部底层题材</option>${flat.filter(g=>!g.parent_id).map(g=>`<option value="${esc(g.id)}" ${ctx.params.get('type')===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select>`)}
     ${field('审核状态',`<select name="status"><option value="">全部状态</option>${options(statuses)}</select>`)}
     ${field('查找方法','<input name="q" placeholder="方法名称或需求关键词">')}
     <button class="secondary" type="submit">筛选</button><button class="button" type="button" id="newMethod">新建方法</button></form>
@@ -42,7 +48,7 @@ export async function renderMethods(ctx){
     if(!ctx.alive()||seq!==serial)return;
     $('#methodResults').innerHTML=`<div class="row spread wrap"><p class="muted">匹配 ${data.total} 条制作方法</p><a class="text-link" href="#/kb/decomposition">查看现行拆解条目 →</a></div>
       ${data.legacy_pending_count?`<p class="muted">历史标注草稿 · ${data.legacy_pending_count} 条待补齐并绑定结构（请在本页列表打开编辑；<a class="text-link" href="#/kb/legacy">查看只读原文</a>）</p>`:''}`+
-      (data.methods.length?`<div class="stack">${data.methods.map(row=>`<article class="card"><div class="row spread wrap"><h3>${esc(row.body.title||'未命名方法')}</h3><span class="tag">${esc(productionStatus(row))}</span></div>
+      (data.methods.length?`<div class="stack">${data.methods.map(row=>`<article class="card"><div class="row spread wrap"><h3>${esc(row.body.title||'未命名方法')}</h3><div class="row wrap" style="gap:6px">${row.combo_label?`<span class="tag ${row.combo_channel==='female'?'female':'male'}">${esc(row.combo_label)}</span>`:''}<span class="tag">${esc(productionStatus(row))}</span></div></div>
       <p class="muted">${row.body.tasks.map(id=>esc(taskNames[id])).join(' · ')||'待确定生产任务'} ｜ ${row.body.scopes.map(id=>esc(catalog.scopes[id])).join(' / ')||'待确定层级'}</p>
       <p>${esc(row.body.applicability[0]||'适用条件待补充')}</p><div class="row spread wrap"><small class="muted">版本 ${row.version}${row.approved_version?` · 已批准版本 ${row.approved_version}`:''} · ${row.body.evidence.length} 处原作证据 · ${row.issues.length+row.source_issues.length} 项待核对</small><button class="secondary" data-method="${esc(row.id)}" data-version="${row.version}">查看 / 编辑</button></div></article>`).join('')}</div>`:
       empty('还没有匹配的制作方法','从拆解库导入参考作品并批准多层结构后，即可按生产步骤提炼方法。','<a class="secondary" href="#/staging">导入参考作品</a>','layers'))+

@@ -26,12 +26,15 @@ const SLOT_OPTIONS=[
 
 export async function renderCoverageAudit(container,ctx){
   container.innerHTML=loading();
-  let filterDim='',filterStep='';
+  let filterDim='',filterStep='',filterCombo='';
+  const combosData=await api.get('/combos',ctx.signal).catch(()=>({combos:[]}));
+  if(!ctx.alive())return;
+  const combos=combosData.combos||[];
 
   async function refresh(){
     const [audit,techData]=await Promise.all([
       api.get('/corpus/coverage-audit',ctx.signal),
-      api.get(`/corpus/techniques?limit=120${filterDim?`&dimension=${enc(filterDim)}`:''}${filterStep?`&step=${enc(filterStep)}`:''}`,ctx.signal),
+      api.get(`/corpus/techniques?limit=120${filterDim?`&dimension=${enc(filterDim)}`:''}${filterStep?`&step=${enc(filterStep)}`:''}${filterCombo?`&combo_id=${enc(filterCombo)}`:''}`,ctx.signal),
     ]);
     if(!ctx.alive())return;
     const rc=audit.raw_counts||{};
@@ -106,7 +109,16 @@ export async function renderCoverageAudit(container,ctx){
       </section>
 
       <section class="card stack" style="gap:10px">
-        <div class="row spread wrap"><strong>四、四维精准技法卡明细（${cards.length} 条）</strong><span class="muted" style="font-size:12px">将在对应题材与步骤自动投递给模型</span></div>
+        <div class="row spread wrap" style="align-items:center;gap:8px">
+          <strong>四、四维精准技法卡明细（${cards.length} 条）</strong>
+          <div class="row wrap" style="gap:8px;align-items:center">
+            <select id="auditComboFilter" aria-label="按精准流派组合筛选" style="max-width:340px">
+              <option value="">全部流派组合（含通用）</option>
+              ${combos.map(c=>`<option value="${esc(c.id)}" ${filterCombo===c.id?'selected':''}>${esc(c.label)}（${c.counts?.techniques||0}技）</option>`).join('')}
+            </select>
+            <span class="muted" style="font-size:12px">严格按精准流派组合隔离投递</span>
+          </div>
+        </div>
         ${cards.length?`<div class="stack" style="gap:8px;max-height:420px;overflow:auto">${cards.map(c=>`<div class="card stack" style="gap:4px;padding:10px">
           <div class="row spread wrap">
             <strong>${esc(c.title)}</strong>
@@ -134,7 +146,8 @@ export async function renderCoverageAudit(container,ctx){
     $$('[data-pick-step]',container).forEach(el=>el.onclick=()=>{
       const id=el.dataset.pickStep;filterStep=filterStep===id?'':id;refresh().catch(fail);
     });
-    $('#clearAuditFilter',container)?.addEventListener('click',()=>{filterDim='';filterStep='';refresh().catch(fail);});
+    $('#clearAuditFilter',container)?.addEventListener('click',()=>{filterDim='';filterStep='';filterCombo='';refresh().catch(fail);});
+    $('#auditComboFilter',container)?.addEventListener('change',e=>{filterCombo=e.target.value;refresh().catch(fail);});
   }
 
   await refresh();
@@ -142,15 +155,18 @@ export async function renderCoverageAudit(container,ctx){
 
 export async function renderReverseLab(container,ctx,{prefillBookId=''}={}){
   container.innerHTML=loading();
-  const [booksData,genresData,reportsData]=await Promise.all([
+  const [booksData,genresData,reportsData,combosData]=await Promise.all([
     api.get('/staging',ctx.signal),
     api.get('/genres',ctx.signal),
     api.get('/corpus/reverse-probes?limit=25',ctx.signal),
+    api.get('/combos',ctx.signal).catch(()=>({combos:[]})),
   ]);
   if(!ctx.alive())return;
 
   const books=(booksData.books||[]).filter(b=>b.status!=='rejected');
-  const genres=(genresData.genres||[]).flatMap(g=>[g,...(g.children||[])]);
+  const genres=(genresData.genres||[]).flatMap(g=>[g,...(g.children||[])]).filter(g=>!g.parent_id);
+  const combos=combosData.combos||[];
+  const comboMap=Object.fromEntries(combos.map(c=>[c.id,c]));
   let reports=reportsData.reports||[];
   let activeReport=null;
   if(reports.length){
@@ -168,11 +184,12 @@ export async function renderReverseLab(container,ctx,{prefillBookId=''}={}){
     const comp=rep.comparison||{};
     const promoted=new Set(rep.promoted_ids||[]);
     const dimScores=comp.dimension_scores||[];
+    const comboLabel=rep.combo_label||comboMap[rep.combo_id]?.label||'';
     return `<div class="stack" style="gap:12px">
       <div class="row spread wrap">
         <div>
           <h3 style="margin:0">${esc(rep.excerpt_title)}</h3>
-          <small class="muted">模式：${esc(rep.mode)} ｜ 场景：${esc(rep.scene_slot_name)} ｜ 题材：${esc((rep.genre_ids||[]).join('、'))}</small>
+          <small class="muted">模式：${esc(rep.mode)} ｜ 场景：${esc(rep.scene_slot_name)}${comboLabel?` ｜ 精准组合：${esc(comboLabel)}`:` ｜ 题材：${esc((rep.genre_ids||[]).join('、'))}`}</small>
         </div>
         <span class="tag ${rep.readiness_score>=80?'green':rep.readiness_score>=55?'orange':'red'}" style="font-size:14px">复刻就绪度 ${rep.readiness_score}/100</span>
       </div>
@@ -240,8 +257,11 @@ export async function renderReverseLab(container,ctx,{prefillBookId=''}={}){
           <label class="field"><span>章节序号（选书时生效）</span>
             <input type="number" id="rvpChapterIndex" min="1" value="1">
           </label>
-          <label class="field"><span>目标题材</span>
-            <select id="rvpGenreSelect">${genres.map(g=>`<option value="${esc(g.id)}">${g.parent_id?'　':''}${esc(g.name)}</option>`).join('')}</select>
+          <label class="field"><span>精准流派组合（优先用于隔离体检与入库绑定）</span>
+            <select id="rvpComboSelect"><option value="">— 自动识别（优先取所选暂存书组合或智能判定） —</option>${combos.map(c=>`<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}</select>
+          </label>
+          <label class="field"><span>底层题材（兜底）</span>
+            <select id="rvpGenreSelect"><option value="">— 自动 —</option>${genres.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>
           </label>
           <label class="field"><span>场景功能定位</span>
             <select id="rvpSlotSelect">${SLOT_OPTIONS.map(([k,v])=>`<option value="${k}" ${k==='confrontation'?'selected':''}>${v}</option>`).join('')}</select>
@@ -275,6 +295,7 @@ export async function renderReverseLab(container,ctx,{prefillBookId=''}={}){
       const payload={
         book_id:$('#rvpBookSelect',container).value,
         chapter_index:Number($('#rvpChapterIndex',container).value||1),
+        combo_id:$('#rvpComboSelect',container).value,
         genre_ids:[$('#rvpGenreSelect',container).value].filter(Boolean),
         scene_slot:$('#rvpSlotSelect',container).value,
         excerpt_title:$('#rvpExcerptTitle',container).value.trim(),
@@ -314,21 +335,28 @@ export async function renderReverseLab(container,ctx,{prefillBookId=''}={}){
 
 export async function renderExpressionPack(container,ctx){
   container.innerHTML=loading();
-  let filterCat='',filterPersona='';
+  let filterCat='',filterPersona='',filterCombo='';
+  const combosData=await api.get('/combos',ctx.signal).catch(()=>({combos:[]}));
+  if(!ctx.alive())return;
+  const combos=combosData.combos||[];
 
   async function refresh(){
-    const data=await api.get(`/corpus/expression-craft?limit=120${filterCat?`&category=${enc(filterCat)}`:''}${filterPersona?`&persona=${enc(filterPersona)}`:''}`,ctx.signal);
+    const data=await api.get(`/corpus/expression-craft?limit=120${filterCat?`&category=${enc(filterCat)}`:''}${filterPersona?`&persona=${enc(filterPersona)}`:''}${filterCombo?`&combo_id=${enc(filterCombo)}`:''}`,ctx.signal);
     if(!ctx.alive())return;
     const cats=data.categories||[];
     const personas=data.persona_presets||[];
     const cards=data.cards||[];
 
     container.innerHTML=`<div class="stack" style="gap:16px">
-      <div class="row spread wrap" style="align-items:center">
+      <div class="row spread wrap" style="align-items:center;gap:8px">
         <div>
           <h2 style="margin:0 0 4px">灵动用词与表达技巧包（7大手法 × 身份/性别正反微对照）</h2>
-          <p class="muted" style="margin:0;font-size:13px">每章写正文时系统会自动按题材、出场人物身份/性别与场景冲突精选 2–3 条最贴切的正反对照投递给模型（只学遣词与手法，严禁照搬原句）。</p>
+          <p class="muted" style="margin:0;font-size:13px">每章写正文时严格按精准流派组合隔离匹配，并按出场人物身份/性别与场景冲突精选 2–3 条正反对照投递给模型（无对应精准参考绝不跨类借用）。</p>
         </div>
+        <select id="exprComboFilter" aria-label="按精准流派组合筛选" style="max-width:340px">
+          <option value="">全部流派组合</option>
+          ${combos.map(c=>`<option value="${esc(c.id)}" ${filterCombo===c.id?'selected':''}>${esc(c.label)}（${c.counts?.expressions||0}卡）</option>`).join('')}
+        </select>
       </div>
 
       <div class="row wrap" style="gap:8px">
@@ -387,12 +415,14 @@ export async function renderExpressionPack(container,ctx){
 
     $$('[data-expr-cat]',container).forEach(b=>b.onclick=()=>{filterCat=b.dataset.exprCat;refresh().catch(fail);});
     $$('[data-expr-persona]',container).forEach(b=>b.onclick=()=>{filterPersona=b.dataset.exprPersona;refresh().catch(fail);});
+    $('#exprComboFilter',container)?.addEventListener('change',e=>{filterCombo=e.target.value;refresh().catch(fail);});
     $('#saveNewExprBtn',container)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
       const ptags=$('#newExprPersona',container).value.split(/[,，、]/).map(s=>s.trim()).filter(Boolean);
       await api.post('/corpus/expression-craft',{
         category:$('#newExprCat',container).value,
         title:$('#newExprTitle',container).value.trim(),
         persona_tags:ptags.length?ptags:['通用'],
+        combo_id:filterCombo,
         before_ai:$('#newExprBefore',container).value.trim(),
         after_craft:$('#newExprAfter',container).value.trim(),
         why_better:$('#newExprWhy',container).value.trim(),
@@ -407,10 +437,17 @@ export async function renderExpressionPack(container,ctx){
 
 export async function renderCharacterAtlas(container,ctx){
   container.innerHTML=loading();
-  let subTab='atlas',filterRole='',filterLineage='';
+  let subTab='atlas',filterRole='',filterLineage='',filterCombo='';
+  const combosData=await api.get('/combos',ctx.signal).catch(()=>({combos:[]}));
+  if(!ctx.alive())return;
+  const combos=combosData.combos||[];
 
   async function refresh(){
-    const data=await api.get(`/corpus/character-atlas${filterRole?`?role_function=${enc(filterRole)}`:''}${filterLineage?(filterRole?'&':'?')+`lineage=${enc(filterLineage)}`:''}`,ctx.signal);
+    const qs=[];
+    if(filterRole)qs.push(`role_function=${enc(filterRole)}`);
+    if(filterLineage)qs.push(`lineage=${enc(filterLineage)}`);
+    if(filterCombo)qs.push(`combo_id=${enc(filterCombo)}`);
+    const data=await api.get(`/corpus/character-atlas${qs.length?'?'+qs.join('&'):''}`,ctx.signal);
     if(!ctx.alive())return;
     const entries=data.entries||[];
     const attitudes=data.attitudes||[];
@@ -418,14 +455,18 @@ export async function renderCharacterAtlas(container,ctx){
     const lineages=data.attitude_lineages||[];
 
     container.innerHTML=`<div class="stack" style="gap:16px">
-      <div class="row spread wrap" style="align-items:center">
+      <div class="row spread wrap" style="align-items:center;gap:8px">
         <div>
           <h2 style="margin:0 0 4px">人物图鉴与角色态度组合库（认知位阶触发 × 动作外化态度转变）</h2>
-          <p class="muted" style="margin:0;font-size:13px">核心原则：角色态度由其自身主观认知位阶（perceived_tier）触发，绝不按上帝视角；主角成长跃迁后，不知情者继续维持旧轻蔑，亲历者则借具体物理动作（如挪开架在脖子上的剑）外化态度骤转。</p>
+          <p class="muted" style="margin:0;font-size:13px">核心原则：严格按精准流派组合隔离匹配；角色态度由其自身主观认知位阶（perceived_tier）触发，绝不按上帝视角，亲历者借具体物理动作外化态度骤转。</p>
         </div>
-        <div class="row wrap" style="gap:8px">
+        <div class="row wrap" style="gap:8px;align-items:center">
+          <select id="atlasComboFilter" aria-label="按精准流派组合筛选" style="max-width:300px">
+            <option value="">全部流派组合</option>
+            ${combos.map(c=>`<option value="${esc(c.id)}" ${filterCombo===c.id?'selected':''}>${esc(c.label)}（图${c.counts?.atlas||0}/态${c.counts?.attitudes||0}）</option>`).join('')}
+          </select>
           <button class="${subTab==='atlas'?'button':'secondary'}" id="switchAtlasSub">人物图鉴与关系链（${entries.length}）</button>
-          <button class="${subTab==='attitudes'?'button':'secondary'}" id="switchAttitudeSub">26套态度表达组合表（${attitudes.length}）</button>
+          <button class="${subTab==='attitudes'?'button':'secondary'}" id="switchAttitudeSub">态度表达组合表（${attitudes.length}）</button>
         </div>
       </div>
 
@@ -512,6 +553,7 @@ export async function renderCharacterAtlas(container,ctx){
 
     $('#switchAtlasSub',container)?.addEventListener('click',()=>{subTab='atlas';refresh().catch(fail);});
     $('#switchAttitudeSub',container)?.addEventListener('click',()=>{subTab='attitudes';refresh().catch(fail);});
+    $('#atlasComboFilter',container)?.addEventListener('change',e=>{filterCombo=e.target.value;refresh().catch(fail);});
     $$('[data-atlas-role]',container).forEach(b=>b.onclick=()=>{filterRole=b.dataset.atlasRole;refresh().catch(fail);});
     $$('[data-att-lineage]',container).forEach(b=>b.onclick=()=>{filterLineage=b.dataset.attLineage;refresh().catch(fail);});
     $('#saveNewAtlasBtn',container)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
@@ -526,6 +568,7 @@ export async function renderCharacterAtlas(container,ctx){
         leverage_root:$('#newAtlasLev',container).value.trim(),
         shift_trigger_and_action:$('#newAtlasShift',container).value.trim(),
         relation_chain_hint:$('#newAtlasRel',container).value.trim(),
+        combo_id:filterCombo,
       });
       toast('已保存至人物图鉴');
       await refresh();
@@ -540,6 +583,7 @@ export async function renderCharacterAtlas(container,ctx){
         action_channel:$('#newAttAct',container).value.trim(),
         behavior_channel:$('#newAttBeh',container).value.trim(),
         inner_channel:$('#newAttInn',container).value.trim(),
+        combo_id:filterCombo,
       });
       toast('已保存至态度表达组合库');
       await refresh();

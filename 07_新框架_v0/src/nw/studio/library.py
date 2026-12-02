@@ -458,11 +458,18 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         self,
         *,
         types: list[str] | tuple[str, ...] | None = None,
+        combo_id: str | None = None,
         scene_function: str = '',
         limit: int = 20,
     ) -> list[dict]:
         with self.connect() as conn:
-            return _list_verified_excerpts(conn, type_tags=types, scene_function=scene_function, limit=limit)
+            return _list_verified_excerpts(
+                conn,
+                type_tags=types,
+                combo_id=combo_id or None,
+                scene_function=scene_function,
+                limit=limit,
+            )
 
     def add_verified_excerpt(self, body: dict) -> dict:
         raw_text = str(body.get('raw_chapter_text') or body.get('text') or '')
@@ -1082,23 +1089,32 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             mode_used = 'llm_plus_rules'
 
         from nw.studio.genre_router import partition_concepts_by_genre
-        from nw.studio.type_concepts import merge_partitioned_concepts
+        from nw.studio.type_concepts import merge_partitioned_concepts, save_type_concepts
 
+        book_combo_id = str(row.get('combo_id') or '').strip()
+        main_target_types = [t for t in target_types if str(t).startswith('GENRE_')] or target_types[:1]
         with self.connect() as conn:
+            saved_concepts: list[dict] = []
+            if book_combo_id and any(extracted.values()):
+                saved_concepts.append(save_type_concepts(
+                    conn, book_combo_id, extracted, source_book_id=book_id, merge=True,
+                ))
             partitioned = partition_concepts_by_genre(
-                extracted, target_types, conn=conn, explicit_by_type=llm_by_type,
+                extracted, main_target_types, conn=conn, explicit_by_type=llm_by_type,
             )
-            saved_concepts = merge_partitioned_concepts(
+            partitioned = {k: v for k, v in partitioned.items() if str(k).startswith('GENRE_')}
+            saved_concepts.extend(merge_partitioned_concepts(
                 conn,
                 partitioned_by_type=partitioned,
                 book_id=book_id,
-            )
-        synced_types = self.sync_corpus_to_type_kb(list(partitioned.keys()) or target_types)
+            ))
+        synced_types = self.sync_corpus_to_type_kb(list(partitioned.keys()) or main_target_types)
         return {
             'book_id': book_id,
             'book_title': row['title'],
+            'combo_id': book_combo_id,
             'mode': mode_used,
-            'target_types': target_types,
+            'target_types': main_target_types,
             'extracted': extracted,
             'routed_by_type': partitioned,
             'saved_concepts': saved_concepts,
@@ -1131,6 +1147,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         self,
         *,
         types: list[str] | None = None,
+        combo_id: str | None = None,
         step_id: str | None = None,
         craft_dimension: str | None = None,
         scene_slot: str | None = None,
@@ -1141,6 +1158,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             cards = _list_craft_technique_cards(
                 conn,
                 genre_ids=types or None,
+                combo_id=combo_id or None,
                 step_id=step_id or None,
                 craft_dimension=craft_dimension or None,
                 scene_slot=scene_slot or None,
@@ -1167,6 +1185,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 example_quote=str(body.get('example_quote') or ''),
                 source_kind=str(body.get('source_kind') or 'manual'),
                 source_id=str(body.get('source_id') or ''),
+                combo_id=str(body.get('combo_id') or '').strip(),
                 card_id=body.get('id') or None,
             )
         return {'technique': card}
@@ -1196,24 +1215,52 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         raw_genres = opts.get('genre_ids') or opts.get('types') or []
         if isinstance(raw_genres, str):
             raw_genres = [x.strip() for x in raw_genres.split(',') if x.strip()]
+        combo_id = str(opts.get('combo_id') or '').strip()
+        combo_profile = opts.get('combo_profile') if isinstance(opts.get('combo_profile'), dict) else None
 
-        # If book_id is supplied without pasted excerpt_text, slice the requested chapter (or first story chapter)
-        if not excerpt_text and source_book_id:
+        # Resolve book metadata & guarantee exact 5-layer combo when probing a staged book!
+        if source_book_id:
             row = self._staging_row(source_book_id)
             source_title = source_title or str(row['title'])
+            if not combo_id:
+                try:
+                    combo_id, combo_profile = self.ensure_book_combo(source_book_id)
+                    row = self._staging_row(source_book_id)
+                except Exception:
+                    combo_id = str(row.get('combo_id') or '').strip()
+            elif not combo_profile:
+                try:
+                    raw_cp = json.loads(row.get('combo_profile_json') or '{}')
+                    if isinstance(raw_cp, dict) and raw_cp.get('id') == combo_id:
+                        combo_profile = raw_cp
+                except Exception:
+                    pass
             if not raw_genres:
-                raw_genres = json.loads(row['confirmed_types_json'] or '[]') or json.loads(row['detected_types_json'] or '[]')
-            full_text = self._book_text(row)
-            chapters = json.loads(row['chapters_json'] or '[]')
-            ch_idx = int(opts.get('chapter_index') or 1)
-            if chapters and isinstance(chapters, list):
-                pick = chapters[min(max(0, ch_idx - 1), len(chapters) - 1)]
-                if isinstance(pick, dict) and isinstance(pick.get('start'), int) and isinstance(pick.get('end'), int):
-                    excerpt_text = full_text[pick['start']:pick['end']].strip()[:4000]
-                    if not excerpt_title:
-                        excerpt_title = f"{source_title} · {pick.get('title') or f'第{ch_idx}章'}"
+                if combo_profile and combo_profile.get('legacy_type_ids'):
+                    raw_genres = list(combo_profile['legacy_type_ids'])
+                else:
+                    raw_genres = json.loads(row['confirmed_types_json'] or '[]')
             if not excerpt_text:
-                excerpt_text = full_text[:3500].strip()
+                full_text = self._book_text(row)
+                chapters = json.loads(row['chapters_json'] or '[]')
+                ch_idx = int(opts.get('chapter_index') or 1)
+                if chapters and isinstance(chapters, list):
+                    pick = chapters[min(max(0, ch_idx - 1), len(chapters) - 1)]
+                    if isinstance(pick, dict) and isinstance(pick.get('start'), int) and isinstance(pick.get('end'), int):
+                        excerpt_text = full_text[pick['start']:pick['end']].strip()[:4000]
+                        if not excerpt_title:
+                            excerpt_title = f"{source_title} · {pick.get('title') or f'第{ch_idx}章'}"
+                if not excerpt_text:
+                    excerpt_text = full_text[:3500].strip()
+
+        if combo_id and not combo_profile:
+            try:
+                with self.connect() as conn:
+                    combo_profile = _get_combo_profile_detail(conn, combo_id)
+            except Exception:
+                combo_profile = None
+        if combo_profile and not raw_genres and combo_profile.get('legacy_type_ids'):
+            raw_genres = list(combo_profile['legacy_type_ids'])
 
         mode = str(opts.get('mode') or 'fast').strip().lower()
         use_llm = bool(opts.get('use_llm', mode == 'deep'))
@@ -1223,6 +1270,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 conn,
                 excerpt_text=excerpt_text,
                 genre_ids=raw_genres,
+                combo_id=combo_id,
+                combo_profile=combo_profile,
                 scene_slot=scene_slot,
                 excerpt_title=excerpt_title,
                 source_book_id=source_book_id,
@@ -1249,6 +1298,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         *,
         category: str | None = None,
         types: list[str] | None = None,
+        combo_id: str | None = None,
         persona_tag: str | None = None,
         scene_slot: str | None = None,
         limit: int = 100,
@@ -1258,6 +1308,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 conn,
                 category=category or None,
                 genre_ids=types or None,
+                combo_id=combo_id or None,
                 persona_tag=persona_tag or None,
                 scene_slot=scene_slot or None,
                 limit=limit,
@@ -1286,6 +1337,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 scene_slots=body.get('scene_slots') or [],
                 source_kind=str(body.get('source_kind') or 'manual'),
                 source_id=str(body.get('source_id') or ''),
+                combo_id=str(body.get('combo_id') or '').strip(),
                 priority=int(body.get('priority') or 80),
                 card_id=body.get('id') or None,
             )
@@ -1296,11 +1348,24 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         *,
         role_function: str | None = None,
         types: list[str] | None = None,
+        combo_id: str | None = None,
         lineage: str | None = None,
     ) -> dict:
         with self.connect() as conn:
-            entries = _list_atlas_entries(conn, role_function=role_function or None, genre_ids=types or None, limit=80)
-            attitudes = _list_attitude_cards(conn, lineage=lineage or None, genre_ids=types or None, limit=80)
+            entries = _list_atlas_entries(
+                conn,
+                role_function=role_function or None,
+                genre_ids=types or None,
+                combo_id=combo_id or None,
+                limit=80,
+            )
+            attitudes = _list_attitude_cards(
+                conn,
+                lineage=lineage or None,
+                genre_ids=types or None,
+                combo_id=combo_id or None,
+                limit=80,
+            )
         return {
             'entries': entries,
             'attitudes': attitudes,
@@ -1339,36 +1404,15 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         opts = body if isinstance(body, dict) else {}
         row = self._staging_row(book_id)
         use_llm = bool(opts.get('use_llm', False))
-        raw_types = opts.get('types') or json.loads(row['confirmed_types_json'] or '[]')
+        combo_id, combo_profile = self.ensure_book_combo(book_id)
+        row = self._staging_row(book_id)
+        raw_types = opts.get('types') or list(combo_profile.get('legacy_type_ids') or ()) or json.loads(row['confirmed_types_json'] or '[]')
         if isinstance(raw_types, str):
             raw_types = [x.strip() for x in raw_types.split(',') if x.strip()]
         valid_map = catalog.type_map()
-        target_types = [t for t in catalog.canonical_types(list(raw_types)) if t in valid_map]
+        target_types = [t for t in catalog.canonical_types(list(raw_types)) if t in valid_map and str(t).startswith('GENRE_')]
         if not target_types:
-            detected = json.loads(row['detected_types_json'] or '[]')
-            target_types = [d['id'] for d in detected if isinstance(d, dict) and d.get('id') in valid_map][:5]
-        if not target_types:
-            from nw.studio.genre_router import detect_book_genres
-            text_for_det = self._book_text(row) if self._book_file_path(row).is_file() else ''
-            with self.connect() as conn:
-                det_res = detect_book_genres(conn, title=row['title'], text=text_for_det)
-                target_types = [t for t in (det_res.get('recommended_ids') or ()) if t in valid_map][:5]
-                det_items = [*(det_res.get('main_types') or ()), *(det_res.get('sub_types') or ())]
-                if det_items:
-                    conn.execute(
-                        'UPDATE staging_books SET detected_types_json=?, updated_at=? WHERE id=?',
-                        (encode(det_items), timestamp(), book_id),
-                    )
-        if not target_types:
-            target_types = ['GENRE_XUANHUAN']
-
-        # Persist confirmed types if the book hadn't confirmed them yet
-        if not json.loads(row['confirmed_types_json'] or '[]'):
-            with self.connect() as conn:
-                conn.execute(
-                    'UPDATE staging_books SET confirmed_types_json=?, updated_at=? WHERE id=?',
-                    (encode(target_types), timestamp(), book_id),
-                )
+            target_types = list(combo_profile.get('legacy_type_ids') or ()) or ['GENRE_XUANHUAN']
 
         concepts_res = self.extract_book_type_concepts(
             book_id,
@@ -1396,6 +1440,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         return {
             'book_id': book_id,
             'book_title': row['title'],
+            'combo_id': combo_id,
+            'combo_profile': combo_profile,
             'mode': 'llm_deep' if (use_llm and provider is not None) else '0token_fast',
             'target_types': target_types,
             'auto_cleaned_txt': auto_cleaned,
@@ -1513,23 +1559,40 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                         'persona_tags': json.loads(er['persona_tags_json'] or '[]'),
                     })
 
-            # 5) Character atlas + attitude cards harvested for this book's genres (source_kind='targeted_decomp')
+            # 5) Character atlas + attitude cards strictly scoped to this book's exact combo_id (ZERO cross-book bleed!)
+            book_combo_id = str(book.get('combo_id') or '').strip()
             atlas_items = []
             if 'character_atlas_entries' in tables:
-                for ar in conn.execute(
-                    "SELECT id, role_function, title, self_tier, vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action, genre_tags_json FROM character_atlas_entries WHERE source_kind='targeted_decomp' ORDER BY updated_at DESC LIMIT 60",
-                ).fetchall():
-                    gtags = json.loads(ar['genre_tags_json'] or '[]')
-                    if not confirmed_types or not gtags or set(gtags) & set(confirmed_types):
-                        atlas_items.append({k: ar[k] for k in ar.keys() if k != 'genre_tags_json'})
+                ae_cols = {c[1] for c in conn.execute('PRAGMA table_info(character_atlas_entries)').fetchall()}
+                if book_combo_id and 'combo_id' in ae_cols:
+                    for ar in conn.execute(
+                        "SELECT id, role_function, title, self_tier, vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action FROM character_atlas_entries WHERE combo_id=? ORDER BY updated_at DESC LIMIT 60",
+                        (book_combo_id,),
+                    ).fetchall():
+                        atlas_items.append(dict(ar))
+                else:
+                    for ar in conn.execute(
+                        "SELECT id, role_function, title, self_tier, vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action, genre_tags_json FROM character_atlas_entries WHERE source_kind='targeted_decomp' ORDER BY updated_at DESC LIMIT 60",
+                    ).fetchall():
+                        gtags = json.loads(ar['genre_tags_json'] or '[]')
+                        if not confirmed_types or not gtags or set(gtags) & set(confirmed_types):
+                            atlas_items.append({k: ar[k] for k in ar.keys() if k != 'genre_tags_json'})
             att_items = []
             if 'attitude_expression_cards' in tables:
-                for tr in conn.execute(
-                    "SELECT id, lineage, name, trigger_cognition, dialogue_channel, action_channel, behavior_channel, inner_channel, genre_tags_json FROM attitude_expression_cards WHERE source_kind='targeted_decomp' ORDER BY updated_at DESC LIMIT 60",
-                ).fetchall():
-                    gtags = json.loads(tr['genre_tags_json'] or '[]')
-                    if not confirmed_types or not gtags or set(gtags) & set(confirmed_types):
-                        att_items.append({k: tr[k] for k in tr.keys() if k != 'genre_tags_json'})
+                at_cols = {c[1] for c in conn.execute('PRAGMA table_info(attitude_expression_cards)').fetchall()}
+                if book_combo_id and 'combo_id' in at_cols:
+                    for tr in conn.execute(
+                        "SELECT id, lineage, name, trigger_cognition, dialogue_channel, action_channel, behavior_channel, inner_channel FROM attitude_expression_cards WHERE combo_id=? ORDER BY updated_at DESC LIMIT 60",
+                        (book_combo_id,),
+                    ).fetchall():
+                        att_items.append(dict(tr))
+                else:
+                    for tr in conn.execute(
+                        "SELECT id, lineage, name, trigger_cognition, dialogue_channel, action_channel, behavior_channel, inner_channel, genre_tags_json FROM attitude_expression_cards WHERE source_kind='targeted_decomp' ORDER BY updated_at DESC LIMIT 60",
+                    ).fetchall():
+                        gtags = json.loads(tr['genre_tags_json'] or '[]')
+                        if not confirmed_types or not gtags or set(gtags) & set(confirmed_types):
+                            att_items.append({k: tr[k] for k in tr.keys() if k != 'genre_tags_json'})
 
             # 6) Verified real-prose excerpts from this book
             excerpt_items = []
@@ -1542,10 +1605,11 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     d_xr['word_count'] = len(str(d_xr.get('excerpt_text') or ''))
                     excerpt_items.append(d_xr)
 
-            # 7) Type concept knowledge bound to this book's types
+            # 7) Concept knowledge: prefer exact combo-scoped concepts first, falling back to main GENRE_*
             concept_items = []
-            if 'type_concept_knowledge' in tables and confirmed_types:
-                for tid in confirmed_types:
+            if 'type_concept_knowledge' in tables:
+                concept_keys = [book_combo_id] if book_combo_id else []
+                for tid in concept_keys:
                     cr = conn.execute(
                         'SELECT public_canon_json, item_mechanics_json, power_factions_json, role_archetypes_json, anti_drift_cues_json FROM type_concept_knowledge WHERE type_id=?',
                         (tid,),
@@ -1560,6 +1624,22 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                         ):
                             for val in json.loads(cr[col_k] or '[]'):
                                 concept_items.append({'type_id': tid, 'group': label, 'text': val})
+                if not concept_items and confirmed_types:
+                    for tid in [t for t in confirmed_types if str(t).startswith('GENRE_')]:
+                        cr = conn.execute(
+                            'SELECT public_canon_json, item_mechanics_json, power_factions_json, role_archetypes_json, anti_drift_cues_json FROM type_concept_knowledge WHERE type_id=?',
+                            (tid,),
+                        ).fetchone()
+                        if cr:
+                            for col_k, label in (
+                                ('public_canon_json', '公域可用设定'),
+                                ('item_mechanics_json', '道具/资源机制'),
+                                ('power_factions_json', '能力体系与势力'),
+                                ('role_archetypes_json', '角色功能原型'),
+                                ('anti_drift_cues_json', '防跑偏提示'),
+                            ):
+                                for val in json.loads(cr[col_k] or '[]'):
+                                    concept_items.append({'type_id': tid, 'group': label, 'text': val})
 
             # Latest job status & chapter coverage
             latest_job = conn.execute(
@@ -1568,9 +1648,12 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             ).fetchone()
 
         job_info = None
+        inferred_combo = None
         if latest_job:
             j_opts = json.loads(latest_job['options_json'] or '{}')
             j_state = json.loads(latest_job['state_json'] or '{}')
+            if isinstance(j_state.get('inferred_combo'), dict):
+                inferred_combo = j_state['inferred_combo']
             j_spans = j_state.get('spans') or []
             cov_ch = j_state.get('covered_chapters')
             if cov_ch is None and j_spans:
@@ -1614,6 +1697,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         knowledge_sections = [s for s in sections if s['warehouse'] == 'knowledge']
         return {
             'book': book,
+            'combo_profile': book.get('combo_profile'),
+            'inferred_combo': inferred_combo,
             'job': job_info,
             'sections': sections,
             'decomp_sections': decomp_sections,
@@ -1672,24 +1757,10 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         params: dict | None = None,
         max_excerpts: int = 3,
     ) -> dict:
+        combo_id, combo_profile = self.ensure_book_combo(book_id)
         row = self._staging_row(book_id)
         text = self._book_text(row)
-        genre_ids = json.loads(row['confirmed_types_json'] or '[]')
-        if not genre_ids:
-            detected = json.loads(row['detected_types_json'] or '[]')
-            genre_ids = [d['id'] for d in detected if isinstance(d, dict) and d.get('id')][:4]
-        if not genre_ids:
-            from nw.studio.genre_router import detect_book_genres
-            with self.connect() as conn:
-                det_res = detect_book_genres(conn, title=row['title'], text=text)
-                rec_ids = list(det_res.get('recommended_ids') or ())
-                det_items = [*(det_res.get('main_types') or ()), *(det_res.get('sub_types') or ())]
-                if rec_ids:
-                    genre_ids = rec_ids[:5]
-                    conn.execute(
-                        'UPDATE staging_books SET detected_types_json=?, updated_at=? WHERE id=?',
-                        (encode(det_items), timestamp(), book_id),
-                    )
+        genre_ids = list(combo_profile.get('legacy_type_ids') or ()) or json.loads(row['confirmed_types_json'] or '[]')
         excerpts = _extract_representative_excerpts(text, max_excerpts=max_excerpts)
         if not excerpts:
             raise ValueError('本书正文过短，未抽取到可供反推压测的片段')
@@ -1720,6 +1791,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     return {
                         'book_id': book_id,
                         'book_title': row['title'],
+                        'combo_id': combo_id,
+                        'combo_profile': combo_profile,
                         'excerpts_tested': len(report_ids),
                         'report_ids': report_ids,
                         'gaps_found': gaps_total,
@@ -1730,6 +1803,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     {
                         'excerpt_text': ex['text'],
                         'genre_ids': genre_ids,
+                        'combo_id': combo_id,
+                        'combo_profile': combo_profile,
                         'scene_slot': ex['scene_slot'],
                         'book_id': book_id,
                         'mode': 'deep' if (use_llm and provider is not None) else 'fast',
@@ -1755,6 +1830,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             return {
                 'book_id': book_id,
                 'book_title': row['title'],
+                'combo_id': combo_id,
+                'combo_profile': combo_profile,
                 'excerpts_tested': len(excerpts),
                 'report_ids': report_ids,
                 'gaps_found': gaps_total,
@@ -1857,21 +1934,50 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             }
 
         target_types: list[str] = []
+        affected_combo_ids: list[str] = []
+        seen_push_books: set[str] = set()
         for b in (*decomp_targets, *kb_targets):
+            bid = b['id']
+            if bid not in seen_push_books:
+                seen_push_books.add(bid)
+                cid, cp = self.ensure_book_combo(bid)
+                # Sweep any newly generated assets from this book onto its exact combo_id (zero orphans!)
+                self.set_book_combo(bid, cp)
+                if cid and cid not in affected_combo_ids:
+                    affected_combo_ids.append(cid)
+                for leg in (cp.get('legacy_type_ids') or ()):
+                    if leg and str(leg).startswith('GENRE_') and leg not in target_types:
+                        target_types.append(leg)
             for tid in (b.get('confirmed_types') or ()):
-                if tid and tid not in target_types:
+                if tid and str(tid).startswith('GENRE_') and tid not in target_types:
                     target_types.append(tid)
 
         reclass = self.corpus_reclassify_materials()
         synced = self.sync_corpus_to_type_kb(target_types) if target_types else []
         now = timestamp()
+        affected_combos: list[dict] = []
         with self.connect() as conn:
             _ensure_auto_pipeline_tables(conn)
             for b in decomp_targets:
                 conn.execute('UPDATE staging_books SET decomp_pushed_at=?, updated_at=? WHERE id=?', (now, now, b['id']))
             for b in kb_targets:
                 conn.execute('UPDATE staging_books SET knowledge_pushed_at=?, updated_at=? WHERE id=?', (now, now, b['id']))
+            for cid in affected_combo_ids:
+                try:
+                    det_c = _get_combo_profile_detail(conn, cid)
+                    affected_combos.append({
+                        'id': det_c['id'],
+                        'label': det_c['label'],
+                        'channel': det_c['channel'],
+                        'total_assets': det_c['total_assets'],
+                        'counts': det_c['counts'],
+                    })
+                except Exception:
+                    pass
         pushed_titles = list(dict.fromkeys(b['title'] for b in (*decomp_targets, *kb_targets)))
+        combo_labels_txt = '、'.join(c['label'] for c in affected_combos[:3])
+        if len(affected_combos) > 3:
+            combo_labels_txt += f' 等 {len(affected_combos)} 套组合'
         return {
             'ok': True,
             'warehouse': wh,
@@ -1883,16 +1989,29 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'reclassified_count': int(reclass.get('reclassified_count') or 0),
             'synced_types_count': len(synced),
             'synced_type_kb': synced,
-            'message': f"已安全推送 {len(pushed_titles)} 本书资料入主库并清出仓库（技法重整 {int(reclass.get('reclassified_count') or 0)} 条 · 同步类型库 {len(synced)} 个）。",
+            'affected_combos': affected_combos,
+            'message': (
+                f"已安全推送 {len(pushed_titles)} 本书资料入精准方案库并清出仓库"
+                f"（命中组合：{combo_labels_txt or '已归档'} · 技法重整 {int(reclass.get('reclassified_count') or 0)} 条）。"
+            ),
         }
 
     def apply_reverse_cluster_fix(self, cluster_id: str, *, purge_after_apply: bool = False) -> dict:
         with self.connect() as conn:
             res = _apply_cluster_fix(conn, cluster_id, purge_after_apply=purge_after_apply)
             wh = _list_reverse_issue_warehouse(conn)
-        gtags = list((res.get('cluster') or {}).get('genre_tags') or ())
+            cl = res.get('cluster') or {}
+            cl_cid = str(cl.get('combo_id') or '').strip()
+            affected_combos: list[dict] = []
+            if cl_cid:
+                try:
+                    det_c = _get_combo_profile_detail(conn, cl_cid)
+                    affected_combos.append({'id': det_c['id'], 'label': det_c['label'], 'total_assets': det_c['total_assets']})
+                except Exception:
+                    pass
+        gtags = [t for t in (cl.get('genre_tags') or ()) if str(t).startswith('GENRE_')]
         synced = self.sync_corpus_to_type_kb(gtags) if gtags else []
-        return {**res, 'synced_type_kb': synced, 'warehouse': wh}
+        return {**res, 'synced_type_kb': synced, 'affected_combos': affected_combos, 'warehouse': wh}
 
     def purge_applied_reverse_clusters(self) -> dict:
         with self.connect() as conn:
@@ -1908,7 +2027,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
     ) -> dict:
         """Audit, verify via Shadow Sandbox, promote all safe reverse fixes into main asset tables,
         delete pushed clusters from the reverse warehouse (when `purge_applied=True`),
-        reclassify decomposed production methods, and sync every affected genre into `type_kb`.
+        reclassify decomposed production methods, and sync every affected main genre & combo.
         """
         with self.connect() as conn:
             res = _apply_all_verified_clusters(
@@ -1916,20 +2035,33 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 include_single_book_assets=include_single_book_assets,
                 purge_applied=purge_applied,
             )
-            active_types: list[str] = list(res.get('affected_genres') or ())
+            active_types: list[str] = [t for t in (res.get('affected_genres') or ()) if str(t).startswith('GENRE_')]
             for row in conn.execute("SELECT confirmed_types_json FROM staging_books WHERE status!='rejected'").fetchall():
                 for tid in json.loads(row['confirmed_types_json'] or '[]'):
-                    if tid and tid not in active_types:
+                    if tid and str(tid).startswith('GENRE_') and tid not in active_types:
                         active_types.append(tid)
         reclass = self.corpus_reclassify_materials()
         synced = self.sync_corpus_to_type_kb(active_types) if active_types else []
+        affected_combos: list[dict] = []
         with self.connect() as conn:
             wh = _list_reverse_issue_warehouse(conn)
+            for cid in (res.get('affected_combo_ids') or ()):
+                try:
+                    det_c = _get_combo_profile_detail(conn, cid)
+                    affected_combos.append({
+                        'id': det_c['id'],
+                        'label': det_c['label'],
+                        'channel': det_c['channel'],
+                        'total_assets': det_c['total_assets'],
+                    })
+                except Exception:
+                    pass
         return {
             **res,
             'reclassified_count': int(reclass.get('reclassified_count') or 0),
             'reclassified_by_source': reclass.get('by_source') or {},
             'synced_type_kb': synced,
+            'affected_combos': affected_combos,
             'warehouse': wh,
         }
 
@@ -2339,7 +2471,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 )
                 updated_counts['expression_craft_cards'] = int(cur.rowcount or 0)
 
-            # 4. reverse_issue_clusters associated with this book
+            # 4. reverse_issue_clusters & reverse_gap_reports associated with this book
             if 'reverse_issue_clusters' in tables:
                 rcnt = 0
                 for r in conn.execute('SELECT id, book_ids_json FROM reverse_issue_clusters').fetchall():
@@ -2348,6 +2480,11 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                         conn.execute('UPDATE reverse_issue_clusters SET combo_id=?, updated_at=? WHERE id=?', (cid, now, r['id']))
                         rcnt += 1
                 updated_counts['reverse_issue_clusters'] = rcnt
+            if 'reverse_gap_reports' in tables:
+                rg_cols = {c[1] for c in conn.execute('PRAGMA table_info(reverse_gap_reports)').fetchall()}
+                if 'combo_id' in rg_cols:
+                    cur = conn.execute('UPDATE reverse_gap_reports SET combo_id=?, updated_at=? WHERE source_book_id=?', (cid, now, book_id))
+                    updated_counts['reverse_gap_reports'] = int(cur.rowcount or 0)
 
             assets = _get_combo_bound_assets(conn, cid, include_items=False)
 
@@ -2358,3 +2495,76 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'updated_counts': updated_counts,
             'combo_assets': assets,
         }
+
+    def ensure_book_combo(self, book_id: str) -> tuple[str, dict]:
+        """Guarantee that a staged book is bound to an exact 5-layer fixed combo.
+        If already bound, returns `(combo_id, combo_profile)` immediately.
+        Otherwise classifies using any existing decomposed materials (corpus job synthesis/observations,
+        craft/voice fingerprints, anatomy artifacts) + book text, and binds via `set_book_combo`.
+        """
+        from nw.studio.combo_taxonomy import classify_combo_from_decomposition, detect_book_combo
+
+        row = self._staging_row(book_id)
+        existing_cid = str(row.get('combo_id') or '').strip()
+        try:
+            existing_cp = json.loads(row.get('combo_profile_json') or '{}')
+        except Exception:
+            existing_cp = {}
+        if existing_cid and isinstance(existing_cp, dict) and existing_cp.get('id') == existing_cid:
+            return existing_cid, existing_cp
+
+        text = self._book_text(row) if self._book_file_path(row).is_file() else ''
+        all_obs: list[dict] = []
+        synthesis: dict = {}
+        extracted_batches: list[dict] = []
+        extra_bits: list[str] = []
+        with self.connect() as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if 'corpus_jobs' in tables:
+                jrow = conn.execute(
+                    'SELECT state_json FROM corpus_jobs WHERE book_id=? ORDER BY updated_at DESC LIMIT 1',
+                    (book_id,),
+                ).fetchone()
+                if jrow and jrow['state_json']:
+                    try:
+                        jst = json.loads(jrow['state_json'])
+                        if isinstance(jst.get('synthesis'), dict):
+                            synthesis = jst['synthesis']
+                        if isinstance(jst.get('extracted'), list):
+                            extracted_batches = jst['extracted']
+                            for rec in extracted_batches:
+                                if isinstance(rec, dict) and isinstance(rec.get('observations'), list):
+                                    all_obs.extend(o for o in rec['observations'] if isinstance(o, dict))
+                    except Exception:
+                        pass
+            if 'craft_fingerprints' in tables:
+                for fr in conn.execute('SELECT title, body_json FROM craft_fingerprints WHERE book_id=?', (book_id,)).fetchall():
+                    extra_bits.append(f"{fr['title']} {str(fr['body_json'] or '')[:600]}")
+            if 'voice_fingerprints' in tables:
+                for vr in conn.execute('SELECT title, body_json FROM voice_fingerprints WHERE book_id=?', (book_id,)).fetchall():
+                    extra_bits.append(f"{vr['title']} {str(vr['body_json'] or '')[:400]}")
+            if 'book_deconstruct_artifacts' in tables:
+                ar = conn.execute('SELECT emotion_modules_json FROM book_deconstruct_artifacts WHERE book_id=?', (book_id,)).fetchone()
+                if ar and ar['emotion_modules_json']:
+                    extra_bits.append(str(ar['emotion_modules_json'])[:800])
+
+        if all_obs or synthesis:
+            cls = classify_combo_from_decomposition(
+                title=str(row.get('title') or ''),
+                content=f"{text[:40000]}\n{' '.join(extra_bits)}",
+                all_obs=all_obs,
+                synthesis=synthesis,
+                extracted_batches=extracted_batches,
+            )
+            spec = cls['combo_profile']
+        else:
+            det = detect_book_combo(
+                str(row.get('title') or ''),
+                text,
+                decomposed_text='\n'.join(extra_bits),
+            )
+            spec = det['combo_profile']
+
+        bound = self.set_book_combo(book_id, spec)
+        profile = bound['combo_profile']
+        return profile['id'], profile

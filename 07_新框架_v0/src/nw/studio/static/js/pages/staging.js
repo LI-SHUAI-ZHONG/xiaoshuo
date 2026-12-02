@@ -684,6 +684,8 @@ export async function render(ctx){
       const pct=Math.round(Number(job?.progress||0)*100);
       const decompSecs=detailData.decomp_sections||(detailData.sections||[]).filter(s=>s.warehouse!=='knowledge');
       const decompTotal=detailData.decomp_total_items??decompSecs.reduce((acc,s)=>acc+(s.count||0),0);
+      const inferredInfo=detailData.inferred_combo||null;
+      const comboReason=inferredInfo?.reason||(detailData.book.detected_types||[]).find(d=>d&&d.basis)?.basis||'';
       donePop.innerHTML=`
         <div class="decomp-pop-head">
           <button type="button" class="ghost" style="padding:2px 8px;font-size:12px" id="backToDoneList">← 拆解仓库</button>
@@ -691,6 +693,14 @@ export async function render(ctx){
           <a class="ghost" style="padding:2px 6px;font-size:11px;flex-shrink:0" href="#/staging/${enc(detailBookId)}?view=${isRun?'jobs':'materials'}">高级页</a>
         </div>
         <div class="decomp-pop-body">
+          <div class="wh-detail-card" style="margin-bottom:10px">
+            <div class="row spread wrap" style="gap:6px">
+              <strong>拆解精准匹配组合</strong>
+              <button type="button" class="secondary" style="padding:2px 8px;font-size:11px" id="editDoneBookCombo">改组合</button>
+            </div>
+            <div style="margin-top:6px">${comboBadgeHtml(detailData.book)}</div>
+            ${comboReason?`<p class="muted" style="font-size:11px;margin:6px 0 0">判定依据：${esc(comboReason)}</p>`:''}
+          </div>
           ${job?`<div class="wh-detail-card" style="margin-bottom:10px">
             <div class="row spread wrap">
               <strong>${esc(modeText)} · ${esc(jobLabels[job.status]||(job.status==='completed'?'已完成':job.status))}</strong>
@@ -717,6 +727,10 @@ export async function render(ctx){
           </span>
         </div>`;
       $('#backToDoneList',donePop).onclick=()=>{detailBookId='';detailData=null;detailSectionKey='';renderDonePopover();};
+      $('#editDoneBookCombo',donePop)?.addEventListener('click',()=>openBookComboModal(detailData.book,async()=>{
+        await refresh();
+        if(detailBookId)await openBookBreakdown(detailBookId);
+      }));
       $('#pushSingleDecompBtn',donePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
         await pushStagingWarehouse('decomp',detailBookId);
         detailBookId='';detailData=null;detailSectionKey='';
@@ -784,9 +798,11 @@ export async function render(ctx){
                 <span class="tag amber" style="font-size:10px;padding:1px 6px">待推送 · ${esc(covText)}</span>
               </div>
               <div class="wh-book-meta">
+                ${comboBadgeHtml(b,{compact:true})}
+              </div>
+              <div class="wh-book-meta">
                 <span>${number(b.words)} 字</span>
                 ${b.decomp_method_count?`<span>· 方法 ${b.decomp_method_count} 条</span>`:''}
-                ${(b.confirmed_types||[]).length?`<span>· 已绑类型 ${b.confirmed_types.length} 项</span>`:''}
               </div>
             </button>`;
           }).join('')}`:''}
@@ -872,11 +888,12 @@ export async function render(ctx){
         </div>
         <div class="decomp-pop-body">
           <div class="wh-detail-card" style="margin-bottom:10px">
-            <div class="row spread wrap">
-              <strong>知识库提取资料</strong>
-              <span class="tag green">${(kbData.book.confirmed_types||[]).length} 个类型已绑</span>
+            <div class="row spread wrap" style="gap:6px">
+              <strong>知识库提取资料 · 精准流派绑定</strong>
+              <button type="button" class="secondary" style="padding:2px 8px;font-size:11px" id="editKbBookCombo">改组合</button>
             </div>
-            <p style="font-size:11px;margin:4px 0 0">与「拆解仓库」独立储存：此处收纳类型概念知识、黄金三章/副本情绪模块及三检匿名实文范例，并同步至类型知识库。</p>
+            <div style="margin-top:6px">${comboBadgeHtml(kbData.book)}</div>
+            <p style="font-size:11px;margin:6px 0 0">与「拆解仓库」独立储存：此处收纳本流派组合专属概念知识、黄金三章/副本情绪模块及三检匿名实文范例，严格按精准组合隔离入库。</p>
           </div>
           <div class="wh-cat-list">
             ${kbSecs.map(s=>`
@@ -895,6 +912,10 @@ export async function render(ctx){
           </span>
         </div>`;
       $('#backToKbList',knowledgePop).onclick=()=>{kbBookId='';kbData=null;kbSectionKey='';renderKnowledgePopover();};
+      $('#editKbBookCombo',knowledgePop)?.addEventListener('click',()=>openBookComboModal(kbData.book,async()=>{
+        await refresh();
+        if(kbBookId)await openKnowledgeBreakdown(kbBookId);
+      }));
       $('#pushSingleKbBtn',knowledgePop)?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
         await pushStagingWarehouse('knowledge',kbBookId);
         kbBookId='';kbData=null;kbSectionKey='';
@@ -930,9 +951,11 @@ export async function render(ctx){
                 <span class="tag amber" style="font-size:10px;padding:1px 6px">待推送</span>
               </div>
               <div class="wh-book-meta">
+                ${comboBadgeHtml(b,{compact:true})}
+              </div>
+              <div class="wh-book-meta">
                 <span>${number(b.words)} 字</span>
                 ${b.knowledge_excerpt_count?`<span>· 实文 ${b.knowledge_excerpt_count} 段</span>`:''}
-                ${(b.confirmed_types||[]).length?`<span>· 类型 ${b.confirmed_types.length} 项</span>`:''}
               </div>
             </button>
           `).join('')}`:`<div class="empty-state" style="padding:28px 14px">
@@ -1005,7 +1028,7 @@ export async function render(ctx){
     };
     await api.post(`/staging/${enc(target.id)}/corpus/jobs`,req);
     selectedBookId=target.id;
-    const autoTypeHint=(target.confirmed_types||[]).length?'':'，拆解后自动分析归类';
+    const autoTypeHint=target.combo_id?'':'，拆解完成后将依据拆解资料精准匹配频道、主/子类型与流派组合';
     toast(`已在后台启动《${target.title}》${fastMode?'快速精拆（12章）':'全书通拆'}${autoTypeHint}（切换其他板块不会中断）`);
     if(ctx.alive()){
       await refresh();

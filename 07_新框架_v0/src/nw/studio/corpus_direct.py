@@ -954,6 +954,7 @@ def _synthesize_messages(
     domain_signals: dict[str, list[dict[str, Any]]] | None = None,
     obs_items: list[tuple[str, dict[str, Any]]] | None = None,
     batch_summaries: list[str] | None = None,
+    combo_profile: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     from nw.cast_specs import CAST_BASES
     from nw.plot_pacing_specs import PLOT_BASES
@@ -1021,22 +1022,25 @@ def _synthesize_messages(
         '    "role_archetypes": ["该类型常见角色功能位与关系原型模糊概念（<=120字）"],\n'
         '    "anti_drift_cues": ["防止模型写偏的类型概念红线提示（<=120字）"]\n'
         '  },\n'
-        '  "inferred_genres": {\n'
-        '    "main_types": ["从 available_main_genres 中选出本书真正包含的 1–3 个主类型 ID（如 GENRE_XIANXIA）"],\n'
-        '    "sub_types": ["仅从所选主类型下属的 candidate_subgenres 中选出确有正文铁证支撑的 0–4 个子类型 ID（绝不跨主类乱贴）"],\n'
-        '    "reason": "一句话说明依据全书核心设定与剧情结构判定上述主/子类型的理由（<=100字）"\n'
+        '  "inferred_combo": {\n'
+        '    "channel": "male 或 female（男频与女频写法完全隔离，必须先根据拆解出的受众爽点、主角定位与情感/成长主轴准确判定唯一频道）",\n'
+        '    "main_type": "从 combo_taxonomy.atomic_types 中选 1 个核心主类型 ID（如 AT_XIANXIA / AT_XUANHUAN / AT_YANQING / AT_GUDAI）",\n'
+        '    "sub_types": ["从 combo_taxonomy.atomic_types 中选 0~2 个与主类型兼容的纯原子子类型 ID（如 AT_GUDIAN_XX / AT_YISHI / AT_CHUANYUE / AT_DUSHI；严禁自造混合词、严禁冲突时代混搭）"],\n'
+        '    "tropes": ["从 combo_taxonomy.fixed_tropes 的 42 个固定标准流派中选 2~3 个最贴合主角核心行为/处境的流派 ID（如 TR_FANREN, TR_NIXI, TR_SHENGJI；严禁自造流派名）"],\n'
+        '    "reason": "结合本次拆解出的世界规则、主角驱动、剧情节奏与人物群像说明判定依据（<=120字）"\n'
         '  }'
     )
     voice_fp_schema = (',\n' + ',\n'.join(fp_schemas) + '\n') if fp_schemas else '\n'
     system = (
-        '你是小说工作流方法总编。请将以下带有原作依据的章节观察，合并提炼为可直接接入下游六步写作的【高质量可复用创作方法】、【副本/情绪节奏模块】与【类型概念知识提示词】。\n'
-        '只返回一个合法 JSON 对象：{"book_overview": {...}, "methods": [...], "arc_modules": [...], "genre_concepts": {...}}\n'
+        '你是小说工作流方法总编。请将以下带有原作依据的章节观察，合并提炼为可直接接入下游六步写作的【高质量可复用创作方法】、【副本/情绪节奏模块】、【类型概念知识提示词】与【五层精准类型与流派组合判定】。\n'
+        '只返回一个合法 JSON 对象：{"book_overview": {...}, "methods": [...], "arc_modules": [...], "genre_concepts": {...}, "inferred_combo": {...}}\n'
         '硬规则：\n'
         '1. 按样本信息量充分提炼不重复的方法（中短样本 4–12 条，长篇/多批次样本 12–24 条），尽量全面覆盖六步工作流（书纲 main_plot / 卡片 world_rules,character_arc,relationships / 卷纲与副本节奏 volume_outline / 章卡 hook,chapter_outline,foreshadow,information / 正文 narration,expression,anchors,pacing / 审稿更新 method_binding,state_change）。\n'
         '2. 【通用 vs 题材双层标注】：每条方法标明 "scope"——跨题材通用的剧情/副本/节奏/博弈/预期/心理/对白方法填 "universal"；强依赖特定题材设定的世界规则或体系方法填 "genre_specific"。\n'
         '3. 严禁把原作私有原创人名、虚构地名、专有功法/宝物名、具体情节写进方法或概念提示；全部转化为新小说可执行的通用写法或模糊概念提示词！公域历史/神话题材可写入 genre_concepts.public_canon_reusables。\n'
         '4. 每条方法必须通过 obs_ids 引用至少 1 条输入观察编号；若跨轨融合了多项观察，允许引用同一或最相关轨道的 obs_id。\n'
         '5. 方法的 applicability、non_applicability、operation、output_desc、acceptance_check 必须具体可操作。\n'
+        '6. 【五层精准分类判定】：必须依据本次实际拆解出的世界规则、主角行为处境、人物关系与节奏模式，严格从 combo_taxonomy 给出的频道、纯原子类型与 42 个固定标准流派中精准匹配 inferred_combo，绝不允许自造类型名或流派名！\n'
         '返回格式：\n'
         '{\n'
         '  "book_overview": {\n'
@@ -1065,23 +1069,23 @@ def _synthesize_messages(
         '    {"name": "脱剧情副本/情绪节奏模块名（<=28字）", "reader_want": "读者想看什么", "emotion_chain": "蓄压→布局→爆发→旁人重评→余韵", "dramatic_unit": "核心戏剧/副本闭环结构", "failure_conditions": "在什么条件下会失效"}\n'
         '  ]' + voice_fp_schema + '}'
     )
+    from nw.studio.combo_taxonomy import combo_taxonomy_prompt_brief
     user: dict[str, Any] = {
         'confirmed_types': confirmed_types,
         'source_extent': extent_status,
         'tracks_allowed_tasks': {t: TARGETED_TRACKS[t]['allowed_tasks'] for t in tracks if t in TARGETED_TRACKS},
         'observations': indexed,
+        'combo_taxonomy': combo_taxonomy_prompt_brief(),
     }
-    if not confirmed_types:
-        from nw.studio.catalog import type_map as _catalog_type_map
-        _tmap = _catalog_type_map()
-        user['available_main_genres'] = [
-            f"{tid}:{info['name']}" for tid, info in _tmap.items() if tid.startswith('GENRE_')
-        ]
-        user['candidate_subgenres'] = [
-            f"{tid}:{info['name']}({info.get('parent_id', '')})"
-            for tid, info in _tmap.items()
-            if tid.startswith('SUB_')
-        ][:80]
+    if isinstance(combo_profile, dict) and combo_profile.get('id'):
+        user['confirmed_combo'] = {
+            'id': combo_profile['id'],
+            'label': combo_profile.get('label', ''),
+            'channel': combo_profile.get('channel', ''),
+            'main_type': combo_profile.get('main_type', ''),
+            'sub_types': combo_profile.get('sub_types', []),
+            'tropes': combo_profile.get('tropes', []),
+        }
     if batch_summaries:
         user['full_book_stage_summaries'] = [s[:200] for s in _even_sample([s for s in batch_summaries if s], 32)]
     dsig = domain_signals or {}
@@ -1161,10 +1165,111 @@ def _validate_synthesis(raw: dict[str, Any], obs_count: int) -> dict[str, Any]:
     result: dict[str, Any] = {'book_overview': overview, 'methods': methods}
     if arc_mods:
         result['arc_modules'] = arc_mods
-    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint', 'genre_concepts', 'genre_concepts_by_type', 'inferred_genres'):
+    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint', 'genre_concepts', 'genre_concepts_by_type', 'inferred_combo', 'inferred_genres'):
         if isinstance(raw.get(fp_key), dict):
             result[fp_key] = raw[fp_key]
     return result
+
+
+def _finalize_book_combo_from_decomposition(
+    service: Any,
+    book_id: str,
+    content: str,
+    all_obs: list[dict[str, Any]],
+    synthesis: dict[str, Any],
+    existing_confirmed_types: list[str],
+    *,
+    extracted_batches: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+) -> tuple[str, dict[str, Any], list[str], dict[str, Any]]:
+    """Precision 5-layer fixed combo classification grounded in the book's ACTUAL decomposed materials!
+    - If the author already pre-bound a `combo_id` on `staging_books`, preserves it while still recording the
+      decomposed suggestion for audit.
+    - Otherwise classifies `(channel, main_type, sub_types, tropes)` from decomposed observations, fingerprints,
+      arc modules, synthesis `inferred_combo`, and book text, persists it to `combo_profiles` + `staging_books`,
+      and aligns legacy `confirmed_types_json` strictly with main `GENRE_*` tags (unioning existing tags to
+      preserve signed method provenance).
+    """
+    from nw.studio.combo_taxonomy import (
+        classify_combo_from_decomposition,
+        ensure_combo_tables,
+        upsert_combo_profile,
+    )
+
+    row = service._staging_row(book_id)
+    title = str(row.get('title') or '')
+    existing_combo_id = str(row.get('combo_id') or '').strip()
+    existing_combo_profile: dict[str, Any] = {}
+    try:
+        raw_cp = json.loads(row.get('combo_profile_json') or '{}')
+        if isinstance(raw_cp, dict) and raw_cp.get('id'):
+            existing_combo_profile = raw_cp
+    except Exception:
+        existing_combo_profile = {}
+
+    classified = classify_combo_from_decomposition(
+        title=title,
+        content=content,
+        all_obs=all_obs,
+        synthesis=synthesis,
+        extracted_batches=extracted_batches,
+    )
+
+    if existing_combo_id and existing_combo_profile:
+        leg = list(existing_combo_profile.get('legacy_type_ids') or ())
+        final_types = canonical_types(list(dict.fromkeys([*(existing_confirmed_types or ()), *leg])))
+        if not final_types:
+            final_types = ['GENRE_XUANHUAN']
+        inferred_meta = {
+            **classified,
+            'applied': False,
+            'locked_by_user': True,
+            'active_combo_id': existing_combo_id,
+            'active_combo_label': existing_combo_profile.get('label', ''),
+        }
+        return existing_combo_id, existing_combo_profile, final_types, inferred_meta
+
+    with service.connect() as conn:
+        ensure_combo_tables(conn)
+        saved_profile = upsert_combo_profile(conn, classified['combo_profile'])
+        leg_ids = list(saved_profile.get('legacy_type_ids') or ())
+        # Never shrink existing confirmed_types (preserves signed production_method_versions provenance)
+        final_types = canonical_types(list(dict.fromkeys([*(existing_confirmed_types or ()), *leg_ids])))
+        if not final_types:
+            final_types = ['GENRE_XUANHUAN']
+        det_meta = [{
+            'id': saved_profile['id'],
+            'name': saved_profile['label'],
+            'level': 'combo',
+            'channel': saved_profile['channel'],
+            'main_type': saved_profile['main_type'],
+            'sub_types': saved_profile['sub_types'],
+            'tropes': saved_profile['tropes'],
+            'method': classified['source'],
+            'confidence': classified['confidence'],
+            'basis': classified['reason'],
+        }]
+        conn.execute(
+            '''UPDATE staging_books
+               SET combo_id=?, combo_profile_json=?, confirmed_types_json=?, detected_types_json=?, updated_at=?
+               WHERE id=?''',
+            (
+                saved_profile['id'],
+                encode(saved_profile),
+                encode(final_types),
+                encode(det_meta),
+                timestamp(),
+                book_id,
+            ),
+        )
+    inferred_meta = {
+        **classified,
+        'combo_profile': saved_profile,
+        'applied': True,
+        'locked_by_user': False,
+        'active_combo_id': saved_profile['id'],
+        'active_combo_label': saved_profile['label'],
+    }
+    return saved_profile['id'], saved_profile, final_types, inferred_meta
 
 
 def _finalize_book_genres_from_decomposition(
@@ -1175,81 +1280,11 @@ def _finalize_book_genres_from_decomposition(
     synthesis: dict[str, Any],
     existing_confirmed_types: list[str],
 ) -> list[str]:
-    """Automatically analyze & persist precise Main->Subgenre tags after decomposition when user didn't pre-select."""
-    if existing_confirmed_types:
-        return list(existing_confirmed_types)
-
-    from nw.studio.catalog import type_map as _catalog_type_map
-    from nw.studio.genre_router import detect_book_genres
-
-    tmap = _catalog_type_map()
-    row = service._staging_row(book_id)
-    title = str(row.get('title') or '')
-
-    # Combine full-book content with chapter observation summaries for richest genre signal
-    obs_snippets = ' '.join(
-        f"{o.get('title', '')} {o.get('what_happened', '')} {o.get('reusable_pattern', '')}"
-        for o in all_obs[:60]
-        if isinstance(o, dict)
+    """Compatibility wrapper: classifies exact 5-layer combo & returns legacy confirmed_types."""
+    _cid, _cp, final_types, _meta = _finalize_book_combo_from_decomposition(
+        service, book_id, content, all_obs, synthesis, existing_confirmed_types,
     )
-    with service.connect() as conn:
-        det = detect_book_genres(conn, title=title, text=f"{content[:60000]}\n{obs_snippets}", max_main=3, max_sub=5)
-
-    det_mains = [m['id'] for m in (det.get('main_types') or ()) if m.get('id') in tmap and str(m['id']).startswith('GENRE_')]
-    det_subs = [s['id'] for s in (det.get('sub_types') or ()) if s.get('id') in tmap and str(s['id']).startswith('SUB_')]
-
-    # Fuse LLM synthesis `inferred_genres` (strictly validated Main -> parent-scoped Subgenre!)
-    llm_ig = synthesis.get('inferred_genres') if isinstance(synthesis.get('inferred_genres'), dict) else {}
-    llm_mains = [
-        str(t).strip()
-        for t in (llm_ig.get('main_types') or ())
-        if str(t).strip() in tmap and str(t).strip().startswith('GENRE_')
-    ]
-    llm_subs = [
-        str(t).strip()
-        for t in (llm_ig.get('sub_types') or ())
-        if str(t).strip() in tmap and str(t).strip().startswith('SUB_')
-    ]
-
-    # Prefer LLM-analyzed main genres (when present & valid), enriched by deterministic full-book main genres (cap 3)
-    final_mains: list[str] = []
-    for gid in [*llm_mains, *det_mains]:
-        if gid not in final_mains:
-            final_mains.append(gid)
-        if len(final_mains) >= 3:
-            break
-    if not final_mains:
-        final_mains = ['GENRE_XUANHUAN']
-
-    # Strictly enforce Main -> Subgenre parent ownership (NO orphan/cross-genre subgenres!)
-    main_set = set(final_mains)
-    final_subs: list[str] = []
-    for sid in [*llm_subs, *det_subs]:
-        parent = str((tmap.get(sid) or {}).get('parent_id') or '')
-        if parent in main_set and sid not in final_subs:
-            final_subs.append(sid)
-        if len(final_subs) >= 5:
-            break
-
-    final_ids = canonical_types([*final_mains, *final_subs])[:8]
-    reason = str(llm_ig.get('reason') or '拆解全书正文与章节观察综合自动判定').strip()[:140]
-    det_meta = [
-        {
-            'id': tid,
-            'name': (tmap.get(tid) or {}).get('name', tid),
-            'level': 'main' if tid.startswith('GENRE_') else 'sub',
-            'parent_id': (tmap.get(tid) or {}).get('parent_id'),
-            'method': 'decomposition_auto_inferred',
-            'basis': reason,
-        }
-        for tid in final_ids
-    ]
-    with service.connect() as conn:
-        conn.execute(
-            'UPDATE staging_books SET confirmed_types_json=?, detected_types_json=?, updated_at=? WHERE id=?',
-            (encode(final_ids), encode(det_meta), timestamp(), book_id),
-        )
-    return final_ids
+    return final_types
 
 
 def _task_contract_wiring(task: str, track_id: str, extent_status: str) -> dict[str, Any]:
@@ -1884,6 +1919,15 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
         def _val_synth(raw: dict) -> dict:
             return _validate_synthesis(raw, len(all_obs))
 
+        _existing_cp: dict[str, Any] | None = None
+        try:
+            _brow = service._staging_row(job['book_id'])
+            _raw_cp = json.loads(_brow.get('combo_profile_json') or '{}')
+            if isinstance(_raw_cp, dict) and _raw_cp.get('id'):
+                _existing_cp = _raw_cp
+        except Exception:
+            _existing_cp = None
+
         synthesis, _ = model_call(
             service, job['id'], config, provider,
             key='targeted_synthesize:0', phase='synthesize',
@@ -1892,6 +1936,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                 voice_signals=voice_signals, domain_signals=domain_signals,
                 obs_items=master_obs_items,
                 batch_summaries=batch_summaries or None,
+                combo_profile=_existing_cp,
             ),
             validator=_val_synth,
             auto_retry_transient=True,
@@ -1935,16 +1980,21 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                 (timestamp(), job['book_id']),
             )
 
-    # Phase 2.5: If the user didn't pre-select genres before decomposition, automatically analyze & persist
-    # exact Main -> Subgenre tags from full-book content + chapter observations + LLM synthesis BEFORE routing!
-    confirmed_types = _finalize_book_genres_from_decomposition(
+    # Phase 2.5: Precision 5-layer fixed combo classification grounded in the book's ACTUAL decomposed materials!
+    # Must execute BEFORE Phase 3 so every produced method, fingerprint, excerpt, concept, technique, atlas,
+    # attitude, and expression card inherits & binds strictly onto the exact `book_combo_id`!
+    book_combo_id, book_combo_profile, confirmed_types, inferred_combo_meta = _finalize_book_combo_from_decomposition(
         service,
         job['book_id'],
         content,
         all_obs,
         state.get('synthesis') or {},
         confirmed_types,
+        extracted_batches=state.get('extracted') or (),
     )
+    state['book_combo_id'] = book_combo_id
+    state['book_combo_profile'] = book_combo_profile
+    state['inferred_combo'] = inferred_combo_meta
 
     # Phase 3: Deterministically compile v5 structure + verify/publish/auto-approve methods
     doc, candidates, coverage = build_v5_structure_and_methods(
@@ -2284,10 +2334,10 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
             except Exception:
                 pass
 
-            all_routed_types: list[str] = list(confirmed_types)
-            if confirmed_types:
+            all_routed_types: list[str] = [t for t in confirmed_types if str(t).startswith('GENRE_')]
+            if confirmed_types or book_combo_id:
                 try:
-                    from nw.studio.type_concepts import extract_concepts_rule_based, merge_partitioned_concepts
+                    from nw.studio.type_concepts import extract_concepts_rule_based, merge_partitioned_concepts, save_type_concepts
                     synth_dict = state.get('synthesis') if isinstance(state.get('synthesis'), dict) else {}
                     llm_gc = synth_dict.get('genre_concepts') if isinstance(synth_dict.get('genre_concepts'), dict) else {}
                     llm_gc_by_type = synth_dict.get('genre_concepts_by_type') if isinstance(synth_dict.get('genre_concepts_by_type'), dict) else None
@@ -2300,19 +2350,30 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         k: list(dict.fromkeys([*(llm_gc.get(k) or ()), *(rule_gc.get(k) or ())]))[:20]
                         for k in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues')
                     }
-                    partitioned = partition_concepts_by_genre(
-                        combined_gc, confirmed_types, conn=conn, explicit_by_type=llm_gc_by_type,
-                    )
-                    saved_gc = merge_partitioned_concepts(
-                        conn, partitioned_by_type=partitioned, book_id=job['book_id'],
-                    )
-                    for tid_c, cmap in partitioned.items():
-                        cnt_c = sum(len(v) for v in cmap.values())
-                        if cnt_c:
-                            routed_breakdown.setdefault(tid_c, {'techniques': 0, 'atlas': 0, 'attitudes': 0, 'expressions': 0, 'concepts': 0})
-                            routed_breakdown[tid_c]['concepts'] += cnt_c
-                            if tid_c not in all_routed_types:
-                                all_routed_types.append(tid_c)
+                    saved_gc: list[dict[str, Any]] = []
+                    # 1) Save combo-scoped fuzzy concept knowledge directly onto exact `book_combo_id`!
+                    if book_combo_id and any(combined_gc.values()):
+                        saved_combo_gc = save_type_concepts(
+                            conn, book_combo_id, combined_gc, source_book_id=job['book_id'], merge=True,
+                        )
+                        saved_gc.append(saved_combo_gc)
+                    # 2) Also mirror to main atomic legacy `GENRE_*` (never polluting SUB_*)
+                    main_only_types = [t for t in confirmed_types if str(t).startswith('GENRE_')]
+                    if main_only_types:
+                        partitioned = partition_concepts_by_genre(
+                            combined_gc, main_only_types, conn=conn, explicit_by_type=llm_gc_by_type,
+                        )
+                        partitioned = {k: v for k, v in partitioned.items() if str(k).startswith('GENRE_')}
+                        saved_gc.extend(merge_partitioned_concepts(
+                            conn, partitioned_by_type=partitioned, book_id=job['book_id'],
+                        ))
+                        for tid_c, cmap in partitioned.items():
+                            cnt_c = sum(len(v) for v in cmap.values())
+                            if cnt_c:
+                                routed_breakdown.setdefault(tid_c, {'techniques': 0, 'atlas': 0, 'attitudes': 0, 'expressions': 0, 'concepts': 0})
+                                routed_breakdown[tid_c]['concepts'] += cnt_c
+                                if tid_c not in all_routed_types:
+                                    all_routed_types.append(tid_c)
                     if saved_gc:
                         state['published_type_concepts'] = [{'type_id': c['type_id'], 'version': c['version']} for c in saved_gc]
                         conn.execute(
@@ -2327,7 +2388,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
             max_att_cap = min(200, max(16, covered_chapters // 2 + 16))
             max_expr_cap = min(200, max(16, covered_chapters // 2 + 16))
 
-            # Publish 4D-routed technique cards (`craft_technique_cards`) with dual-tier Universal vs Genre-Specific routing!
+            # Publish 4D-routed technique cards (`craft_technique_cards`) — EVERY card strictly carries `combo_id=book_combo_id`!
             if all_obs:
                 try:
                     from nw.studio.corpus_audit import MICRO_CRAFT_MAP, upsert_craft_technique_card
@@ -2348,8 +2409,6 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         q_txt = ''
                         if obs.get('quotes') and isinstance(obs['quotes'][0], dict):
                             q_txt = str(obs['quotes'][0].get('quote') or '')[:220]
-                        # Scope classification checks desensitized craft text (NOT raw novel quote!) so source jargon
-                        # in the original quote never blocks a genuinely universal craft pattern from being cross-genre!
                         craft_only_txt = f"{t_title} {obs.get('reusable_pattern', '')} {obs.get('function_effect', '')} {obs.get('boundary', '')}"
                         c_scope, routed_tags = classify_craft_scope(
                             craft_only_txt,
@@ -2380,6 +2439,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                             example_quote=q_txt,
                             source_kind='targeted_decomp',
                             source_id=f"{job['book_id']}:v{version}:o{idx}",
+                            combo_id=book_combo_id,
                             ts=now,
                         )
                         _tally(final_gtags, 'techniques')
@@ -2393,7 +2453,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         )
                 except Exception:
                     pass
-            # Persist harvested genre-specific Character Atlas, Attitude Expressions, and Expression Craft Contrasts (precisely routed!)
+            # Persist harvested combo-isolated Character Atlas, Attitude Expressions, and Expression Craft Contrasts!
             try:
                 from nw.studio.character_atlas import upsert_atlas_entry, upsert_attitude_card
                 from nw.studio.expression_craft import upsert_expression_craft_card
@@ -2416,6 +2476,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         upsert_atlas_entry(conn, {
                             **ae,
                             'genre_tags': routed_ae or confirmed_types,
+                            'combo_id': book_combo_id,
                             'source_kind': 'targeted_decomp',
                         })
                         _tally(routed_ae or confirmed_types, 'atlas')
@@ -2432,6 +2493,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                         upsert_attitude_card(conn, {
                             **att,
                             'genre_tags': routed_att or confirmed_types,
+                            'combo_id': book_combo_id,
                             'source_kind': 'targeted_decomp',
                         })
                         _tally(routed_att or confirmed_types, 'attitudes')
@@ -2457,6 +2519,7 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                             genre_tags=routed_ec or confirmed_types,
                             source_kind='targeted_decomp',
                             source_id=f"{job['book_id']}:v{version}:e{pub_expr + 1}",
+                            combo_id=book_combo_id,
                             priority=75,
                         )
                         _tally(routed_ec or confirmed_types, 'expressions')
@@ -2472,10 +2535,11 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                     )
             except Exception:
                 pass
-        # Automatically bind plot-free distilled insights onto each routed genre option in `type_kb`!
-        if all_routed_types and hasattr(service, 'sync_corpus_to_type_kb'):
+        # Automatically bind plot-free distilled insights onto main atomic `GENRE_*` in `type_kb` (NEVER SUB_*)!
+        main_sync_types = [t for t in all_routed_types if str(t).startswith('GENRE_')]
+        if main_sync_types and hasattr(service, 'sync_corpus_to_type_kb'):
             try:
-                synced_types = service.sync_corpus_to_type_kb(all_routed_types)
+                synced_types = service.sync_corpus_to_type_kb(main_sync_types)
                 if synced_types:
                     state['synced_type_kb'] = synced_types
                     with service.connect() as conn2:

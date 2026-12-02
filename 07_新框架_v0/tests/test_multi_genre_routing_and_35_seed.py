@@ -314,7 +314,7 @@ def test_decompose_without_preselected_types_auto_infers_and_routes_genres(tmp_p
     book = lib.import_book({'title': '凡骨问道', 'filename': 'fangu.txt', 'text': sample_text}, queue_for_decomposition=True)
     assert book['confirmed_types'] == []
 
-    saw_available_genres = {'seen': False}
+    saw_combo_taxonomy = {'seen': False}
 
     class AutoGenreProvider:
         name = 'fake'
@@ -337,8 +337,8 @@ def test_decompose_without_preselected_types_auto_infers_and_routes_genres(tmp_p
                         'quotes': ['戒律堂执事冷眼瞥了他一眼：“筑基无望的伪灵根散修，连宗门大比的门槛都摸不到，乖乖去照看灵药田吧。”'],
                     }],
                 }, ensure_ascii=False), 'complete', {'total_tokens': 100}, f'ag-{self.n}', {})
-            if 'available_main_genres' in payload:
-                saw_available_genres['seen'] = True
+            if 'combo_taxonomy' in payload:
+                saw_combo_taxonomy['seen'] = True
             return GenResult(json.dumps({
                 'book_overview': {
                     'central_question': '伪灵根散修如何逆天筑基',
@@ -348,11 +348,14 @@ def test_decompose_without_preselected_types_auto_infers_and_routes_genres(tmp_p
                     'structure': '压抑起势',
                 },
                 'methods': [],
-                'inferred_genres': {
-                    'main_types': ['GENRE_XIANXIA'],
-                    # Include 1 valid child (SUB_XIANXIA_01 凡人流) + 1 cross-parent subgenre (SUB_DUSHI_01) to prove firewall!
-                    'sub_types': ['SUB_XIANXIA_01', 'SUB_DUSHI_01'],
-                    'reason': '全书围绕灵根筑基、宗门坊市与凡人隐忍发育展开，典型仙侠凡人流。',
+                'inferred_combo': {
+                    'channel': 'male',
+                    'main_type': 'AT_XIANXIA',
+                    # Include 1 valid compatible sub-type (AT_GUDIAN_XX) + 1 conflicting/cross-era sub-type (AT_DUSHI) to prove firewall!
+                    'sub_types': ['AT_GUDIAN_XX', 'AT_DUSHI'],
+                    # Include 2 valid fixed tropes + 1 cross-channel female trope (TR_DANVZHU) + 1 made-up trope to prove firewall!
+                    'tropes': ['TR_FANREN', 'TR_NIXI', 'TR_DANVZHU', '万人迷瞎起名'],
+                    'reason': '全书围绕灵根筑基、宗门坊市与凡人隐忍发育展开，典型男频仙侠凡人逆袭流。',
                 },
                 'genre_concepts': {
                     'item_mechanics': ['下品灵石与坊市残缺丹方：修仙底层散修换取修为资源的核心媒介。'],
@@ -375,19 +378,26 @@ def test_decompose_without_preselected_types_auto_infers_and_routes_genres(tmp_p
             break
         time.sleep(0.05)
     assert done and done['status'] == 'completed', done
-    assert saw_available_genres['seen'] is True
+    assert saw_combo_taxonomy['seen'] is True
 
-    # Verify finalized tags were automatically inferred & persisted (with cross-parent SUB_DUSHI_01 blocked!)
+    # Verify finalized 5-layer combo was automatically inferred & persisted (with incompatible sub_type & cross-channel/fake tropes blocked!)
     refreshed = lib.get_staging(book['id'], include_text=False)
+    assert refreshed['combo_id'].startswith('cm_')
+    cp = refreshed['combo_profile']
+    assert cp['channel'] == 'male'
+    assert cp['main_type'] == 'AT_XIANXIA'
+    assert 'AT_GUDIAN_XX' in cp['sub_types']
+    assert 'AT_DUSHI' not in cp['sub_types']
+    assert {'TR_FANREN', 'TR_NIXI'} <= set(cp['tropes'])
+    assert 'TR_DANVZHU' not in cp['tropes']
     assert 'GENRE_XIANXIA' in refreshed['confirmed_types']
-    assert 'SUB_XIANXIA_01' in refreshed['confirmed_types']
-    assert 'SUB_DUSHI_01' not in refreshed['confirmed_types']
 
-    # Verify extracted 4D technique was automatically routed into GENRE_XIANXIA!
-    techs = lib.corpus_list_techniques(types=['GENRE_XIANXIA'])['techniques']
+    # Verify extracted 4D technique was automatically bound to the exact combo_id!
+    techs = lib.corpus_list_techniques(combo_id=refreshed['combo_id'])['techniques']
     assert any('伪灵根凡人宗门藏拙发育法' in t['title'] for t in techs)
 
     # Also verify one-click extract_book_knowledge works cleanly without pre-selected types on another untagged book
     book2 = lib.import_book({'title': '无预选知识提取', 'filename': 'b2.txt', 'text': sample_text}, queue_for_decomposition=True)
     ex = lib.extract_book_knowledge(book2['id'], {'use_llm': False})
+    assert ex['combo_id'].startswith('cm_')
     assert ex['target_types'] and 'GENRE_XIANXIA' in ex['target_types']

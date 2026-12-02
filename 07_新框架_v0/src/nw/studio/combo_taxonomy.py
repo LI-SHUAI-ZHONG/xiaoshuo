@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from typing import Any
 
@@ -552,6 +553,7 @@ _COMBO_TAGGED_TABLES: tuple[str, ...] = (
     'craft_fingerprints',
     'voice_fingerprints',
     'reverse_issue_clusters',
+    'reverse_gap_reports',
     'book_deconstruct_artifacts',
 )
 
@@ -941,6 +943,36 @@ def get_combo_bound_assets(conn: sqlite3.Connection, combo_id: str, *, include_i
             fingerprints.append({'id': r['id'], 'domain': 'voice', 'title': r['title']})
     fp_total = len(fingerprints)
 
+    concept_knowledge: dict[str, Any] = {
+        'has_concepts': False,
+        'public_canon_reusables': [],
+        'item_mechanics': [],
+        'power_factions': [],
+        'role_archetypes': [],
+        'anti_drift_cues': [],
+        'prompt_summary': '',
+    }
+    concept_count = 0
+    if 'type_concept_knowledge' in tables:
+        crow = conn.execute('SELECT * FROM type_concept_knowledge WHERE type_id=?', (cid,)).fetchone()
+        if crow:
+            pub_c = json.loads(crow['public_canon_json'] or '[]')
+            item_c = json.loads(crow['item_mechanics_json'] or '[]')
+            pow_c = json.loads(crow['power_factions_json'] or '[]')
+            role_c = json.loads(crow['role_archetypes_json'] or '[]')
+            anti_c = json.loads(crow['anti_drift_cues_json'] or '[]')
+            concept_count = len(pub_c) + len(item_c) + len(pow_c) + len(role_c) + len(anti_c)
+            concept_knowledge = {
+                'has_concepts': concept_count > 0,
+                'public_canon_reusables': pub_c if include_items else pub_c[:3],
+                'item_mechanics': item_c if include_items else item_c[:3],
+                'power_factions': pow_c if include_items else pow_c[:3],
+                'role_archetypes': role_c if include_items else role_c[:3],
+                'anti_drift_cues': anti_c if include_items else anti_c[:3],
+                'prompt_summary': str(crow['prompt_summary'] or '') if include_items else str(crow['prompt_summary'] or '')[:240],
+                'version': int(crow['version'] or 1),
+            }
+
     card_total = atlas_total + att_total + expr_total
     total_assets = len(methods) + tech_total + card_total + excerpt_total + fp_total
     counts = {
@@ -953,11 +985,13 @@ def get_combo_bound_assets(conn: sqlite3.Connection, combo_id: str, *, include_i
         'cards': card_total,
         'excerpts': excerpt_total,
         'fingerprints': fp_total,
+        'concepts': concept_count,
     }
+    has_any = (total_assets > 0) or (concept_count > 0)
     return {
         'combo_id': cid,
-        'has_assets': total_assets > 0,
-        'has_exact_materials': total_assets > 0,
+        'has_assets': has_any,
+        'has_exact_materials': has_any,
         'strict_zero_borrowing': True,
         'counts': counts,
         'total_assets': total_assets,
@@ -970,6 +1004,7 @@ def get_combo_bound_assets(conn: sqlite3.Connection, combo_id: str, *, include_i
         'card_count': card_total,
         'excerpt_count': excerpt_total,
         'fingerprint_count': fp_total,
+        'concept_count': concept_count,
         'total_asset_count': total_assets,
         'books': books if include_items else [],
         'methods': methods if include_items else [],
@@ -982,6 +1017,7 @@ def get_combo_bound_assets(conn: sqlite3.Connection, combo_id: str, *, include_i
         'expression_cards': expression_cards,
         'excerpts': excerpts,
         'fingerprints': fingerprints if include_items else [],
+        'concept_knowledge': concept_knowledge,
     }
 
 
@@ -994,17 +1030,26 @@ def _empty_bound_assets(combo_id: str) -> dict[str, Any]:
         'counts': {
             'books': 0, 'methods': 0, 'techniques': 0,
             'atlas': 0, 'attitudes': 0, 'expressions': 0,
-            'cards': 0, 'excerpts': 0, 'fingerprints': 0,
+            'cards': 0, 'excerpts': 0, 'fingerprints': 0, 'concepts': 0,
         },
         'total_assets': 0,
         'book_count': 0, 'method_count': 0, 'technique_count': 0,
         'atlas_count': 0, 'attitude_count': 0, 'expression_count': 0, 'card_count': 0,
-        'excerpt_count': 0, 'fingerprint_count': 0, 'total_asset_count': 0,
+        'excerpt_count': 0, 'fingerprint_count': 0, 'concept_count': 0, 'total_asset_count': 0,
         'books': [], 'methods': [], 'techniques': [],
         'atlas': [], 'atlas_cards': [],
         'attitudes': [], 'attitude_cards': [],
         'expressions': [], 'expression_cards': [],
         'excerpts': [], 'fingerprints': [],
+        'concept_knowledge': {
+            'has_concepts': False,
+            'public_canon_reusables': [],
+            'item_mechanics': [],
+            'power_factions': [],
+            'role_archetypes': [],
+            'anti_drift_cues': [],
+            'prompt_summary': '',
+        },
     }
 
 
@@ -1088,33 +1133,33 @@ _ATOMIC_TYPE_CUES: dict[str, tuple[str, ...]] = {
     'AT_XIANXIA': ('修仙', '仙侠', '凡人', '灵根', '筑基', '金丹', '元婴', '化神', '灵石', '飞升', '道友', '法器', '丹药', '修士', '修真'),
     'AT_QIHUAN': ('奇幻', '魔法', '魅魔', '狐狸精', '妖精', '精灵', '血族', '神明', '异能', '妖怪', '下山', '法术', '魔导师', '恶魔'),
     'AT_WUXIA': ('武侠', '江湖', '大侠', '内力', '轻功', '剑客', '门派', '镖局', '盟主', '秘籍'),
-    'AT_DUSHI': ('都市', '公司', '员工', '手机', '微信', '地铁', '公寓', '酒吧', '豪车', '老板', '办公室', '城市', '医院', '警局'),
-    'AT_YANQING': ('言情', '娇妻', '老公', '总裁', '宠', '心动', '吻', '恋爱', '结婚', '离婚', '联姻', '未婚夫', '驯', '训狗', '万人迷', '上瘾'),
+    'AT_DUSHI': ('都市', '公司', '员工', '手机', '微信', '地铁', '公寓', '酒吧', '豪车', '老板', '办公室', '医院', '警局', '写字楼'),
+    'AT_YANQING': ('言情', '娇妻', '老公', '总裁', '甜宠', '心动', '吻', '恋爱', '结婚', '离婚', '联姻', '未婚夫', '禁欲', '训狗', '上瘾'),
     'AT_GUDAI': ('古代', '上朝', '皇帝', '陛下', '大臣', '京城', '府邸', '侯府', '王爷', '银子', '马车', '圣旨', '朝堂', '丞相', '婢女'),
     'AT_LISHI': ('历史', '大明', '大唐', '大宋', '汉末', '三国', '清朝', '皇上', '太守', '节度使', '科举', '奏折'),
     'AT_ZHANZHENG': ('战争', '大军', '攻城', '粮草', '沙场', '统帅', '敌军', '骑兵', '军营', '出征'),
     'AT_JUNSHI': ('特种兵', '军区', '战区', '连长', '狙击', '演习', '部队'),
-    'AT_KEHUAN': ('科幻', '星舰', '机甲', '人工智能', '光年', '太空', '基因', '联邦', '文明'),
-    'AT_MOSHI': ('末世', '丧尸', '天灾', '极寒', '变异', '安全屋', '庇护所', '基地', '囤货'),
+    'AT_KEHUAN': ('科幻', '星舰', '机甲', '人工智能', '光年', '太空', '基因改造', '星际联邦'),
+    'AT_MOSHI': ('末世', '丧尸', '天灾', '极寒', '变异兽', '安全屋', '庇护所', '囤货'),
     'AT_SAIBO': ('赛博', '义体', '神经接口', '霓虹', '义眼', '仿生人', '公司狗'),
-    'AT_XUANYI': ('悬疑', '命案', '失踪', '线索', '凶手', '嫌疑人', '真相', '推理'),
+    'AT_XUANYI': ('悬疑', '命案', '失踪案', '凶手', '嫌疑人', '刑警', '案发现场', '尸体', '侦破'),
     'AT_TUILI': ('推理', '密室', '侦探', '法医', '尸检', '不在场证明', '作案手法'),
     'AT_LINGYI': ('灵异', '厉鬼', '鬼怪', '阴气', '冥婚', '道士', '符箓', '怪谈', '诡异复苏'),
     'AT_KONGBU': ('恐怖', '惊悚', '血腥', '尖叫', '逃生', '怪物'),
-    'AT_YOUXI': ('网游', '副本', '技能栏', '公会', '玩家', '怪物刷新', '装备掉落'),
+    'AT_YOUXI': ('网游', '全息网游', '技能栏', '公会', '玩家', '怪物刷新', '装备掉落', '经验值', '血条', 'NPC'),
     'AT_DIANJING': ('电竞', '战队', '赛场', '打野', '中单', '职业选手', '冠军赛'),
     'AT_TIYU': ('足球', '篮球', '球场', '教练', 'NBA', '世界杯', '联赛'),
     'AT_XIAOYUAN': ('校园', '教室', '同桌', '班主任', '高考', '操场', '校服', '宿舍'),
     'AT_NIANDAI': ('七零', '八零', '九零', '知青', '供销社', '大队', '生产队', '粮票', '下乡'),
-    'AT_ZHICHANG': ('职场', '员工', '总监', '加班', '项目', '甲方', '汇报', '部门', '绩效'),
+    'AT_ZHICHANG': ('职场', '员工', '总监', '加班', '甲方', '绩效', '工位', '实习生', '裁员'),
     'AT_ERCIYUAN': ('二次元', '动漫', '轻小说', '学姐', '魔法少女', '异世界转生'),
     'AT_TONGREN': ('同人', '木叶', '忍界', '霍格沃茨', '海贼', '斗罗'),
     'AT_ZHUTIAN': ('诸天', '万界', '位面', '主神空间', '轮回世界'),
     'AT_CHUANYUE': ('穿越', '穿到', '穿成', '一觉醒来', '现代人', '前世记忆'),
     'AT_CHONGSHENG': ('重生', '上一世', '前世', '重活一世', '回到十年前'),
-    'AT_CHUANSHU': ('穿书', '原著', '炮灰女配', '恶毒女配', '剧情线', '男主女主'),
+    'AT_CHUANSHU': ('穿书', '炮灰女配', '恶毒女配', '反派女配', '书中世界', '原书剧情', '穿进书里'),
     'AT_KUAICHUAN': ('快穿', '小世界', '攻略目标', '位面任务', '原主'),
-    'AT_XITONG': ('系统', '叮', '宿主', '属性面板', '新手礼包'),
+    'AT_XITONG': ('宿主', '属性面板', '新手礼包', '系统提示', '绑定系统', '系统商城', '签到系统', '叮的一声'),
     'AT_YISHI': ('异世', '大陆', '域外', '万族', '玄域', '大界', '异界'),
     'AT_DONGFANG_XH': ('宗族', '族长', '东方', '府城', '王朝', '灵脉', '神通', '气海', '宗师'),
     'AT_GAOWU': ('高武', '武者', '气血', '武馆', '异兽', '武科', '宗师境'),
@@ -1127,9 +1172,92 @@ _ATOMIC_TYPE_CUES: dict[str, tuple[str, ...]] = {
 }
 
 
-def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
+_ATOMIC_NAME_TO_ID: dict[str, str] = {t['name']: t['id'] for t in ATOMIC_TYPES}
+_TROPE_NAME_TO_ID: dict[str, str] = {}
+for _tr in TROPES:
+    _TROPE_NAME_TO_ID[_tr['name']] = _tr['id']
+    _stripped = _tr['name'].rstrip('流')
+    if len(_stripped) >= 2 and _stripped not in _TROPE_NAME_TO_ID:
+        _TROPE_NAME_TO_ID[_stripped] = _tr['id']
+
+
+def _resolve_atomic_type_id(raw: Any) -> str:
+    s = str(raw or '').strip()
+    if not s:
+        return ''
+    if s in ATOMIC_TYPE_MAP:
+        return s
+    if s in _ATOMIC_NAME_TO_ID:
+        return _ATOMIC_NAME_TO_ID[s]
+    # Handle "AT_XIANXIA:仙侠" format if returned by LLM
+    if ':' in s:
+        left, right = s.split(':', 1)
+        if left.strip() in ATOMIC_TYPE_MAP:
+            return left.strip()
+        if right.strip() in _ATOMIC_NAME_TO_ID:
+            return _ATOMIC_NAME_TO_ID[right.strip()]
+    return ''
+
+
+def _resolve_trope_id(raw: Any) -> str:
+    s = str(raw or '').strip()
+    if not s:
+        return ''
+    if s in TROPE_MAP:
+        return s
+    if s in _TROPE_NAME_TO_ID:
+        return _TROPE_NAME_TO_ID[s]
+    s_no_liu = s.rstrip('流')
+    if len(s_no_liu) >= 2 and s_no_liu in _TROPE_NAME_TO_ID:
+        return _TROPE_NAME_TO_ID[s_no_liu]
+    if ':' in s:
+        left, right = s.split(':', 1)
+        if left.strip() in TROPE_MAP:
+            return left.strip()
+        if right.strip() in _TROPE_NAME_TO_ID:
+            return _TROPE_NAME_TO_ID[right.strip()]
+    return ''
+
+
+def combo_taxonomy_prompt_brief() -> dict[str, Any]:
+    """Compact structured taxonomy reference for LLM decomposition & reverse-probe classification prompts."""
+    return {
+        'channels': [{'id': c['id'], 'name': c['name']} for c in CHANNELS],
+        'atomic_types': {
+            'main_genres': [
+                f"{t['id']}:{t['name']}({'/'.join(t['channels'])})"
+                for t in ATOMIC_TYPES if t['as_main'] and t['kind'] == 'genre'
+            ],
+            'premises': [
+                f"{t['id']}:{t['name']}({'/'.join(t['channels'])})"
+                for t in ATOMIC_TYPES if t['kind'] == 'premise'
+            ],
+            'settings': [
+                f"{t['id']}:{t['name']}({'/'.join(t['channels'])})"
+                for t in ATOMIC_TYPES if t['kind'] == 'setting'
+            ],
+        },
+        'fixed_tropes': [
+            f"{tr['id']}:{tr['name']}({'/'.join(tr['channels'])})—{tr['desc']}"
+            for tr in TROPES
+        ],
+        'rules': (
+            '严格按五层固定分类判定：1) 先定唯一频道 male/female；'
+            '2) 选 1 个主类型(main_type) + 0~2 个相容纯原子子类型(sub_types)，严禁混搭冲突时代(如古代+都市)，严禁自造组合词；'
+            '3) 从 fixed_tropes 中选 2~3 个最贴合主角核心行为/处境的固定标准流派组成流派组合(tropes)，严禁自造流派名。'
+        ),
+    }
+
+
+def detect_book_combo(
+    title: str,
+    text: str = '',
+    *,
+    decomposed_text: str = '',
+    force_channel: str = '',
+) -> dict[str, Any]:
     """Deterministically infer the best 5-layer fixed combo `(channel, main_type, sub_types, tropes)`
-    from a book's title and text so decomposition can accurately distinguish a novel's types & tropes.
+    from a book's title, raw text, and (when available) actual decomposed observations/materials!
     """
     t = str(title or '').strip()
     raw = str(text or '')
@@ -1138,6 +1266,7 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
         sample = raw
     else:
         sample = raw[:9000] + '\n' + raw[n // 2 : n // 2 + 5000] + '\n' + raw[max(0, n - 4000):]
+    decomp = str(decomposed_text or '').strip()[:24000]
 
     # 1. Channel detection (male vs female)
     fem_score = 0
@@ -1148,22 +1277,44 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
         if cue in t:
             fem_score += 8
             fem_hits.append(f'标题:{cue}')
+        if decomp and cue in decomp:
+            dcnt = decomp.count(cue)
+            fem_score += min(6, dcnt * 2)
+            if f'拆解:{cue}' not in fem_hits and len(fem_hits) < 8:
+                fem_hits.append(f'拆解:{cue}')
     for cue in _MALE_CHANNEL_TITLE_CUES:
         if cue in t:
             male_score += 8
             male_hits.append(f'标题:{cue}')
+        if decomp and cue in decomp:
+            dcnt = decomp.count(cue)
+            male_score += min(6, dcnt * 2)
+            if f'拆解:{cue}' not in male_hits and len(male_hits) < 8:
+                male_hits.append(f'拆解:{cue}')
     for cue in _FEMALE_BODY_CUES:
         cnt = sample.count(cue)
         if cnt:
             fem_score += min(5, cnt)
-            if len(fem_hits) < 6:
+            if cue not in fem_hits and len(fem_hits) < 8:
                 fem_hits.append(cue)
+        if decomp:
+            dcnt = decomp.count(cue)
+            if dcnt:
+                fem_score += min(5, dcnt * 2)
+                if f'拆解:{cue}' not in fem_hits and len(fem_hits) < 8:
+                    fem_hits.append(f'拆解:{cue}')
     for cue in _MALE_BODY_CUES:
         cnt = sample.count(cue)
         if cnt:
             male_score += min(5, cnt)
-            if len(male_hits) < 6:
+            if cue not in male_hits and len(male_hits) < 8:
                 male_hits.append(cue)
+        if decomp:
+            dcnt = decomp.count(cue)
+            if dcnt:
+                male_score += min(5, dcnt * 2)
+                if f'拆解:{cue}' not in male_hits and len(male_hits) < 8:
+                    male_hits.append(f'拆解:{cue}')
     if len(sample) >= 400:
         she_cnt = sample.count('她')
         he_cnt = sample.count('他')
@@ -1171,9 +1322,17 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
             fem_score += 4
         elif he_cnt > she_cnt * 1.35 and he_cnt >= 15:
             male_score += 4
-    channel = 'female' if fem_score > male_score else 'male'
+    if decomp:
+        if '女频' in decomp or '女主角' in decomp or '大女主' in decomp:
+            fem_score += 8
+        if '男频' in decomp or '男主爽文' in decomp:
+            male_score += 8
+    if force_channel in CHANNEL_MAP:
+        channel = force_channel
+    else:
+        channel = 'female' if fem_score > male_score else 'male'
 
-    # 2. Score atomic types
+    # 2. Score atomic types (title + raw text + decomposed materials)
     type_scores: dict[str, tuple[int, list[str]]] = {}
     for at in ATOMIC_TYPES:
         tid = at['id']
@@ -1184,6 +1343,10 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
         if at['name'] in t:
             sc += 8
             hits.append(f'标题:{at["name"]}')
+        if decomp and at['name'] in decomp:
+            dcnt = decomp.count(at['name'])
+            sc += min(10, 4 + dcnt * 2)
+            hits.append(f'拆解:{at["name"]}')
         for cue in _ATOMIC_TYPE_CUES.get(tid, ()):
             if cue in t:
                 sc += 6
@@ -1192,8 +1355,14 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
             cnt = sample.count(cue)
             if cnt:
                 sc += min(6, cnt)
-                if cue not in hits and len(hits) < 6:
+                if cue not in hits and len(hits) < 8:
                     hits.append(cue)
+            if decomp:
+                dcnt = decomp.count(cue)
+                if dcnt:
+                    sc += min(8, dcnt * 2)
+                    if f'拆解:{cue}' not in hits and len(hits) < 8:
+                        hits.append(f'拆解:{cue}')
         if sc > 0:
             type_scores[tid] = (sc, hits)
 
@@ -1217,7 +1386,12 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
         scored_subs = [
             (type_scores.get(s['id'], (0, []))[0], s['id'])
             for s in eligible_subs
-            if type_scores.get(s['id'], (0, []))[0] >= 4
+            if type_scores.get(s['id'], (0, []))[0] >= 6
+            and (
+                len(type_scores.get(s['id'], (0, []))[1]) >= 2
+                or any(h.startswith('标题:') for h in type_scores.get(s['id'], (0, []))[1])
+                or type_scores.get(s['id'], (0, []))[0] >= 10
+            )
         ]
         if not scored_subs:
             break
@@ -1237,6 +1411,10 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
         if tr['name'] in t or (len(base_nm) >= 2 and base_nm in t):
             sc += 10
             hits.append(f'标题:{tr["name"]}')
+        if decomp and (tr['name'] in decomp or (len(base_nm) >= 2 and base_nm in decomp)):
+            dcnt = decomp.count(tr['name']) + (decomp.count(base_nm) if len(base_nm) >= 2 and base_nm != tr['name'] else 0)
+            sc += min(12, 5 + dcnt * 2)
+            hits.append(f'拆解:{tr["name"]}')
         for cue in tr.get('cues') or ():
             if cue in t:
                 sc += 6
@@ -1245,8 +1423,14 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
             cnt = sample.count(cue)
             if cnt:
                 sc += min(6, cnt)
-                if cue not in hits and len(hits) < 6:
+                if cue not in hits and len(hits) < 8:
                     hits.append(cue)
+            if decomp:
+                dcnt = decomp.count(cue)
+                if dcnt:
+                    sc += min(8, dcnt * 2)
+                    if f'拆解:{cue}' not in hits and len(hits) < 8:
+                        hits.append(f'拆解:{cue}')
         if sc > 0:
             scored_tropes.append((sc, tid))
             trope_hits_map[tid] = hits
@@ -1293,5 +1477,214 @@ def detect_book_combo(title: str, text: str = '') -> dict[str, Any]:
                 for tid in picked_tropes
                 if trope_hits_map.get(tid)
             },
+            '_type_scores': {k: v[0] for k, v in type_scores.items()},
+            '_trope_scores': {tid: sc for sc, tid in scored_tropes},
         },
+    }
+
+
+def _collect_decomposed_signal_text(
+    all_obs: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    synthesis: dict[str, Any] | None = None,
+    extracted_batches: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+) -> str:
+    """Flatten decomposed materials (overview, observations, methods, arc modules, fingerprints, atlas) into signal text."""
+    parts: list[str] = []
+    syn = synthesis if isinstance(synthesis, dict) else {}
+    ov = syn.get('book_overview')
+    if isinstance(ov, dict):
+        for v in ov.values():
+            if isinstance(v, str) and v.strip():
+                parts.append(v.strip()[:260])
+            elif isinstance(v, list):
+                parts.append(' '.join(str(x) for x in v[:6] if x))
+    for m in (syn.get('methods') or ())[:24]:
+        if isinstance(m, dict):
+            parts.append(f"{m.get('title', '')} {' '.join(m.get('applicability') or ())} {m.get('operation', '')[:160]}")
+    for am in (syn.get('arc_modules') or ())[:16]:
+        if isinstance(am, dict):
+            parts.append(f"{am.get('name', '')} {am.get('reader_want', '')} {am.get('dramatic_unit', '')}")
+    for fp_k in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint'):
+        fp = syn.get(fp_k)
+        if isinstance(fp, dict):
+            parts.append(str(fp.get('title') or ''))
+            dims = fp.get('dimensions')
+            if isinstance(dims, dict):
+                parts.append(' '.join(str(v)[:120] for v in dims.values() if v))
+            parts.append(' '.join(str(x)[:100] for x in (fp.get('techniques') or ())[:4]))
+    gc = syn.get('genre_concepts')
+    if isinstance(gc, dict):
+        for vals in gc.values():
+            if isinstance(vals, list):
+                parts.append(' '.join(str(x)[:80] for x in vals[:8]))
+    for obs in (all_obs or ())[:80]:
+        if isinstance(obs, dict):
+            parts.append(
+                f"{obs.get('title', '')} {obs.get('what_happened', '')} "
+                f"{obs.get('reusable_pattern', '')} {obs.get('function_effect', '')}"
+            )
+    for rec in (extracted_batches or ())[:30]:
+        if isinstance(rec, dict):
+            if rec.get('batch_summary'):
+                parts.append(str(rec['batch_summary'])[:200])
+            for ae in (rec.get('atlas_archetypes') or ())[:3]:
+                if isinstance(ae, dict):
+                    parts.append(f"{ae.get('title', '')} {ae.get('self_tier', '')} {ae.get('gender_profile', '')} {ae.get('leverage_root', '')}")
+            for att in (rec.get('attitude_expressions') or ())[:3]:
+                if isinstance(att, dict):
+                    parts.append(f"{att.get('name', '')} {att.get('trigger_cognition', '')}")
+    return '\n'.join(p for p in parts if p and p.strip())[:24000]
+
+
+def classify_combo_from_decomposition(
+    title: str,
+    content: str = '',
+    all_obs: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    synthesis: dict[str, Any] | None = None,
+    *,
+    extracted_batches: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+) -> dict[str, Any]:
+    """Precision 5-layer combo classification grounded in the book's ACTUAL decomposed materials!
+    Fuses validated LLM `synthesis['inferred_combo']` with deterministic scoring over decomposed observations,
+    world/cast/plot/voice fingerprints, arc modules, and raw text — strictly enforcing channel isolation,
+    3-layer pure atomic type compatibility, and the 42 fixed standard web-novel tropes.
+    """
+    decomp_text = _collect_decomposed_signal_text(all_obs, synthesis, extracted_batches)
+    det = detect_book_combo(title, content, decomposed_text=decomp_text)
+    syn = synthesis if isinstance(synthesis, dict) else {}
+    llm_ic = syn.get('inferred_combo') if isinstance(syn.get('inferred_combo'), dict) else {}
+
+    ch_scores = det['evidence']['channel_score']
+    male_sc, fem_sc = int(ch_scores.get('male', 0)), int(ch_scores.get('female', 0))
+
+    # 1. Resolve channel (male vs female)
+    raw_llm_ch = str(llm_ic.get('channel') or '').strip().lower()
+    if raw_llm_ch in ('男频', 'male'):
+        llm_ch = 'male'
+    elif raw_llm_ch in ('女频', 'female'):
+        llm_ch = 'female'
+    else:
+        llm_ch = ''
+
+    used_llm = False
+    if llm_ch:
+        # Guard against rare LLM channel hallucination when deterministic evidence is overwhelming
+        if llm_ch == 'male' and fem_sc >= 16 and male_sc <= 2:
+            channel = 'female'
+        elif llm_ch == 'female' and male_sc >= 16 and fem_sc <= 2:
+            channel = 'male'
+        else:
+            channel = llm_ch
+            used_llm = True
+    else:
+        channel = det['channel']
+
+    # Re-score under final channel if channel flipped from deterministic default
+    det_ch = det if channel == det['channel'] else detect_book_combo(
+        title, content, decomposed_text=decomp_text, force_channel=channel,
+    )
+    type_scores: dict[str, int] = det_ch['evidence'].get('_type_scores') or {}
+    trope_scores: dict[str, int] = det_ch['evidence'].get('_trope_scores') or {}
+
+    # 2. Resolve main_type (must be valid `as_main` atomic type for chosen channel)
+    valid_main_ids = {m['id'] for m in list_main_types_for_channel(channel)}
+    llm_main = _resolve_atomic_type_id(llm_ic.get('main_type'))
+    if llm_main and llm_main in valid_main_ids:
+        main_type = llm_main
+        used_llm = True
+    else:
+        main_type = det_ch['main_type']
+
+    # 3. Resolve up to 2 compatible atomic sub_types (strictly cascading filter_sub_types!)
+    raw_llm_subs = llm_ic.get('sub_types') or []
+    if isinstance(raw_llm_subs, str):
+        raw_llm_subs = [x.strip() for x in re.split(r'[,，/、+\s]+', raw_llm_subs) if x.strip()]
+    picked_subs: list[str] = []
+    for raw_s in raw_llm_subs:
+        sid = _resolve_atomic_type_id(raw_s)
+        if not sid or sid == main_type or sid in picked_subs:
+            continue
+        eligible_sub_ids = {s['id'] for s in filter_sub_types(channel, main_type, picked_subs)}
+        if sid in eligible_sub_ids:
+            picked_subs.append(sid)
+            used_llm = True
+            if len(picked_subs) >= 2:
+                break
+    # Supplement from strong decomposed deterministic sub-types if fewer than 2
+    if len(picked_subs) < 2:
+        for det_sid in det_ch['sub_types']:
+            if det_sid == main_type or det_sid in picked_subs:
+                continue
+            eligible_sub_ids = {s['id'] for s in filter_sub_types(channel, main_type, picked_subs)}
+            if det_sid in eligible_sub_ids and type_scores.get(det_sid, 0) >= 6:
+                picked_subs.append(det_sid)
+                if len(picked_subs) >= 2:
+                    break
+
+    # 4. Resolve 2~3 fixed standard tropes strictly within eligible tropes for `(channel, main_type, picked_subs)`
+    tr_data = filter_tropes_and_combos(channel, main_type, picked_subs)
+    eligible_trope_ids = {tr['id'] for tr in tr_data['eligible_tropes']}
+    raw_llm_tropes = llm_ic.get('tropes') or []
+    if isinstance(raw_llm_tropes, str):
+        raw_llm_tropes = [x.strip() for x in re.split(r'[,，/、+\s]+', raw_llm_tropes) if x.strip()]
+    picked_tropes: list[str] = []
+    for raw_tr in raw_llm_tropes:
+        tid = _resolve_trope_id(raw_tr)
+        if tid and tid in eligible_trope_ids and tid not in picked_tropes:
+            picked_tropes.append(tid)
+            used_llm = True
+            if len(picked_tropes) >= 3:
+                break
+    # Ensure complete multi-trope combo (at least 2 fixed tropes when eligible deterministic signals exist)
+    if len(picked_tropes) < 2:
+        ranked_det_tropes = sorted(
+            [(trope_scores.get(tid, 0), tid) for tid in eligible_trope_ids if tid not in picked_tropes],
+            key=lambda kv: (-kv[0], kv[1]),
+        )
+        for sc, tid in ranked_det_tropes:
+            if sc >= 3 or (not picked_tropes and sc >= 1):
+                picked_tropes.append(tid)
+                if len(picked_tropes) >= 2:
+                    break
+    if not picked_tropes:
+        for tid in det_ch['tropes']:
+            if tid in eligible_trope_ids and tid not in picked_tropes:
+                picked_tropes.append(tid)
+                if len(picked_tropes) >= 2:
+                    break
+    if not picked_tropes:
+        recs = tr_data.get('recommended_combos') or []
+        if recs:
+            picked_tropes = list(recs[0]['tropes'])[:2]
+        elif tr_data['eligible_tropes']:
+            picked_tropes = [tr_data['eligible_tropes'][0]['id']]
+
+    profile = normalize_combo_spec({
+        'channel': channel,
+        'main_type': main_type,
+        'sub_types': picked_subs,
+        'tropes': picked_tropes,
+    })
+
+    llm_reason = str(llm_ic.get('reason') or '').strip()[:160]
+    ev_bits: list[str] = []
+    if llm_reason:
+        ev_bits.append(llm_reason)
+    if det_ch['evidence'].get('type_hits'):
+        ev_bits.append('题材特征:' + '、'.join(list(det_ch['evidence']['type_hits'].keys())[:3]))
+    if det_ch['evidence'].get('trope_hits'):
+        ev_bits.append('流派依据:' + '、'.join(list(det_ch['evidence']['trope_hits'].keys())[:3]))
+    reason = '；'.join(ev_bits)[:220] or '基于拆解章节观察、世界规则、人物与情节节奏综合判定'
+
+    clean_ev = {k: v for k, v in det_ch['evidence'].items() if not k.startswith('_')}
+    return {
+        'channel': channel,
+        'main_type': main_type,
+        'sub_types': profile['sub_types'],
+        'tropes': profile['tropes'],
+        'combo_profile': profile,
+        'reason': reason,
+        'confidence': 'high' if used_llm and det_ch['confidence'] != 'low' else det_ch['confidence'],
+        'source': 'llm_plus_decomposed' if used_llm else 'decomposed_deterministic',
+        'evidence': clean_ev,
     }

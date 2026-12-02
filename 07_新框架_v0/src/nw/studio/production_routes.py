@@ -215,6 +215,7 @@ class ProductionRoutes:
             data = {
                 'excerpts': lib.list_verified_excerpts(
                     types=types or None,
+                    combo_id=first(query, 'combo_id') or None,
                     scene_function=first(query, 'scene_function'),
                 ),
             }
@@ -226,6 +227,7 @@ class ProductionRoutes:
             lim_raw = first(query, 'limit')
             data = lib.corpus_list_techniques(
                 types=types or None,
+                combo_id=first(query, 'combo_id') or None,
                 step_id=first(query, 'step') or None,
                 craft_dimension=first(query, 'dimension') or None,
                 scene_slot=first(query, 'slot') or None,
@@ -243,6 +245,7 @@ class ProductionRoutes:
             data = lib.corpus_list_expression_cards(
                 category=first(query, 'category') or None,
                 types=types or None,
+                combo_id=first(query, 'combo_id') or None,
                 persona_tag=first(query, 'persona') or None,
                 scene_slot=first(query, 'slot') or None,
                 limit=int(lim_raw) if lim_raw.isdigit() else 100,
@@ -252,6 +255,7 @@ class ProductionRoutes:
             data = lib.corpus_character_atlas(
                 role_function=first(query, 'role_function') or None,
                 types=types or None,
+                combo_id=first(query, 'combo_id') or None,
                 lineage=first(query, 'lineage') or None,
             )
         if data is None:

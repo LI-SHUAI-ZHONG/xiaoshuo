@@ -178,7 +178,7 @@ class MethodMixin:
         return self.get_method(ident)
 
     def list_methods(self, *, task: str = '', scope: str = '', stage: str = '', types: list[str] | None = None,
-                     status: str = '', q: str = '', limit: int = 40, offset: int = 0) -> dict:
+                     combo_id: str = '', status: str = '', q: str = '', limit: int = 40, offset: int = 0) -> dict:
         from nw.materials.phase_routes import ORDER
         states = ('draft', 'approved', 'rejected', 'source_unavailable')
         allowed_stages = ORDER
@@ -188,18 +188,33 @@ class MethodMixin:
         if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise ValueError('分页须为 1–100 条且起点非负')
         selected = set(canonical_types(types or []))
+        cid_filter = str(combo_id or '').strip()
         query = text(q, '搜索词', 200).casefold()
         result, books = [], {}
         with self.connect() as conn:
+            combo_labels: dict[str, dict[str, str]] = {}
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if 'combo_profiles' in tables:
+                for cr in conn.execute('SELECT id, channel, label FROM combo_profiles').fetchall():
+                    combo_labels[str(cr['id'])] = {'channel': str(cr['channel']), 'label': str(cr['label'])}
             heads = conn.execute('SELECT * FROM production_methods ORDER BY updated_at DESC,id').fetchall()
             pending = conn.execute('SELECT COUNT(*) FROM production_methods WHERE origin_item_id IS NOT NULL '
                                    'AND approved_version IS NULL').fetchone()[0]
             for raw in heads:
                 head = dict(raw)
+                row_cid = str(head.get('combo_id') or '').strip()
+                if cid_filter and row_cid != cid_filter:
+                    continue
                 version = head['approved_version'] if status in ('approved', 'source_unavailable') else head['latest_version']
                 if version is None:
                     continue
                 row = self._method_row(head, version, conn, books)
+                if row_cid and row_cid in combo_labels:
+                    row['combo_label'] = combo_labels[row_cid]['label']
+                    row['combo_channel'] = combo_labels[row_cid]['channel']
+                else:
+                    row['combo_label'] = ''
+                    row['combo_channel'] = ''
                 method = row['body']
                 if task and task not in method['tasks'] or scope and scope not in method['scopes']:
                     continue

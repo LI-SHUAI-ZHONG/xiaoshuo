@@ -451,9 +451,10 @@ def ingest_probe_report_into_clusters(
 
 
 def _synthesize_best_fix_for_cluster(cluster: dict[str, Any]) -> dict[str, Any]:
-    """Layer 2: Always prefer genre+slot-scoped local assets over global prompt mutations."""
+    """Layer 2: Always prefer combo/genre+slot-scoped local assets over global prompt mutations."""
     raw_gaps = cluster.get('raw_gaps') or []
     genre_tags = list(cluster.get('genre_tags') or ())
+    cl_combo_id = str(cluster.get('combo_id') or '').strip()
     bucket = cluster['bucket']
 
     # Priority 1: Structured promotable local asset already captured by reverse probe
@@ -461,41 +462,45 @@ def _synthesize_best_fix_for_cluster(cluster: dict[str, Any]) -> dict[str, Any]:
         if isinstance(g.get('promotable_attitude'), dict) and g['promotable_attitude'].get('name'):
             att = dict(g['promotable_attitude'])
             att['genre_tags'] = genre_tags
+            att['combo_id'] = cl_combo_id or str(att.get('combo_id') or '').strip()
             return {
                 'fix_layer': 'attitude_card',
-                'layer_label': '局部题材态度表达卡（零全局污染）',
-                'summary': f"补录同题材角色态度卡《{att['name']}》，仅在命中题材与触发认知时注入 Step 5。",
-                'rationale': '优先通过题材+认知条件触发的态度卡补齐人物表现，避免修改全局写作指令。',
+                'layer_label': '局部流派态度表达卡（零全局污染）',
+                'summary': f"补录本精准组合专属角色态度卡《{att['name']}》，仅在命中组合与触发认知时注入 Step 5。",
+                'rationale': '优先通过精准流派组合+认知条件触发的态度卡补齐人物表现，避免修改全局写作指令。',
                 'payload': att,
             }
         if isinstance(g.get('promotable_expression'), dict) and g['promotable_expression'].get('after_craft'):
             ec = dict(g['promotable_expression'])
             ec['genre_tags'] = genre_tags
+            ec['combo_id'] = cl_combo_id or str(ec.get('combo_id') or '').strip()
             return {
                 'fix_layer': 'expression_card',
                 'layer_label': '局部灵动用词对照卡（零全局污染）',
-                'summary': f"补录用词正反对照《{ec.get('title') or cluster['title']}》，仅在匹配场景槽位时提供参考。",
-                'rationale': '用具体 AI 平淡句 vs 高质量灵动句对照替代空泛文风口号，不干扰其他题材。',
+                'summary': f"补录用词正反对照《{ec.get('title') or cluster['title']}》，仅在匹配组合与场景槽位时提供参考。",
+                'rationale': '用具体 AI 平淡句 vs 高质量灵动句对照替代空泛文风口号，不干扰其他频道与流派。',
                 'payload': ec,
             }
         if isinstance(g.get('promotable_atlas'), dict) and g['promotable_atlas'].get('title'):
             ae = dict(g['promotable_atlas'])
             ae['genre_tags'] = genre_tags
+            ae['combo_id'] = cl_combo_id or str(ae.get('combo_id') or '').strip()
             return {
                 'fix_layer': 'atlas_entry',
                 'layer_label': '局部人物原型图鉴（零全局污染）',
-                'summary': f"补录同题材人物原型《{ae['title']}》，强化 Step 2 人物设计位阶差异。",
-                'rationale': '将人设规律沉淀到按题材隔离的人物图鉴库，绝不强制套用到无关小说。',
+                'summary': f"补录本精准组合人物原型《{ae['title']}》，强化 Step 2 人物设计位阶差异。",
+                'rationale': '将人设规律沉淀到按精准流派组合隔离的人物图鉴库，绝不强制套用到无关小说。',
                 'payload': ae,
             }
         if isinstance(g.get('promotable_technique'), dict) and g['promotable_technique'].get('pattern_text'):
             tk = dict(g['promotable_technique'])
             tk['genre_tags'] = genre_tags
+            tk['combo_id'] = cl_combo_id or str(tk.get('combo_id') or '').strip()
             return {
                 'fix_layer': 'technique_card',
                 'layer_label': '局部 4D 精准微技法卡（零全局污染）',
-                'summary': f"补录 4D 场景槽微技法《{tk.get('title') or cluster['title']}》，按题材+步骤+槽位精准路由。",
-                'rationale': '仅在对应题材、对应写作步骤与场景槽位命中时按需注入，避免提示词膨胀。',
+                'summary': f"补录 4D 场景槽微技法《{tk.get('title') or cluster['title']}》，按精准组合+步骤+槽位路由。",
+                'rationale': '仅在对应精准流派组合、写作步骤与场景槽位命中时按需注入，避免提示词膨胀。',
                 'payload': tk,
             }
 
@@ -506,7 +511,7 @@ def _synthesize_best_fix_for_cluster(cluster: dict[str, Any]) -> dict[str, Any]:
             'layer_label': '门禁阈值调优建议单（人工审阅）',
             'summary': f"检测到高分样本被门禁拦截（{cluster['title']}），建议仅针对当前题材放宽该项误报阈值，保持其余红线不变。",
             'rationale': '门禁误杀不应通过关闭整条门禁解决，而应记录为精准题材豁免建议。',
-            'payload': {'title': cluster['title'], 'detail': cluster['description'], 'genre_tags': genre_tags},
+            'payload': {'title': cluster['title'], 'detail': cluster['description'], 'genre_tags': genre_tags, 'combo_id': cl_combo_id},
         }
     if bucket == 'pipeline_gap':
         return {
@@ -514,7 +519,7 @@ def _synthesize_best_fix_for_cluster(cluster: dict[str, Any]) -> dict[str, Any]:
             'layer_label': '管线上下文补全诊断单（人工审阅）',
             'summary': f"检测到上下文包缺漏（{cluster['title']}），建议检查对应步骤的上下文注入字段而非堆砌额外提示词。",
             'rationale': '管线字段缺失应修结构传导，避免用长篇口头叮嘱掩盖数据缺失。',
-            'payload': {'title': cluster['title'], 'detail': cluster['description'], 'genre_tags': genre_tags},
+            'payload': {'title': cluster['title'], 'detail': cluster['description'], 'genre_tags': genre_tags, 'combo_id': cl_combo_id},
         }
 
     # Priority 3: Synthesize a strictly scoped 4D micro-craft technique card from clustered evidence
@@ -530,17 +535,18 @@ def _synthesize_best_fix_for_cluster(cluster: dict[str, Any]) -> dict[str, Any]:
     return {
         'fix_layer': 'technique_card',
         'layer_label': '局部 4D 精准微技法卡（零全局污染）',
-        'summary': f"沉淀按题材隔离的微技法《{cluster['title']}》，仅在命中题材与场景槽位时按需注入。",
-        'rationale': '将跨书共性缺口收敛为单条可回滚的局部技法卡，严格隔离跨题材与无关场景。',
+        'summary': f"沉淀按精准组合隔离的微技法《{cluster['title']}》，仅在命中组合与场景槽位时按需注入。",
+        'rationale': '将跨书共性缺口收敛为单条可回滚的局部技法卡，严格隔离跨频道与无关流派。',
         'payload': {
             'title': cluster['title'][:80],
             'pattern_text': pattern[:260],
             'genre_tags': genre_tags,
+            'combo_id': cl_combo_id,
             'target_steps': ['draft_chapter'] if bucket in ('prose_flatness', 'attitude_character_flat') else ['chapter_card', 'draft_chapter'],
             'craft_dimension': 'dialogue_subtext' if bucket == 'prose_flatness' else ('character_reaction' if bucket == 'attitude_character_flat' else 'pacing_hook'),
             'scene_slot': slot_map.get(bucket, 'confrontation'),
             'usage_mode': 'positive',
-            'boundary_text': '仅适用于同题材相近冲突或情绪场景，不得跨题材硬套。',
+            'boundary_text': '仅适用于同频道同流派组合的相近冲突或情绪场景，不得跨组合硬套。',
             'example_quote': (cluster.get('sample_quotes') or [''])[0][:180],
         },
     }
@@ -855,12 +861,27 @@ def rollback_cluster_fix(conn: sqlite3.Connection, cluster_id: str) -> dict[str,
 
 
 def list_reverse_issue_warehouse(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Return all reverse issue clusters grouped by the 6 root-cause buckets with counts."""
+    """Return all reverse issue clusters grouped by the 6 root-cause buckets with combo labels & counts."""
     ensure_auto_pipeline_tables(conn)
+    combo_info: dict[str, dict[str, str]] = {}
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'combo_profiles' in tables:
+        for cr in conn.execute('SELECT id, channel, label FROM combo_profiles').fetchall():
+            combo_info[str(cr['id'])] = {'channel': str(cr['channel']), 'label': str(cr['label'])}
     rows = conn.execute(
         'SELECT * FROM reverse_issue_clusters ORDER BY evidence_count DESC, updated_at DESC'
     ).fetchall()
-    clusters = [_cluster_row_to_dict(r) for r in rows]
+    clusters: list[dict[str, Any]] = []
+    for r in rows:
+        cl = _cluster_row_to_dict(r)
+        cid = str(cl.get('combo_id') or '').strip()
+        if cid and cid in combo_info:
+            cl['combo_label'] = combo_info[cid]['label']
+            cl['combo_channel'] = combo_info[cid]['channel']
+        else:
+            cl['combo_label'] = ''
+            cl['combo_channel'] = ''
+        clusters.append(cl)
     by_bucket: dict[str, list[dict[str, Any]]] = {b['id']: [] for b in ISSUE_BUCKETS}
     for c in clusters:
         by_bucket.setdefault(c['bucket'], []).append(c)
@@ -1049,6 +1070,7 @@ def apply_all_verified_clusters(
     applied_items: list[dict[str, Any]] = []
     by_kind: dict[str, int] = {}
     affected_genres: list[str] = []
+    affected_combo_ids: list[str] = []
     errors: list[str] = []
 
     for r in verified_rows:
@@ -1057,11 +1079,15 @@ def apply_all_verified_clusters(
             res = apply_cluster_fix(conn, cid, purge_after_apply=False)
             kind = str(res.get('applied_asset_kind') or 'unknown')
             by_kind[kind] = by_kind.get(kind, 0) + 1
+            cl_combo = str((res.get('cluster') or {}).get('combo_id') or '').strip()
+            if cl_combo and cl_combo not in affected_combo_ids:
+                affected_combo_ids.append(cl_combo)
             applied_items.append({
                 'cluster_id': cid,
                 'title': (res.get('cluster') or {}).get('title', ''),
                 'asset_kind': kind,
                 'asset_id': res.get('applied_asset_id', ''),
+                'combo_id': cl_combo,
             })
             for g in json.loads(r['genre_tags_json'] or '[]'):
                 if g and g not in affected_genres:
@@ -1072,11 +1098,15 @@ def apply_all_verified_clusters(
     purged_count = 0
     pushed_total = int(get_kv_setting(conn, 'reverse_pushed_total', '0') or 0)
     if purge_applied:
-        # Collect genres of any previously-applied rows too before deleting them
-        for r in conn.execute("SELECT genre_tags_json FROM reverse_issue_clusters WHERE status='applied'").fetchall():
+        # Collect genres & combos of any previously-applied rows too before deleting them
+        ric_cols = {c[1] for c in conn.execute('PRAGMA table_info(reverse_issue_clusters)').fetchall()}
+        sel_cols = 'genre_tags_json, combo_id' if 'combo_id' in ric_cols else 'genre_tags_json'
+        for r in conn.execute(f"SELECT {sel_cols} FROM reverse_issue_clusters WHERE status='applied'").fetchall():
             for g in json.loads(r['genre_tags_json'] or '[]'):
                 if g and g not in affected_genres:
                     affected_genres.append(g)
+            if 'combo_id' in ric_cols and r['combo_id'] and str(r['combo_id']) not in affected_combo_ids:
+                affected_combo_ids.append(str(r['combo_id']))
         purge_res = purge_applied_reverse_clusters(conn)
         purged_count = int(purge_res['purged_count'])
         pushed_total = int(purge_res['pushed_total'])
@@ -1091,6 +1121,7 @@ def apply_all_verified_clusters(
         'pushed_total': pushed_total,
         'by_asset_kind': by_kind,
         'affected_genres': affected_genres,
+        'affected_combo_ids': affected_combo_ids,
         'applied_items': applied_items,
         'errors': errors,
     }

@@ -535,6 +535,8 @@ def audit_blueprint_against_client(
     scene_slot: str,
     conn: sqlite3.Connection | None = None,
     workspace_root: Path | None = None,
+    combo_id: str = '',
+    combo_profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run a reverse-engineered blueprint through REAL client schema, POV filter, situation card & writer briefing."""
     gaps: list[dict[str, Any]] = []
@@ -640,6 +642,8 @@ def audit_blueprint_against_client(
     sit_card = build_situation_card(clean_scene, pov_id, filtered_settings, pov_facts, has_design=True)
 
     norm_genres = canonical_types(list(genre_ids)) if genre_ids else ['GENRE_XIANXIA']
+    strict_combo = str(combo_id or '').strip()
+    combo_label = str((combo_profile or {}).get('label') or strict_combo)
     voice_spec = compile_book_voice_spec(norm_genres)
 
     kb_items: list[dict[str, Any]] = []
@@ -647,6 +651,7 @@ def audit_blueprint_against_client(
         matched_cards = list_craft_technique_cards(
             conn,
             genre_ids=norm_genres,
+            combo_id=strict_combo or None,
             step_id='draft_chapter',
             status='approved',
             limit=4,
@@ -666,6 +671,7 @@ def audit_blueprint_against_client(
     expr_cards = select_expression_craft_for_scene(
         conn,
         genre_ids=norm_genres,
+        combo_id=strict_combo or None,
         scene_body=clean_scene,
         char_cards=filtered_settings,
         limit=3,
@@ -676,6 +682,7 @@ def audit_blueprint_against_client(
     att_cards = select_attitudes_for_scene(
         conn,
         genre_ids=norm_genres,
+        combo_id=strict_combo or None,
         scene_body=clean_scene,
         char_cards=filtered_settings,
         limit_base=2,
@@ -714,7 +721,7 @@ def audit_blueprint_against_client(
                 'suggested_fix': f'检查 briefing_compiler.py 对 {check_key} 的渲染逻辑。',
             })
 
-    # 4. Strict Genre-Scoped 4-Pillar Replicability Audit ("能否写出同等水准")
+    # 4. Strict Combo-Scoped (or Genre-Scoped fallback) 4-Pillar Replicability Audit ("能否写出同等水准")
     gmap = type_map()
     pillar_coverage: dict[str, dict[str, Any]] = {}
     extracted_techniques = [
@@ -723,119 +730,214 @@ def audit_blueprint_against_client(
     ]
     if conn is not None:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        tech_rows = (
-            [(json.loads(r[0] or '[]'), str(r[1] or '')) for r in conn.execute('SELECT genre_tags_json, craft_dimension FROM craft_technique_cards').fetchall()]
-            if 'craft_technique_cards' in tables else []
-        )
-        expr_rows = (
-            [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM expression_craft_cards').fetchall()]
-            if 'expression_craft_cards' in tables else []
-        )
-        atlas_rows = (
-            [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM character_atlas_entries').fetchall()]
-            if 'character_atlas_entries' in tables else []
-        )
-        atti_rows = (
-            [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM attitude_expression_cards').fetchall()]
-            if 'attitude_expression_cards' in tables else []
-        )
-        type_kb_ids = (
-            {r[0] for r in conn.execute('SELECT type_id FROM type_kb').fetchall()}
-            if 'type_kb' in tables else set()
-        )
-        concept_ids = (
-            {r[0] for r in conn.execute('SELECT type_id FROM type_concept_knowledge').fetchall()}
-            if 'type_concept_knowledge' in tables else set()
-        )
-
-        # Audit primary main genres (prefer explicit GENRE_* tags; map SUB_* to parent if needed)
-        audited_gids: list[str] = []
-        for g in norm_genres:
-            if g.startswith('GENRE_') and g not in audited_gids:
-                audited_gids.append(g)
-        if not audited_gids and norm_genres:
-            audited_gids.append(norm_genres[0])
-
         target_dim = infer_craft_dimension('', scene_function=scene_slot)
-        for gid in audited_gids[:3]:
-            gname = gmap.get(gid, {}).get('name', gid)
-            g_techs = [dim for gtags, dim in tech_rows if gid in gtags]
-            g_dims = sorted(set(d for d in g_techs if d))
-            g_expr = sum(1 for gtags in expr_rows if gid in gtags)
-            g_atlas = sum(1 for gtags in atlas_rows if gid in gtags)
-            g_atti = sum(1 for gtags in atti_rows if gid in gtags)
-            tkb_ok = gid in type_kb_ids
-            ckb_ok = gid in concept_ids
-            pillar_coverage[gid] = {
-                'genre_id': gid,
-                'genre_name': gname,
-                'craft_4d_count': len(g_techs),
-                'craft_4d_dims': g_dims,
-                'expression_count': g_expr,
-                'atlas_count': g_atlas,
-                'attitude_count': g_atti,
-                'type_kb_ok': tkb_ok,
-                'concept_kb_ok': ckb_ok,
-                'pillars_ready': sum(1 for ok in (len(g_techs) > 0, g_expr > 0, g_atlas > 0, g_atti > 0) if ok),
-            }
-
-            # Pick matching distilled technique if available
-            matched_tech = next(
-                (t for t in extracted_techniques if t.get('craft_dimension') == target_dim),
-                extracted_techniques[0] if extracted_techniques else None,
+        matched_tech = next(
+            (t for t in extracted_techniques if t.get('craft_dimension') == target_dim),
+            extracted_techniques[0] if extracted_techniques else None,
+        )
+        if strict_combo:
+            # STRICT EXACT-MATCH COMBO AUDIT (zero borrowing from parent genres or sibling combos!)
+            c_techs = (
+                [str(r[0] or '') for r in conn.execute(
+                    "SELECT craft_dimension FROM craft_technique_cards WHERE status='approved' AND combo_id=? AND source_kind NOT IN ('builtin_genre_seed','verified_excerpt')",
+                    (strict_combo,),
+                ).fetchall()]
+                if 'craft_technique_cards' in tables and 'combo_id' in {c[1] for c in conn.execute('PRAGMA table_info(craft_technique_cards)').fetchall()}
+                else []
             )
-            if len(g_techs) == 0:
+            c_dims = sorted(set(d for d in c_techs if d))
+            c_expr = (
+                int(conn.execute("SELECT count(*) FROM expression_craft_cards WHERE status='approved' AND combo_id=?", (strict_combo,)).fetchone()[0])
+                if 'expression_craft_cards' in tables and 'combo_id' in {c[1] for c in conn.execute('PRAGMA table_info(expression_craft_cards)').fetchall()}
+                else 0
+            )
+            c_atlas = (
+                int(conn.execute("SELECT count(*) FROM character_atlas_entries WHERE status='approved' AND combo_id=?", (strict_combo,)).fetchone()[0])
+                if 'character_atlas_entries' in tables and 'combo_id' in {c[1] for c in conn.execute('PRAGMA table_info(character_atlas_entries)').fetchall()}
+                else 0
+            )
+            c_atti = (
+                int(conn.execute("SELECT count(*) FROM attitude_expression_cards WHERE status='approved' AND combo_id=?", (strict_combo,)).fetchone()[0])
+                if 'attitude_expression_cards' in tables and 'combo_id' in {c[1] for c in conn.execute('PRAGMA table_info(attitude_expression_cards)').fetchall()}
+                else 0
+            )
+            ckb_ok = (
+                conn.execute('SELECT 1 FROM type_concept_knowledge WHERE type_id=?', (strict_combo,)).fetchone() is not None
+                if 'type_concept_knowledge' in tables else False
+            )
+            pillar_coverage[strict_combo] = {
+                'combo_id': strict_combo,
+                'genre_id': strict_combo,
+                'genre_name': combo_label,
+                'craft_4d_count': len(c_techs),
+                'craft_4d_dims': c_dims,
+                'expression_count': c_expr,
+                'atlas_count': c_atlas,
+                'attitude_count': c_atti,
+                'type_kb_ok': True,
+                'concept_kb_ok': ckb_ok,
+                'pillars_ready': sum(1 for ok in (len(c_techs) > 0, c_expr > 0, c_atlas > 0, c_atti > 0) if ok),
+            }
+            if len(c_techs) == 0:
                 pt = dict(matched_tech) if matched_tech else {
-                    'title': f'{gname}·{MICRO_CRAFT_MAP[target_dim]["name"]}反推技法',
-                    'genre_tags': [gid],
+                    'title': f'{combo_label[:24]}·{MICRO_CRAFT_MAP[target_dim]["name"]}反推技法',
+                    'genre_tags': norm_genres,
+                    'combo_id': strict_combo,
                     'target_steps': MICRO_CRAFT_MAP[target_dim]['default_steps'],
                     'craft_dimension': target_dim,
                     'scene_slot': scene_slot,
                     'usage_mode': 'write_technique',
-                    'pattern_text': f'面向「{gname}·{SCENE_SLOT_LABELS.get(scene_slot, scene_slot)}」场景，落实空间定锚、即时情绪反应与实利兑现闭环。',
+                    'pattern_text': f'面向「{combo_label}·{SCENE_SLOT_LABELS.get(scene_slot, scene_slot)}」场景，落实空间定锚、即时情绪反应与实利兑现闭环。',
                     'boundary_text': '仅提炼抽象结构与节奏做法，严禁照搬原作人名、设定或原句。',
                 }
-                pt['genre_tags'] = [gid]
+                pt['genre_tags'] = norm_genres
+                pt['combo_id'] = strict_combo
                 gaps.append({
                     'bucket': 'kb_or_craft_missing',
                     'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
                     'severity': 'high',
                     'dimension': str(pt.get('craft_dimension') or target_dim),
-                    'title': f'「{gname}」缺少专属四维写作技法卡（当前 0 张）',
-                    'detail': f'当前 4D 技法库中，「{gname}」尚无专属写作手法卡片（仅靠通用兜底无法复刻该题材核心质感）。',
-                    'suggested_fix': '可直接将本次反推提炼出的脱敏写法一键入库至该题材 4D 技法库。',
+                    'title': f'「{combo_label}」缺少专属四维写作技法卡（当前 0 张）',
+                    'detail': f'严格隔离模式下，精准流派组合「{combo_label}」尚无专属 4D 写作手法卡片（绝不跨组合借用）。',
+                    'suggested_fix': '可直接将本次反推提炼出的脱敏写法一键入库至本精准流派组合 4D 技法库。',
                     'promotable_technique': pt,
                 })
-            if g_expr == 0:
+            if c_expr == 0:
                 gaps.append({
                     'bucket': 'kb_or_craft_missing',
                     'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
                     'severity': 'medium',
                     'dimension': 'diction_cadence',
-                    'title': f'「{gname}」缺少专属灵动用词/句级表达对照卡',
-                    'detail': f'「{gname}」在表达技巧库中尚无专属“平庸AI写法→灵动网文写法”对照卡，易写出通用套话。',
-                    'suggested_fix': f'为「{gname}」补充贴合该题材语域的句级灵动用词对照卡。',
+                    'title': f'「{combo_label}」缺少专属灵动用词/句级表达对照卡',
+                    'detail': f'精准流派组合「{combo_label}」在表达技巧库中尚无专属“平庸AI写法→灵动网文写法”对照卡。',
+                    'suggested_fix': f'为「{combo_label}」补充贴合该频道与流派语域的句级灵动用词对照卡。',
                 })
-            if g_atlas == 0:
+            if c_atlas == 0:
                 gaps.append({
                     'bucket': 'kb_or_craft_missing',
                     'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
                     'severity': 'medium',
                     'dimension': 'inner_monologue_shift',
-                    'title': f'「{gname}」缺少专属人物图鉴生态位原型',
-                    'detail': f'「{gname}」在第 2 步建卡阶段尚无专属人物图鉴参考，配角与对手易趋同脸谱化。',
-                    'suggested_fix': f'为「{gname}」补充核心主角/对手/盟友的脱敏人物图鉴原型。',
+                    'title': f'「{combo_label}」缺少专属人物图鉴生态位原型',
+                    'detail': f'精准流派组合「{combo_label}」在第 2 步建卡阶段尚无专属人物图鉴参考。',
+                    'suggested_fix': f'为「{combo_label}」补充核心主角/对手/盟友的脱敏人物图鉴原型。',
                 })
-            if g_atti == 0:
+            if c_atti == 0:
                 gaps.append({
                     'bucket': 'kb_or_craft_missing',
                     'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
                     'severity': 'medium',
                     'dimension': 'verbal_duel',
-                    'title': f'「{gname}」缺少专属态度表达与反转动作卡',
-                    'detail': f'「{gname}」在第 5 步正文阶段缺少分题材态度压迫/拉扯/骤转动作卡，易退化为“冷笑/瞳孔地震”。',
-                    'suggested_fix': f'为「{gname}」补充贴合世界观与人物阶层的态度表达卡。',
+                    'title': f'「{combo_label}」缺少专属态度表达与反转动作卡',
+                    'detail': f'精准流派组合「{combo_label}」在第 5 步正文阶段缺少专属态度压迫/拉扯/骤转动作卡。',
+                    'suggested_fix': f'为「{combo_label}」补充贴合本频道与流派语境的态度表达卡。',
                 })
+        else:
+            tech_rows = (
+                [(json.loads(r[0] or '[]'), str(r[1] or '')) for r in conn.execute('SELECT genre_tags_json, craft_dimension FROM craft_technique_cards').fetchall()]
+                if 'craft_technique_cards' in tables else []
+            )
+            expr_rows = (
+                [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM expression_craft_cards').fetchall()]
+                if 'expression_craft_cards' in tables else []
+            )
+            atlas_rows = (
+                [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM character_atlas_entries').fetchall()]
+                if 'character_atlas_entries' in tables else []
+            )
+            atti_rows = (
+                [json.loads(r[0] or '[]') for r in conn.execute('SELECT genre_tags_json FROM attitude_expression_cards').fetchall()]
+                if 'attitude_expression_cards' in tables else []
+            )
+            type_kb_ids = (
+                {r[0] for r in conn.execute('SELECT type_id FROM type_kb').fetchall()}
+                if 'type_kb' in tables else set()
+            )
+            concept_ids = (
+                {r[0] for r in conn.execute('SELECT type_id FROM type_concept_knowledge').fetchall()}
+                if 'type_concept_knowledge' in tables else set()
+            )
+
+            audited_gids: list[str] = []
+            for g in norm_genres:
+                if g.startswith('GENRE_') and g not in audited_gids:
+                    audited_gids.append(g)
+            if not audited_gids and norm_genres:
+                audited_gids.append(norm_genres[0])
+
+            for gid in audited_gids[:3]:
+                gname = gmap.get(gid, {}).get('name', gid)
+                g_techs = [dim for gtags, dim in tech_rows if gid in gtags]
+                g_dims = sorted(set(d for d in g_techs if d))
+                g_expr = sum(1 for gtags in expr_rows if gid in gtags)
+                g_atlas = sum(1 for gtags in atlas_rows if gid in gtags)
+                g_atti = sum(1 for gtags in atti_rows if gid in gtags)
+                tkb_ok = gid in type_kb_ids
+                ckb_ok = gid in concept_ids
+                pillar_coverage[gid] = {
+                    'genre_id': gid,
+                    'genre_name': gname,
+                    'craft_4d_count': len(g_techs),
+                    'craft_4d_dims': g_dims,
+                    'expression_count': g_expr,
+                    'atlas_count': g_atlas,
+                    'attitude_count': g_atti,
+                    'type_kb_ok': tkb_ok,
+                    'concept_kb_ok': ckb_ok,
+                    'pillars_ready': sum(1 for ok in (len(g_techs) > 0, g_expr > 0, g_atlas > 0, g_atti > 0) if ok),
+                }
+                if len(g_techs) == 0:
+                    pt = dict(matched_tech) if matched_tech else {
+                        'title': f'{gname}·{MICRO_CRAFT_MAP[target_dim]["name"]}反推技法',
+                        'genre_tags': [gid],
+                        'target_steps': MICRO_CRAFT_MAP[target_dim]['default_steps'],
+                        'craft_dimension': target_dim,
+                        'scene_slot': scene_slot,
+                        'usage_mode': 'write_technique',
+                        'pattern_text': f'面向「{gname}·{SCENE_SLOT_LABELS.get(scene_slot, scene_slot)}」场景，落实空间定锚、即时情绪反应与实利兑现闭环。',
+                        'boundary_text': '仅提炼抽象结构与节奏做法，严禁照搬原作人名、设定或原句。',
+                    }
+                    pt['genre_tags'] = [gid]
+                    gaps.append({
+                        'bucket': 'kb_or_craft_missing',
+                        'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                        'severity': 'high',
+                        'dimension': str(pt.get('craft_dimension') or target_dim),
+                        'title': f'「{gname}」缺少专属四维写作技法卡（当前 0 张）',
+                        'detail': f'当前 4D 技法库中，「{gname}」尚无专属写作手法卡片（仅靠通用兜底无法复刻该题材核心质感）。',
+                        'suggested_fix': '可直接将本次反推提炼出的脱敏写法一键入库至该题材 4D 技法库。',
+                        'promotable_technique': pt,
+                    })
+                if g_expr == 0:
+                    gaps.append({
+                        'bucket': 'kb_or_craft_missing',
+                        'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                        'severity': 'medium',
+                        'dimension': 'diction_cadence',
+                        'title': f'「{gname}」缺少专属灵动用词/句级表达对照卡',
+                        'detail': f'「{gname}」在表达技巧库中尚无专属“平庸AI写法→灵动网文写法”对照卡，易写出通用套话。',
+                        'suggested_fix': f'为「{gname}」补充贴合该题材语域的句级灵动用词对照卡。',
+                    })
+                if g_atlas == 0:
+                    gaps.append({
+                        'bucket': 'kb_or_craft_missing',
+                        'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                        'severity': 'medium',
+                        'dimension': 'inner_monologue_shift',
+                        'title': f'「{gname}」缺少专属人物图鉴生态位原型',
+                        'detail': f'「{gname}」在第 2 步建卡阶段尚无专属人物图鉴参考，配角与对手易趋同脸谱化。',
+                        'suggested_fix': f'为「{gname}」补充核心主角/对手/盟友的脱敏人物图鉴原型。',
+                    })
+                if g_atti == 0:
+                    gaps.append({
+                        'bucket': 'kb_or_craft_missing',
+                        'bucket_label': GAP_BUCKET_LABELS['kb_or_craft_missing'],
+                        'severity': 'medium',
+                        'dimension': 'verbal_duel',
+                        'title': f'「{gname}」缺少专属态度表达与反转动作卡',
+                        'detail': f'「{gname}」在第 5 步正文阶段缺少分题材态度压迫/拉扯/骤转动作卡，易退化为“冷笑/瞳孔地震”。',
+                        'suggested_fix': f'为「{gname}」补充贴合世界观与人物阶层的态度表达卡。',
+                    })
 
     all_pillars_ok = bool(pillar_coverage) and all(v['pillars_ready'] == 4 for v in pillar_coverage.values())
     hard_plumbing_ok = not schema_gaps and not briefing_drops and (sit_card is not None)
@@ -878,13 +980,25 @@ def audit_blueprint_against_client(
     }
 
 
-def _llm_reverse_blueprint_messages(excerpt_text: str, genre_ids: list[str], scene_slot: str) -> list[dict[str, str]]:
+def _llm_reverse_blueprint_messages(
+    excerpt_text: str,
+    genre_ids: list[str],
+    scene_slot: str,
+    combo_profile: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
     gmap = type_map()
     genre_names = [gmap.get(g, {}).get('name', g) for g in genre_ids] or ['通用网文']
     slot_name = SCENE_SLOT_LABELS.get(scene_slot, scene_slot)
+    combo_hint = ''
+    if isinstance(combo_profile, dict) and combo_profile.get('label'):
+        combo_hint = (
+            f"\n0. 【五层精准组合隔离】本书精准定位为「{combo_profile['label']}」"
+            f"（频道：{combo_profile.get('channel_name', '')}；流派：{' / '.join(combo_profile.get('trope_names') or ())}）。"
+            '男频与女频写法完全独立，反推蓝图、人物原型、态度动作与用词对照必须严格贴合此精准组合的频道语域与流派爽点，严禁跨频道串味！\n'
+        )
     system = (
         '你是顶级网文总编兼写作系统架构师。只返回一个合法 JSON 对象，不要额外解释。\n'
-        '任务：对输入的高质量标杆小说片段进行【逆向反推】——\n'
+        '任务：对输入的高质量标杆小说片段进行【逆向反推】——' + combo_hint + '\n'
         '1. 同题材严格脱敏：严禁照搬原作人名、地名、门派、书名或原句剧情！反推生成的上游测试蓝图必须换用全新原创人名与同构冲突，'
         '且【必须保持与 target_genres 一致的世界观时代与语域】（例如仙侠保持山村/宗门/坊市/腰牌/灵石语境，严禁把古风仙侠改写成现代公司或民国渡口码头！）。\n'
         '2. 深度拆解这段标杆文本为何好看（覆盖开场、语言交锋、情绪内心戏、空间镜头、转场、爽点兑现、剧情信息差、用词呼吸等实际体现的维度）。\n'
@@ -911,11 +1025,19 @@ def _llm_reverse_blueprint_messages(excerpt_text: str, genre_ids: list[str], sce
         '  "expression_contrasts": [{"category":"persona_register|scene_rendering|dialogue_craft|action_precision|twist_surprise|emotion_evocation|inner_vs_outer","title":"灵动用词手法名","persona_tags":["适用身份/性别"],"before_ai":"常见平庸AI写法（无具体人名）","after_craft":"脱敏灵动巧妙写法（禁抄原句、无蓝图人名、契合题材语域）","why_better":"为何更好"}]\n'
         '}'
     )
-    user = {
+    user: dict[str, Any] = {
         'target_genres': genre_names,
         'scene_slot': slot_name,
         'benchmark_excerpt': excerpt_text[:4500],
     }
+    if isinstance(combo_profile, dict) and combo_profile.get('label'):
+        user['target_combo'] = {
+            'id': combo_profile.get('id', ''),
+            'label': combo_profile.get('label', ''),
+            'channel': combo_profile.get('channel_name', combo_profile.get('channel', '')),
+            'types': [combo_profile.get('main_type_name', ''), *(combo_profile.get('sub_type_names') or ())],
+            'tropes': combo_profile.get('trope_names') or [],
+        }
     return [{'role': 'system', 'content': system}, {'role': 'user', 'content': encode(user)}]
 
 
@@ -925,6 +1047,7 @@ def _llm_judge_messages(
     genre_ids: list[str],
     scene_slot: str,
     plumbing_summary: dict[str, Any],
+    combo_profile: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     system = (
         '你是客观毒舌的网文终审主编兼客户端架构诊断官。只返回一个合法 JSON 对象。\n'
@@ -978,7 +1101,7 @@ def _llm_judge_messages(
         '  ]\n'
         '}'
     )
-    user = {
+    user: dict[str, Any] = {
         'genre_ids': genre_ids,
         'scene_slot': scene_slot,
         'benchmark_excerpt_A': benchmark_excerpt[:3500],
@@ -989,6 +1112,13 @@ def _llm_judge_messages(
             'briefing_drops': plumbing_summary.get('briefing_drops', []),
         },
     }
+    if isinstance(combo_profile, dict) and combo_profile.get('label'):
+        user['target_combo'] = {
+            'id': combo_profile.get('id', ''),
+            'label': combo_profile.get('label', ''),
+            'channel': combo_profile.get('channel_name', combo_profile.get('channel', '')),
+            'tropes': combo_profile.get('trope_names') or [],
+        }
     return [{'role': 'system', 'content': system}, {'role': 'user', 'content': encode(user)}]
 
 
@@ -997,6 +1127,8 @@ def run_reverse_probe(
     *,
     excerpt_text: str,
     genre_ids: list[str] | tuple[str, ...] = (),
+    combo_id: str = '',
+    combo_profile: dict[str, Any] | None = None,
     scene_slot: str = 'confrontation',
     excerpt_title: str = '',
     source_book_id: str = '',
@@ -1009,9 +1141,36 @@ def run_reverse_probe(
     workspace_root: Path | None = None,
 ) -> dict[str, Any]:
     """Execute a full or fast reverse-engineering gap probe and persist the report to `library.db`."""
+    from nw.studio.combo_taxonomy import detect_book_combo, ensure_combo_tables, get_combo_profile_detail
+
+    ensure_combo_tables(conn)
     raw_text = str(excerpt_text or '').strip()
     if len(raw_text) < 40:
         raise ValueError('反推样本正文过短（至少需要 40 字以上完整片段）')
+
+    strict_combo = str(combo_id or '').strip()
+    eff_combo_profile = combo_profile if isinstance(combo_profile, dict) and combo_profile.get('id') else None
+    if not strict_combo and source_book_id:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'staging_books' in tables:
+            sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+            if 'combo_id' in sb_cols:
+                sb = conn.execute('SELECT combo_id, combo_profile_json FROM staging_books WHERE id=?', (source_book_id,)).fetchone()
+                if sb and sb['combo_id']:
+                    strict_combo = str(sb['combo_id']).strip()
+                    if not eff_combo_profile:
+                        try:
+                            eff_combo_profile = json.loads(sb['combo_profile_json'] or '{}')
+                        except Exception:
+                            eff_combo_profile = None
+    if strict_combo and not eff_combo_profile:
+        try:
+            eff_combo_profile = get_combo_profile_detail(conn, strict_combo)
+        except Exception:
+            eff_combo_profile = None
+
+    if not genre_ids and eff_combo_profile and eff_combo_profile.get('legacy_type_ids'):
+        genre_ids = list(eff_combo_profile['legacy_type_ids'])
     norm_genres = canonical_types(list(genre_ids)) if genre_ids else ['GENRE_XIANXIA']
     slot = scene_slot if scene_slot in SCENE_SLOT_LABELS else infer_scene_slot(infer_craft_dimension(raw_text), raw_text)
     eff_mode = 'deep' if (mode == 'deep' and use_llm and provider is not None) else ('llm_fast' if (use_llm and provider is not None) else 'fast')
@@ -1022,7 +1181,7 @@ def run_reverse_probe(
     # Step 1: Reverse blueprint (LLM or 0-Token heuristic)
     blueprint: dict[str, Any]
     if use_llm and provider is not None:
-        bp_msgs = _llm_reverse_blueprint_messages(raw_text, norm_genres, slot)
+        bp_msgs = _llm_reverse_blueprint_messages(raw_text, norm_genres, slot, combo_profile=eff_combo_profile)
         blueprint = _call_json_llm(provider, model, params, bp_msgs, '反推上游蓝图')
         blueprint['source'] = 'llm_reverse'
     else:
@@ -1035,6 +1194,8 @@ def run_reverse_probe(
         scene_slot=slot,
         conn=conn,
         workspace_root=workspace_root,
+        combo_id=strict_combo,
+        combo_profile=eff_combo_profile,
     )
 
     all_gaps: list[dict[str, Any]] = []
@@ -1074,6 +1235,7 @@ def run_reverse_probe(
                 'promotable_technique': {
                     'title': str(tech.get('title') or f'{MICRO_CRAFT_MAP[dim]["name"]}技法')[:60],
                     'genre_tags': norm_genres,
+                    'combo_id': strict_combo,
                     'target_steps': tech.get('target_steps') or MICRO_CRAFT_MAP[dim]['default_steps'],
                     'craft_dimension': dim,
                     'scene_slot': str(tech.get('scene_slot') or slot),
@@ -1112,6 +1274,7 @@ def run_reverse_probe(
                     **att,
                     'lineage': lin,
                     'genre_tags': norm_genres,
+                    'combo_id': strict_combo,
                 },
             })
 
@@ -1139,6 +1302,7 @@ def run_reverse_probe(
                 **ae,
                 'role_function': rf,
                 'genre_tags': norm_genres,
+                'combo_id': strict_combo,
             },
         })
     _append_attitude_gaps(blueprint.get('attitude_expressions'))
@@ -1165,6 +1329,7 @@ def run_reverse_probe(
                 'title': str(ec.get('title') or f'{cat_name}反推对照')[:80],
                 'persona_tags': ec.get('persona_tags') if isinstance(ec.get('persona_tags'), list) and ec['persona_tags'] else ['通用'],
                 'genre_tags': norm_genres,
+                'combo_id': strict_combo,
                 'scene_slots': [slot],
                 'before_ai': str(ec['before_ai'])[:340],
                 'after_craft': str(ec['after_craft'])[:400],
@@ -1196,7 +1361,7 @@ def run_reverse_probe(
             }
 
         if replication_draft:
-            judge_msgs = _llm_judge_messages(raw_text, replication_draft, norm_genres, slot, plumbing)
+            judge_msgs = _llm_judge_messages(raw_text, replication_draft, norm_genres, slot, plumbing, combo_profile=eff_combo_profile)
             judge_raw = _call_json_llm(provider, model, params, judge_msgs, '8维盲评对比与缺口归因')
             if isinstance(judge_raw, dict):
                 comparison = judge_raw
@@ -1221,6 +1386,7 @@ def run_reverse_probe(
                     if isinstance(g.get('promotable_technique'), dict) and g['promotable_technique'].get('pattern_text'):
                         pt = dict(g['promotable_technique'])
                         pt.setdefault('genre_tags', norm_genres)
+                        pt.setdefault('combo_id', strict_combo)
                         pt.setdefault('craft_dimension', dim)
                         pt.setdefault('scene_slot', slot)
                         item['promotable_technique'] = pt
@@ -1250,6 +1416,7 @@ def run_reverse_probe(
                             'title': str(ec.get('title') or f'{cat_name}对照技巧')[:80],
                             'persona_tags': ec.get('persona_tags') if isinstance(ec.get('persona_tags'), list) and ec['persona_tags'] else ['通用'],
                             'genre_tags': norm_genres,
+                            'combo_id': strict_combo,
                             'scene_slots': [slot],
                             'before_ai': str(ec['before_ai'])[:340],
                             'after_craft': str(ec['after_craft'])[:400],
@@ -1308,41 +1475,78 @@ def run_reverse_probe(
     stored_plumbing['compiled_briefing_preview'] = plumbing['compiled_writer_briefing'][:1200]
     stored_gate = {k: v for k, v in gate_audit.items() if k != 'false_positive_gaps'}
 
-    conn.execute(
-        '''INSERT INTO reverse_gap_reports
-           (id, source_book_id, source_title, excerpt_title, excerpt_sha256, excerpt_text,
-            genre_ids_json, scene_slot, mode, metrics_json, blueprint_json,
-            plumbing_audit_json, gate_audit_json, replication_draft, comparison_json,
-            gaps_json, promoted_ids_json, summary, readiness_score, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (
-            rep_id,
-            str(source_book_id or ''),
-            str(source_title or ''),
-            title_clean[:120],
-            sha,
-            raw_text[:8000],
-            encode(norm_genres),
-            slot,
-            eff_mode,
-            encode(metrics),
-            encode(blueprint),
-            encode(stored_plumbing),
-            encode(stored_gate),
-            replication_draft[:8000],
-            encode(comparison),
-            encode(dedup_gaps),
-            '[]',
-            summary[:400],
-            readiness,
-            now,
-            now,
-        ),
-    )
+    rg_cols = {c[1] for c in conn.execute('PRAGMA table_info(reverse_gap_reports)').fetchall()}
+    if 'combo_id' in rg_cols:
+        conn.execute(
+            '''INSERT INTO reverse_gap_reports
+               (id, source_book_id, source_title, excerpt_title, excerpt_sha256, excerpt_text,
+                genre_ids_json, scene_slot, mode, metrics_json, blueprint_json,
+                plumbing_audit_json, gate_audit_json, replication_draft, comparison_json,
+                gaps_json, promoted_ids_json, summary, readiness_score, created_at, updated_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                rep_id,
+                str(source_book_id or ''),
+                str(source_title or ''),
+                title_clean[:120],
+                sha,
+                raw_text[:8000],
+                encode(norm_genres),
+                slot,
+                eff_mode,
+                encode(metrics),
+                encode(blueprint),
+                encode(stored_plumbing),
+                encode(stored_gate),
+                replication_draft[:8000],
+                encode(comparison),
+                encode(dedup_gaps),
+                '[]',
+                summary[:400],
+                readiness,
+                now,
+                now,
+                strict_combo,
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT INTO reverse_gap_reports
+               (id, source_book_id, source_title, excerpt_title, excerpt_sha256, excerpt_text,
+                genre_ids_json, scene_slot, mode, metrics_json, blueprint_json,
+                plumbing_audit_json, gate_audit_json, replication_draft, comparison_json,
+                gaps_json, promoted_ids_json, summary, readiness_score, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                rep_id,
+                str(source_book_id or ''),
+                str(source_title or ''),
+                title_clean[:120],
+                sha,
+                raw_text[:8000],
+                encode(norm_genres),
+                slot,
+                eff_mode,
+                encode(metrics),
+                encode(blueprint),
+                encode(stored_plumbing),
+                encode(stored_gate),
+                replication_draft[:8000],
+                encode(comparison),
+                encode(dedup_gaps),
+                '[]',
+                summary[:400],
+                readiness,
+                now,
+                now,
+            ),
+        )
     return get_reverse_report(conn, rep_id)
 
 
-def _format_report_row(row: sqlite3.Row) -> dict[str, Any]:
+def _format_report_row(row: sqlite3.Row, combo_labels: dict[str, str] | None = None) -> dict[str, Any]:
+    rkeys = set(row.keys())
+    cid = str(row['combo_id'] or '').strip() if 'combo_id' in rkeys else ''
     return {
         'id': row['id'],
         'source_book_id': row['source_book_id'],
@@ -1351,6 +1555,8 @@ def _format_report_row(row: sqlite3.Row) -> dict[str, Any]:
         'excerpt_sha256': row['excerpt_sha256'],
         'excerpt_text': row['excerpt_text'],
         'genre_ids': json.loads(row['genre_ids_json'] or '[]'),
+        'combo_id': cid,
+        'combo_label': (combo_labels or {}).get(cid, ''),
         'scene_slot': row['scene_slot'],
         'scene_slot_name': SCENE_SLOT_LABELS.get(row['scene_slot'], row['scene_slot']),
         'mode': row['mode'],
@@ -1369,28 +1575,40 @@ def _format_report_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _combo_label_map(conn: sqlite3.Connection) -> dict[str, str]:
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'combo_profiles' not in tables:
+        return {}
+    return {str(r['id']): str(r['label']) for r in conn.execute('SELECT id, label FROM combo_profiles').fetchall()}
+
+
 def get_reverse_report(conn: sqlite3.Connection, report_id: str) -> dict[str, Any]:
     row = conn.execute('SELECT * FROM reverse_gap_reports WHERE id=?', (report_id,)).fetchone()
     if row is None:
         raise FileNotFoundError('反推诊断报告不存在')
-    return _format_report_row(row)
+    return _format_report_row(row, combo_labels=_combo_label_map(conn))
 
 
 def list_reverse_reports(conn: sqlite3.Connection, *, limit: int = 30) -> list[dict[str, Any]]:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if 'reverse_gap_reports' not in tables:
         return []
+    clabels = _combo_label_map(conn)
     rows = conn.execute(
         'SELECT * FROM reverse_gap_reports ORDER BY created_at DESC LIMIT ?',
         (max(1, min(100, int(limit))),),
     ).fetchall()
-    return [
-        {
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        cid = str(r['combo_id'] or '').strip() if 'combo_id' in set(r.keys()) else ''
+        out.append({
             'id': r['id'],
             'source_book_id': r['source_book_id'],
             'source_title': r['source_title'],
             'excerpt_title': r['excerpt_title'],
             'genre_ids': json.loads(r['genre_ids_json'] or '[]'),
+            'combo_id': cid,
+            'combo_label': clabels.get(cid, ''),
             'scene_slot': r['scene_slot'],
             'scene_slot_name': SCENE_SLOT_LABELS.get(r['scene_slot'], r['scene_slot']),
             'mode': r['mode'],
@@ -1399,9 +1617,8 @@ def list_reverse_reports(conn: sqlite3.Connection, *, limit: int = 30) -> list[d
             'gaps_count': len(json.loads(r['gaps_json'] or '[]')),
             'promoted_count': len(json.loads(r['promoted_ids_json'] or '[]')),
             'created_at': r['created_at'],
-        }
-        for r in rows
-    ]
+        })
+    return out
 
 
 def promote_reverse_gap_to_technique(
@@ -1411,18 +1628,20 @@ def promote_reverse_gap_to_technique(
     gap_index: int = 0,
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Promote a reverse-engineered gap/technique from a report into an approved 4D `craft_technique_cards` row."""
+    """Promote a reverse-engineered gap/technique from a report into its strictly combo-scoped asset table."""
     rep = get_reverse_report(conn, report_id)
     gaps = rep.get('gaps') or []
     if gap_index < 0 or gap_index >= len(gaps):
         raise ValueError('指定的缺口条目序号无效')
     gap = gaps[gap_index]
     ov = overrides if isinstance(overrides, dict) else {}
+    rep_combo_id = str(rep.get('combo_id') or '').strip()
     # 1. Promote Character Atlas prototype into `character_atlas_entries`
     if isinstance(gap.get('promotable_atlas'), dict) and gap['promotable_atlas'].get('title'):
         from nw.studio.character_atlas import upsert_atlas_entry
         pa = {**gap['promotable_atlas'], **ov, 'source_kind': 'reverse_probe'}
         pa.setdefault('genre_tags', rep.get('genre_ids') or [])
+        pa['combo_id'] = str(ov.get('combo_id') or pa.get('combo_id') or rep_combo_id).strip()
         saved_atlas = upsert_atlas_entry(conn, pa)
         promoted = list(rep.get('promoted_ids') or [])
         if saved_atlas['id'] not in promoted:
@@ -1430,11 +1649,12 @@ def promote_reverse_gap_to_technique(
             conn.execute('UPDATE reverse_gap_reports SET promoted_ids_json=?, updated_at=? WHERE id=?', (encode(promoted), timestamp(), report_id))
         return {'atlas_entry': saved_atlas, 'technique': saved_atlas, 'promoted_kind': 'atlas', 'report_id': report_id, 'promoted_ids': promoted}
 
-    # 2. Promote genre-specific Attitude Expression card into `attitude_expression_cards`
+    # 2. Promote genre/combo-specific Attitude Expression card into `attitude_expression_cards`
     if isinstance(gap.get('promotable_attitude'), dict) and gap['promotable_attitude'].get('name'):
         from nw.studio.character_atlas import upsert_attitude_card
         patt = {**gap['promotable_attitude'], **ov, 'source_kind': 'reverse_probe'}
         patt.setdefault('genre_tags', rep.get('genre_ids') or [])
+        patt['combo_id'] = str(ov.get('combo_id') or patt.get('combo_id') or rep_combo_id).strip()
         saved_att = upsert_attitude_card(conn, patt)
         promoted = list(rep.get('promoted_ids') or [])
         if saved_att['id'] not in promoted:
@@ -1446,6 +1666,7 @@ def promote_reverse_gap_to_technique(
     if isinstance(gap.get('promotable_expression'), dict) and gap['promotable_expression'].get('after_craft'):
         from nw.studio.expression_craft import upsert_expression_craft_card
         pe = dict(gap['promotable_expression'])
+        expr_combo_id = str(ov.get('combo_id') or pe.get('combo_id') or rep_combo_id).strip()
         saved_expr = upsert_expression_craft_card(
             conn,
             category=str(ov.get('category') or pe.get('category') or 'dialogue_craft'),
@@ -1458,6 +1679,7 @@ def promote_reverse_gap_to_technique(
             scene_slots=ov.get('scene_slots') or pe.get('scene_slots') or [rep.get('scene_slot') or 'confrontation'],
             source_kind='reverse_probe',
             source_id=f'{report_id}:g{gap_index}',
+            combo_id=expr_combo_id,
             priority=85,
         )
         promoted = list(rep.get('promoted_ids') or [])
@@ -1474,6 +1696,7 @@ def promote_reverse_gap_to_technique(
     pattern = str(ov.get('pattern_text') or pt.get('pattern_text') or gap.get('detail') or '').strip()
     boundary = str(ov.get('boundary_text') or pt.get('boundary_text') or gap.get('suggested_fix') or '').strip()
     gtags = ov.get('genre_tags') if ov.get('genre_tags') is not None else (pt.get('genre_tags') or rep.get('genre_ids') or [])
+    tech_combo_id = str(ov.get('combo_id') or pt.get('combo_id') or rep_combo_id).strip()
     dim = str(ov.get('craft_dimension') or pt.get('craft_dimension') or gap.get('dimension') or '')
     slot = str(ov.get('scene_slot') or pt.get('scene_slot') or rep.get('scene_slot') or '')
     steps = ov.get('target_steps') or pt.get('target_steps') or []
@@ -1491,6 +1714,7 @@ def promote_reverse_gap_to_technique(
         boundary_text=boundary,
         source_kind='reverse_probe',
         source_id=f'{report_id}:g{gap_index}',
+        combo_id=tech_combo_id,
     )
     promoted = list(rep.get('promoted_ids') or [])
     if saved['id'] not in promoted:

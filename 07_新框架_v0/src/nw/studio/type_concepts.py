@@ -271,9 +271,17 @@ def save_type_concepts(
     """Save or merge structured conceptual genre knowledge for one canonical Type KB ID."""
     ensure_type_concept_table(conn)
     tmap = catalog.type_map()
-    if type_id not in tmap:
+    if type_id in tmap:
+        tname = str(tmap[type_id].get('name') or type_id)
+    elif str(type_id or '').startswith('cm_'):
+        tname = str(type_id)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if 'combo_profiles' in tables:
+            crow = conn.execute('SELECT label FROM combo_profiles WHERE id=?', (type_id,)).fetchone()
+            if crow and crow['label']:
+                tname = str(crow['label'])
+    else:
         raise FileNotFoundError(f'类型不存在: {type_id}')
-    tname = str(tmap[type_id].get('name') or type_id)
     existing = get_type_concepts(conn, type_id, type_name=tname)
 
     final_fields: dict[str, list[str]] = {}

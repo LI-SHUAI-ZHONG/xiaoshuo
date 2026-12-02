@@ -367,7 +367,7 @@ export async function render(ctx){
               </div>
               <div class="wh-book-meta">
                 <span>命中 ${c.evidence_count} 次 · 涉及 ${c.book_count} 本书</span>
-                ${(c.genre_tags||[]).length?`<span>· 题材 ${esc(c.genre_tags.join(','))}</span>`:''}
+                ${c.combo_label?`<span class="tag ${c.combo_channel==='female'?'female':'male'}" style="font-size:10px;padding:1px 6px">${esc(c.combo_label)}</span>`:((c.genre_tags||[]).length?`<span>· 题材 ${esc(c.genre_tags.join(','))}</span>`:'')}
               </div>
               ${(c.book_titles||[]).length?`<p style="font-size:11px">来源书目：${esc(c.book_titles.slice(0,4).join('、'))}</p>`:''}
               ${c.description?`<p>${esc(c.description)}</p>`:''}
@@ -405,7 +405,8 @@ export async function render(ctx){
         warehouse=res.warehouse;
         renderSummary();
         renderIssuesPopover();
-        toast('已推送至主资料库并从反推仓库清除（防重复推送）');
+        const comboHit=(res.affected_combos||[]).map(x=>x.label).join('、');
+        toast(`已推送至精准方案库并从反推仓库清除${comboHit?`（${comboHit}）`:''}`);
       }));
       $$('[data-rollback-cluster]',issuesPop).forEach(btn=>btn.onclick=e=>busy(e.currentTarget,async()=>{
         const res=await api.post(`/reverse-hub/clusters/${enc(btn.dataset.rollbackCluster)}/rollback`,{});
@@ -520,8 +521,8 @@ export async function render(ctx){
       toast(`当前勾选了「仅限跨书共性（≥2书）」，有 ${res.observing_kept} 项单书反推方案暂在观察中；取消勾选后再点「一键入库」即可安全推送并清出单书局部卡`,true);
       return;
     }
-    const syncedN=(res.synced_type_kb||[]).length;
-    toast(`已安全推送 ${res.applied_count||0} 项并清出仓库 ${res.purged_count||0} 项（当前剩余 ${warehouse.total_clusters||0} 项 · 累计入主库 ${warehouse.pushed_total||0} 项 · 同步类型库 ${syncedN} 个）`);
+    const comboHit=(res.affected_combos||[]).map(x=>x.label).slice(0,2).join('、');
+    toast(`已安全推送 ${res.applied_count||0} 项并清出仓库 ${res.purged_count||0} 项（${comboHit?`命中组合：${comboHit} · `:''}当前剩余 ${warehouse.total_clusters||0} 项 · 累计入主库 ${warehouse.pushed_total||0} 项）`);
   }
 
   async function toggleAutoReverse(){
