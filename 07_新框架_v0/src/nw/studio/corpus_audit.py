@@ -349,6 +349,7 @@ def upsert_craft_technique_card(
     status: str = 'approved',
     card_id: str | None = None,
     ts: str | None = None,
+    combo_id: str = '',
 ) -> dict[str, Any]:
     """Insert or update a 4D-routed micro-craft technique card."""
     title_clean = str(title or '').strip()[:100]
@@ -367,31 +368,60 @@ def upsert_craft_technique_card(
     now = ts or timestamp()
     existing = conn.execute('SELECT created_at FROM craft_technique_cards WHERE id=?', (cid,)).fetchone()
     created = existing['created_at'] if existing else now
-    conn.execute(
-        '''INSERT OR REPLACE INTO craft_technique_cards
-           (id, source_kind, source_id, title, genre_tags_json, excluded_genres_json,
-            target_steps_json, craft_dimension, scene_slot, usage_mode,
-            pattern_text, boundary_text, example_quote, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (
-            cid,
-            str(source_kind or 'manual')[:40],
-            str(source_id or '')[:80],
-            title_clean,
-            encode(norm_genres),
-            encode(norm_excl),
-            encode(steps),
-            dim,
-            slot,
-            mode,
-            pattern_clean,
-            str(boundary_text or '').strip()[:300],
-            str(example_quote or '').strip()[:240],
-            status if status in ('approved', 'draft', 'disabled') else 'approved',
-            created,
-            now,
-        ),
-    )
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(craft_technique_cards)').fetchall()}
+    if 'combo_id' in cols:
+        conn.execute(
+            '''INSERT OR REPLACE INTO craft_technique_cards
+               (id, source_kind, source_id, title, genre_tags_json, excluded_genres_json,
+                target_steps_json, craft_dimension, scene_slot, usage_mode,
+                pattern_text, boundary_text, example_quote, status, created_at, updated_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid,
+                str(source_kind or 'manual')[:40],
+                str(source_id or '')[:80],
+                title_clean,
+                encode(norm_genres),
+                encode(norm_excl),
+                encode(steps),
+                dim,
+                slot,
+                mode,
+                pattern_clean,
+                str(boundary_text or '').strip()[:300],
+                str(example_quote or '').strip()[:240],
+                status if status in ('approved', 'draft', 'disabled') else 'approved',
+                created,
+                now,
+                str(combo_id or '').strip()[:40],
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT OR REPLACE INTO craft_technique_cards
+               (id, source_kind, source_id, title, genre_tags_json, excluded_genres_json,
+                target_steps_json, craft_dimension, scene_slot, usage_mode,
+                pattern_text, boundary_text, example_quote, status, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid,
+                str(source_kind or 'manual')[:40],
+                str(source_id or '')[:80],
+                title_clean,
+                encode(norm_genres),
+                encode(norm_excl),
+                encode(steps),
+                dim,
+                slot,
+                mode,
+                pattern_clean,
+                str(boundary_text or '').strip()[:300],
+                str(example_quote or '').strip()[:240],
+                status if status in ('approved', 'draft', 'disabled') else 'approved',
+                created,
+                now,
+            ),
+        )
     return {
         'id': cid,
         'source_kind': str(source_kind or 'manual'),
@@ -430,15 +460,25 @@ def list_craft_technique_cards(
     diverse: bool = False,
     prefer_slots: list[str] | tuple[str, ...] | None = None,
     query_text: str = '',
+    combo_id: str = '',
 ) -> list[dict[str, Any]]:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if 'craft_technique_cards' not in tables:
+        return []
+    cid_filter = str(combo_id or '').strip()
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(craft_technique_cards)').fetchall()}
+    if cid_filter and 'combo_id' not in cols:
         return []
     clauses: list[str] = []
     params: list[Any] = []
     if status:
         clauses.append('status=?')
         params.append(status)
+    if cid_filter:
+        # Strict exact-match combo mode: ZERO borrowing from parent genres, other combos, or generic seeds!
+        clauses.append('combo_id=?')
+        params.append(cid_filter)
+        clauses.append("source_kind!='builtin_genre_seed'")
     if craft_dimension:
         clauses.append('craft_dimension=?')
         params.append(craft_dimension)
@@ -453,7 +493,7 @@ def list_craft_technique_cards(
         sql += ' WHERE ' + ' AND '.join(clauses)
     sql += ' ORDER BY updated_at DESC'
     rows = conn.execute(sql, params).fetchall()
-    want_raw = list(genre_ids) if genre_ids else []
+    want_raw = [] if cid_filter else (list(genre_ids) if genre_ids else [])
     want_genres = set(canonical_types(want_raw)) if want_raw else set()
     want_subs = {g for g in want_genres if str(g).startswith('SUB_')}
     pref_slots = set(prefer_slots or ())
@@ -596,6 +636,28 @@ def reclassify_existing_materials(
     }
     ts = timestamp()
 
+    book_combos: dict[str, str] = {}
+    if 'staging_books' in tables:
+        sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+        if 'combo_id' in sb_cols:
+            for br in conn.execute('SELECT id, combo_id FROM staging_books').fetchall():
+                if br['combo_id']:
+                    book_combos[str(br['id'])] = str(br['combo_id'])
+
+    def _row_combo(r: sqlite3.Row, fallback_book_id: str = '') -> str:
+        rkeys = set(r.keys())
+        cid = str(r['combo_id'] or '').strip() if 'combo_id' in rkeys else ''
+        if cid:
+            return cid
+        bid = fallback_book_id or (str(r['book_id'] or '').strip() if 'book_id' in rkeys else '')
+        return book_combos.get(bid, '')
+
+    method_origin_books: dict[str, str] = {}
+    if 'corpus_method_origins' in tables:
+        for mr in conn.execute('SELECT method_id, book_id FROM corpus_method_origins').fetchall():
+            if mr['book_id']:
+                method_origin_books[str(mr['method_id'])] = str(mr['book_id'])
+
     # 1. craft_fingerprints (world / cast / plot_pacing)
     if 'craft_fingerprints' in tables:
         domain_steps = {
@@ -608,6 +670,7 @@ def reclassify_existing_materials(
             body = json.loads(r['body_json'] or '{}')
             gtags = json.loads(r['type_tags_json'] or '[]')
             excl = json.loads(r['excluded_types_json'] or '[]')
+            rcid = _row_combo(r)
             steps = domain_steps.get(r['domain'], ['chapter_card'])
             quote = ''
             spans = body.get('evidence_spans') or []
@@ -632,6 +695,7 @@ def reclassify_existing_materials(
                     example_quote=quote,
                     source_kind='craft_fingerprint',
                     source_id=f"{r['id']}:t{idx}",
+                    combo_id=rcid,
                     ts=ts,
                 )
                 created_or_updated += 1
@@ -654,6 +718,7 @@ def reclassify_existing_materials(
                     example_quote=quote,
                     source_kind='craft_fingerprint_guard',
                     source_id=f"{r['id']}:g{idx}",
+                    combo_id=rcid,
                     ts=ts,
                 )
                 created_or_updated += 1
@@ -666,6 +731,7 @@ def reclassify_existing_materials(
             body = json.loads(r['body_json'] or '{}')
             gtags = json.loads(r['type_tags_json'] or '[]')
             excl = json.loads(r['excluded_types_json'] or '[]')
+            rcid = _row_combo(r)
             funcs = json.loads(r['scene_functions_json'] or '[]')
             sf = funcs[0] if funcs else ''
             quote = ''
@@ -691,6 +757,7 @@ def reclassify_existing_materials(
                     example_quote=quote,
                     source_kind='voice_fingerprint',
                     source_id=f"{r['id']}:t{idx}",
+                    combo_id=rcid,
                     ts=ts,
                 )
                 created_or_updated += 1
@@ -701,6 +768,7 @@ def reclassify_existing_materials(
         rows = conn.execute("SELECT * FROM verified_corpus_excerpts WHERE status='verified'").fetchall()
         for r in rows:
             gtags = json.loads(r['type_tags_json'] or '[]')
+            rcid = _row_combo(r)
             sf = str(r['scene_function'] or '')
             learn = str(r['learn_what'] or '').strip() or '学习其句式呼吸与现场展开节奏'
             dim = infer_craft_dimension(f"{learn} {sf}", track='scene_prose_craft', scene_function=sf)
@@ -717,6 +785,7 @@ def reclassify_existing_materials(
                 example_quote=str(r['excerpt_text'] or '')[:220],
                 source_kind='verified_excerpt',
                 source_id=str(r['id']),
+                combo_id=rcid,
                 ts=ts,
             )
             created_or_updated += 1
@@ -725,13 +794,16 @@ def reclassify_existing_materials(
     # 4. approved production_methods (supports both legacy flat keys and v2 structured operations/type_tags/outputs)
     if {'production_methods', 'production_method_versions'} <= tables:
         from nw.studio.method_catalog import method_scope_stages
+        pm_cols = {c[1] for c in conn.execute('PRAGMA table_info(production_methods)').fetchall()}
+        pm_combo_sel = ', m.combo_id' if 'combo_id' in pm_cols else ''
         rows = conn.execute(
-            '''SELECT m.id, v.body_json FROM production_methods m
+            f'''SELECT m.id, v.body_json{pm_combo_sel} FROM production_methods m
                JOIN production_method_versions v ON v.method_id=m.id AND v.version=m.approved_version
                WHERE m.approved_version IS NOT NULL'''
         ).fetchall()
         for r in rows:
             body = json.loads(r['body_json'] or '{}')
+            rcid = _row_combo(r, fallback_book_id=method_origin_books.get(str(r['id']), ''))
             title = str(body.get('title') or r['id']).strip()
             ops_list = body.get('operations') if isinstance(body.get('operations'), list) else []
             ops_text = '；'.join(
@@ -793,6 +865,7 @@ def reclassify_existing_materials(
                 example_quote=quote,
                 source_kind='production_method',
                 source_id=str(r['id']),
+                combo_id=rcid,
                 ts=ts,
             )
             created_or_updated += 1
@@ -800,14 +873,17 @@ def reclassify_existing_materials(
 
     # 5. book_deconstruct_artifacts (emotion_modules + rhythm_registry patterns)
     if {'book_deconstruct_artifacts', 'staging_books'} <= tables:
+        bda_cols = {c[1] for c in conn.execute('PRAGMA table_info(book_deconstruct_artifacts)').fetchall()}
+        bda_combo_sel = ', a.combo_id' if 'combo_id' in bda_cols else ''
         rows = conn.execute(
-            '''SELECT a.book_id, a.emotion_modules_json, a.rhythm_registry_json, b.title AS book_title, b.confirmed_types_json
+            f'''SELECT a.book_id, a.emotion_modules_json, a.rhythm_registry_json, b.title AS book_title, b.confirmed_types_json{bda_combo_sel}
                FROM book_deconstruct_artifacts a
                JOIN staging_books b ON b.id=a.book_id
                WHERE b.status!='rejected' '''
         ).fetchall()
         for r in rows:
             gtags = json.loads(r['confirmed_types_json'] or '[]')
+            rcid = _row_combo(r)
             mods = json.loads(r['emotion_modules_json'] or '[]')
             for idx, m in enumerate(mods[:6], 1):
                 if not isinstance(m, dict) or not m.get('name'):
@@ -830,6 +906,7 @@ def reclassify_existing_materials(
                     boundary_text=str(m.get('failure_conditions') or '')[:220],
                     source_kind='emotion_module',
                     source_id=f"{r['book_id']}:em{idx}",
+                    combo_id=rcid,
                     ts=ts,
                 )
                 created_or_updated += 1
@@ -866,6 +943,7 @@ def reclassify_existing_materials(
                             boundary_text='仅复用脱敏节奏推进框架，严禁照搬原作人名、设定或情节。',
                             source_kind='rhythm_registry',
                             source_id=f"{r['book_id']}:rhythm",
+                            combo_id=rcid,
                             ts=ts,
                         )
                         created_or_updated += 1
@@ -887,6 +965,7 @@ def reclassify_existing_materials(
                             boundary_text='按题材与篇幅节奏复用钩子—兑现循环，禁止机械套用。',
                             source_kind='rhythm_registry',
                             source_id=f"{r['book_id']}:rh{lidx}",
+                            combo_id=rcid,
                             ts=ts,
                         )
                         created_or_updated += 1

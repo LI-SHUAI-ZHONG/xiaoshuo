@@ -267,6 +267,7 @@ def _decode_craft_fp_row(row: Any, *, base_names: dict[str, str] | None = None) 
         'excluded_types': excluded_types,
         'target_functions': target_functions,
         'body': body,
+        'combo_id': str(item.get('combo_id') or ''),
         'status': item['status'],
         'created_at': item['created_at'],
         'updated_at': item['updated_at'],
@@ -332,32 +333,69 @@ def save_craft_fingerprint(
         clean_body['differentiation_hint'] = str(body['differentiation_hint']).strip()[:240]
     if body.get('golden_three_metrics'):
         clean_body['golden_three_metrics'] = str(body['golden_three_metrics']).strip()[:240]
+    eff_combo = ''
+    tables_now = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'staging_books' in tables_now:
+        sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+        if 'combo_id' in sb_cols:
+            brow = conn.execute('SELECT combo_id FROM staging_books WHERE id=?', (book_id,)).fetchone()
+            if brow and brow['combo_id']:
+                eff_combo = str(brow['combo_id'])
+    cf_cols = {c[1] for c in conn.execute('PRAGMA table_info(craft_fingerprints)').fetchall()}
     if existing:
-        conn.execute(
-            '''UPDATE craft_fingerprints
-               SET title=?, base_id=?, type_tags_json=?, excluded_types_json=?,
-                   target_functions_json=?, body_json=?, status=?, updated_at=?
-               WHERE id=?''',
-            (
-                title.strip()[:80], base_id, json.dumps(norm_types, ensure_ascii=False),
-                json.dumps(excl, ensure_ascii=False), json.dumps(funcs, ensure_ascii=False),
-                json.dumps(clean_body, ensure_ascii=False), status, stamp, fp_id,
-            ),
-        )
+        if 'combo_id' in cf_cols:
+            conn.execute(
+                '''UPDATE craft_fingerprints
+                   SET title=?, base_id=?, type_tags_json=?, excluded_types_json=?,
+                       target_functions_json=?, body_json=?, status=?, updated_at=?, combo_id=?
+                   WHERE id=?''',
+                (
+                    title.strip()[:80], base_id, json.dumps(norm_types, ensure_ascii=False),
+                    json.dumps(excl, ensure_ascii=False), json.dumps(funcs, ensure_ascii=False),
+                    json.dumps(clean_body, ensure_ascii=False), status, stamp, eff_combo, fp_id,
+                ),
+            )
+        else:
+            conn.execute(
+                '''UPDATE craft_fingerprints
+                   SET title=?, base_id=?, type_tags_json=?, excluded_types_json=?,
+                       target_functions_json=?, body_json=?, status=?, updated_at=?
+                   WHERE id=?''',
+                (
+                    title.strip()[:80], base_id, json.dumps(norm_types, ensure_ascii=False),
+                    json.dumps(excl, ensure_ascii=False), json.dumps(funcs, ensure_ascii=False),
+                    json.dumps(clean_body, ensure_ascii=False), status, stamp, fp_id,
+                ),
+            )
     else:
-        conn.execute(
-            '''INSERT INTO craft_fingerprints(
-                 id, domain, book_id, structure_version, title, base_id,
-                 type_tags_json, excluded_types_json, target_functions_json,
-                 body_json, status, created_at, updated_at
-               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-            (
-                fp_id, domain, book_id, int(structure_version), title.strip()[:80], base_id,
-                json.dumps(norm_types, ensure_ascii=False), json.dumps(excl, ensure_ascii=False),
-                json.dumps(funcs, ensure_ascii=False), json.dumps(clean_body, ensure_ascii=False),
-                status, created, stamp,
-            ),
-        )
+        if 'combo_id' in cf_cols:
+            conn.execute(
+                '''INSERT INTO craft_fingerprints(
+                     id, domain, book_id, structure_version, title, base_id,
+                     type_tags_json, excluded_types_json, target_functions_json,
+                     body_json, status, created_at, updated_at, combo_id
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (
+                    fp_id, domain, book_id, int(structure_version), title.strip()[:80], base_id,
+                    json.dumps(norm_types, ensure_ascii=False), json.dumps(excl, ensure_ascii=False),
+                    json.dumps(funcs, ensure_ascii=False), json.dumps(clean_body, ensure_ascii=False),
+                    status, created, stamp, eff_combo,
+                ),
+            )
+        else:
+            conn.execute(
+                '''INSERT INTO craft_fingerprints(
+                     id, domain, book_id, structure_version, title, base_id,
+                     type_tags_json, excluded_types_json, target_functions_json,
+                     body_json, status, created_at, updated_at
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (
+                    fp_id, domain, book_id, int(structure_version), title.strip()[:80], base_id,
+                    json.dumps(norm_types, ensure_ascii=False), json.dumps(excl, ensure_ascii=False),
+                    json.dumps(funcs, ensure_ascii=False), json.dumps(clean_body, ensure_ascii=False),
+                    status, created, stamp,
+                ),
+            )
     row = conn.execute('SELECT * FROM craft_fingerprints WHERE id=?', (fp_id,)).fetchone()
     return _decode_craft_fp_row(row, base_names=base_names)
 

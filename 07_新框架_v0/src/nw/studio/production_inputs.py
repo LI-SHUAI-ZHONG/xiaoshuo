@@ -55,6 +55,21 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         if not isinstance(values, list) or len(values) > 30 or any(not isinstance(x, str) or len(x) > 200 for x in values):
             raise ValueError(f'无效的向导选项: {field}')
         wizard[field] = list(dict.fromkeys(values))
+    # Five-layer Cascading Combo Taxonomy support (channel + up to 3 atomic types + multi-trope combo)
+    raw_combo = raw.get('combo')
+    if isinstance(raw_combo, dict) and raw_combo.get('main_type'):
+        from nw.studio.combo_taxonomy import normalize_combo_spec
+        norm_combo = normalize_combo_spec(raw_combo)
+        wizard['combo_id'] = norm_combo['id']
+        wizard['combo_profile'] = norm_combo
+        if not wizard['genre_ids']:
+            wizard['genre_ids'] = list(norm_combo['legacy_type_ids'])
+    elif raw.get('combo_id'):
+        wizard['combo_id'] = str(raw['combo_id']).strip()[:40]
+        if isinstance(raw.get('combo_profile'), dict):
+            wizard['combo_profile'] = dict(raw['combo_profile'])
+            if not wizard['genre_ids'] and wizard['combo_profile'].get('legacy_type_ids'):
+                wizard['genre_ids'] = list(wizard['combo_profile']['legacy_type_ids'])
     limits = catalog.wizard_selection_limits()
     genres = catalog.genres()
     known = {item['id'] for main in genres for item in [main, *main.get('children', [])]}
@@ -216,12 +231,14 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
     wizard.update(length_fields(parse_length_changes(raw)))
     if wizard.get('length_mode') == 'tiered' and not wizard.get('target_words'):
         freeze_length_recommendation(wizard, library)
-    from nw.studio.cast_samples import design_reference, genre_cast_samples
-    if cast := design_reference(genre_cast_samples(library, selected_types)):
-        wizard['cast_sample_reference'] = cast
-    from nw.production_methods.passage_sources import recommendations
-    if passages := recommendations(library, selected_types):
-        wizard['passage_references'] = passages
+    combo_id_strict = str(wizard.get('combo_id') or '').strip()
+    if not combo_id_strict:
+        from nw.studio.cast_samples import design_reference, genre_cast_samples
+        if cast := design_reference(genre_cast_samples(library, selected_types)):
+            wizard['cast_sample_reference'] = cast
+        from nw.production_methods.passage_sources import recommendations
+        if passages := recommendations(library, selected_types):
+            wizard['passage_references'] = passages
     wizard['creation_plan'] = creation_plan.freeze(wizard, library, candidate_titles)
     # Compile 4-Pillar Book Craft Specs (world / cast / plot_pacing / voice) when provided or in creative_workflow.
     raw_craft = raw.get('craft_profiles')
@@ -275,9 +292,15 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
             elif (auto_builtin_mode or not explicit_fp_key) and not fp_ids and library is not None and selected_types:
                 try:
                     if hasattr(library, 'craft_fingerprints'):
-                        resolved_fps = library.craft_fingerprints(domain=dom, types=selected_types, status='approved')[:2]
+                        fps_cand = library.craft_fingerprints(domain=dom, types=selected_types, status='approved')
+                        if combo_id_strict:
+                            fps_cand = [fp for fp in fps_cand if str(fp.get('combo_id') or '') == combo_id_strict]
+                        resolved_fps = fps_cand[:2]
                     elif dom == 'voice' and hasattr(library, 'voice_fingerprints'):
-                        resolved_fps = library.voice_fingerprints(types=selected_types, status='approved')[:2]
+                        fps_cand = library.voice_fingerprints(types=selected_types, status='approved')
+                        if combo_id_strict:
+                            fps_cand = [fp for fp in fps_cand if str(fp.get('combo_id') or '') == combo_id_strict]
+                        resolved_fps = fps_cand[:2]
                 except Exception:
                     resolved_fps = []
             compiled_specs[dom] = compile_craft_spec(

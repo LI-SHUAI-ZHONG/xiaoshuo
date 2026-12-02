@@ -138,22 +138,44 @@ def matching_methods(reader: MethodReader, types: list[str]) -> list[tuple[dict,
     return methods
 
 
-def step_method_references(workspace: Path, stage: str, types: list[str], *, limit: int = 6) -> list[dict]:
-    """Offer verified methods (both genre-matched and cross-genre universal) directly to the step that uses them."""
+def step_method_references(
+    workspace: Path,
+    stage: str,
+    types: list[str],
+    *,
+    combo_id: str | None = None,
+    limit: int = 6,
+) -> list[dict]:
+    """Offer verified methods directly to the step that uses them.
+
+    STRICT EXACT-MATCH ISOLATION: when `combo_id` is non-empty, returns ONLY approved methods bound
+    to that exact `combo_id` (zero borrowing from parent genres, sibling combos, or cross-genre pool).
+    """
     reader = MethodReader(workspace)
     if not reader.db_path.is_file():
         return []
     from nw.materials.phase_routes import ORDER
     from nw.studio.method_catalog import FIELDS, method_scope_stages, output_artifacts
 
+    strict_combo = str(combo_id or '').strip()
     result = []
     seen_titles: set[str] = set()
     try:
-        candidates = (
-            [row for row, _match in matching_methods(reader, types)]
-            if types else
-            sorted(reader.current_methods(), key=lambda r: (r.get('review') or {}).get('created_at', ''), reverse=True)
-        )
+        if strict_combo:
+            candidates = [
+                row for row in sorted(
+                    reader.current_methods(),
+                    key=lambda r: (r.get('review') or {}).get('created_at', ''),
+                    reverse=True,
+                )
+                if str(row.get('combo_id') or '').strip() == strict_combo
+            ]
+        else:
+            candidates = (
+                [row for row, _match in matching_methods(reader, types)]
+                if types else
+                sorted(reader.current_methods(), key=lambda r: (r.get('review') or {}).get('created_at', ''), reverse=True)
+            )
         for row in candidates:
             body = row['body']
             title_norm = str(body.get('title') or '').strip().lower()
@@ -168,8 +190,8 @@ def step_method_references(workspace: Path, stage: str, types: list[str], *, lim
             if not any(stage in method_scope_stages(scope) for scope in body['scopes']):
                 continue
             seen_titles.add(title_norm)
-            is_univ = not body.get('type_tags')
-            scope_tag = '[跨题材通用] ' if is_univ else ''
+            is_univ = (not strict_combo) and (not body.get('type_tags'))
+            scope_tag = '[跨题材通用] ' if is_univ else ('[精准组合专属] ' if strict_combo else '')
             operations = ' '.join(op['instruction'][:240] for op in body['operations'][:3])
             applies = '、'.join(item[:120] for item in body['applicability'][:2])
             boundary = '、'.join(item[:120] for item in body['non_applicability'][:2])
@@ -182,7 +204,7 @@ def step_method_references(workspace: Path, stage: str, types: list[str], *, lim
                 excerpt += f' 原作示例（只看写法）：{quote}'
             result.append({'key': body['title'], 'profile': 'corpus_method', 'excerpt': excerpt,
                            'source_file': '已核验的小说拆解方法', 'method_id': row['id'], 'version': row['version'],
-                           'scope': 'universal' if is_univ else 'genre_specific'})
+                           'scope': 'combo_exact' if strict_combo else ('universal' if is_univ else 'genre_specific')})
             if len(result) >= limit:
                 break
     except (OSError, sqlite3.Error, ValueError):
@@ -205,17 +227,22 @@ def step_deconstruct_references(
     stage: str,
     types: list[str],
     *,
+    combo_id: str | None = None,
     limit: int = 6,
     prefer_slots: list[str] | tuple[str, ...] | None = None,
     query_text: str = '',
 ) -> list[dict]:
-    """Surface plot-free reusable dungeon/emotion modules, Xingyue patterns, and diverse
-    dual-tier (genre-specific + cross-genre universal) craft technique cards across ALL 6 steps."""
+    """Surface plot-free reusable dungeon/emotion modules, Xingyue patterns, and 4D craft technique cards.
+
+    STRICT EXACT-MATCH ISOLATION: when `combo_id` is non-empty, returns ONLY modules & technique cards
+    explicitly bound to that exact `combo_id` (NEVER borrows parent genres, sibling combos, or builtin seeds).
+    """
     if stage not in ('book_outline', 'story_cards', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'):
         return []
     reader = MethodReader(workspace)
     if not reader.db_path.is_file():
         return []
+    strict_combo = str(combo_id or '').strip()
     out: list[dict] = []
     # Reserve room for diverse 4D technique cards so emotion/Xingyue modules never crowd them out!
     module_cap = min(2, max(1, limit // 3)) if limit >= 3 else limit
@@ -223,20 +250,36 @@ def step_deconstruct_references(
         with reader.connect() as conn:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if {'book_deconstruct_artifacts', 'staging_books'} <= tables and stage != 'story_cards':
-                rows = conn.execute(
-                    '''SELECT a.book_id, a.rhythm_registry_json, a.emotion_modules_json,
-                              b.confirmed_types_json, b.status
-                       FROM book_deconstruct_artifacts a
-                       JOIN staging_books b ON b.id = a.book_id
-                       WHERE b.status != 'rejected'
-                       ORDER BY a.updated_at DESC LIMIT 12'''
-                ).fetchall()
+                sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+                if strict_combo:
+                    if 'combo_id' in sb_cols:
+                        rows = conn.execute(
+                            '''SELECT a.book_id, a.rhythm_registry_json, a.emotion_modules_json,
+                                      b.confirmed_types_json, b.status
+                               FROM book_deconstruct_artifacts a
+                               JOIN staging_books b ON b.id = a.book_id
+                               WHERE b.status != 'rejected' AND b.combo_id = ?
+                               ORDER BY a.updated_at DESC LIMIT 12''',
+                            (strict_combo,),
+                        ).fetchall()
+                    else:
+                        rows = []
+                else:
+                    rows = conn.execute(
+                        '''SELECT a.book_id, a.rhythm_registry_json, a.emotion_modules_json,
+                                  b.confirmed_types_json, b.status
+                           FROM book_deconstruct_artifacts a
+                           JOIN staging_books b ON b.id = a.book_id
+                           WHERE b.status != 'rejected'
+                           ORDER BY a.updated_at DESC LIMIT 12'''
+                    ).fetchall()
                 for row in rows:
                     if len(out) >= module_cap:
                         break
-                    book_types = json.loads(row['confirmed_types_json'] or '[]')
-                    if types and book_types and not type_match(types, book_types):
-                        continue
+                    if not strict_combo:
+                        book_types = json.loads(row['confirmed_types_json'] or '[]')
+                        if types and book_types and not type_match(types, book_types):
+                            continue
                     rhythm = json.loads(row['rhythm_registry_json'] or '{}')
                     modules = json.loads(row['emotion_modules_json'] or '[]')
                     xy = rhythm.get('xingyue_evidence') if isinstance(rhythm.get('xingyue_evidence'), dict) else {}
@@ -316,11 +359,12 @@ def step_deconstruct_references(
             with reader.connect() as conn:
                 techs = list_craft_technique_cards(
                     conn,
-                    genre_ids=types or None,
+                    genre_ids=None if strict_combo else (types or None),
+                    combo_id=strict_combo or None,
                     step_id=stage,
                     status='approved',
                     limit=(limit - len(out)) + 6,
-                    include_universal=True,
+                    include_universal=not strict_combo,
                     diverse=True,
                     prefer_slots=eff_slots,
                     query_text=query_text,
@@ -328,7 +372,7 @@ def step_deconstruct_references(
             for card in techs:
                 if card.get('usage_mode') == 'verified_excerpt':
                     continue
-                scope_label = '跨题材通用' if card.get('scope') == 'universal' else '同题材'
+                scope_label = '精准组合专属' if strict_combo else ('跨题材通用' if card.get('scope') == 'universal' else '同题材')
                 prefix = f"[{scope_label}·{card['craft_dimension_name']}·{card['scene_slot_name']}] "
                 body_txt = prefix + str(card.get('pattern_text') or '').strip()
                 if card.get('boundary_text'):

@@ -1004,17 +1004,39 @@ def save_voice_fingerprint(
             if isinstance(span, dict)
         ],
     }
-    conn.execute(
-        '''INSERT OR REPLACE INTO voice_fingerprints
-           (id, book_id, structure_version, title, base_voice_id, type_tags_json, excluded_types_json,
-            scene_functions_json, body_json, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (
-            fp_id, book_id, int(structure_version), str(title)[:120], eff_base,
-            canonical(norm_types), canonical(eff_excluded), canonical(eff_funcs),
-            canonical(clean_body), status, timestamp_val, timestamp_val,
-        ),
-    )
+    eff_combo = ''
+    tables_now = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'staging_books' in tables_now:
+        sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+        if 'combo_id' in sb_cols:
+            brow = conn.execute('SELECT combo_id FROM staging_books WHERE id=?', (book_id,)).fetchone()
+            if brow and brow['combo_id']:
+                eff_combo = str(brow['combo_id'])
+    vf_cols = {c[1] for c in conn.execute('PRAGMA table_info(voice_fingerprints)').fetchall()}
+    if 'combo_id' in vf_cols:
+        conn.execute(
+            '''INSERT OR REPLACE INTO voice_fingerprints
+               (id, book_id, structure_version, title, base_voice_id, type_tags_json, excluded_types_json,
+                scene_functions_json, body_json, status, created_at, updated_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                fp_id, book_id, int(structure_version), str(title)[:120], eff_base,
+                canonical(norm_types), canonical(eff_excluded), canonical(eff_funcs),
+                canonical(clean_body), status, timestamp_val, timestamp_val, eff_combo,
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT OR REPLACE INTO voice_fingerprints
+               (id, book_id, structure_version, title, base_voice_id, type_tags_json, excluded_types_json,
+                scene_functions_json, body_json, status, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                fp_id, book_id, int(structure_version), str(title)[:120], eff_base,
+                canonical(norm_types), canonical(eff_excluded), canonical(eff_funcs),
+                canonical(clean_body), status, timestamp_val, timestamp_val,
+            ),
+        )
     return {
         'id': fp_id,
         'book_id': book_id,
@@ -1026,6 +1048,7 @@ def save_voice_fingerprint(
         'excluded_types': eff_excluded,
         'scene_functions': eff_funcs,
         'body': clean_body,
+        'combo_id': eff_combo,
         'status': status,
         'updated_at': timestamp_val,
     }
@@ -1034,10 +1057,11 @@ def save_voice_fingerprint(
 def _row_to_fingerprint(row: Any) -> dict[str, Any]:
     base_id = row['base_voice_id']
     base_meta = VOICE_BASE_MAP.get(base_id) or VOICE_BASE_MAP['VOICE_GENRE_HYBRID_BALANCED']
+    keys = set(row.keys())
     return {
         'id': row['id'],
         'book_id': row['book_id'],
-        'book_title': row['book_title'] if 'book_title' in row.keys() else '',
+        'book_title': row['book_title'] if 'book_title' in keys else '',
         'structure_version': row['structure_version'],
         'title': row['title'],
         'base_voice_id': base_id,
@@ -1046,6 +1070,7 @@ def _row_to_fingerprint(row: Any) -> dict[str, Any]:
         'excluded_types': json.loads(row['excluded_types_json'] or '[]'),
         'scene_functions': json.loads(row['scene_functions_json'] or '[]'),
         'body': json.loads(row['body_json'] or '{}'),
+        'combo_id': str(row['combo_id'] or '') if 'combo_id' in keys else '',
         'status': row['status'],
         'updated_at': row['updated_at'],
     }

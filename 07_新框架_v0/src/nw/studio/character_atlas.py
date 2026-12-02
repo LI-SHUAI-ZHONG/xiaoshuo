@@ -549,6 +549,7 @@ def _atlas_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
         'shift_trigger_and_action': r['shift_trigger_and_action'],
         'relation_chain_hint': r['relation_chain_hint'],
         'source_kind': r['source_kind'],
+        'combo_id': str(r['combo_id'] or '') if 'combo_id' in set(r.keys()) else '',
         'status': r['status'],
         'created_at': r['created_at'],
         'updated_at': r['updated_at'],
@@ -574,6 +575,7 @@ def _att_row_to_dict(r: sqlite3.Row) -> dict[str, Any]:
         'behavior_channel': r['behavior_channel'],
         'inner_channel': r['inner_channel'],
         'source_kind': r['source_kind'],
+        'combo_id': str(r['combo_id'] or '') if 'combo_id' in keys else '',
         'status': r['status'],
         'created_at': r['created_at'],
         'updated_at': r['updated_at'],
@@ -585,16 +587,25 @@ def list_atlas_entries(
     *,
     role_function: str | None = None,
     genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_id: str | None = None,
     status: str | None = 'approved',
     limit: int = 80,
 ) -> list[dict[str, Any]]:
-    """Read-only-safe list of Character Atlas entries with in-memory fallback for unseeded/RO DBs."""
+    """Read-only-safe list of Character Atlas entries.
+
+    STRICT EXACT-MATCH ISOLATION: when `combo_id` is non-empty, returns ONLY rows bound to that exact
+    `combo_id` (NEVER borrows builtin/curated seeds or other combos; returns `[]` if 0 exact rows).
+    """
+    strict_combo = str(combo_id or '').strip()
     items: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     if conn is not None:
         try:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if 'character_atlas_entries' in tables:
+                cols = {c[1] for c in conn.execute('PRAGMA table_info(character_atlas_entries)').fetchall()}
+                if strict_combo and 'combo_id' not in cols:
+                    return []
                 clauses, params = [], []
                 if status:
                     clauses.append('status=?')
@@ -602,6 +613,9 @@ def list_atlas_entries(
                 if role_function and role_function in ROLE_FUNCTION_MAP:
                     clauses.append('role_function=?')
                     params.append(role_function)
+                if strict_combo:
+                    clauses.append('combo_id=?')
+                    params.append(strict_combo)
                 sql = 'SELECT * FROM character_atlas_entries' + (' WHERE ' + ' AND '.join(clauses) if clauses else '') + ' ORDER BY updated_at DESC'
                 for r in conn.execute(sql, params).fetchall():
                     d = _atlas_row_to_dict(r)
@@ -609,6 +623,8 @@ def list_atlas_entries(
                     items.append(d)
         except sqlite3.Error:
             pass
+    if strict_combo:
+        return items[:limit]
     if not status or status == 'approved':
         for e in BUILTIN_ATLAS_ENTRIES:
             if e['id'] in seen_ids:
@@ -619,6 +635,7 @@ def list_atlas_entries(
                 **e,
                 'role_function_name': (ROLE_FUNCTION_MAP.get(e['role_function']) or {}).get('name', e['role_function']),
                 'source_kind': 'curated',
+                'combo_id': '',
                 'status': 'approved',
                 'created_at': '',
                 'updated_at': '',
@@ -652,28 +669,54 @@ def upsert_atlas_entry(conn: sqlite3.Connection, body: dict[str, Any]) -> dict[s
     created = existing['created_at'] if existing else now
     gtags = canonical_types(list(body.get('genre_tags') or ())) if body.get('genre_tags') else []
     excl = canonical_types(list(body.get('excluded_genres') or ())) if body.get('excluded_genres') else []
-    conn.execute(
-        '''INSERT OR REPLACE INTO character_atlas_entries
-           (id, role_function, title, self_tier, gender_profile, genre_tags_json, excluded_genres_json,
-            vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action,
-            relation_chain_hint, source_kind, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (
-            cid, rf, title,
-            str(body.get('self_tier') or '中位')[:60],
-            str(body.get('gender_profile') or '通用')[:60],
-            encode(gtags), encode(excl),
-            str(body.get('vs_superior') or '')[:240],
-            str(body.get('vs_peer') or '')[:240],
-            str(body.get('vs_subordinate') or '')[:240],
-            str(body.get('leverage_root') or '')[:260],
-            str(body.get('shift_trigger_and_action') or '')[:260],
-            str(body.get('relation_chain_hint') or '')[:260],
-            str(body.get('source_kind') or 'manual')[:40],
-            str(body.get('status') or 'approved'),
-            created, now,
-        ),
-    )
+    combo_val = str(body.get('combo_id') or '').strip()[:40]
+    cols = {c[1] for c in conn.execute('PRAGMA table_info(character_atlas_entries)').fetchall()}
+    if 'combo_id' in cols:
+        conn.execute(
+            '''INSERT OR REPLACE INTO character_atlas_entries
+               (id, role_function, title, self_tier, gender_profile, genre_tags_json, excluded_genres_json,
+                vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action,
+                relation_chain_hint, source_kind, status, created_at, updated_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid, rf, title,
+                str(body.get('self_tier') or '中位')[:60],
+                str(body.get('gender_profile') or '通用')[:60],
+                encode(gtags), encode(excl),
+                str(body.get('vs_superior') or '')[:240],
+                str(body.get('vs_peer') or '')[:240],
+                str(body.get('vs_subordinate') or '')[:240],
+                str(body.get('leverage_root') or '')[:260],
+                str(body.get('shift_trigger_and_action') or '')[:260],
+                str(body.get('relation_chain_hint') or '')[:260],
+                str(body.get('source_kind') or 'manual')[:40],
+                str(body.get('status') or 'approved'),
+                created, now, combo_val,
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT OR REPLACE INTO character_atlas_entries
+               (id, role_function, title, self_tier, gender_profile, genre_tags_json, excluded_genres_json,
+                vs_superior, vs_peer, vs_subordinate, leverage_root, shift_trigger_and_action,
+                relation_chain_hint, source_kind, status, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid, rf, title,
+                str(body.get('self_tier') or '中位')[:60],
+                str(body.get('gender_profile') or '通用')[:60],
+                encode(gtags), encode(excl),
+                str(body.get('vs_superior') or '')[:240],
+                str(body.get('vs_peer') or '')[:240],
+                str(body.get('vs_subordinate') or '')[:240],
+                str(body.get('leverage_root') or '')[:260],
+                str(body.get('shift_trigger_and_action') or '')[:260],
+                str(body.get('relation_chain_hint') or '')[:260],
+                str(body.get('source_kind') or 'manual')[:40],
+                str(body.get('status') or 'approved'),
+                created, now,
+            ),
+        )
     return _atlas_row_to_dict(conn.execute('SELECT * FROM character_atlas_entries WHERE id=?', (cid,)).fetchone())
 
 
@@ -682,16 +725,25 @@ def list_attitude_cards(
     *,
     lineage: str | None = None,
     genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_id: str | None = None,
     status: str | None = 'approved',
     limit: int = 80,
 ) -> list[dict[str, Any]]:
-    """Read-only-safe list of all Attitude Expression Matrix cards (with optional genre filtering)."""
+    """Read-only-safe list of Attitude Expression Matrix cards.
+
+    STRICT EXACT-MATCH ISOLATION: when `combo_id` is non-empty, returns ONLY rows bound to that exact
+    `combo_id` (NEVER borrows builtin/curated seeds or other combos; returns `[]` if 0 exact rows).
+    """
+    strict_combo = str(combo_id or '').strip()
     items: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     if conn is not None:
         try:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if 'attitude_expression_cards' in tables:
+                cols = {c[1] for c in conn.execute('PRAGMA table_info(attitude_expression_cards)').fetchall()}
+                if strict_combo and 'combo_id' not in cols:
+                    return []
                 clauses, params = [], []
                 if status:
                     clauses.append('status=?')
@@ -699,6 +751,9 @@ def list_attitude_cards(
                 if lineage and lineage in ATTITUDE_LINEAGE_MAP:
                     clauses.append('lineage=?')
                     params.append(lineage)
+                if strict_combo:
+                    clauses.append('combo_id=?')
+                    params.append(strict_combo)
                 sql = 'SELECT * FROM attitude_expression_cards' + (' WHERE ' + ' AND '.join(clauses) if clauses else '') + ' ORDER BY updated_at DESC'
                 for r in conn.execute(sql, params).fetchall():
                     d = _att_row_to_dict(r)
@@ -706,6 +761,8 @@ def list_attitude_cards(
                     items.append(d)
         except sqlite3.Error:
             pass
+    if strict_combo:
+        return items[:limit]
     if not status or status == 'approved':
         for a in BUILTIN_ATTITUDE_CARDS:
             if a['id'] in seen_ids:
@@ -718,6 +775,7 @@ def list_attitude_cards(
                 'excluded_genres': list(a.get('excluded_genres') or ()),
                 'lineage_name': (ATTITUDE_LINEAGE_MAP.get(a['lineage']) or {}).get('name', a['lineage']),
                 'source_kind': 'curated',
+                'combo_id': '',
                 'status': 'approved',
                 'created_at': '',
                 'updated_at': '',
@@ -748,35 +806,61 @@ def upsert_attitude_card(conn: sqlite3.Connection, body: dict[str, Any]) -> dict
     akey = str(body.get('attitude_key') or '').strip()[:40] or _make_id('ak', name)
     gtags = canonical_types(list(body.get('genre_tags') or ())) if body.get('genre_tags') else []
     excl = canonical_types(list(body.get('excluded_genres') or ())) if body.get('excluded_genres') else []
-    cid = str(body.get('id') or '').strip() or _make_id('att', f'{lin}|{akey}|{name}|{"_".join(gtags)}')
+    combo_val = str(body.get('combo_id') or '').strip()[:40]
+    cid = str(body.get('id') or '').strip() or _make_id('att', f'{lin}|{akey}|{name}|{"_".join(gtags)}|{combo_val}')
     now = timestamp()
     existing = conn.execute('SELECT created_at FROM attitude_expression_cards WHERE id=?', (cid,)).fetchone()
     created = existing['created_at'] if existing else now
     kws = body.get('keywords') or []
     if isinstance(kws, str):
         kws = [x.strip() for x in kws.replace('，', ',').split(',') if x.strip()]
-    conn.execute(
-        '''INSERT OR REPLACE INTO attitude_expression_cards
-           (id, lineage, attitude_key, name, genre_tags_json, excluded_genres_json,
-            trigger_cognition, perceived_tier_scope, keywords_json,
-            dialogue_channel, action_channel, behavior_channel, inner_channel,
-            source_kind, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (
-            cid, lin, akey, name,
-            encode(gtags), encode(excl),
-            str(body.get('trigger_cognition') or '')[:220],
-            str(body.get('perceived_tier_scope') or '通用')[:80],
-            encode([str(x).strip() for x in kws if str(x).strip()][:12]),
-            str(body.get('dialogue_channel') or '')[:240],
-            str(body.get('action_channel') or '')[:240],
-            str(body.get('behavior_channel') or '')[:240],
-            str(body.get('inner_channel') or '')[:240],
-            str(body.get('source_kind') or 'manual')[:40],
-            str(body.get('status') or 'approved'),
-            created, now,
-        ),
-    )
+    cols = {c[1] for c in conn.execute('PRAGMA table_info(attitude_expression_cards)').fetchall()}
+    if 'combo_id' in cols:
+        conn.execute(
+            '''INSERT OR REPLACE INTO attitude_expression_cards
+               (id, lineage, attitude_key, name, genre_tags_json, excluded_genres_json,
+                trigger_cognition, perceived_tier_scope, keywords_json,
+                dialogue_channel, action_channel, behavior_channel, inner_channel,
+                source_kind, status, created_at, updated_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid, lin, akey, name,
+                encode(gtags), encode(excl),
+                str(body.get('trigger_cognition') or '')[:220],
+                str(body.get('perceived_tier_scope') or '通用')[:80],
+                encode([str(x).strip() for x in kws if str(x).strip()][:12]),
+                str(body.get('dialogue_channel') or '')[:240],
+                str(body.get('action_channel') or '')[:240],
+                str(body.get('behavior_channel') or '')[:240],
+                str(body.get('inner_channel') or '')[:240],
+                str(body.get('source_kind') or 'manual')[:40],
+                str(body.get('status') or 'approved'),
+                created, now, combo_val,
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT OR REPLACE INTO attitude_expression_cards
+               (id, lineage, attitude_key, name, genre_tags_json, excluded_genres_json,
+                trigger_cognition, perceived_tier_scope, keywords_json,
+                dialogue_channel, action_channel, behavior_channel, inner_channel,
+                source_kind, status, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid, lin, akey, name,
+                encode(gtags), encode(excl),
+                str(body.get('trigger_cognition') or '')[:220],
+                str(body.get('perceived_tier_scope') or '通用')[:80],
+                encode([str(x).strip() for x in kws if str(x).strip()][:12]),
+                str(body.get('dialogue_channel') or '')[:240],
+                str(body.get('action_channel') or '')[:240],
+                str(body.get('behavior_channel') or '')[:240],
+                str(body.get('inner_channel') or '')[:240],
+                str(body.get('source_kind') or 'manual')[:40],
+                str(body.get('status') or 'approved'),
+                created, now,
+            ),
+        )
     return _att_row_to_dict(conn.execute('SELECT * FROM attitude_expression_cards WHERE id=?', (cid,)).fetchone())
 
 
@@ -784,11 +868,15 @@ def select_atlas_for_planning(
     conn: sqlite3.Connection | None,
     genre_ids: list[str] | tuple[str, ...] | None = None,
     *,
+    combo_id: str | None = None,
     limit: int = 4,
 ) -> list[dict[str, Any]]:
     """Select concise, role-diverse Character Atlas references for Step 2 (`story_cards`) & Step 4."""
-    entries = list_atlas_entries(conn, genre_ids=genre_ids, status='approved', limit=40)
-    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    strict_combo = str(combo_id or '').strip()
+    entries = list_atlas_entries(conn, genre_ids=None if strict_combo else genre_ids, combo_id=strict_combo or None, status='approved', limit=40)
+    if not entries:
+        return []
+    want_genres = set(canonical_types(list(genre_ids))) if (genre_ids and not strict_combo) else set()
     # Rank genre-specific matches first, then pick role-function-diverse entries
     scored: list[tuple[int, dict[str, Any]]] = []
     for e in entries:
@@ -816,6 +904,7 @@ def select_attitudes_for_scene(
     conn: sqlite3.Connection | None,
     *,
     genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_id: str | None = None,
     scene_body: dict[str, Any] | None = None,
     char_cards: list[dict[str, Any]] | None = None,
     limit_base: int = 2,
@@ -824,10 +913,19 @@ def select_attitudes_for_scene(
     """Dynamically select 1–2 matching 4-channel attitude cards + up to 1 attitude-shift physical-action card.
 
     Strictly grounded in the characters' OWN subjective `asymmetric_relations` (perceived_tier,
-    surface_attitude, true_attitude, attitude, knows_about_target), target genre_ids, and scene cues.
+    surface_attitude, true_attitude, attitude, knows_about_target), target combo_id / genre_ids, and scene cues.
     """
-    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
-    all_cards = list_attitude_cards(conn, genre_ids=list(want_genres) or None, status='approved', limit=120)
+    strict_combo = str(combo_id or '').strip()
+    want_genres = set(canonical_types(list(genre_ids))) if (genre_ids and not strict_combo) else set()
+    all_cards = list_attitude_cards(
+        conn,
+        genre_ids=None if strict_combo else (list(want_genres) or None),
+        combo_id=strict_combo or None,
+        status='approved',
+        limit=120,
+    )
+    if not all_cards:
+        return []
     sb = scene_body or {}
     rel_texts: list[str] = []
     for c in (char_cards or ()):

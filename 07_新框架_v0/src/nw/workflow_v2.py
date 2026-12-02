@@ -158,7 +158,7 @@ def _run_json_step(
     step_id: str = '',
     max_kb_lookups: int = MAX_PLAN_KB_LOOKUPS,
 ) -> dict:
-    from nw.project_card import project_card_reference, reference_genre_ids
+    from nw.project_card import project_card_reference, reference_combo_id, reference_genre_ids
     from nw.materials.phase_routes import REFERENCE_READING
 
     j = calls.journal
@@ -174,14 +174,16 @@ def _run_json_step(
         reference = project_card_reference(j.store)
         if reference:
             user_payload = {**user_payload, 'project_card_reference': reference}
+        prefs_now = _wizard_prefs(j)
         genre_ids = reference_genre_ids(reference) if reference else []
         if not genre_ids:
-            genre_ids = list(_wizard_prefs(j).get('genre_ids') or ())
+            genre_ids = list(prefs_now.get('genre_ids') or ())
+        combo_id = reference_combo_id(reference) or str(prefs_now.get('combo_id') or '').strip()
         if step_id:
             from nw.production_methods.sources import step_deconstruct_references, step_method_references
-            if methods := step_method_references(j.store.directory.parent, step_id, genre_ids):
+            if methods := step_method_references(j.store.directory.parent, step_id, genre_ids, combo_id=combo_id or None):
                 user_payload = {**user_payload, 'corpus_method_references': methods}
-            if decon_refs := step_deconstruct_references(j.store.directory.parent, step_id, genre_ids):
+            if decon_refs := step_deconstruct_references(j.store.directory.parent, step_id, genre_ids, combo_id=combo_id or None):
                 user_payload = {**user_payload, 'deconstruct_method_references': decon_refs}
 
     from nw.context.briefing_compiler import should_use_natural_briefing
@@ -783,7 +785,12 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             aconn = sqlite3.connect(f'file:{lib_db}?mode=ro', uri=True, timeout=5)
             aconn.row_factory = sqlite3.Row
         try:
-            atlas_refs = select_atlas_for_planning(aconn, prefs.get('genre_ids') or (), limit=4)
+            from nw.project_card import project_card_reference, reference_combo_id
+            _ref_sc = project_card_reference(j.store)
+            _sc_combo = reference_combo_id(_ref_sc) or str(prefs.get('combo_id') or '').strip()
+            atlas_refs = select_atlas_for_planning(
+                aconn, prefs.get('genre_ids') or (), combo_id=_sc_combo or None, limit=4,
+            )
         finally:
             if aconn is not None:
                 aconn.close()

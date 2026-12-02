@@ -4,6 +4,37 @@ import {STEPS, stepsBar, FlatOptionSection, autoCapabilitiesHtml, selectionLimit
 import {lengthFields, lengthSummary, readLengthFields, readTierRecommendation} from '../components/LengthPlan.js';
 import {renderCraftSpecPreview, renderVoiceSpecPreview} from '../components/CraftTools.js';
 import {showProjectCardSaved} from '../components/ProjectCardSaved.js';
+import {mountComboPicker} from '../components/ComboPicker.js';
+
+const LEGACY_TO_ATOMIC = {
+  GENRE_XUANHUAN: {channel: 'male', main_type: 'AT_XUANHUAN'},
+  GENRE_XIANXIA: {channel: 'male', main_type: 'AT_XIANXIA'},
+  GENRE_QIHUAN: {channel: 'male', main_type: 'AT_QIHUAN'},
+  GENRE_WUXIA: {channel: 'male', main_type: 'AT_WUXIA'},
+  GENRE_DUSHI: {channel: 'male', main_type: 'AT_DUSHI'},
+  GENRE_YANQING: {channel: 'female', main_type: 'AT_YANQING'},
+  GENRE_GUDAI_YANQING: {channel: 'female', main_type: 'AT_YANQING', sub_types: ['AT_GUDAI']},
+  GENRE_XIANDAI_YANQING: {channel: 'female', main_type: 'AT_YANQING', sub_types: ['AT_DUSHI']},
+  GENRE_LISHI: {channel: 'male', main_type: 'AT_LISHI'},
+  GENRE_JUNSHI: {channel: 'male', main_type: 'AT_JUNSHI'},
+  GENRE_KEHUAN: {channel: 'male', main_type: 'AT_KEHUAN'},
+  GENRE_MOSHI: {channel: 'male', main_type: 'AT_MOSHI'},
+  GENRE_SAIBO: {channel: 'male', main_type: 'AT_SAIBO'},
+  GENRE_XUANYI: {channel: 'male', main_type: 'AT_XUANYI'},
+  GENRE_TUILI: {channel: 'male', main_type: 'AT_TUILI'},
+  GENRE_LINGYI: {channel: 'male', main_type: 'AT_LINGYI'},
+  GENRE_KONGBU: {channel: 'male', main_type: 'AT_KONGBU'},
+  GENRE_YOUXI: {channel: 'male', main_type: 'AT_YOUXI'},
+  GENRE_DIANJING: {channel: 'male', main_type: 'AT_DIANJING'},
+  GENRE_TIYU: {channel: 'male', main_type: 'AT_TIYU'},
+  GENRE_QINGCHUN: {channel: 'female', main_type: 'AT_XIAOYUAN'},
+  GENRE_XIANSHI: {channel: 'female', main_type: 'AT_NIANDAI'},
+  GENRE_ZHIYE: {channel: 'female', main_type: 'AT_ZHICHANG'},
+  GENRE_ERCIYUAN: {channel: 'male', main_type: 'AT_ERCIYUAN'},
+  GENRE_TONGREN: {channel: 'male', main_type: 'AT_TONGREN'},
+  GENRE_ZHUTIAN: {channel: 'male', main_type: 'AT_ZHUTIAN'},
+  GENRE_GONGTING: {channel: 'female', main_type: 'AT_YANQING', sub_types: ['AT_GONGTING']},
+};
 
 const fields = {tone:'tone_ids', style:'style_ids', narration:'narration_ids', world:'world_ids',
   character:'character_ids', structure:'structure_ids', hook:'mechanism_ids'};
@@ -33,6 +64,8 @@ export async function openWizard({mode, prefill} = {}) {
   const chosen = {};
   let step = 0, revision = 0, selectedMain = '', selectedSub = '';
   let secondary = [], genres = [], combinations = [];
+  let comboSpec = {channel: 'male', main_type: '', sub_types: [], tropes: []};
+  let comboProfile = null, comboAssets = null, profileSyncSeq = 0;
   let title = '', idea = '', constraints = '', lengthPlan = {length_mode:'tiered'};
   let directionReview = true, submitting = false;
   let limits = {}, defaultBudget = {}, tierRecommendation = null;
@@ -42,9 +75,9 @@ export async function openWizard({mode, prefill} = {}) {
 
   const alive = () => token === session && dialog.open;
   const currentStep = () => STEPS[step] || STEPS[0];
-  const types = () => [selectedMain, selectedSub, ...secondary].filter(Boolean);
+  const types = () => comboProfile?.legacy_type_ids?.length ? [...comboProfile.legacy_type_ids] : [selectedMain, selectedSub, ...secondary].filter(Boolean);
   const flatGenres = () => genres.flatMap(genre => [genre, ...genre.children]);
-  const names = () => types().map(id => flatGenres().find(genre => genre.id === id)?.name || id).join(' › ');
+  const names = () => comboProfile?.label || types().map(id => flatGenres().find(genre => genre.id === id)?.name || id).join(' › ') || '待选择频道与流派组合';
   const selections = slot => chosen[slot] || [];
   const limitFor = slot => limits[slot] || 10;
   const canPick = (slot, key) => selections(slot).includes(key) || selections(slot).length < limitFor(slot);
@@ -111,9 +144,10 @@ export async function openWizard({mode, prefill} = {}) {
     const stepMeta = currentStep();
     const isFirst = step === 0;
     const isLast = stepMeta.id === 'confirm';
-    const disabled = pending || submitting || !selectedMain;
+    const hasCombo = Boolean(comboProfile && comboProfile.id);
+    const disabled = pending || submitting || !hasCombo;
     const unavailable = disabled ? 'disabled' : '';
-    $('#modalFooter').innerHTML = `<div class="wizard-selection">${isFirst ? '已选类型' : '已定创作配置'} <strong>${esc(isFirst ? names() : allPickedSummary())}</strong></div>
+    $('#modalFooter').innerHTML = `<div class="wizard-selection">${isFirst ? '已定精准组合' : '已定创作配置'} <strong>${esc(isFirst ? names() : allPickedSummary())}</strong></div>
       ${step && !auto ? '<button class="secondary" id="wizardPrev">上一步</button>' : '<button class="secondary" data-close-modal>取消</button>'}
       ${!auto && !isFirst && !isLast ? '<button class="ghost" id="wizardSkip">跳过此步</button>' : ''}
       ${auto || isLast ? `<button class="button" id="wizardNext" ${unavailable}>保存项目卡 ${icon('arrow')}</button>`
@@ -268,84 +302,113 @@ export async function openWizard({mode, prefill} = {}) {
   }
 
   function genrePickerHtml() {
-    const current = genres.find(genre => genre.id === selectedMain);
-    const atLimit = types().length >= limits.genre;
-    const secondaryLimit = Math.min(2, limits.genre - 1 - Number(Boolean(selectedSub)));
-    const boundBadge = g => {
-      const bits = [];
-      if (g.method_count) bits.push(`${g.method_count}法`);
-      if (g.technique_count) bits.push(`${g.technique_count}技`);
-      if (g.card_count) bits.push(`${g.card_count}卡`);
-      if (g.excerpt_count) bits.push(`${g.excerpt_count}文`);
-      if (!bits.length && g.book_count) bits.push(`${g.book_count}本`);
-      if (!bits.length) return '';
-      const cls = g.method_count || g.card_count ? 'green' : 'blue';
-      return `<span class="tag ${cls}" style="font-size:10px;margin-left:4px">${bits.slice(0, 3).join('·')}</span>`;
-    };
-    return `<div id="wizardTypeSelection">
-      <div class="row spread"><h2>选择小说题材</h2><input id="genreSearch" placeholder="搜索类型…" aria-label="搜索类型"></div>
-      <p class="muted">主类型 1 项 + 子类型最多 1 项 + 副类型最多 2 项（共最多 ${limits.genre} 项）；选定后自动锁定本类型的规则范围、典型资源、已绑定拆解资料与跨题材防污染边界。</p>
-      <div class="genre-layout">
-        <div class="genre-list" id="genreList">${genres.map(genre => `<button type="button" data-main="${esc(genre.id)}" class="${genre.id === selectedMain ? 'active' : ''}" aria-pressed="${genre.id === selectedMain}">${esc(genre.name)}${boundBadge(genre)} <small class="faint">${genre.children.length}</small></button>`).join('')}</div>
-        <div><div class="row spread" style="margin-bottom:16px"><h3>${esc(current?.name || '选择主类型')}</h3>
-          ${current ? `<button type="button" class="ghost" data-genre-info="${esc(current.id)}">${icon('info')} 类型定义与拆解绑定</button>` : ''}</div>
-          <div class="option-grid" id="subgenres">${(current?.children || []).map(genre => `
-            <div class="option-card ${selectedSub === genre.id ? 'selected' : ''}">
-              <button type="button" class="rec-pick grow" data-sub="${esc(genre.id)}" aria-pressed="${selectedSub === genre.id}"
-                ${selectedSub !== genre.id && (selectedSub || atLimit) ? 'disabled' : ''}><h3>${esc(genre.name)}${boundBadge(genre)}</h3><p>${esc(genre.definition || '定义待补充')}</p></button>
-              <button type="button" class="icon-button" data-genre-info="${esc(genre.id)}" aria-label="查看${esc(genre.name)}详情">${icon('info')}</button>
-            </div>`).join('') || (current ? '<p class="muted">此主类型暂无细分类型。</p>' : '')}</div>
+    return `<div id="wizardTypeSelection" class="stack" style="gap:10px">
+      <div class="row spread wrap">
+        <div>
+          <h2>选择频道、多层题材与精准流派组合</h2>
+          <p class="muted" style="margin-top:3px">男女频硬隔离 · 最多 3 层纯原子题材自由叠加（不造混合假词）· 仅使用本精准组合专属参考资料，无参考绝不借用其他类型。</p>
         </div>
       </div>
-      <div class="divider"></div>
-      <div class="row wrap"><span class="muted">副类型（当前最多 ${secondaryLimit} 项）</span>
-        ${secondary.map(id => `<span class="selection-chip">${esc(flatGenres().find(genre => genre.id === id)?.name || id)}<button type="button" data-remove-secondary="${esc(id)}" aria-label="移除副类型">×</button></span>`).join('')}
-        <select id="secondaryGenre" aria-label="添加副类型" ${!selectedMain || secondary.length >= secondaryLimit ? 'disabled' : ''}><option value="">＋ 添加副类型</option>
-          ${flatGenres().filter(genre => !types().includes(genre.id) && (!genre.parent_id || secondary.includes(genre.parent_id)))
-            .map(genre => `<option value="${esc(genre.id)}">${esc(genre.name)}</option>`).join('')}
-        </select></div>${selectionLimit(types().length, limits.genre)}
-      <p class="wizard-description" id="compatibility">${compatibilityText()}</p>
-      ${genreBoundMaterialsHtml()}
+      <div id="wizardComboPickerMount">${loading()}</div>
     </div>`;
   }
 
+  async function syncProfileForCombo() {
+    const mySeq = ++profileSyncSeq;
+    const selectedTypes = types();
+    if (!selectedTypes.length) {
+      setupProfile = null;
+      tierRecommendation = null;
+      updateWizardSidePanels();
+      return;
+    }
+    try {
+      const profileQuery = {types: selectedTypes, ...(lengthPlan.target_words ? {target_words: lengthPlan.target_words} : {})};
+      const [profileData, tierData, auditData] = await Promise.all([
+        api.get(`/wizard/setup-profile?${query(profileQuery)}`).catch(() => null),
+        readTierRecommendation(selectedTypes).catch(() => null),
+        stepBlueprint ? Promise.resolve(stepBlueprint) : api.get('/kb/step-blueprint').catch(() => null),
+      ]);
+      if (!alive() || mySeq !== profileSyncSeq) return;
+      setupProfile = profileData;
+      rememberProfile(setupProfile);
+      if (tierData) tierRecommendation = tierData;
+      if (auditData) stepBlueprint = auditData;
+      updateWizardSidePanels();
+    } catch {
+      /* keep picker responsive */
+    }
+  }
+
+  function updateWizardSidePanels() {
+    const capEl = $('#wizardAutoCapabilitiesSlot');
+    if (capEl) {
+      capEl.innerHTML = comboProfile ? autoCapabilitiesHtml(setupProfile?.auto_enforced_capabilities, setupProfile?.genre_scope) : '';
+    }
+    const statusEl = $('#wizardAutoReadinessSlot');
+    if (statusEl) {
+      if (!comboProfile) {
+        statusEl.innerHTML = '';
+      } else {
+        const defaults = setupProfile?.ai_auto_defaults || {};
+        const cp = defaults.craft_profiles || {};
+        const pillarSummary = [
+          cp.plot_pacing?.base_name ? `剧情节奏：${cp.plot_pacing.base_name}` : '',
+          cp.world?.base_name ? `世界：${cp.world.base_name}` : '',
+          cp.cast?.base_name ? `人物：${cp.cast.base_name}` : '',
+          (cp.voice?.base_name || defaults.voice_profile?.base_voice_name) ? `语感：${cp.voice?.base_name || defaults.voice_profile?.base_voice_name}` : '',
+        ].filter(Boolean);
+        statusEl.innerHTML = `<section class="card stack" id="wizardAutoReadiness" style="margin-bottom:14px">
+          <div class="row spread wrap">
+            <strong>六步写作流程与创作基座 · ${esc(comboProfile.label)}</strong>
+            <span class="tag ${stepBlueprint?.material_index_ready ? 'green' : ''}">${stepBlueprint?.material_index_ready ? '六步资料已就绪' : '资料索引待核验'}</span>
+          </div>
+          <p class="muted">AI 将按精准组合与篇幅档位编译<strong>四维创作基座卡</strong>${pillarSummary.length ? `（<strong>${esc(pillarSummary.join(' ｜ '))}</strong>）` : ''}；仅召回本精准组合的专属资料（零跨类借用）。</p>
+          ${workflowPreview()}
+        </section>`;
+      }
+    }
+    const extrasEl = $('#wizardAutoExtrasSlot');
+    if (extrasEl) {
+      extrasEl.hidden = !comboProfile;
+    }
+    $$('[data-wizard-nav-link]').forEach(link => link.onclick = () => dialog.close());
+  }
+
   function bindGenrePicker() {
-    $('#genreSearch')?.addEventListener('input', event => {
-      const term = event.target.value.trim();
-      $$('[data-main]').forEach(button => {
-        const genre = genres.find(row => row.id === button.dataset.main);
-        button.hidden = term && ![genre, ...genre.children].some(row => row.name.includes(term));
-      });
-      $$('#subgenres .option-card').forEach(card => card.hidden = term && !card.textContent.includes(term));
-    });
-    $$('[data-main]').forEach(button => button.onclick = () => {
-      if (button.dataset.main === selectedMain) return;
-      capture();
-      selectedMain = button.dataset.main; selectedSub = '';
-      selectedVoiceBase = ''; voiceKnobs = null;
-      craftState.world = null; craftState.cast = null; craftState.plot_pacing = null; craftState.voice = null;
-      secondary = secondary.filter(id => id !== selectedMain && flatGenres().find(row => row.id === id)?.parent_id !== selectedMain);
-      repainted();
-    });
-    $$('[data-sub]').forEach(button => button.onclick = () => {
-      capture();
-      const atLimit = types().length >= limits.genre;
-      if (button.dataset.sub === selectedSub) selectedSub = '';
-      else if (!selectedSub && !atLimit) selectedSub = button.dataset.sub;
-      repainted();
-    });
-    $('#secondaryGenre')?.addEventListener('change', event => {
-      capture();
-      const secondaryLimit = Math.min(2, limits.genre - 1 - Number(Boolean(selectedSub)));
-      if (event.target.value && secondary.length < secondaryLimit) { secondary.push(event.target.value); repainted(); }
-    });
-    $$('[data-remove-secondary]').forEach(button => button.onclick = () => {
-      capture();
-      const remove = button.dataset.removeSecondary;
-      secondary = secondary.filter(id => id !== remove && flatGenres().find(row => row.id === id)?.parent_id !== remove);
-      repainted();
-    });
-    $$('[data-genre-info]').forEach(button => button.onclick = () => showGenre(button.dataset.genreInfo));
+    const mountEl = $('#wizardComboPickerMount');
+    if (!mountEl) return;
+    mountComboPicker(mountEl, {
+      initial: comboSpec,
+      showAssetBanner: true,
+      showPopulatedQuickBar: true,
+      onChange: st => {
+        const prevId = comboProfile?.id || '';
+        comboSpec = {
+          channel: st.channel,
+          main_type: st.main_type,
+          sub_types: [...(st.sub_types || [])],
+          tropes: [...(st.tropes || [])],
+        };
+        comboProfile = st.combo_profile || null;
+        comboAssets = st.assets || null;
+        const legacy = comboProfile?.legacy_type_ids || [];
+        selectedMain = legacy[0] || '';
+        selectedSub = '';
+        secondary = legacy.slice(1);
+        if ((comboProfile?.id || '') !== prevId) {
+          selectedVoiceBase = '';
+          voiceKnobs = null;
+          craftState.world = null;
+          craftState.cast = null;
+          craftState.plot_pacing = null;
+          craftState.voice = null;
+          syncProfileForCombo();
+        }
+        footer();
+        updateWizardSidePanels();
+      },
+    }).catch(fail);
   }
 
   function workflowPreview() {
@@ -355,28 +418,12 @@ export async function openWizard({mode, prefill} = {}) {
   }
 
   function paintAuto() {
-    const defaults = setupProfile?.ai_auto_defaults || {};
-    const cp = defaults.craft_profiles || {};
-    const pillarSummary = [
-      cp.plot_pacing?.base_name ? `剧情节奏：${cp.plot_pacing.base_name}` : '',
-      cp.world?.base_name ? `世界：${cp.world.base_name}` : '',
-      cp.cast?.base_name ? `人物：${cp.cast.base_name}` : '',
-      (cp.voice?.base_name || defaults.voice_profile?.base_voice_name) ? `语感：${cp.voice?.base_name || defaults.voice_profile?.base_voice_name}` : '',
-    ].filter(Boolean);
-    const statusCard = selectedMain ? `<section class="card stack" id="wizardAutoReadiness" style="margin-bottom:14px">
-      <div class="row spread wrap">
-        <strong>六步写作流程与创作基座</strong>
-        <span class="tag ${stepBlueprint?.material_index_ready ? "green" : ""}">${stepBlueprint?.material_index_ready ? "六步资料已就绪" : "资料索引待核验"}</span>
-      </div>
-      <p class="muted">AI 将按所选题材与篇幅档位自动编译<strong>四维创作基座卡</strong>${pillarSummary.length ? `（<strong>${esc(pillarSummary.join(' ｜ '))}</strong>）` : ''}。正文按章节需要查阅写作资料。</p>
-      ${workflowPreview()}
-    </section>` : '';
-
     $('#modalBody').innerHTML = `
       <p id="wizardAutoError" class="error" role="alert" tabindex="-1" hidden></p>
-      ${statusCard}
+      <div id="wizardAutoReadinessSlot"></div>
       ${genrePickerHtml()}
-      ${selectedMain ? `<div class="divider"></div>
+      <div id="wizardAutoExtrasSlot" ${comboProfile ? '' : 'hidden'}>
+        <div class="divider"></div>
         <section class="stack" style="margin-top:12px">
           <h3>可选 · 给 AI 指定篇幅或一句话灵感（全部留空则由 AI 自主构思）</h3>
           ${lengthFields(lengthPlan, tierRecommendation, defaultBudget)}
@@ -384,8 +431,9 @@ export async function openWizard({mode, prefill} = {}) {
           <label class="field"><span>一句话故事灵感 / 想看的卖点（选填）</span><textarea id="wizardIdea" rows="3" maxlength="12000" placeholder="例如：想写一个靠残缺古骨在宗门底层破局的冷静主角，节奏明快，重智斗与代价…（留空则由 AI 原创构思）">${esc(idea)}</textarea></label>
           <label class="field"><span>硬约束（选填）</span><textarea id="wizardConstraints" rows="2" maxlength="12000" placeholder="如：单女主、不圣母、无后宫、严禁系统面板…">${esc(constraints)}</textarea></label>
         </section>
-        ${autoCapabilitiesHtml(setupProfile?.auto_enforced_capabilities, setupProfile?.genre_scope)}
-` : ''}`;
+        <div id="wizardAutoCapabilitiesSlot"></div>
+      </div>`;
+    updateWizardSidePanels();
     bindGenrePicker();
   }
 
@@ -396,7 +444,8 @@ export async function openWizard({mode, prefill} = {}) {
         <h3>目标篇幅档位</h3>
         ${lengthFields(lengthPlan, tierRecommendation, defaultBudget)}
       </section>
-      ${autoCapabilitiesHtml(setupProfile?.auto_enforced_capabilities, setupProfile?.genre_scope)}`;
+      <div id="wizardAutoCapabilitiesSlot"></div>`;
+    updateWizardSidePanels();
     bindGenrePicker();
   }
 
@@ -710,7 +759,7 @@ export async function openWizard({mode, prefill} = {}) {
   }
 
   async function submitAuto(button) {
-    if (submitting || !selectedMain) return;
+    if (submitting || !comboProfile) return;
     capture();
     const errorMessage = $('#wizardAutoError');
     const typeSelection = $('#wizardTypeSelection');
@@ -722,6 +771,14 @@ export async function openWizard({mode, prefill} = {}) {
         try {
           const payload = {
             design_mode:'auto',
+            combo: {
+              channel: comboSpec.channel,
+              main_type: comboSpec.main_type,
+              sub_types: comboSpec.sub_types,
+              tropes: comboSpec.tropes,
+            },
+            combo_id: comboProfile.id,
+            combo_profile: comboProfile,
             genre_ids:types(),
             auto_length:true,
             ...Object.fromEntries(Object.entries(lengthPlan).filter(([,value]) => value != null)),
@@ -775,6 +832,16 @@ export async function openWizard({mode, prefill} = {}) {
     }
     const payload = {
       title:title || '未命名小说', idea, constraints, genre_ids:types(),
+      ...(comboProfile ? {
+        combo: {
+          channel: comboSpec.channel,
+          main_type: comboSpec.main_type,
+          sub_types: comboSpec.sub_types,
+          tropes: comboSpec.tropes,
+        },
+        combo_id: comboProfile.id,
+        combo_profile: comboProfile,
+      } : {}),
       design_mode:'manual',
       direction_review: $('#wizardDirectionReview')?.checked ?? true,
       ...(Object.keys(craftProfilesPayload).length ? {craft_profiles: craftProfilesPayload} : {}),
@@ -820,10 +887,26 @@ export async function openWizard({mode, prefill} = {}) {
     combinations = data.combinations || [];
     limits = data.selection_limits;
     defaultBudget = data.default_budget;
-    const prefGenreId = prefill || prefs?.favorite_genre_ids?.[0] || '';
-    const genre = flatGenres().find(row => row.id === prefGenreId);
-    selectedMain = genre?.parent_id || genre?.id || (auto ? '' : genres[0]?.id) || '';
-    selectedSub = genre?.parent_id ? genre.id : '';
+    if (prefill && typeof prefill === 'object' && prefill.main_type) {
+      comboSpec = {
+        channel: prefill.channel === 'female' ? 'female' : 'male',
+        main_type: prefill.main_type || '',
+        sub_types: [...(prefill.sub_types || [])].slice(0, 2),
+        tropes: [...(prefill.tropes || [])].slice(0, 4),
+      };
+    } else if (typeof prefill === 'string' && prefill) {
+      const g = flatGenres().find(row => row.id === prefill);
+      const rootId = g?.parent_id || g?.id || prefill;
+      const mapped = LEGACY_TO_ATOMIC[rootId];
+      if (mapped) {
+        comboSpec = {
+          channel: mapped.channel || 'male',
+          main_type: mapped.main_type || '',
+          sub_types: [...(mapped.sub_types || [])],
+          tropes: [],
+        };
+      }
+    }
     repainted();
   } catch (error) {
     if (!alive()) return;

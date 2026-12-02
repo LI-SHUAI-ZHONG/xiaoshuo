@@ -2,6 +2,7 @@ import {api,enc} from '../api.js';
 import {renderCorpus} from './corpus.js';
 import {renderCoverageAudit,renderReverseLab,renderExpressionPack,renderCharacterAtlas} from './corpus_lab.js';
 import {$,$$,esc,icon,loading,modal,busy,toast,fail,number} from '../ui.js';
+import {comboBadgeHtml,openBookComboModal} from '../components/ComboPicker.js';
 
 const SIDE_LINKS=[
   ['staging','拆解工作台','decompose'],
@@ -144,33 +145,16 @@ export async function openStorageCleanupModal(refresh){
 }
 
 async function pickTypesIfNeeded(book,signal,actionLabel='开始拆解'){
-  if((book.confirmed_types||[]).length)return book.confirmed_types;
-  const gd=await api.get('/genres',signal);
-  const genres=gd.genres||[];
-  const detectedIds=new Set((book.detected_types||[]).map(d=>d.id));
+  if(book.combo_id&&(book.confirmed_types||[]).length)return book.confirmed_types;
   return new Promise(resolve=>{
-    const body=`<div class="stack" style="gap:10px">
-      <p class="muted" style="margin:0">《${esc(book.title)}》尚未确认小说类型，请先选 1–3 个类型后再${esc(actionLabel)}（同题材资料会自动隔离沉淀）：</p>
-      <label class="field"><span>小说类型（按住 Ctrl 可多选）</span>
-        <select id="quickTypeSelect" multiple size="8">${genres.map(g=>`
-          <optgroup label="${esc(g.name)}">${[g,...(g.children||[])].map(t=>
-            `<option value="${esc(t.id)}" ${detectedIds.has(t.id)?'selected':''}>${esc(t.name)}</option>`
-          ).join('')}</optgroup>`).join('')}
-        </select>
-      </label>
-    </div>`;
-    const d=modal('选择小说类型',body,`<button class="secondary" data-close-modal>取消</button><button class="button" id="confirmQuickTypes">确认并${esc(actionLabel)}</button>`);
-    let resolved=false;
-    const onClose=()=>{if(!resolved){resolved=true;resolve(null);}};
-    d.addEventListener('close',onClose,{once:true});
-    $('#confirmQuickTypes').onclick=()=>{
-      const picked=Array.from($('#quickTypeSelect')?.selectedOptions||[],o=>o.value);
-      if(!picked.length||picked.length>8){toast('请选择 1–8 个小说类型',true);return;}
-      resolved=true;
-      d.removeEventListener('close',onClose);
-      d.close();
-      resolve(picked);
-    };
+    let settled=false;
+    openBookComboModal(book,async res=>{
+      settled=true;
+      resolve(res?.combo_profile?.legacy_type_ids||['GENRE_XUANHUAN']);
+    }).then(()=>{
+      const d=$('#modalBackdrop');
+      d?.addEventListener('close',()=>{if(!settled){settled=true;resolve(null);}},{once:true});
+    }).catch(()=>{if(!settled){settled=true;resolve(null);}});
   });
 }
 
@@ -573,10 +557,12 @@ export async function render(ctx){
       return;
     }
     if(isTargetPausedOrFailed){
-      pill.innerHTML=`<span class="tag amber">${activeTarget.job_status==='paused'?'已暂停':'拆解中断'}</span><strong>${esc(activeTarget.title)}</strong><span>点「▶ 继续拆解」续跑，或点「↺ 重置」重新开始</span>`;
+      pill.innerHTML=`<span class="tag amber">${activeTarget.job_status==='paused'?'已暂停':'拆解中断'}</span><strong>${esc(activeTarget.title)}</strong>${comboBadgeHtml(activeTarget,{compact:true})}<button type="button" class="secondary" style="padding:2px 8px;font-size:11px" id="btnSetTargetCombo">设定频道/流派</button>`;
+      $('#btnSetTargetCombo',pill)?.addEventListener('click',()=>openBookComboModal(activeTarget,refresh));
       return;
     }
-    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong><span>${number(target.words)} 字 · ${chCount} 章${target.has_decomposition?' · 已拆解':' · 待拆解'}</span>`;
+    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong>${comboBadgeHtml(target,{compact:true})}<span>${number(target.words)} 字 · ${chCount} 章${target.has_decomposition?' · 已拆解':' · 待拆解'}</span><button type="button" class="secondary" style="padding:2px 8px;font-size:11px" id="btnSetTargetCombo">设定频道/流派</button>`;
+    $('#btnSetTargetCombo',pill)?.addEventListener('click',()=>openBookComboModal(target,refresh));
   }
 
   function renderPendingPopover(){
@@ -593,10 +579,14 @@ export async function render(ctx){
           const fromRadar=(b.note||'').includes('扫榜雷达');
           const st=jobLabels[b.job_status];
           const isSel=resolveTargetBook('pending')?.id===b.id;
-          return `<button type="button" class="wh-book-item ${isSel?'selected':''}" data-pick-pending="${esc(b.id)}">
+          return `<div class="wh-book-item ${isSel?'selected':''}" data-pick-pending="${esc(b.id)}" role="button" tabindex="0">
             <div class="wh-book-row">
               <span class="wh-book-title">${esc(b.title)}</span>
               ${fromRadar?'<span class="tag blue" style="font-size:10px;padding:1px 5px">扫榜</span>':''}
+            </div>
+            <div class="wh-book-meta">
+              ${comboBadgeHtml(b,{compact:true})}
+              <button type="button" class="ghost" style="padding:1px 5px;font-size:10px" data-edit-book-combo="${esc(b.id)}">改组合</button>
             </div>
             <div class="wh-book-meta">
               <span>${number(b.words)} 字</span>
@@ -604,7 +594,7 @@ export async function render(ctx){
               ${b.has_knowledge_extract?'<span class="tag green" style="font-size:10px;padding:1px 5px">已入知识仓</span>':''}
               ${st?`<span class="tag amber" style="font-size:10px;padding:1px 5px">${esc(st)}</span>`:''}
             </div>
-          </button>`;
+          </div>`;
         }).join(''):`<div class="empty-state" style="padding:28px 12px"><p class="muted" style="font-size:12px">暂无待拆解小说<br>可导入本地 TXT/MD，或从扫榜雷达直接传书入库。</p><a class="secondary" href="#/radar" style="margin-top:8px">去扫榜雷达选书</a></div>`}
       </div>
       <div class="decomp-pop-footer" style="gap:6px">
@@ -614,6 +604,13 @@ export async function render(ctx){
     $('#closePendingPop',pendingPop).onclick=closePopovers;
     $('#popAutoDecompBtn',pendingPop).onclick=e=>busy(e.currentTarget,()=>toggleAutoDecompose());
     $('#popImportBtn',pendingPop).onclick=()=>openImport(refresh);
+    $$('[data-edit-book-combo]',pendingPop).forEach(btn=>{
+      btn.onclick=e=>{
+        e.stopPropagation();
+        const b=books.find(x=>x.id===btn.dataset.editBookCombo);
+        if(b)openBookComboModal(b,refresh);
+      };
+    });
     $$('[data-pick-pending]',pendingPop).forEach(el=>{
       el.onclick=()=>{
         selectedBookId=el.dataset.pickPending;

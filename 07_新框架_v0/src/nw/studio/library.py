@@ -122,6 +122,19 @@ from nw.studio.auto_pipeline import (
     rollback_cluster_fix as _rollback_cluster_fix,
     set_kv_setting as _set_kv_setting,
 )
+from nw.studio.combo_taxonomy import (
+    detect_book_combo as _detect_book_combo,
+    ensure_combo_tables as _ensure_combo_tables,
+    filter_sub_types as _filter_sub_types,
+    filter_tropes_and_combos as _filter_tropes_and_combos,
+    get_combo_bound_assets as _get_combo_bound_assets,
+    get_combo_profile_detail as _get_combo_profile_detail,
+    list_combo_profiles as _list_combo_profiles,
+    list_main_types_for_channel as _list_main_types_for_channel,
+    normalize_combo_spec as _normalize_combo_spec,
+    taxonomy_payload as _combo_taxonomy_payload,
+    upsert_combo_profile as _upsert_combo_profile,
+)
 
 
 SCHEMA = '''
@@ -200,6 +213,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             conn.executescript(CHARACTER_ATLAS_SCHEMA)
             _ensure_builtin_atlas_and_attitudes(conn)
             _ensure_auto_pipeline_tables(conn)
+            _ensure_combo_tables(conn)
             # Recover any reverse_queue_items left stuck in 'running' from an interrupted prior process
             conn.execute(
                 "UPDATE reverse_queue_items SET status='queued', last_error='上次进程中断，已自动复位可继续反推', updated_at=? WHERE status='running'",
@@ -354,6 +368,13 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         for stored, public in [('detected_types_json', 'detected_types'), ('confirmed_types_json', 'confirmed_types'),
                                ('chapters_json', 'chapters')]:
             result[public] = json.loads(result.pop(stored))
+        raw_cp = result.pop('combo_profile_json', None)
+        try:
+            parsed_cp = json.loads(raw_cp) if isinstance(raw_cp, str) and raw_cp.strip() else {}
+        except Exception:
+            parsed_cp = {}
+        result['combo_id'] = str(result.get('combo_id') or '')
+        result['combo_profile'] = parsed_cp if isinstance(parsed_cp, dict) and parsed_cp.get('id') else None
         result.pop('file_path', None)
         return result
 
@@ -2114,4 +2135,226 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'reverse_clusters': int(wh.get('total_clusters') or 0),
             'reverse_audit_cleaned': int(wh_audit.get('total_before', 0)) - int(wh_audit.get('total_after', 0)),
             'updated_at': timestamp(),
+        }
+
+    # --- Five-layer Cascading Combo Taxonomy & Strict Exact-Match Isolation APIs ---
+
+    def combo_taxonomy(self) -> dict:
+        return _combo_taxonomy_payload()
+
+    def filter_combo_options(self, body: dict) -> dict:
+        req = body if isinstance(body, dict) else {}
+        channel = 'female' if str(req.get('channel') or 'male').strip().lower() == 'female' else 'male'
+        main_type = str(req.get('main_type') or '').strip()
+        raw_subs = req.get('sub_types') or []
+        if isinstance(raw_subs, str):
+            raw_subs = [x.strip() for x in raw_subs.split(',') if x.strip()]
+        sub_types = [str(s).strip() for s in raw_subs if str(s).strip()][:2]
+        raw_tropes = req.get('tropes') or []
+        if isinstance(raw_tropes, str):
+            raw_tropes = [x.strip() for x in raw_tropes.split(',') if x.strip()]
+        tropes = [str(t).strip() for t in raw_tropes if str(t).strip()][:4]
+
+        main_types = _list_main_types_for_channel(channel)
+        valid_main_ids = {m['id'] for m in main_types}
+        if main_type and main_type not in valid_main_ids:
+            main_type = ''
+            sub_types = []
+            tropes = []
+
+        # Layer 2 & 3 cascading sub-type filtering (auto-prunes mutually exclusive picks)
+        sub_types_1 = _filter_sub_types(channel, main_type, []) if main_type else []
+        valid_sub1_ids = {s['id'] for s in sub_types_1}
+        clean_subs: list[str] = []
+        if sub_types and sub_types[0] in valid_sub1_ids:
+            clean_subs.append(sub_types[0])
+        sub_types_2 = _filter_sub_types(channel, main_type, clean_subs) if (main_type and clean_subs) else []
+        valid_sub2_ids = {s['id'] for s in sub_types_2}
+        if len(sub_types) >= 2 and sub_types[1] in valid_sub2_ids:
+            clean_subs.append(sub_types[1])
+
+        # Layer 4 cascading tropes & curated multi-trope combos
+        trope_data = (
+            _filter_tropes_and_combos(channel, main_type, clean_subs)
+            if main_type else {'eligible_tropes': [], 'recommended_combos': []}
+        )
+        eligible_ids = {t['id'] for t in trope_data['eligible_tropes']}
+        clean_tropes = [t for t in tropes if t in eligible_ids]
+
+        # Annotate recommended combos with exact-match asset availability (zero borrowing!)
+        with self.connect() as conn:
+            _ensure_combo_tables(conn)
+            for rec in trope_data['recommended_combos']:
+                try:
+                    spec = _normalize_combo_spec({
+                        'channel': channel,
+                        'main_type': main_type,
+                        'sub_types': clean_subs,
+                        'tropes': rec['tropes'],
+                    })
+                    bound = _get_combo_bound_assets(conn, spec['id'], include_items=False)
+                    rec['combo_id'] = spec['id']
+                    rec['label'] = spec['label']
+                    rec['has_assets'] = bound['has_assets']
+                    rec['counts'] = bound['counts']
+                    rec['total_assets'] = bound['total_assets']
+                except Exception:
+                    rec['combo_id'] = ''
+                    rec['has_assets'] = False
+                    rec['counts'] = {}
+                    rec['total_assets'] = 0
+
+            combo_profile = None
+            assets = None
+            if main_type and clean_tropes:
+                combo_profile = _normalize_combo_spec({
+                    'channel': channel,
+                    'main_type': main_type,
+                    'sub_types': clean_subs,
+                    'tropes': clean_tropes,
+                })
+                assets = _get_combo_bound_assets(conn, combo_profile['id'], include_items=True)
+
+        return {
+            'channel': channel,
+            'main_type': main_type,
+            'sub_types': clean_subs,
+            'tropes': clean_tropes,
+            'main_types': main_types,
+            'sub_types_1': sub_types_1,
+            'sub_types_2': sub_types_2,
+            'eligible_tropes': trope_data['eligible_tropes'],
+            'recommended_combos': trope_data['recommended_combos'],
+            'combo_profile': combo_profile,
+            'assets': assets,
+        }
+
+    def list_combos(self, *, channel: str = '') -> dict:
+        with self.connect() as conn:
+            _ensure_combo_tables(conn)
+            items = _list_combo_profiles(conn, channel=channel)
+        return {'channel': channel, 'combos': items, 'total': len(items)}
+
+    def get_combo(self, combo_id: str) -> dict:
+        with self.connect() as conn:
+            _ensure_combo_tables(conn)
+            detail = _get_combo_profile_detail(conn, combo_id)
+        if detail is None:
+            raise FileNotFoundError('未找到该精准流派组合方案')
+        return detail
+
+    def detect_staging_book_combo(self, book_id: str) -> dict:
+        """Auto-detect fixed 5-layer `(channel, main_type, sub_types, tropes)` from book title & text."""
+        row = self._staging_row(book_id)
+        text = ''
+        try:
+            if self._book_file_path(row).is_file():
+                text = self._book_text(row)
+        except Exception:
+            text = ''
+        return _detect_book_combo(row.get('title') or '', text)
+
+    def set_book_combo(self, book_id: str, spec: dict) -> dict:
+        """Bind a staged reference book & ALL its extracted/promoted assets strictly to an exact 5-layer combo."""
+        row = self._staging_row(book_id)
+        now = timestamp()
+        with self.connect() as conn:
+            _ensure_combo_tables(conn)
+            profile = _upsert_combo_profile(conn, spec)
+            cid = profile['id']
+            legacy_ids = list(profile['legacy_type_ids'])
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            # Preserve any legacy type_tags already pinned inside signed production_method_versions so
+            # check_source_types() provenance verification never breaks on existing approved methods.
+            existing_confirmed = json.loads(row.get('confirmed_types_json') or '[]')
+            has_existing_methods = False
+            if 'corpus_method_origins' in tables:
+                has_existing_methods = conn.execute(
+                    'SELECT 1 FROM corpus_method_origins WHERE book_id=? LIMIT 1', (book_id,),
+                ).fetchone() is not None
+            if has_existing_methods and existing_confirmed:
+                merged_types = list(dict.fromkeys([*legacy_ids, *existing_confirmed]))
+            else:
+                merged_types = legacy_ids
+            next_status = 'queued' if row.get('status') == 'pending_review' else row.get('status')
+            conn.execute(
+                '''UPDATE staging_books
+                   SET combo_id=?, combo_profile_json=?, confirmed_types_json=?, status=?, updated_at=?
+                   WHERE id=?''',
+                (cid, encode(profile), encode(merged_types), next_status, now, book_id),
+            )
+            updated_counts: dict[str, int] = {}
+
+            # 1. production_methods linked via corpus_method_origins
+            if {'production_methods', 'corpus_method_origins'} <= tables:
+                cur = conn.execute(
+                    '''UPDATE production_methods SET combo_id=?
+                       WHERE id IN (SELECT DISTINCT method_id FROM corpus_method_origins WHERE book_id=?)''',
+                    (cid, book_id),
+                )
+                updated_counts['production_methods'] = int(cur.rowcount or 0)
+
+            # 2. Direct book_id-keyed tables
+            for tbl in ('verified_corpus_excerpts', 'craft_fingerprints', 'voice_fingerprints', 'book_deconstruct_artifacts'):
+                if tbl in tables:
+                    cur = conn.execute(f'UPDATE {tbl} SET combo_id=? WHERE book_id=?', (cid, book_id))
+                    updated_counts[tbl] = int(cur.rowcount or 0)
+
+            # 3. craft_technique_cards derived from this book's methods/excerpts/fingerprints/artifacts
+            if 'craft_technique_cards' in tables:
+                source_ids: set[str] = set()
+                if 'corpus_method_origins' in tables:
+                    for r in conn.execute('SELECT DISTINCT method_id FROM corpus_method_origins WHERE book_id=?', (book_id,)).fetchall():
+                        source_ids.add(str(r['method_id']))
+                if 'verified_corpus_excerpts' in tables:
+                    for r in conn.execute('SELECT id FROM verified_corpus_excerpts WHERE book_id=?', (book_id,)).fetchall():
+                        source_ids.add(str(r['id']))
+                cnt_tech = 0
+                if source_ids:
+                    ph = ','.join('?' for _ in source_ids)
+                    cur = conn.execute(
+                        f'UPDATE craft_technique_cards SET combo_id=? WHERE source_id IN ({ph})',
+                        (cid, *source_ids),
+                    )
+                    cnt_tech += int(cur.rowcount or 0)
+                # Also match `<book_id>:*` (emotion_modules / rhythm_registry) and `<fp_id>:*`
+                fp_prefixes = [f'{book_id}:%']
+                for ftbl in ('craft_fingerprints', 'voice_fingerprints'):
+                    if ftbl in tables:
+                        for r in conn.execute(f'SELECT id FROM {ftbl} WHERE book_id=?', (book_id,)).fetchall():
+                            fp_prefixes.append(f"{r['id']}:%")
+                for pref in fp_prefixes:
+                    cur = conn.execute(
+                        'UPDATE craft_technique_cards SET combo_id=? WHERE source_id LIKE ?',
+                        (cid, pref),
+                    )
+                    cnt_tech += int(cur.rowcount or 0)
+                updated_counts['craft_technique_cards'] = cnt_tech
+
+            # 3b. expression_craft_cards derived via targeted_decomp from this book (`<book_id>:*`)
+            if 'expression_craft_cards' in tables:
+                cur = conn.execute(
+                    'UPDATE expression_craft_cards SET combo_id=? WHERE source_id LIKE ?',
+                    (cid, f'{book_id}:%'),
+                )
+                updated_counts['expression_craft_cards'] = int(cur.rowcount or 0)
+
+            # 4. reverse_issue_clusters associated with this book
+            if 'reverse_issue_clusters' in tables:
+                rcnt = 0
+                for r in conn.execute('SELECT id, book_ids_json FROM reverse_issue_clusters').fetchall():
+                    bids = json.loads(r['book_ids_json'] or '[]')
+                    if book_id in bids:
+                        conn.execute('UPDATE reverse_issue_clusters SET combo_id=?, updated_at=? WHERE id=?', (cid, now, r['id']))
+                        rcnt += 1
+                updated_counts['reverse_issue_clusters'] = rcnt
+
+            assets = _get_combo_bound_assets(conn, cid, include_items=False)
+
+        return {
+            'ok': True,
+            'book': self._book(self._staging_row(book_id)),
+            'combo_profile': profile,
+            'updated_counts': updated_counts,
+            'combo_assets': assets,
         }

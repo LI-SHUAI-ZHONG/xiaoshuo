@@ -105,6 +105,17 @@ class KnowledgeMixin:
         from nw.production_methods.sources import MethodReader
 
         canonical_id = catalog.canonical_types([ident])[0] if ident in catalog.type_map() else ident
+        is_subgenre = canonical_id.startswith('SUB_')
+
+        def _matches_type(tags: list[str]) -> bool:
+            if not tags:
+                return False
+            if canonical_id in tags:
+                return True
+            # Never copy parent GENRE_* assets down into a SUB_* subgenre!
+            if is_subgenre:
+                return False
+            return bool(type_match([canonical_id], tags))
         books: list[dict] = []
         methods: list[dict] = []
         fingerprints: list[dict] = []
@@ -137,7 +148,7 @@ class KnowledgeMixin:
                         "SELECT id, domain, title, base_id, type_tags_json, body_json FROM craft_fingerprints WHERE status='approved' ORDER BY updated_at DESC"
                     ).fetchall():
                         ftags = json.loads(row['type_tags_json'] or '[]')
-                        if canonical_id in ftags or (ftags and type_match([canonical_id], ftags)):
+                        if _matches_type(ftags):
                             body = json.loads(row['body_json'] or '{}')
                             fingerprints.append({
                                 'id': row['id'], 'domain': row['domain'], 'title': row['title'],
@@ -165,7 +176,7 @@ class KnowledgeMixin:
                         if row['id'] in seen_fp_ids:
                             continue
                         ftags = json.loads(row['type_tags_json'] or '[]')
-                        if canonical_id in ftags or (ftags and type_match([canonical_id], ftags)):
+                        if _matches_type(ftags):
                             body = json.loads(row['body_json'] or '{}')
                             fingerprints.append({
                                 'id': row['id'], 'domain': 'voice', 'title': row['title'],
@@ -207,7 +218,7 @@ class KnowledgeMixin:
                         "SELECT type_tags_json FROM verified_corpus_excerpts WHERE status IN ('verified', 'approved')"
                     ).fetchall():
                         etags = json.loads(row['type_tags_json'] or '[]')
-                        if canonical_id in etags or (etags and type_match([canonical_id], etags)):
+                        if _matches_type(etags):
                             excerpt_count += 1
 
                 if {'book_deconstruct_artifacts', 'staging_books'} <= tables:
@@ -219,7 +230,7 @@ class KnowledgeMixin:
                            ORDER BY a.updated_at DESC'''
                     ).fetchall():
                         btypes = json.loads(row['confirmed_types_json'] or '[]')
-                        if canonical_id in btypes or (btypes and type_match([canonical_id], btypes)):
+                        if _matches_type(btypes):
                             for em in json.loads(row['emotion_modules_json'] or '[]')[:4]:
                                 if isinstance(em, dict) and em.get('name'):
                                     deconstruct_modules.append({
@@ -258,7 +269,7 @@ class KnowledgeMixin:
                 for mrow in reader.current_methods():
                     body = mrow['body']
                     mtags = body.get('type_tags') or []
-                    if not (canonical_id in mtags or (mtags and type_match([canonical_id], mtags))):
+                    if not _matches_type(mtags):
                         continue
                     stages = sorted({o['stage'] for o in body.get('outputs', ()) if o.get('stage') in ORDER})
                     ready_step_ids.update(stages)
@@ -294,12 +305,21 @@ class KnowledgeMixin:
                             r for r in conn_t.execute(
                                 "SELECT genre_tags_json FROM craft_technique_cards WHERE status='approved' AND source_kind!='builtin_genre_seed'"
                             ).fetchall()
-                            if (gts := json.loads(r['genre_tags_json'] or '[]'))
-                            and (canonical_id in gts or type_match([canonical_id], gts))
+                            if _matches_type(json.loads(r['genre_tags_json'] or '[]'))
                         ]
-                        type_techs = list_craft_technique_cards(
-                            conn_t, genre_ids=[canonical_id], status='approved', limit=16,
-                            include_universal=False, diverse=True,
+                        type_techs = (
+                            [
+                                tc for tc in list_craft_technique_cards(
+                                    conn_t, genre_ids=[canonical_id], status='approved', limit=16,
+                                    include_universal=False, diverse=True,
+                                )
+                                if _matches_type(tc.get('genre_tags') or [])
+                            ]
+                            if is_subgenre else
+                            list_craft_technique_cards(
+                                conn_t, genre_ids=[canonical_id], status='approved', limit=16,
+                                include_universal=False, diverse=True,
+                            )
                         )
                     technique_count = max(len(all_non_seed), len([t for t in type_techs if t.get('source_kind') != 'builtin_genre_seed']))
                     for tc in type_techs:
@@ -335,7 +355,7 @@ class KnowledgeMixin:
                                 "ORDER BY updated_at DESC LIMIT 60"
                             ).fetchall():
                                 gts = json.loads(row['genre_tags_json'] or '[]')
-                                if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                if _matches_type(gts):
                                     atlas_items.append({
                                         'id': row['id'],
                                         'title': row['title'],
@@ -356,7 +376,7 @@ class KnowledgeMixin:
                                 "ORDER BY updated_at DESC LIMIT 60"
                             ).fetchall():
                                 gts = json.loads(row['genre_tags_json'] or '[]')
-                                if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                if _matches_type(gts):
                                     attitude_items.append({
                                         'id': row['id'],
                                         'name': row['name'],
@@ -377,7 +397,7 @@ class KnowledgeMixin:
                                 "ORDER BY updated_at DESC LIMIT 60"
                             ).fetchall():
                                 gts = json.loads(row['genre_tags_json'] or '[]')
-                                if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                if _matches_type(gts):
                                     expression_items.append({
                                         'id': row['id'],
                                         'title': row['title'],

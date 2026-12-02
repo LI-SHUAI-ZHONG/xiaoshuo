@@ -50,6 +50,7 @@ class MethodMixin:
         current = available and schema == corpus_catalog.SCHEMA_VERSION and version == head['approved_version']
         return {'id': head['id'], 'version': version, 'latest_version': head['latest_version'],
             'approved_version': head['approved_version'], 'body': body, 'body_sha256': raw['body_sha256'],
+            'combo_id': str(head.get('combo_id') or ''),
             'status': 'source_unavailable' if state == 'approved' and unavailable else state,
             'review_state': state, 'review': dict(review) if review else None,
             'available': available, 'current_for_production': current, 'structure_schema_version': schema,
@@ -111,7 +112,24 @@ class MethodMixin:
                 if expected != 0:
                     raise ValueError('新方法的当前版本须为 0')
                 ident, version = uuid4().hex, 1
-                conn.execute('INSERT INTO production_methods VALUES(?,?,NULL,NULL,?,?)', (ident, version, now, now))
+                origin_combo_id = ''
+                if prepared_origin is not None:
+                    sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+                    if 'combo_id' in sb_cols:
+                        brow = conn.execute('SELECT combo_id FROM staging_books WHERE id=?', (prepared_origin[0],)).fetchone()
+                        if brow and brow['combo_id']:
+                            origin_combo_id = str(brow['combo_id'])
+                pm_cols = {c[1] for c in conn.execute('PRAGMA table_info(production_methods)').fetchall()}
+                if 'combo_id' in pm_cols:
+                    conn.execute(
+                        'INSERT INTO production_methods(id, latest_version, approved_version, origin_item_id, created_at, updated_at, combo_id) VALUES(?,?,NULL,NULL,?,?,?)',
+                        (ident, version, now, now, origin_combo_id),
+                    )
+                else:
+                    conn.execute(
+                        'INSERT INTO production_methods(id, latest_version, approved_version, origin_item_id, created_at, updated_at) VALUES(?,?,NULL,NULL,?,?)',
+                        (ident, version, now, now),
+                    )
             conn.execute('INSERT INTO production_method_versions VALUES(?,?,?,?,?,?,?)',
                 (ident, version, encode(body), digest(body), encode(pins), legacy, now))
             if prepared_origin is not None:

@@ -154,9 +154,11 @@ def _reverse_queue_row(row: sqlite3.Row) -> dict[str, Any]:
 
 def list_reverse_queue(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     ensure_auto_pipeline_tables(conn)
+    sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+    combo_sel = ', sb.combo_id, sb.combo_profile_json' if {'combo_id', 'combo_profile_json'} <= sb_cols else ''
     rows = conn.execute(
-        '''
-        SELECT rq.*, sb.title, sb.words, sb.chapters_json, sb.confirmed_types_json, sb.note AS book_note
+        f'''
+        SELECT rq.*, sb.title, sb.words, sb.chapters_json, sb.confirmed_types_json, sb.note AS book_note{combo_sel}
         FROM reverse_queue_items rq
         JOIN staging_books sb ON sb.id = rq.book_id
         WHERE sb.status != 'rejected'
@@ -168,11 +170,19 @@ def list_reverse_queue(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     for r in rows:
         item = _reverse_queue_row(r)
         chapters = json.loads(r['chapters_json'] or '[]')
+        keys = set(r.keys())
+        cp_raw = r['combo_profile_json'] if 'combo_profile_json' in keys else ''
+        try:
+            cp = json.loads(cp_raw) if isinstance(cp_raw, str) and cp_raw.strip() else None
+        except Exception:
+            cp = None
         item.update({
             'title': r['title'],
             'words': int(r['words'] or 0),
             'chapter_count': len(chapters),
             'confirmed_types': json.loads(r['confirmed_types_json'] or '[]'),
+            'combo_id': str(r['combo_id'] or '') if 'combo_id' in keys else '',
+            'combo_profile': cp if isinstance(cp, dict) and cp.get('id') else None,
             'from_radar': '扫榜雷达' in (r['book_note'] or '') or '扫榜雷达' in (r['source_note'] or ''),
         })
         out.append(item)
@@ -321,6 +331,7 @@ def _cluster_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         'sandbox_check': json.loads(row['sandbox_check_json'] or '{}'),
         'applied_asset_kind': row['applied_asset_kind'] or '',
         'applied_asset_id': row['applied_asset_id'] or '',
+        'combo_id': str(row['combo_id'] or '') if 'combo_id' in set(row.keys()) else '',
         'created_at': row['created_at'],
         'updated_at': row['updated_at'],
     }
@@ -338,8 +349,20 @@ def ingest_probe_report_into_clusters(
     gaps = report.get('gaps') or []
     if not gaps:
         return []
+    combo_id = str(report.get('combo_id') or '').strip()
+    if not combo_id and book_id:
+        tables_now = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if 'staging_books' in tables_now:
+            sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+            if 'combo_id' in sb_cols:
+                brow = conn.execute('SELECT combo_id FROM staging_books WHERE id=?', (book_id,)).fetchone()
+                if brow and brow['combo_id']:
+                    combo_id = str(brow['combo_id'])
     genre_tags = [str(g) for g in (report.get('genre_ids') or ()) if str(g).strip()]
-    genre_key = ','.join(sorted(genre_tags)) if genre_tags else 'GENERAL'
+    base_genre_key = ','.join(sorted(genre_tags)) if genre_tags else 'GENERAL'
+    # Isolate clusters by combo_id when present so male/female or distinct trope combos NEVER merge!
+    genre_key = f'{combo_id}|{base_genre_key}' if combo_id else base_genre_key
+    ric_cols = {c[1] for c in conn.execute('PRAGMA table_info(reverse_issue_clusters)').fetchall()}
     rep_id = str(report.get('id') or '')
     now = timestamp()
     touched: list[dict[str, Any]] = []
@@ -394,14 +417,34 @@ def ingest_probe_report_into_clusters(
             r_ids = [rep_id] if rep_id else []
             quotes = [quote] if quote else []
             init_status = 'common_defect' if bucket in ('pipeline_gap', 'gate_false_positive') else 'observing'
-            conn.execute(
-                'INSERT INTO reverse_issue_clusters VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (
-                    cid, bucket, genre_key, encode(genre_tags), sig, title, desc, sev,
-                    1, encode(b_ids), encode(b_titles), encode(r_ids), encode(quotes), encode([gap]),
-                    init_status, '{}', '{}', '', '', now, now,
-                ),
-            )
+            if 'combo_id' in ric_cols:
+                conn.execute(
+                    '''INSERT INTO reverse_issue_clusters(
+                         id, bucket, genre_key, genre_tags_json, signature, title, description, severity,
+                         evidence_count, book_ids_json, book_titles_json, report_ids_json, sample_quotes_json,
+                         raw_gaps_json, status, best_fix_json, sandbox_check_json, applied_asset_kind,
+                         applied_asset_id, created_at, updated_at, combo_id
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (
+                        cid, bucket, genre_key, encode(genre_tags), sig, title, desc, sev,
+                        1, encode(b_ids), encode(b_titles), encode(r_ids), encode(quotes), encode([gap]),
+                        init_status, '{}', '{}', '', '', now, now, combo_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    '''INSERT INTO reverse_issue_clusters(
+                         id, bucket, genre_key, genre_tags_json, signature, title, description, severity,
+                         evidence_count, book_ids_json, book_titles_json, report_ids_json, sample_quotes_json,
+                         raw_gaps_json, status, best_fix_json, sandbox_check_json, applied_asset_kind,
+                         applied_asset_id, created_at, updated_at
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (
+                        cid, bucket, genre_key, encode(genre_tags), sig, title, desc, sev,
+                        1, encode(b_ids), encode(b_titles), encode(r_ids), encode(quotes), encode([gap]),
+                        init_status, '{}', '{}', '', '', now, now,
+                    ),
+                )
             row = conn.execute('SELECT * FROM reverse_issue_clusters WHERE id=?', (cid,)).fetchone()
         touched.append(_cluster_row_to_dict(row))
     return touched
@@ -702,17 +745,22 @@ def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str, *, purge_after_
     layer = str(best_fix.get('fix_layer') or '')
     payload = dict(best_fix.get('payload') or {})
     genre_tags = list(cl['genre_tags'] or payload.get('genre_tags') or ())
+    cl_combo_id = str(cl.get('combo_id') or payload.get('combo_id') or '').strip()
     now = timestamp()
     asset_kind = layer
     asset_id = ''
 
     if layer == 'attitude_card':
         from nw.studio.character_atlas import upsert_attitude_card
-        saved = upsert_attitude_card(conn, {**payload, 'genre_tags': genre_tags, 'source_kind': 'reverse_verified_fix'})
+        saved = upsert_attitude_card(
+            conn, {**payload, 'genre_tags': genre_tags, 'combo_id': cl_combo_id, 'source_kind': 'reverse_verified_fix'},
+        )
         asset_id = saved['id']
     elif layer == 'atlas_entry':
         from nw.studio.character_atlas import upsert_atlas_entry
-        saved = upsert_atlas_entry(conn, {**payload, 'genre_tags': genre_tags, 'source_kind': 'reverse_verified_fix'})
+        saved = upsert_atlas_entry(
+            conn, {**payload, 'genre_tags': genre_tags, 'combo_id': cl_combo_id, 'source_kind': 'reverse_verified_fix'},
+        )
         asset_id = saved['id']
     elif layer == 'expression_card':
         from nw.studio.expression_craft import upsert_expression_craft_card
@@ -727,6 +775,7 @@ def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str, *, purge_after_
             genre_tags=genre_tags,
             source_kind='reverse_verified_fix',
             source_id=f"ric:{cl['id']}",
+            combo_id=cl_combo_id,
             priority=82,
         )
         asset_id = saved['id']
@@ -745,6 +794,7 @@ def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str, *, purge_after_
             example_quote=str(payload.get('example_quote') or ''),
             source_kind='reverse_verified_fix',
             source_id=f"ric:{cl['id']}",
+            combo_id=cl_combo_id,
             ts=now,
         )
         asset_id = saved['id']

@@ -309,6 +309,7 @@ def _row_to_card(row: sqlite3.Row) -> dict[str, Any]:
         'why_better': row['why_better'],
         'source_kind': row['source_kind'],
         'source_id': row['source_id'],
+        'combo_id': str(row['combo_id'] or '') if 'combo_id' in set(row.keys()) else '',
         'priority': int(row['priority'] or 50),
         'status': row['status'],
         'created_at': row['created_at'],
@@ -330,6 +331,7 @@ def upsert_expression_craft_card(
     scene_slots: list[str] | tuple[str, ...] = (),
     source_kind: str = 'manual',
     source_id: str = '',
+    combo_id: str = '',
     priority: int = 80,
     status: str = 'approved',
     card_id: str | None = None,
@@ -350,21 +352,40 @@ def upsert_expression_craft_card(
     now = timestamp()
     existing = conn.execute('SELECT created_at FROM expression_craft_cards WHERE id=?', (cid,)).fetchone()
     created = existing['created_at'] if existing else now
-    conn.execute(
-        '''INSERT OR REPLACE INTO expression_craft_cards
-           (id, category, title, persona_tags_json, genre_tags_json, excluded_genres_json,
-            scene_slots_json, before_ai, after_craft, why_better,
-            source_kind, source_id, priority, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (
-            cid, cat, t_clean, encode(ptags), encode(gtags), encode(excl), encode(slots),
-            b_clean, a_clean, w_clean or '改用具体动作、物件反馈或潜台词替代抽象直白叙述。',
-            str(source_kind or 'manual')[:40], str(source_id or '')[:80],
-            max(1, min(100, int(priority))),
-            status if status in ('approved', 'draft', 'disabled') else 'approved',
-            created, now,
-        ),
-    )
+    combo_val = str(combo_id or '').strip()[:40]
+    cols = {c[1] for c in conn.execute('PRAGMA table_info(expression_craft_cards)').fetchall()}
+    if 'combo_id' in cols:
+        conn.execute(
+            '''INSERT OR REPLACE INTO expression_craft_cards
+               (id, category, title, persona_tags_json, genre_tags_json, excluded_genres_json,
+                scene_slots_json, before_ai, after_craft, why_better,
+                source_kind, source_id, priority, status, created_at, updated_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid, cat, t_clean, encode(ptags), encode(gtags), encode(excl), encode(slots),
+                b_clean, a_clean, w_clean or '改用具体动作、物件反馈或潜台词替代抽象直白叙述。',
+                str(source_kind or 'manual')[:40], str(source_id or '')[:80],
+                max(1, min(100, int(priority))),
+                status if status in ('approved', 'draft', 'disabled') else 'approved',
+                created, now, combo_val,
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT OR REPLACE INTO expression_craft_cards
+               (id, category, title, persona_tags_json, genre_tags_json, excluded_genres_json,
+                scene_slots_json, before_ai, after_craft, why_better,
+                source_kind, source_id, priority, status, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (
+                cid, cat, t_clean, encode(ptags), encode(gtags), encode(excl), encode(slots),
+                b_clean, a_clean, w_clean or '改用具体动作、物件反馈或潜台词替代抽象直白叙述。',
+                str(source_kind or 'manual')[:40], str(source_id or '')[:80],
+                max(1, min(100, int(priority))),
+                status if status in ('approved', 'draft', 'disabled') else 'approved',
+                created, now,
+            ),
+        )
     row = conn.execute('SELECT * FROM expression_craft_cards WHERE id=?', (cid,)).fetchone()
     return _row_to_card(row)
 
@@ -374,15 +395,20 @@ def list_expression_craft_cards(
     *,
     category: str | None = None,
     genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_id: str | None = None,
     persona_tag: str | None = None,
     scene_slot: str | None = None,
     status: str | None = 'approved',
     limit: int = 100,
 ) -> list[dict[str, Any]]:
+    strict_combo = str(combo_id or '').strip()
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     db_cards: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     if 'expression_craft_cards' in tables:
+        cols = {c[1] for c in conn.execute('PRAGMA table_info(expression_craft_cards)').fetchall()}
+        if strict_combo and 'combo_id' not in cols:
+            return []
         clauses: list[str] = []
         params: list[Any] = []
         if status:
@@ -391,6 +417,9 @@ def list_expression_craft_cards(
         if category and category in EXPRESSION_CATEGORY_MAP:
             clauses.append('category=?')
             params.append(category)
+        if strict_combo:
+            clauses.append('combo_id=?')
+            params.append(strict_combo)
         sql = 'SELECT * FROM expression_craft_cards'
         if clauses:
             sql += ' WHERE ' + ' AND '.join(clauses)
@@ -399,7 +428,18 @@ def list_expression_craft_cards(
             card = _row_to_card(r)
             seen_ids.add(card['id'])
             db_cards.append(card)
-    # Merge any unseeded built-in curated cards in-memory (works cleanly even on read-only DB connections!)
+    if strict_combo:
+        out_strict: list[dict[str, Any]] = []
+        for card in db_cards:
+            if persona_tag and persona_tag not in card['persona_tags'] and '通用' not in card['persona_tags']:
+                continue
+            if scene_slot and card['scene_slots'] and scene_slot not in card['scene_slots']:
+                continue
+            out_strict.append(card)
+            if len(out_strict) >= limit:
+                break
+        return out_strict
+    # Merge any unseeded built-in curated cards in-memory (legacy non-combo calls only)
     if not status or status == 'approved':
         for c in BUILTIN_EXPRESSION_CARDS:
             if c['id'] in seen_ids:
@@ -420,6 +460,7 @@ def list_expression_craft_cards(
                 'why_better': c['why_better'],
                 'source_kind': 'curated',
                 'source_id': c['id'],
+                'combo_id': '',
                 'priority': int(c.get('priority', 50)),
                 'status': 'approved',
                 'created_at': '',
@@ -498,22 +539,37 @@ def select_expression_craft_for_scene(
     conn: sqlite3.Connection | None,
     *,
     genre_ids: list[str] | tuple[str, ...] = (),
+    combo_id: str | None = None,
     scene_body: dict[str, Any] | None = None,
     char_cards: list[dict[str, Any]] | None = None,
     limit: int = 3,
 ) -> list[dict[str, Any]]:
-    """Select the top 2–3 most relevant, category-diverse contrastive expression craft cards for Step 5."""
-    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    """Select the top 2–3 most relevant, category-diverse contrastive expression craft cards for Step 5.
+
+    STRICT EXACT-MATCH ISOLATION: when `combo_id` is non-empty, queries ONLY cards bound to that exact
+    `combo_id` and NEVER falls back to builtin curated cards (returns `[]` when 0 exact rows exist).
+    """
+    strict_combo = str(combo_id or '').strip()
+    want_genres = set(canonical_types(list(genre_ids))) if (genre_ids and not strict_combo) else set()
     if conn is not None:
         try:
-            candidates = list_expression_craft_cards(conn, genre_ids=list(want_genres) or None, status='approved', limit=120)
+            candidates = list_expression_craft_cards(
+                conn,
+                genre_ids=None if strict_combo else (list(want_genres) or None),
+                combo_id=strict_combo or None,
+                status='approved',
+                limit=120,
+            )
         except sqlite3.Error:
             candidates = []
     else:
         candidates = []
 
-    # Fallback to in-memory curated cards when library.db is unavailable (read-only/isolated runs)
-    if not candidates:
+    if strict_combo:
+        if not candidates:
+            return []
+    elif not candidates:
+        # Legacy fallback to in-memory curated cards ONLY when combo_id is not set
         candidates = []
         for c in BUILTIN_EXPRESSION_CARDS:
             gtags = set(canonical_types(list(c.get('genre_tags') or ()))) if c.get('genre_tags') else set()

@@ -59,6 +59,10 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
         'preferences': preferences,
         'length_preferences': length,
     }
+    if wizard.get('combo_id'):
+        card['combo_id'] = str(wizard['combo_id']).strip()
+    if isinstance(wizard.get('combo_profile'), dict) and wizard['combo_profile']:
+        card['combo_profile'] = wizard['combo_profile']
     path = project_card_path(store)
     saved = _stored_card(path)
     if not path.is_file():
@@ -109,3 +113,9 @@ def project_card_reference(store: Store) -> dict[str, Any] | None:
 def reference_genre_ids(reference: dict[str, Any]) -> list[str]:
     return [row['id'] for row in reference.get('card', {}).get('genres', [])
             if isinstance(row, dict) and isinstance(row.get('id'), str)]
+
+
+def reference_combo_id(reference: dict[str, Any] | None) -> str:
+    if not isinstance(reference, dict):
+        return ''
+    return str((reference.get('card') or {}).get('combo_id') or '').strip()

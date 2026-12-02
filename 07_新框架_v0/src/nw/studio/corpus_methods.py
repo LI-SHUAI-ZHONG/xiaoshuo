@@ -228,6 +228,13 @@ def publish_methods(service: object, conn: object, book_id: str, version: int, c
     structure=service._corpus_row(book_id,version,conn)
     if not structure['available'] or structure['approved_version']!=version:raise ValueError('须使用当前已批准且来源有效的结构版本')
     prepared=[prepare_method(service,structure,candidate,complete=complete) for candidate in candidates]
+    book_combo_id = ''
+    sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+    if 'combo_id' in sb_cols:
+        brow = conn.execute('SELECT combo_id FROM staging_books WHERE id=?', (book_id,)).fetchone()
+        if brow and brow['combo_id']:
+            book_combo_id = str(brow['combo_id'])
+    pm_cols = {c[1] for c in conn.execute('PRAGMA table_info(production_methods)').fetchall()}
     results=[]
     for method in prepared:
         body,basis,pins=method['body'],method['basis'],method['pins']
@@ -235,9 +242,15 @@ def publish_methods(service: object, conn: object, book_id: str, version: int, c
             'JOIN production_method_versions v ON v.method_id=o.method_id AND v.version=o.method_version '
             'WHERE o.book_id=? AND o.structure_version=? AND v.body_sha256=? AND o.basis_json=?',
             (book_id,version,digest(body),encode(basis))).fetchone()
-        if existing:results.append({'id':existing['method_id'],'version':existing['method_version'],'duplicate':True});continue
+        if existing:
+            if book_combo_id and 'combo_id' in pm_cols:
+                conn.execute("UPDATE production_methods SET combo_id=? WHERE id=? AND (combo_id='' OR combo_id IS NULL)", (book_combo_id, existing['method_id']))
+            results.append({'id':existing['method_id'],'version':existing['method_version'],'duplicate':True});continue
         ident,now=uuid4().hex,timestamp()
-        conn.execute('INSERT INTO production_methods VALUES(?,1,NULL,NULL,?,?)',(ident,now,now))
+        if 'combo_id' in pm_cols:
+            conn.execute('INSERT INTO production_methods(id,latest_version,approved_version,origin_item_id,created_at,updated_at,combo_id) VALUES(?,1,NULL,NULL,?,?,?)',(ident,now,now,book_combo_id))
+        else:
+            conn.execute('INSERT INTO production_methods(id,latest_version,approved_version,origin_item_id,created_at,updated_at) VALUES(?,1,NULL,NULL,?,?)',(ident,now,now))
         conn.execute('INSERT INTO production_method_versions VALUES(?,1,?,?,?,?,?)',
                      (ident,encode(body),digest(body),encode(pins),'{}',now))
         conn.execute('INSERT INTO corpus_method_origins VALUES(?,1,?,?,?,?)',(ident,book_id,version,encode(basis),now))

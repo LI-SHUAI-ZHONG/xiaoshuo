@@ -344,7 +344,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     from nw.card_updater import card_context_at
     model_cards = card_context_at(store, settings, snapshot, scope.story_order, disclosure)
     inputs = {'brief': visible_brief, 'settings': model_cards, 'holder': view.holder, 'facts': facts}
-    from nw.project_card import project_card_reference, reference_genre_ids
+    from nw.project_card import project_card_reference, reference_combo_id, reference_genre_ids
     reference = project_card_reference(store)
     if reference:
         if cast_guards and card['body'].get('narrative_person'):
@@ -361,14 +361,17 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     kb_refs = pre_draft_reference_pack(store.directory.parent, card['body'], test_mode=store.test_mode)
     from nw.production_methods.sources import step_deconstruct_references, step_method_references
     draft_genre_ids = reference_genre_ids(reference) if reference else []
+    draft_combo_id = reference_combo_id(reference) if reference else ''
     scene_query = ' '.join(
         str(card['body'].get(k) or '')[:120]
         for k in ('goal', 'conflict', 'turn', 'summary', 'chapter_synopsis', 'beat_role', 'scene_function', 'text')
         if card['body'].get(k)
     )
-    methods = step_method_references(store.directory.parent, 'draft_chapter', draft_genre_ids, limit=4)
+    methods = step_method_references(
+        store.directory.parent, 'draft_chapter', draft_genre_ids, combo_id=draft_combo_id or None, limit=4,
+    )
     decon_mods = step_deconstruct_references(
-        store.directory.parent, 'draft_chapter', draft_genre_ids, limit=5, query_text=scene_query,
+        store.directory.parent, 'draft_chapter', draft_genre_ids, combo_id=draft_combo_id or None, limit=5, query_text=scene_query,
     )
     extra_corpus_refs = [*methods, *decon_mods]
     kb_refs = [*kb_refs[:3], *extra_corpus_refs] if extra_corpus_refs else kb_refs
@@ -588,7 +591,13 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                 from nw.verified_excerpts import build_writer_verified_excerpts_packet
                 g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids
                 sf = infer_scene_function(scene_body_filtered, chapter_index=chapter.index, scene_index=scene.index)
-                vex_packet = build_writer_verified_excerpts_packet(eff_library_conn, type_tags=g_ids or None, scene_function=sf, limit=2)
+                vex_packet = build_writer_verified_excerpts_packet(
+                    eff_library_conn,
+                    type_tags=g_ids or None,
+                    combo_id=draft_combo_id or None,
+                    scene_function=sf,
+                    limit=2,
+                )
                 if vex_packet:
                     optional_parts.insert(0, ('verified_excerpts', vex_packet))
             except Exception:
@@ -599,6 +608,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             expr_cards = select_expression_craft_for_scene(
                 eff_library_conn,
                 genre_ids=g_ids or (),
+                combo_id=draft_combo_id or None,
                 scene_body=scene_body_filtered,
                 char_cards=[c for c in filtered_settings if c.get('kind') == 'character'],
                 limit=3,
@@ -625,6 +635,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             att_cards = select_attitudes_for_scene(
                 eff_library_conn,
                 genre_ids=g_ids or None,
+                combo_id=draft_combo_id or None,
                 scene_body=scene_body_filtered,
                 char_cards=[c for c in filtered_settings if c.get('kind') == 'character'],
                 limit_base=2,

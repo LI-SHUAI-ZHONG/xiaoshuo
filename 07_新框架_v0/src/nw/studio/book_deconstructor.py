@@ -634,18 +634,41 @@ def run_book_deconstruct_pack(
     )
 
     ts = timestamp()
-    conn.execute(
-        '''INSERT OR REPLACE INTO book_deconstruct_artifacts
-           (book_id, book_scale, quantitative_json, golden_three_json, rhythm_registry_json,
-            emotion_modules_json, harvested_excerpts_json, backfilled_topic_ids_json, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?)''',
-        (
-            book_id, quant['book_scale'], encode(quant), encode(golden_three),
-            encode(rhythm_registry), encode(emotion_modules),
-            encode([{'id': h['id'], 'scene_function': h['scene_function'], 'scene_function_label': h['scene_function_label']} for h in harvested]),
-            encode([t['id'] for t in backfilled]), ts,
-        ),
-    )
+    eff_combo = ''
+    tables_now = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'staging_books' in tables_now:
+        sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+        if 'combo_id' in sb_cols:
+            brow = conn.execute('SELECT combo_id FROM staging_books WHERE id=?', (book_id,)).fetchone()
+            if brow and brow['combo_id']:
+                eff_combo = str(brow['combo_id'])
+    bda_cols = {c[1] for c in conn.execute('PRAGMA table_info(book_deconstruct_artifacts)').fetchall()}
+    if 'combo_id' in bda_cols:
+        conn.execute(
+            '''INSERT OR REPLACE INTO book_deconstruct_artifacts
+               (book_id, book_scale, quantitative_json, golden_three_json, rhythm_registry_json,
+                emotion_modules_json, harvested_excerpts_json, backfilled_topic_ids_json, updated_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?)''',
+            (
+                book_id, quant['book_scale'], encode(quant), encode(golden_three),
+                encode(rhythm_registry), encode(emotion_modules),
+                encode([{'id': h['id'], 'scene_function': h['scene_function'], 'scene_function_label': h['scene_function_label']} for h in harvested]),
+                encode([t['id'] for t in backfilled]), ts, eff_combo,
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT OR REPLACE INTO book_deconstruct_artifacts
+               (book_id, book_scale, quantitative_json, golden_three_json, rhythm_registry_json,
+                emotion_modules_json, harvested_excerpts_json, backfilled_topic_ids_json, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?)''',
+            (
+                book_id, quant['book_scale'], encode(quant), encode(golden_three),
+                encode(rhythm_registry), encode(emotion_modules),
+                encode([{'id': h['id'], 'scene_function': h['scene_function'], 'scene_function_label': h['scene_function_label']} for h in harvested]),
+                encode([t['id'] for t in backfilled]), ts,
+            ),
+        )
     return {
         'book_id': book_id,
         'book_scale': quant['book_scale'],

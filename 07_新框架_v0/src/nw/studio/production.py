@@ -59,6 +59,7 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
     ) -> dict:
         preferences = {
             key: wizard[key] for key in (
+                'combo_id', 'combo_profile',
                 'genre_ids', 'tone_ids', 'style_ids', 'narration_ids',
                 'world_ids', 'character_ids', 'structure_ids', 'mechanism_ids',
                 'length_mode', 'target_words', 'target_chapters',

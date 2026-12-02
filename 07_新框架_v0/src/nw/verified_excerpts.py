@@ -187,6 +187,8 @@ def extract_and_verify_corpus_excerpt(
 def save_verified_excerpt(
     conn: sqlite3.Connection,
     extracted: dict[str, Any],
+    *,
+    combo_id: str = '',
 ) -> dict[str, Any]:
     """Persist a 3-check-verified excerpt into `library.db::verified_corpus_excerpts`.
 
@@ -200,25 +202,52 @@ def save_verified_excerpt(
 
     rec = extracted['record']
     ts = now()
-    conn.execute(
-        '''INSERT OR REPLACE INTO verified_corpus_excerpts
-           (id, book_id, chapter_index, start_offset, end_offset, source_sha256,
-            excerpt_text, anonymized_text, type_tags_json, scene_function,
-            learn_what, do_not_copy, verification_json, status, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'verified',?)''',
-        (
-            rec['id'], rec['book_id'], rec['chapter_index'], rec['start_offset'], rec['end_offset'],
-            rec['source_sha256'], rec['excerpt_text'], rec['anonymized_text'],
-            json.dumps(rec['type_tags'], ensure_ascii=False), rec['scene_function'],
-            rec['learn_what'], rec['do_not_copy'],
-            json.dumps(rec['verification'], ensure_ascii=False), ts,
-        ),
-    )
-    return {**rec, 'created_at': ts}
+    eff_combo = str(combo_id or rec.get('combo_id') or '').strip()[:40]
+    if not eff_combo and rec.get('book_id'):
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if 'staging_books' in tables:
+            sb_cols = {c[1] for c in conn.execute('PRAGMA table_info(staging_books)').fetchall()}
+            if 'combo_id' in sb_cols:
+                brow = conn.execute('SELECT combo_id FROM staging_books WHERE id=?', (rec['book_id'],)).fetchone()
+                if brow and brow['combo_id']:
+                    eff_combo = str(brow['combo_id'])
+    cols = {c[1] for c in conn.execute('PRAGMA table_info(verified_corpus_excerpts)').fetchall()}
+    if 'combo_id' in cols:
+        conn.execute(
+            '''INSERT OR REPLACE INTO verified_corpus_excerpts
+               (id, book_id, chapter_index, start_offset, end_offset, source_sha256,
+                excerpt_text, anonymized_text, type_tags_json, scene_function,
+                learn_what, do_not_copy, verification_json, status, created_at, combo_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'verified',?,?)''',
+            (
+                rec['id'], rec['book_id'], rec['chapter_index'], rec['start_offset'], rec['end_offset'],
+                rec['source_sha256'], rec['excerpt_text'], rec['anonymized_text'],
+                json.dumps(rec['type_tags'], ensure_ascii=False), rec['scene_function'],
+                rec['learn_what'], rec['do_not_copy'],
+                json.dumps(rec['verification'], ensure_ascii=False), ts, eff_combo,
+            ),
+        )
+    else:
+        conn.execute(
+            '''INSERT OR REPLACE INTO verified_corpus_excerpts
+               (id, book_id, chapter_index, start_offset, end_offset, source_sha256,
+                excerpt_text, anonymized_text, type_tags_json, scene_function,
+                learn_what, do_not_copy, verification_json, status, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'verified',?)''',
+            (
+                rec['id'], rec['book_id'], rec['chapter_index'], rec['start_offset'], rec['end_offset'],
+                rec['source_sha256'], rec['excerpt_text'], rec['anonymized_text'],
+                json.dumps(rec['type_tags'], ensure_ascii=False), rec['scene_function'],
+                rec['learn_what'], rec['do_not_copy'],
+                json.dumps(rec['verification'], ensure_ascii=False), ts,
+            ),
+        )
+    return {**rec, 'combo_id': eff_combo, 'created_at': ts}
 
 
 def _row_to_excerpt(row: sqlite3.Row) -> dict[str, Any]:
     sf = row['scene_function']
+    keys = set(row.keys())
     return {
         'id': row['id'],
         'book_id': row['book_id'],
@@ -233,6 +262,7 @@ def _row_to_excerpt(row: sqlite3.Row) -> dict[str, Any]:
         'learn_what': row['learn_what'],
         'do_not_copy': row['do_not_copy'],
         'verification': json.loads(row['verification_json'] or '{}'),
+        'combo_id': str(row['combo_id'] or '') if 'combo_id' in keys else '',
         'status': row['status'],
         'created_at': row['created_at'],
     }
@@ -242,12 +272,40 @@ def list_verified_excerpts(
     conn: sqlite3.Connection,
     *,
     type_tags: list[str] | tuple[str, ...] | None = None,
+    combo_id: str | None = None,
     scene_function: str = '',
     status: str = 'verified',
     limit: int = 20,
 ) -> list[dict[str, Any]]:
-    """Retrieve verified anonymized real-corpus excerpts ranked by genre + scene_function match."""
-    ensure_verified_excerpt_table(conn)
+    """Retrieve verified anonymized real-corpus excerpts ranked by combo/genre + scene_function match.
+
+    STRICT EXACT-MATCH ISOLATION: when `combo_id` is non-empty, returns ONLY excerpts bound to that exact
+    `combo_id` (NEVER borrows from other genres/combos; returns `[]` if 0 exact rows exist).
+    """
+    strict_combo = str(combo_id or '').strip()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'verified_corpus_excerpts' not in tables:
+        if strict_combo:
+            return []
+        ensure_verified_excerpt_table(conn)
+    if strict_combo:
+        cols = {c[1] for c in conn.execute('PRAGMA table_info(verified_corpus_excerpts)').fetchall()}
+        if 'combo_id' not in cols:
+            return []
+        rows = conn.execute(
+            'SELECT * FROM verified_corpus_excerpts WHERE status=? AND combo_id=? ORDER BY created_at DESC LIMIT 200',
+            (status, strict_combo),
+        ).fetchall()
+        if not rows:
+            return []
+        target_fn = str(scene_function or '').strip()
+        scored_strict = [
+            (2 if (target_fn and row['scene_function'] == target_fn) else 0, row['created_at'], _row_to_excerpt(row))
+            for row in rows
+        ]
+        scored_strict.sort(key=lambda r: (r[0], r[1]), reverse=True)
+        return [r[2] for r in scored_strict[:max(1, int(limit))]]
+
     rows = conn.execute(
         'SELECT * FROM verified_corpus_excerpts WHERE status=? ORDER BY created_at DESC LIMIT 200',
         (status,),
@@ -277,13 +335,20 @@ def build_writer_verified_excerpts_packet(
     conn: sqlite3.Connection | None,
     *,
     type_tags: list[str] | tuple[str, ...] | None = None,
+    combo_id: str | None = None,
     scene_function: str = 'confrontation',
     limit: int = 2,
 ) -> dict[str, Any] | None:
     """Compile a compact 1–2 excerpt packet safe for Step 15 writer injection (even under tight budgets)."""
     if conn is None:
         return None
-    picked = list_verified_excerpts(conn, type_tags=type_tags, scene_function=scene_function, limit=limit)
+    picked = list_verified_excerpts(
+        conn,
+        type_tags=None if combo_id else type_tags,
+        combo_id=combo_id,
+        scene_function=scene_function,
+        limit=limit,
+    )
     if not picked:
         return None
     return {

@@ -42,7 +42,10 @@ def migrate_legacy(service: Any) -> int:
                 'evidence': [{'book_id': old['book_id'], 'start': evidence['start'], 'end': evidence['end'],
                     'quote': evidence['quote'], 'explanation': '旧条目原作证据；方法结构仍待补齐与审核。'}]})
             ident, now, serialized = uuid4().hex, timestamp(), encode(body)
-            conn.execute('INSERT INTO production_methods VALUES(?,?,NULL,?,?,?)', (ident, 1, old['id'], now, now))
+            conn.execute(
+                'INSERT INTO production_methods(id, latest_version, approved_version, origin_item_id, created_at, updated_at) VALUES(?,?,NULL,?,?,?)',
+                (ident, 1, old['id'], now, now),
+            )
             pins = [{'book_id': old['book_id'], 'start': evidence['start'], 'end': evidence['end'],
                      'source_sha256': evidence.get('source_sha256', '')}]
             conn.execute('INSERT INTO production_method_versions VALUES(?,?,?,?,?,?,?)',

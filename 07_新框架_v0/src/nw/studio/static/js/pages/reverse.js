@@ -1,6 +1,7 @@
 import {api,enc} from '../api.js';
 import {$,$$,esc,icon,loading,modal,busy,toast,fail,number} from '../ui.js';
 import {openStorageCleanupModal} from './staging.js';
+import {comboBadgeHtml,openBookComboModal} from '../components/ComboPicker.js';
 
 const SIDE_LINKS=[
   ['reverse','反推工作台','reverse'],
@@ -280,7 +281,8 @@ export async function render(ctx){
       pill.innerHTML=`<span>待反推仓库暂无小说 · 问题仓库剩余 ${remClusters} 项（累计已入主库 ${pushedTotal} 项）· 可从 <a class="text-link" href="#/radar">扫榜雷达</a> 送书</span>`;
       return;
     }
-    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong><span>${number(target.words)} 字 · ${target.chapter_count||0} 章 · 问题仓待推 ${remClusters} 项${pushedTotal?`（累计已入主库 ${pushedTotal} 项）`:''}</span>`;
+    pill.innerHTML=`<span>当前目标：</span><strong>${esc(target.title)}</strong>${comboBadgeHtml(target,{compact:true})}<span>${number(target.words)} 字 · ${target.chapter_count||0} 章 · 问题仓待推 ${remClusters} 项${pushedTotal?`（累计已入主库 ${pushedTotal} 项）`:''}</span><button type="button" class="secondary" style="padding:2px 8px;font-size:11px" id="btnSetRevTargetCombo">设定频道/流派</button>`;
+    $('#btnSetRevTargetCombo',pill)?.addEventListener('click',()=>openBookComboModal(target,refresh));
   }
 
   function renderPendingPopover(){
@@ -296,17 +298,21 @@ export async function render(ctx){
       <div class="decomp-pop-body">
         ${queue.length?queue.map(q=>{
           const isSel=resolveTargetBook()?.book_id===q.book_id;
-          return `<button type="button" class="wh-book-item ${isSel?'selected':''}" data-pick-rev="${esc(q.book_id)}">
+          return `<div class="wh-book-item ${isSel?'selected':''}" data-pick-rev="${esc(q.book_id)}" role="button" tabindex="0">
             <div class="wh-book-row">
               <span class="wh-book-title">${esc(q.title)}</span>
               ${q.from_radar?'<span class="tag blue" style="font-size:10px;padding:1px 5px">扫榜</span>':''}
+            </div>
+            <div class="wh-book-meta">
+              ${comboBadgeHtml(q,{compact:true})}
+              <button type="button" class="ghost" style="padding:1px 5px;font-size:10px" data-edit-rev-combo="${esc(q.book_id)}">改组合</button>
             </div>
             <div class="wh-book-meta">
               <span>${number(q.words)} 字 · ${q.chapter_count||0} 章</span>
               <span class="tag ${q.status==='done'?'green':q.status==='running'?'blue':q.status==='failed'?'amber':''}" style="font-size:10px;padding:1px 5px">${esc(statusMap[q.status]||q.status)}${q.gaps_found?` · ${q.gaps_found}问题`:''}</span>
             </div>
             ${q.last_error?`<div class="error" style="font-size:10px">${esc(q.last_error.slice(0,70))}</div>`:''}
-          </button>`;
+          </div>`;
         }).join(''):`<div class="empty-state" style="padding:28px 12px"><p class="muted" style="font-size:12px">待反推仓库为空<br>可在扫榜雷达点「进待反推」或「批量进待反推」。</p><a class="secondary" href="#/radar" style="margin-top:8px">去扫榜雷达选书</a></div>`}
       </div>
       <div class="decomp-pop-footer">
@@ -314,6 +320,13 @@ export async function render(ctx){
       </div>`;
     $('#closeRevPending',pendingPop).onclick=closePopovers;
     $('#popAutoRevBtn',pendingPop).onclick=e=>busy(e.currentTarget,()=>toggleAutoReverse());
+    $$('[data-edit-rev-combo]',pendingPop).forEach(btn=>{
+      btn.onclick=e=>{
+        e.stopPropagation();
+        const item=queue.find(x=>x.book_id===btn.dataset.editRevCombo);
+        if(item)openBookComboModal(item,refresh);
+      };
+    });
     $$('[data-pick-rev]',pendingPop).forEach(el=>{
       el.onclick=()=>{
         selectedBookId=el.dataset.pickRev;

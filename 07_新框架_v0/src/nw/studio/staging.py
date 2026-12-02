@@ -281,6 +281,8 @@ class StagingMixin:
                          (ident, title, str(target.relative_to(self.root)), digest,
                           len(re.sub(r'\s', '', text)), Path(filename).name, encode(detected),
                           'queued' if queue_for_decomposition else 'pending_review', now, now, encode(chapters), scope))
+        if isinstance(body.get('combo'), dict) and body['combo'].get('main_type') and hasattr(self, 'set_book_combo'):
+            self.set_book_combo(ident, body['combo'])
         return self._book(self._staging_row(ident))
 
     def review_book(self, ident: str, body: dict) -> dict:

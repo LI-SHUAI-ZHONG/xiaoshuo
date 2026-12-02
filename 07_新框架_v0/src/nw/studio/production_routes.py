@@ -26,6 +26,12 @@ class ProductionRoutes:
         if segs == ['genres']:
             data = {**lib.genres(), 'selection_limits': catalog.wizard_selection_limits(),
                     'default_budget': asdict(app.budget())}
+        elif segs == ['combos', 'taxonomy']:
+            data = lib.combo_taxonomy()
+        elif segs == ['combos']:
+            data = lib.list_combos(channel=first(query, 'channel'))
+        elif len(segs) == 2 and segs[0] == 'combos':
+            data = lib.get_combo(segs[1])
         elif segs == ['kb', 'review-queue']:
             from nw.studio.review_queue import review_queue
             data = review_queue(lib)
@@ -134,6 +140,8 @@ class ProductionRoutes:
             data = lib.get_book_anatomy(segs[1], existing_only=first(query, 'existing_only') == '1')
         elif len(segs) == 3 and segs[0] == 'staging' and segs[2] == 'breakdown':
             data = lib.book_deconstruct_breakdown(segs[1])
+        elif len(segs) == 3 and segs[0] == 'staging' and segs[2] == 'detect-combo':
+            data = lib.detect_staging_book_combo(segs[1])
         elif segs == ['radar']:
             data = lib.radar_overview(platform=first(query, 'platform'))
         elif segs == ['radar', 'search']:
@@ -462,9 +470,16 @@ class ProductionRoutes:
             elif segs[2]=='verify' or (segs[2]=='decompose' and 'items' in body):
                 raise ValueError('历史局部条目只读。新分析和复核请打开本书的多层结构拆解。')
             else:
-                actions = {'review': lib.review_book, 'decompose': lib.decompose_book, 'reclassify': lib.reclassify_book}
+                actions = {
+                    'review': lib.review_book,
+                    'decompose': lib.decompose_book,
+                    'reclassify': lib.reclassify_book,
+                    'combo': lib.set_book_combo,
+                }
                 if segs[2] in actions:
                     data = actions[segs[2]](segs[1], body)
+        elif segs == ['combos', 'filter']:
+            data = lib.filter_combo_options(body)
         elif len(segs) == 2 and segs[0] == 'radar':
             if segs[1] == 'fetch':
                 if body.get('background'):
