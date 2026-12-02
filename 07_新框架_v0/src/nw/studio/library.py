@@ -1166,6 +1166,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             params=params,
         )
         reclass_res = self.corpus_reclassify_materials()
+        auto_cleaned = self.maybe_auto_cleanup_book_txt(book_id)
         ex = concepts_res.get('extracted') or {}
         concept_count = sum(len(ex.get(k) or ()) for k in ('public_canon_reusables', 'item_mechanics', 'power_factions', 'role_archetypes', 'anti_drift_cues'))
         return {
@@ -1173,6 +1174,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'book_title': row['title'],
             'mode': 'llm_deep' if (use_llm and provider is not None) else '0token_fast',
             'target_types': target_types,
+            'auto_cleaned_txt': auto_cleaned,
             'counts': {
                 'type_concepts': concept_count,
                 'verified_excerpts': len(anatomy_res.get('harvested_excerpts') or ()),
@@ -1487,6 +1489,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     "UPDATE reverse_queue_items SET status='done', report_ids_json=?, gaps_found=?, last_error='', updated_at=? WHERE book_id=?",
                     (encode(report_ids), gaps_total, timestamp(), book_id),
                 )
+            auto_cleaned = self.maybe_auto_cleanup_book_txt(book_id)
             return {
                 'book_id': book_id,
                 'book_title': row['title'],
@@ -1494,6 +1497,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 'report_ids': report_ids,
                 'gaps_found': gaps_total,
                 'clusters_touched': len(clusters_touched),
+                'auto_cleaned_txt': auto_cleaned,
             }
         except Exception as exc:
             with self.connect() as conn:

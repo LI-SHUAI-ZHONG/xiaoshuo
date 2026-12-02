@@ -322,3 +322,75 @@ def test_large_book_import_and_local_path_direct_import(tmp_path: Path):
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_storage_cleanup_preserves_materials_supports_auto_cleanup_and_reimport_restore(tmp_path: Path):
+    lib = LibraryService(tmp_path / 'ws_clean')
+    sample_a = _sample_novel('韩立')
+    sample_b = _sample_novel('林动')
+
+    # Book A: imported to reverse queue and completed
+    imp_a = lib.import_book_for_reverse({'title': '已反推完成书', 'filename': 'done_a.txt', 'text': sample_a})
+    bid_a = imp_a['book']['id']
+    res_a = lib.run_reverse_queue_book(bid_a)
+    assert len(res_a['report_ids']) >= 1
+
+    # Book B: imported to pending decomposition queue (in_use -> MUST be protected during mode='completed'!)
+    imp_b = lib.import_book({'title': '排队待拆书', 'filename': 'queued_b.txt', 'text': sample_b}, queue_for_decomposition=True)
+    bid_b = imp_b['id']
+
+    # Plant an orphan TXT inside imports/
+    orphan = lib.root / 'imports' / 'orphan_leftover.txt'
+    orphan.write_text('残留测试文件' * 50, encoding='utf-8')
+
+    st0 = lib.staging_storage_status()
+    assert st0['reclaimable_count'] == 1
+    assert st0['orphan_count'] == 1
+    by_id = {b['id']: b for b in st0['books']}
+    assert by_id[bid_a]['safe_to_clean'] is True
+    assert by_id[bid_b]['safe_to_clean'] is False and by_id[bid_b]['in_use'] is True
+
+    # 1. One-click clean completed books + orphans
+    cleaned = lib.cleanup_staging_storage({'mode': 'completed'})
+    assert cleaned['cleaned_books'] == 1
+    assert cleaned['orphans_removed'] == 1
+    assert cleaned['freed_bytes'] > 0
+    assert not orphan.exists()
+
+    # Book A TXT is purged, yet its detail & reverse report remain 100% intact; Book B TXT is untouched!
+    det_a = lib.get_staging(bid_a, include_text=True)
+    assert det_a['text_purged'] is True and det_a['text'] == ''
+    assert lib.corpus_get_reverse_probe(res_a['report_ids'][0])['report']['id'] == res_a['report_ids'][0]
+    assert lib.get_staging(bid_b, include_text=True)['text_purged'] is False
+
+    # 2. Re-importing Book A automatically restores its TXT cache
+    restored = lib.import_book({'title': '已反推完成书', 'filename': 'done_a.txt', 'text': sample_a})
+    assert restored.get('restored') is True and restored.get('duplicate') is False
+    assert lib.get_staging(bid_a, include_text=True)['text_purged'] is False
+
+    # 3. Enabling auto_cleanup_done_txt automatically cleans TXT right after reverse probe completes
+    lib.cleanup_staging_storage({'mode': 'settings_only', 'auto_cleanup_done_txt': True})
+    imp_c = lib.import_book_for_reverse({'title': '自动清理验证书', 'filename': 'auto_c.txt', 'text': _sample_novel('石昊')})
+    bid_c = imp_c['book']['id']
+    res_c = lib.run_reverse_queue_book(bid_c)
+    assert res_c['auto_cleaned_txt'] is True
+    assert lib.get_staging(bid_c, include_text=True)['text_purged'] is True
+
+    # 4. A decomp book that finished decomposition (`archived`) but has NOT extracted knowledge yet
+    #    MUST be treated as `waiting_extract=True, in_use=True, safe_to_clean=False` (protected!),
+    #    and only auto-clean AFTER `extract_book_knowledge` finishes!
+    imp_d = lib.import_book({'title': '只拆完未更新资料书', 'filename': 'only_decomp.txt', 'text': _sample_novel('叶凡')}, queue_for_decomposition=True)
+    bid_d = imp_d['id']
+    with lib.connect() as conn:
+        conn.execute("UPDATE staging_books SET status='archived', confirmed_types_json='[\"GENRE_XIANXIA\"]' WHERE id=?", (bid_d,))
+    st_d = {b['id']: b for b in lib.staging_storage_status()['books']}[bid_d]
+    assert st_d['waiting_extract'] is True
+    assert st_d['in_use'] is True
+    assert st_d['safe_to_clean'] is False
+    # One-click completed cleanup must NOT delete bid_d yet (only previously restored completed book A is cleaned)!
+    lib.cleanup_staging_storage({'mode': 'completed'})
+    assert lib.get_staging(bid_d, include_text=True)['text_purged'] is False
+    # Once knowledge extraction runs, auto_cleanup_done_txt cleans it immediately!
+    ex_res = lib.extract_book_knowledge(bid_d, {'use_llm': False})
+    assert ex_res['auto_cleaned_txt'] is True
+    assert lib.get_staging(bid_d, include_text=True)['text_purged'] is True

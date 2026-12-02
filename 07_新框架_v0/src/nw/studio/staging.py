@@ -22,10 +22,16 @@ class StagingMixin:
             raise FileNotFoundError('预存书籍不存在')
         return dict(row)
 
-    def _book_text(self, row: dict) -> str:
+    def _book_file_path(self, row: dict) -> Path:
         path = (self.root / row['file_path']).resolve()
         if not path.is_relative_to(self.root.resolve()):
             raise ValueError('预存文件路径越界')
+        return path
+
+    def _book_text(self, row: dict) -> str:
+        path = self._book_file_path(row)
+        if not path.is_file():
+            raise FileNotFoundError('本书原文缓存已清理（已提炼的拆解/反推资料完整保留）；如需重新拆解或反推，请重新导入原文件')
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() == row['sha256']:
             return raw.decode('utf-8')
@@ -102,9 +108,15 @@ class StagingMixin:
         with self.connect() as conn:
             items = conn.execute('SELECT * FROM decomp_items WHERE book_id=? ORDER BY created_at,id', (ident,)).fetchall()
             anatomy = conn.execute('SELECT 1 FROM book_deconstruct_artifacts WHERE book_id=?', (ident,)).fetchone()
-        result = {**self._book(row), 'items': [self._item(r) for r in items], 'has_anatomy': anatomy is not None}
+        file_exists = self._book_file_path(row).is_file()
+        result = {
+            **self._book(row),
+            'items': [self._item(r) for r in items],
+            'has_anatomy': anatomy is not None,
+            'text_purged': not file_exists,
+        }
         if include_text:
-            result['text'] = self._book_text(row)
+            result['text'] = self._book_text(row) if file_exists else ''
         return result
 
     def _detect_types(self, title: str, text: str) -> list[dict]:
@@ -179,6 +191,12 @@ class StagingMixin:
         with self.connect() as conn:
             existing = conn.execute('SELECT * FROM staging_books WHERE sha256=?', (digest,)).fetchone()
         if existing:
+            ex_dict = dict(existing)
+            ex_path = self._book_file_path(ex_dict)
+            if not ex_path.is_file():
+                ex_path.parent.mkdir(parents=True, exist_ok=True)
+                ex_path.write_bytes(text.encode('utf-8'))
+                return {**self._book(existing), 'duplicate': False, 'restored': True}
             return {**self._book(existing), 'duplicate': True}
         ident = uuid4().hex
         folder = self.root / 'imports'
@@ -404,3 +422,210 @@ class StagingMixin:
             self._create_upgrades(ident)
         self._refresh_stats()
         return self.get_staging(ident)
+
+    def _get_auto_cleanup_enabled(self) -> bool:
+        from nw.studio.auto_pipeline import get_kv_setting
+        with self.connect() as conn:
+            return get_kv_setting(conn, 'auto_cleanup_done_txt', '0') == '1'
+
+    def _set_auto_cleanup_enabled(self, enabled: bool) -> bool:
+        from nw.studio.auto_pipeline import set_kv_setting
+        with self.connect() as conn:
+            set_kv_setting(conn, 'auto_cleanup_done_txt', '1' if enabled else '0')
+        return bool(enabled)
+
+    def staging_storage_status(self) -> dict:
+        """Inspect local TXT cache disk usage under `workspace/library/imports` and classify safe-to-clean books."""
+        imports_dir = (self.root / 'imports').resolve()
+        db_file = self.root / 'library.db'
+        wal_file = self.root / 'library.db-wal'
+        db_bytes = (db_file.stat().st_size if db_file.is_file() else 0) + (wal_file.stat().st_size if wal_file.is_file() else 0)
+
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT b.id, b.title, b.file_path, b.words, b.status, b.queue_scope, b.updated_at,
+                       (SELECT COUNT(*) FROM corpus_jobs j WHERE j.book_id=b.id AND j.status IN ('pending','running')) AS active_jobs,
+                       (SELECT COUNT(*) FROM corpus_jobs j WHERE j.book_id=b.id AND j.status='completed') AS done_jobs,
+                       (SELECT COUNT(*) FROM book_deconstruct_artifacts a WHERE a.book_id=b.id) AS has_anatomy,
+                       (SELECT r.status FROM reverse_queue_items r WHERE r.book_id=b.id LIMIT 1) AS reverse_status
+                FROM staging_books b
+                ORDER BY b.updated_at DESC, b.id
+                """
+            ).fetchall()
+
+        known_paths: set[Path] = set()
+        books_out: list[dict] = []
+        imports_bytes = 0
+        reclaimable_bytes = 0
+        reclaimable_count = 0
+        purged_count = 0
+
+        for r in rows:
+            rd = dict(r)
+            p = self._book_file_path(rd)
+            known_paths.add(p)
+            exists = p.is_file()
+            size = p.stat().st_size if exists else 0
+            imports_bytes += size
+            scope = str(rd.get('queue_scope') or 'decomp')
+            st = str(rd.get('status') or '')
+            rev_st = str(rd.get('reverse_status') or '')
+            needs_decomp = scope in ('decomp', 'both')
+            decomp_done = (st == 'archived') or int(rd.get('done_jobs') or 0) > 0
+            extract_done = int(rd.get('has_anatomy') or 0) > 0
+            is_running = int(rd.get('active_jobs') or 0) > 0 or rev_st == 'running' or st == 'decomposing'
+            waiting_decomp = needs_decomp and st in ('queued', 'pending_review', 'decomposing')
+            waiting_extract = needs_decomp and decomp_done and (not extract_done)
+            waiting_reverse = rev_st in ('queued', 'running')
+            has_done_work = (decomp_done and extract_done) or ((not needs_decomp) and rev_st == 'done')
+            in_use = bool(is_running or waiting_decomp or waiting_extract or waiting_reverse)
+            safe_to_clean = bool(exists and (not in_use) and has_done_work)
+            if safe_to_clean:
+                reclaimable_bytes += size
+                reclaimable_count += 1
+            if not exists:
+                purged_count += 1
+            books_out.append({
+                'id': rd['id'],
+                'title': rd['title'],
+                'words': int(rd.get('words') or 0),
+                'status': st,
+                'queue_scope': scope,
+                'reverse_status': rev_st,
+                'file_exists': exists,
+                'file_bytes': size,
+                'file_mb': round(size / 1048576, 2),
+                'is_running': is_running,
+                'in_use': in_use,
+                'waiting_extract': waiting_extract,
+                'safe_to_clean': safe_to_clean,
+                'has_done_work': has_done_work,
+            })
+
+        orphan_files: list[Path] = []
+        orphan_bytes = 0
+        if imports_dir.is_dir():
+            for p in imports_dir.iterdir():
+                if not p.is_file():
+                    continue
+                rp = p.resolve()
+                if rp not in known_paths:
+                    sz = rp.stat().st_size
+                    orphan_files.append(rp)
+                    orphan_bytes += sz
+                    imports_bytes += sz
+                    reclaimable_bytes += sz
+
+        return {
+            'imports_bytes': imports_bytes,
+            'imports_mb': round(imports_bytes / 1048576, 2),
+            'db_bytes': db_bytes,
+            'db_mb': round(db_bytes / 1048576, 2),
+            'reclaimable_bytes': reclaimable_bytes,
+            'reclaimable_mb': round(reclaimable_bytes / 1048576, 2),
+            'reclaimable_count': reclaimable_count,
+            'orphan_count': len(orphan_files),
+            'orphan_bytes': orphan_bytes,
+            'purged_count': purged_count,
+            'total_books': len(books_out),
+            'auto_cleanup_done_txt': self._get_auto_cleanup_enabled(),
+            'books': books_out,
+        }
+
+    def cleanup_staging_storage(self, body: dict | None = None) -> dict:
+        """Safely reclaim local `imports/*.txt` disk space while preserving 100% of extracted craft & reverse data."""
+        req = body if isinstance(body, dict) else {}
+        if 'auto_cleanup_done_txt' in req and req['auto_cleanup_done_txt'] is not None:
+            self._set_auto_cleanup_enabled(bool(req['auto_cleanup_done_txt']))
+
+        mode = str(req.get('mode') or 'completed').strip().lower()
+        if mode == 'settings_only':
+            return {
+                'ok': True,
+                'mode': mode,
+                'freed_bytes': 0,
+                'freed_mb': 0.0,
+                'cleaned_books': 0,
+                'removed_records': 0,
+                'orphans_removed': 0,
+                'storage': self.staging_storage_status(),
+            }
+
+        status_before = self.staging_storage_status()
+        freed_bytes = 0
+        cleaned_books = 0
+        removed_records = 0
+        orphans_removed = 0
+
+        if mode == 'book':
+            bid = str(req.get('book_id') or '').strip()
+            if not bid:
+                raise ValueError('请指定要清理的书籍 ID')
+            remove_record = bool(req.get('remove_record', False))
+            target = next((b for b in status_before['books'] if b['id'] == bid), None)
+            if target is None:
+                raise FileNotFoundError('预存书籍不存在')
+            if target['is_running']:
+                raise ValueError('该书正在拆解或反推运行中，请等待完成或先停止任务后再清理')
+            row = self._staging_row(bid)
+            p = self._book_file_path(row)
+            if p.is_file():
+                freed_bytes += p.stat().st_size
+                p.unlink(missing_ok=True)
+                cleaned_books += 1
+            if remove_record:
+                with self.connect() as conn:
+                    conn.execute('DELETE FROM reverse_queue_items WHERE book_id=?', (bid,))
+                    conn.execute('DELETE FROM staging_books WHERE id=?', (bid,))
+                removed_records += 1
+        elif mode in ('completed', 'all_txt'):
+            imports_dir = (self.root / 'imports').resolve()
+            known_paths: set[Path] = set()
+            for b in status_before['books']:
+                row = self._staging_row(b['id'])
+                p = self._book_file_path(row)
+                known_paths.add(p)
+                should_clean = b['safe_to_clean'] if mode == 'completed' else (b['file_exists'] and not b['is_running'])
+                if should_clean and p.is_file():
+                    freed_bytes += p.stat().st_size
+                    p.unlink(missing_ok=True)
+                    cleaned_books += 1
+            # Also remove orphan files under imports/ that are no longer referenced in staging_books
+            if imports_dir.is_dir():
+                for p in imports_dir.iterdir():
+                    if p.is_file() and p.resolve() not in known_paths:
+                        freed_bytes += p.stat().st_size
+                        p.unlink(missing_ok=True)
+                        orphans_removed += 1
+        else:
+            raise ValueError(f'未知清理模式：{mode}')
+
+        # Truncate SQLite WAL file cleanly to reclaim WAL space
+        try:
+            with self.connect() as conn:
+                conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        except Exception:
+            pass
+
+        return {
+            'ok': True,
+            'mode': mode,
+            'freed_bytes': freed_bytes,
+            'freed_mb': round(freed_bytes / 1048576, 2),
+            'cleaned_books': cleaned_books,
+            'removed_records': removed_records,
+            'orphans_removed': orphans_removed,
+            'storage': self.staging_storage_status(),
+        }
+
+    def maybe_auto_cleanup_book_txt(self, book_id: str) -> bool:
+        """Auto-delete a book's local TXT cache if `auto_cleanup_done_txt` is enabled and no queue still needs it."""
+        if not self._get_auto_cleanup_enabled():
+            return False
+        st = self.staging_storage_status()
+        target = next((b for b in st['books'] if b['id'] == book_id), None)
+        if target and target['safe_to_clean']:
+            res = self.cleanup_staging_storage({'mode': 'book', 'book_id': book_id, 'remove_record': False})
+            return res['cleaned_books'] > 0
+        return False

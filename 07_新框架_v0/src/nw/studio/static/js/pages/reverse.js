@@ -1,5 +1,6 @@
 import {api,enc} from '../api.js';
 import {$,$$,esc,icon,loading,modal,busy,toast,fail,number} from '../ui.js';
+import {openStorageCleanupModal} from './staging.js';
 
 const SIDE_LINKS=[
   ['reverse','反推工作台','reverse'],
@@ -84,6 +85,7 @@ export async function render(ctx){
       </div>
       <div class="row wrap">
         <a class="secondary" href="#/staging?tab=reverse">单段手工反推</a>
+        <button class="secondary" id="cleanupReverseStorageBtn" title="安全清理已完成书籍的本地 TXT 缓存（保留全部反推报告与修复方案）">清理缓存</button>
         <button class="button" id="importReverseBooks">${icon('plus')} 导入待反推小说</button>
       </div>
     </div>
@@ -445,6 +447,7 @@ export async function render(ctx){
   $('#btnQuickVerifyRail',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
   $('#btnOneClickReverse',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickReverse());
   $('#btnOneClickOptimize',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+  $('#cleanupReverseStorageBtn',ctx.content).onclick=()=>openStorageCleanupModal(refresh);
   $('#importReverseBooks',ctx.content).onclick=()=>openImportReverse(refresh);
   updateModeLabels();
 

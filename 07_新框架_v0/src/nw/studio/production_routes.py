@@ -126,6 +126,8 @@ class ProductionRoutes:
                     return True
         elif segs == ['staging']:
             data = lib.list_staging(first(query, 'status'))
+        elif segs == ['staging', 'storage']:
+            data = lib.staging_storage_status()
         elif len(segs) == 2 and segs[0] == 'staging':
             data = lib.get_staging(segs[1], include_text=first(query, 'include_text') != '0')
         elif len(segs) == 3 and segs[0] == 'staging' and segs[2] == 'anatomy':
@@ -338,6 +340,8 @@ class ProductionRoutes:
                 data = app.save_chapter_review(ident, int(segs[3]), segs[5], body)
         elif segs == ['staging']:
             data, status = lib.import_book(body, queue_for_decomposition=True), 201
+        elif segs == ['staging', 'storage', 'cleanup']:
+            data = lib.cleanup_staging_storage(body)
         elif len(segs) == 3 and segs[0] == 'staging':
             if segs[2] == 'anatomy':
                 if body.get('use_llm'):

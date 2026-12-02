@@ -875,7 +875,13 @@ class AutoPipelineManager:
                                 if cur['status'] == 'completed':
                                     with self._lock:
                                         self._runners['decompose']['succeeded'] += 1
-                                    self._log('decompose', f"已完成《{bk['title']}》")
+                                    cleaned = False
+                                    if hasattr(service, 'maybe_auto_cleanup_book_txt'):
+                                        try:
+                                            cleaned = bool(service.maybe_auto_cleanup_book_txt(bk['id']))
+                                        except Exception:
+                                            cleaned = False
+                                    self._log('decompose', f"已完成《{bk['title']}》" + ('（已自动清理原书缓存）' if cleaned else ''))
                                 else:
                                     with self._lock:
                                         self._runners['decompose']['failed'] += 1

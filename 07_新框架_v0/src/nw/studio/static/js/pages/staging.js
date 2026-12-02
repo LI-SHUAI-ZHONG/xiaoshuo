@@ -60,6 +60,89 @@ function openImport(refresh){
   });
 }
 
+export async function openStorageCleanupModal(refresh){
+  const dlg=modal('清理本地原书缓存（零资料丢失）',`<div id="storageCleanupBody" class="stack" style="gap:12px">${loading()}</div>`,
+    '<button class="secondary" data-close-modal>关闭</button><button class="button" id="btnCleanCompletedNow">一键清理已完成书籍原文</button>');
+  const bodyEl=$('#storageCleanupBody',dlg);
+  const btnClean=$('#btnCleanCompletedNow',dlg);
+
+  async function loadStatus(){
+    const st=await api.get('/staging/storage');
+    const books=st.books||[];
+    btnClean.textContent=st.reclaimable_count>0||st.orphan_count>0
+      ?`一键清理已完成书籍原文（可释放 ${st.reclaimable_mb} MB）`
+      :'当前无待清理已完成原书';
+    btnClean.disabled=(st.reclaimable_count===0&&st.orphan_count===0);
+
+    bodyEl.innerHTML=`
+      <div class="notice" style="margin:0;font-size:13px">
+        <strong>安全说明：</strong>清理仅删除本机 <code>workspace/library/imports/</code> 里的整本 TXT 副本，<strong>100% 完整保留</strong>所有已拆解的方法、4D 技法、灵动用词、人物图鉴、态度卡、类型概念与反推报告，也绝不碰您原下载文件夹里的源文件。
+      </div>
+      <div class="row wrap" style="gap:8px">
+        <span class="tag blue">原书 TXT 缓存：${st.imports_mb} MB</span>
+        <span class="tag green">可安全释放：${st.reclaimable_mb} MB（${st.reclaimable_count} 本${st.orphan_count?` + ${st.orphan_count} 残留`:''}）</span>
+        <span class="tag">知识数据库：${st.db_mb} MB</span>
+        ${st.purged_count?`<span class="tag">已清理原文保留资料：${st.purged_count} 本</span>`:''}
+      </div>
+      <label class="row" style="gap:8px;cursor:pointer;font-size:13px">
+        <input type="checkbox" id="chkAutoCleanupTxt" ${st.auto_cleanup_done_txt?'checked':''}>
+        <span><strong>拆解/反推完成后自动清理原书 TXT 副本</strong>（开启后后台自动释放硬盘空间，无需手工清理）</span>
+      </label>
+      <div class="stack" style="gap:6px;max-height:260px;overflow:auto;border-top:1px solid var(--line,#e5e7eb);padding-top:10px">
+        ${books.length?books.map(b=>{
+          const badge=b.is_running?'<span class="tag amber">运行中</span>'
+            :(!b.file_exists?'<span class="tag">已清理·资料保留</span>'
+            :(b.safe_to_clean?'<span class="tag green">已完成·可安全清理</span>'
+            :(b.waiting_extract?'<span class="tag blue">排队待处理·待更新资料</span>':'<span class="tag blue">排队待处理</span>')));
+          return `<div class="row spread wrap" style="gap:8px;padding:6px 8px;border:1px solid var(--line,#e5e7eb);border-radius:8px">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">《${esc(b.title)}》</div>
+              <div class="row wrap" style="gap:6px;margin-top:2px;font-size:12px">
+                ${badge}
+                <span class="muted">${number(b.words||0)} 字 · ${b.file_exists?`${b.file_mb} MB`:'0 MB'}</span>
+              </div>
+            </div>
+            <div class="row" style="gap:6px">
+              ${b.file_exists&&!b.is_running?`<button type="button" class="secondary" style="padding:4px 10px;font-size:12px" data-clean-one="${esc(b.id)}">清原文</button>`:''}
+              ${!b.is_running&&!b.has_done_work?`<button type="button" class="ghost" style="padding:4px 10px;font-size:12px" data-remove-one="${esc(b.id)}">彻底移除</button>`:''}
+            </div>
+          </div>`;
+        }).join(''):'<p class="muted" style="margin:0">当前书库为空。</p>'}
+      </div>`;
+
+    $('#chkAutoCleanupTxt',bodyEl).onchange=async e=>{
+      const checked=e.target.checked;
+      await api.post('/staging/storage/cleanup',{mode:'settings_only',auto_cleanup_done_txt:checked});
+      toast(checked?'已开启：拆解/反推完成后将自动清理原书 TXT 副本':'已关闭自动清理原书副本');
+    };
+    $$('[data-clean-one]',bodyEl).forEach(btn=>{
+      btn.onclick=e=>busy(e.currentTarget,async()=>{
+        const res=await api.post('/staging/storage/cleanup',{mode:'book',book_id:btn.dataset.cleanOne,remove_record:false});
+        toast(`已清理原文缓存，释放 ${res.freed_mb} MB（资料完整保留）`);
+        await loadStatus();
+        if(refresh)await refresh();
+      });
+    });
+    $$('[data-remove-one]',bodyEl).forEach(btn=>{
+      btn.onclick=e=>busy(e.currentTarget,async()=>{
+        const res=await api.post('/staging/storage/cleanup',{mode:'book',book_id:btn.dataset.removeOne,remove_record:true});
+        toast(`已彻底移除未拆解书籍并释放 ${res.freed_mb} MB`);
+        await loadStatus();
+        if(refresh)await refresh();
+      });
+    });
+  }
+
+  btnClean.onclick=e=>busy(e.currentTarget,async()=>{
+    const res=await api.post('/staging/storage/cleanup',{mode:'completed'});
+    toast(`已清理 ${res.cleaned_books} 本已完成原书${res.orphans_removed?`与 ${res.orphans_removed} 个残留文件`:''}，共释放 ${res.freed_mb} MB`);
+    await loadStatus();
+    if(refresh)await refresh();
+  });
+
+  await loadStatus();
+}
+
 async function pickTypesIfNeeded(book,signal,actionLabel='开始拆解'){
   if((book.confirmed_types||[]).length)return book.confirmed_types;
   const gd=await api.get('/genres',signal);
@@ -233,6 +316,7 @@ export async function render(ctx){
         <h1>拆解库</h1>
       </div>
       <div class="row wrap">
+        <button class="secondary" id="cleanupStorageBtn" title="安全清理已完成书籍的本地 TXT 缓存（保留全部已拆解资料）">清理缓存</button>
         <button class="button" id="importBooks">${icon('plus')} 导入小说</button>
       </div>
     </div>
@@ -732,6 +816,7 @@ export async function render(ctx){
   btnAutoUpdateRail.onclick=e=>busy(e.currentTarget,()=>toggleAutoUpdate());
   $('#btnOneClickDecompose',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickDecompose(e.currentTarget));
   $('#btnOneClickExtract',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickExtract(e.currentTarget));
+  $('#cleanupStorageBtn',ctx.content).onclick=()=>openStorageCleanupModal(refresh);
   $('#importBooks',ctx.content).onclick=()=>openImport(refresh);
   updateModeLabels();
 
