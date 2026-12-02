@@ -717,9 +717,6 @@ export async function render(ctx){
       await openBookBreakdown(target.id);
       return;
     }
-    const types=await pickTypesIfNeeded(target,ctx.signal,fastMode?'快速精拆（12章）':'一键全书拆书');
-    if(!types||!ctx.alive())return;
-
     const sampleMode=fastMode?'key_chapters':'all_chapters';
     const estOpts={
       kind:'targeted',
@@ -743,12 +740,12 @@ export async function render(ctx){
         auto_approve:true,
       },
     };
-    if(!(target.confirmed_types||[]).length)req.types=types;
     await api.post(`/staging/${enc(target.id)}/corpus/jobs`,req);
     selectedBookId=target.id;
     const cov=est?.targeted?.covered_chapters||target.chapters?.length||0;
     const batches=est?.targeted?.packed_batches||0;
-    toast(`已启动《${target.title}》${fastMode?`快速精拆（${cov} 章）`:`全书通拆（覆盖 ${cov} 章 · ${batches} 批打包）`}`);
+    const autoTypeHint=(target.confirmed_types||[]).length?'':'（拆解后自动分析归类打标）';
+    toast(`已启动《${target.title}》${fastMode?`快速精拆（${cov} 章）`:`全书通拆（覆盖 ${cov} 章 · ${batches} 批打包）`}${autoTypeHint}`);
     await refresh();
     openPanel='';
     openPopover('done');
@@ -762,11 +759,8 @@ export async function render(ctx){
       openImport(refresh);
       return;
     }
-    const types=await pickTypesIfNeeded(target,ctx.signal,'一键提取知识');
-    if(!types||!ctx.alive())return;
     const res=await api.post(`/staging/${enc(target.id)}/extract-knowledge`,{
       use_llm:deepExtract,
-      types,
     });
     const c=res.counts||{};
     toast(`《${target.title}》知识提取完成：类型概念 ${c.type_concepts||0} 条 · 实文范例 ${c.verified_excerpts||0} 段 · 情绪模块 ${c.emotion_modules||0} 项 · 技法同步 ${c.reclassified_techniques||0} 条`);

@@ -838,13 +838,8 @@ class AutoPipelineManager:
                         self._runners['decompose']['current_book_id'] = bk['id']
                         self._runners['decompose']['current_book_title'] = bk['title']
                     try:
-                        # Auto-assign detected types if unconfirmed so unattended queue doesn't stall
-                        types = list(bk.get('confirmed_types') or ())
-                        if not types:
-                            detected = bk.get('detected_types') or []
-                            types = [d['id'] for d in detected if isinstance(d, dict) and d.get('id')][:2]
-                        if not types:
-                            types = ['GENRE_XUANHUAN']
+                        # Do NOT force/guess types before decomposition; let decomposition analyze
+                        # full-book content + chapter observations and auto-assign exact genres at the end!
                         sample_mode = 'key_chapters' if fast_12 else 'all_chapters'
                         est = service.estimate_corpus(bk['id'], {
                             'kind': 'targeted', 'sample_mode': sample_mode, 'sample_count': 12,
@@ -864,9 +859,7 @@ class AutoPipelineManager:
                                 'auto_approve': True,
                             },
                         }
-                        if not (bk.get('confirmed_types') or ()):
-                            req['types'] = types
-                        self._log('decompose', f"开始拆解《{bk['title']}》（{'12章快拆' if fast_12 else '全书打包通拆'}）")
+                        self._log('decompose', f"开始拆解《{bk['title']}》（{'12章快拆' if fast_12 else '全书打包通拆'}，拆解后自动分析归类）")
                         job = service.start_corpus_job(bk['id'], req)
                         # Wait until this book's corpus job finishes
                         while True:

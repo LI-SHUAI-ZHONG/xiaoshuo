@@ -159,8 +159,6 @@ class CorpusJobsMixin:
         if book['status'] in ('rejected','decomposing'):raise ValueError('请等待当前任务结束，且不要使用已撤回作品')
         types = canonical_types(request['types']) if 'types' in request else []
         known_types = json.loads(book['confirmed_types_json'])
-        if not known_types and not types:
-            raise ValueError('请在开始拆解时选择小说类型')
         if known_types and types and set(types) != set(known_types):
             raise ValueError('请沿用本书已有的类型')
         current=self.get_corpus(book_id);raw=request.get('options',{})

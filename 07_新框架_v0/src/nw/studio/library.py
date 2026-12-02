@@ -1131,9 +1131,21 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         target_types = [t for t in catalog.canonical_types(list(raw_types)) if t in valid_map]
         if not target_types:
             detected = json.loads(row['detected_types_json'] or '[]')
-            target_types = [d['id'] for d in detected if isinstance(d, dict) and d.get('id') in valid_map][:2]
+            target_types = [d['id'] for d in detected if isinstance(d, dict) and d.get('id') in valid_map][:5]
         if not target_types:
-            raise ValueError('请先为本书选择至少一个小说类型，再执行一键提取知识')
+            from nw.studio.genre_router import detect_book_genres
+            text_for_det = self._book_text(row) if self._book_file_path(row).is_file() else ''
+            with self.connect() as conn:
+                det_res = detect_book_genres(conn, title=row['title'], text=text_for_det)
+                target_types = [t for t in (det_res.get('recommended_ids') or ()) if t in valid_map][:5]
+                det_items = [*(det_res.get('main_types') or ()), *(det_res.get('sub_types') or ())]
+                if det_items:
+                    conn.execute(
+                        'UPDATE staging_books SET detected_types_json=?, updated_at=? WHERE id=?',
+                        (encode(det_items), timestamp(), book_id),
+                    )
+        if not target_types:
+            target_types = ['GENRE_XUANHUAN']
 
         # Persist confirmed types if the book hadn't confirmed them yet
         if not json.loads(row['confirmed_types_json'] or '[]'):

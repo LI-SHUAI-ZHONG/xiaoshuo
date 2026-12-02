@@ -293,3 +293,101 @@ def test_reverse_probe_distills_writing_techniques_and_audits_all_35_main_genres
     rep_q = lib.corpus_get_reverse_probe(qres['report_ids'][0])['report']
     assert 'GENRE_XIANXIA' not in rep_q['genre_ids']
     assert any(g in rep_q['genre_ids'] for g in ('GENRE_YANQING', 'GENRE_XIANDAI_YANQING', 'GENRE_DUSHI'))
+
+
+def test_decompose_without_preselected_types_auto_infers_and_routes_genres(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    import time
+    from nw.llm.base import GenResult
+    from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+
+    lib = LibraryService(tmp_path / 'ws_auto_tag')
+    lib.seed_all_main_genres()
+
+    sample_text = (
+        '第一章 凡骨引气\n'
+        '韩青攥着那块泛黄的下品灵石坐在外门杂役院的青石阶上，灵根驳杂的他在宗门里处处受制。\n'
+        '戒律堂执事冷眼瞥了他一眼：“筑基无望的伪灵根散修，连宗门大比的门槛都摸不到，乖乖去照看灵药田吧。”\n'
+        '韩青垂眸不语，袖中却早已藏好那枚从坊市旧摊淘来的残缺丹方与秘境玉简，暗下决心隐忍发育、步步逆袭。\n'
+    )
+    # Import WITHOUT calling review_book / WITHOUT pre-selecting confirmed_types!
+    book = lib.import_book({'title': '凡骨问道', 'filename': 'fangu.txt', 'text': sample_text}, queue_for_decomposition=True)
+    assert book['confirmed_types'] == []
+
+    saw_available_genres = {'seen': False}
+
+    class AutoGenreProvider:
+        name = 'fake'
+        def __init__(self):
+            self.n = 0
+        def generate(self, messages, **_params):
+            self.n += 1
+            payload = json.loads(messages[-1]['content'])
+            if 'source_text' in payload:
+                return GenResult(json.dumps({
+                    'chapter_summary': '凡人外门杂役在宗门受压后凭谨慎隐忍谋划筑基逆袭',
+                    'key_characters': [{'name': '韩青', 'role': '外门主角', 'quote': '韩青垂眸不语，袖中却早已藏好那枚从坊市旧摊淘来的残缺丹方与秘境玉简'}],
+                    'observations': [{
+                        'track': 'genre_world_rules',
+                        'title': '伪灵根凡人宗门藏拙发育法',
+                        'what_happened': '外门杂役面对戒律堂执事轻视隐忍不发，暗中靠坊市丹方积累筹码。',
+                        'function_effect': '立住凡人修仙谨慎求生基调。',
+                        'reusable_pattern': '低阶灵根主角先受宗门资源卡脖子，再靠隐秘副业/丹药谋划翻身。',
+                        'boundary': '仅限仙侠凡人流。',
+                        'quotes': ['戒律堂执事冷眼瞥了他一眼：“筑基无望的伪灵根散修，连宗门大比的门槛都摸不到，乖乖去照看灵药田吧。”'],
+                    }],
+                }, ensure_ascii=False), 'complete', {'total_tokens': 100}, f'ag-{self.n}', {})
+            if 'available_main_genres' in payload:
+                saw_available_genres['seen'] = True
+            return GenResult(json.dumps({
+                'book_overview': {
+                    'central_question': '伪灵根散修如何逆天筑基',
+                    'mainline': '凡人修仙隐忍发育',
+                    'character_arcs': '外冷内慎',
+                    'information_payoffs': '暗藏丹方底牌',
+                    'structure': '压抑起势',
+                },
+                'methods': [],
+                'inferred_genres': {
+                    'main_types': ['GENRE_XIANXIA'],
+                    # Include 1 valid child (SUB_XIANXIA_01 凡人流) + 1 cross-parent subgenre (SUB_DUSHI_01) to prove firewall!
+                    'sub_types': ['SUB_XIANXIA_01', 'SUB_DUSHI_01'],
+                    'reason': '全书围绕灵根筑基、宗门坊市与凡人隐忍发育展开，典型仙侠凡人流。',
+                },
+                'genre_concepts': {
+                    'item_mechanics': ['下品灵石与坊市残缺丹方：修仙底层散修换取修为资源的核心媒介。'],
+                },
+            }, ensure_ascii=False), 'complete', {'total_tokens': 100}, f'ag-s-{self.n}', {})
+
+    cfg = SimpleNamespace(provider='openai_compat', model='test', base_url='', params={}, timeout=DECOMPOSE_MIN_TIMEOUT)
+    monkeypatch.setattr(lib, '_corpus_runtime', lambda: (cfg, AutoGenreProvider()))
+
+    # Start decomposition WITHOUT passing `types`! Must NOT raise!
+    job = lib.start_corpus_job(book['id'], {
+        'kind': 'targeted',
+        'options': {'extent': 'complete', 'note': '零预选自动定标单测', 'sample_count': 1, 'auto_approve': True, 'max_calls': 8},
+    })
+    deadline = time.time() + 15
+    done = None
+    while time.time() < deadline:
+        done = lib.get_corpus_job(book['id'], job['id'])
+        if done['status'] in ('completed', 'failed', 'paused', 'cancelled'):
+            break
+        time.sleep(0.05)
+    assert done and done['status'] == 'completed', done
+    assert saw_available_genres['seen'] is True
+
+    # Verify finalized tags were automatically inferred & persisted (with cross-parent SUB_DUSHI_01 blocked!)
+    refreshed = lib.get_staging(book['id'], include_text=False)
+    assert 'GENRE_XIANXIA' in refreshed['confirmed_types']
+    assert 'SUB_XIANXIA_01' in refreshed['confirmed_types']
+    assert 'SUB_DUSHI_01' not in refreshed['confirmed_types']
+
+    # Verify extracted 4D technique was automatically routed into GENRE_XIANXIA!
+    techs = lib.corpus_list_techniques(types=['GENRE_XIANXIA'])['techniques']
+    assert any('伪灵根凡人宗门藏拙发育法' in t['title'] for t in techs)
+
+    # Also verify one-click extract_book_knowledge works cleanly without pre-selected types on another untagged book
+    book2 = lib.import_book({'title': '无预选知识提取', 'filename': 'b2.txt', 'text': sample_text}, queue_for_decomposition=True)
+    ex = lib.extract_book_knowledge(book2['id'], {'use_llm': False})
+    assert ex['target_types'] and 'GENRE_XIANXIA' in ex['target_types']

@@ -845,6 +845,11 @@ def _synthesize_messages(
         '    "power_factions": ["该类型常见能力梯队、规则机制或势力组织架构模糊概念（<=140字）"],\n'
         '    "role_archetypes": ["该类型常见角色功能位与关系原型模糊概念（<=120字）"],\n'
         '    "anti_drift_cues": ["防止模型写偏的类型概念红线提示（<=120字）"]\n'
+        '  },\n'
+        '  "inferred_genres": {\n'
+        '    "main_types": ["从 available_main_genres 中选出本书真正包含的 1–3 个主类型 ID（如 GENRE_XIANXIA）"],\n'
+        '    "sub_types": ["仅从所选主类型下属的 candidate_subgenres 中选出确有正文铁证支撑的 0–4 个子类型 ID（绝不跨主类乱贴）"],\n'
+        '    "reason": "一句话说明依据全书核心设定与剧情结构判定上述主/子类型的理由（<=100字）"\n'
         '  }'
     )
     voice_fp_schema = (',\n' + ',\n'.join(fp_schemas) + '\n') if fp_schemas else '\n'
@@ -887,6 +892,17 @@ def _synthesize_messages(
         'tracks_allowed_tasks': {t: TARGETED_TRACKS[t]['allowed_tasks'] for t in tracks if t in TARGETED_TRACKS},
         'observations': indexed,
     }
+    if not confirmed_types:
+        from nw.studio.catalog import type_map as _catalog_type_map
+        _tmap = _catalog_type_map()
+        user['available_main_genres'] = [
+            f"{tid}:{info['name']}" for tid, info in _tmap.items() if tid.startswith('GENRE_')
+        ]
+        user['candidate_subgenres'] = [
+            f"{tid}:{info['name']}({info.get('parent_id', '')})"
+            for tid, info in _tmap.items()
+            if tid.startswith('SUB_')
+        ][:80]
     if batch_summaries:
         user['full_book_stage_summaries'] = [s[:200] for s in batch_summaries if s][:16]
     dsig = domain_signals or {}
@@ -952,10 +968,95 @@ def _validate_synthesis(raw: dict[str, Any], obs_count: int) -> dict[str, Any]:
             **({'target_types': raw_m_types} if raw_m_types else {}),
         })
     result: dict[str, Any] = {'book_overview': overview, 'methods': methods}
-    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint', 'genre_concepts', 'genre_concepts_by_type'):
+    for fp_key in ('world_fingerprint', 'cast_fingerprint', 'plot_pacing_fingerprint', 'voice_fingerprint', 'genre_concepts', 'genre_concepts_by_type', 'inferred_genres'):
         if isinstance(raw.get(fp_key), dict):
             result[fp_key] = raw[fp_key]
     return result
+
+
+def _finalize_book_genres_from_decomposition(
+    service: Any,
+    book_id: str,
+    content: str,
+    all_obs: list[dict[str, Any]],
+    synthesis: dict[str, Any],
+    existing_confirmed_types: list[str],
+) -> list[str]:
+    """Automatically analyze & persist precise Main->Subgenre tags after decomposition when user didn't pre-select."""
+    if existing_confirmed_types:
+        return list(existing_confirmed_types)
+
+    from nw.studio.catalog import type_map as _catalog_type_map
+    from nw.studio.genre_router import detect_book_genres
+
+    tmap = _catalog_type_map()
+    row = service._staging_row(book_id)
+    title = str(row.get('title') or '')
+
+    # Combine full-book content with chapter observation summaries for richest genre signal
+    obs_snippets = ' '.join(
+        f"{o.get('title', '')} {o.get('what_happened', '')} {o.get('reusable_pattern', '')}"
+        for o in all_obs[:60]
+        if isinstance(o, dict)
+    )
+    with service.connect() as conn:
+        det = detect_book_genres(conn, title=title, text=f"{content[:60000]}\n{obs_snippets}", max_main=3, max_sub=5)
+
+    det_mains = [m['id'] for m in (det.get('main_types') or ()) if m.get('id') in tmap and str(m['id']).startswith('GENRE_')]
+    det_subs = [s['id'] for s in (det.get('sub_types') or ()) if s.get('id') in tmap and str(s['id']).startswith('SUB_')]
+
+    # Fuse LLM synthesis `inferred_genres` (strictly validated Main -> parent-scoped Subgenre!)
+    llm_ig = synthesis.get('inferred_genres') if isinstance(synthesis.get('inferred_genres'), dict) else {}
+    llm_mains = [
+        str(t).strip()
+        for t in (llm_ig.get('main_types') or ())
+        if str(t).strip() in tmap and str(t).strip().startswith('GENRE_')
+    ]
+    llm_subs = [
+        str(t).strip()
+        for t in (llm_ig.get('sub_types') or ())
+        if str(t).strip() in tmap and str(t).strip().startswith('SUB_')
+    ]
+
+    # Prefer LLM-analyzed main genres (when present & valid), enriched by deterministic full-book main genres (cap 3)
+    final_mains: list[str] = []
+    for gid in [*llm_mains, *det_mains]:
+        if gid not in final_mains:
+            final_mains.append(gid)
+        if len(final_mains) >= 3:
+            break
+    if not final_mains:
+        final_mains = ['GENRE_XUANHUAN']
+
+    # Strictly enforce Main -> Subgenre parent ownership (NO orphan/cross-genre subgenres!)
+    main_set = set(final_mains)
+    final_subs: list[str] = []
+    for sid in [*llm_subs, *det_subs]:
+        parent = str((tmap.get(sid) or {}).get('parent_id') or '')
+        if parent in main_set and sid not in final_subs:
+            final_subs.append(sid)
+        if len(final_subs) >= 5:
+            break
+
+    final_ids = canonical_types([*final_mains, *final_subs])[:8]
+    reason = str(llm_ig.get('reason') or '拆解全书正文与章节观察综合自动判定').strip()[:140]
+    det_meta = [
+        {
+            'id': tid,
+            'name': (tmap.get(tid) or {}).get('name', tid),
+            'level': 'main' if tid.startswith('GENRE_') else 'sub',
+            'parent_id': (tmap.get(tid) or {}).get('parent_id'),
+            'method': 'decomposition_auto_inferred',
+            'basis': reason,
+        }
+        for tid in final_ids
+    ]
+    with service.connect() as conn:
+        conn.execute(
+            'UPDATE staging_books SET confirmed_types_json=?, detected_types_json=?, updated_at=? WHERE id=?',
+            (encode(final_ids), encode(det_meta), timestamp(), book_id),
+        )
+    return final_ids
 
 
 def _task_contract_wiring(task: str, track_id: str, extent_status: str) -> dict[str, Any]:
@@ -1573,6 +1674,17 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
         state['synthesis'] = synthesis
         state['synthesis_done'] = True
         save_state(service, job['id'], state, 'synthesize')
+
+    # Phase 2.5: If the user didn't pre-select genres before decomposition, automatically analyze & persist
+    # exact Main -> Subgenre tags from full-book content + chapter observations + LLM synthesis BEFORE routing!
+    confirmed_types = _finalize_book_genres_from_decomposition(
+        service,
+        job['book_id'],
+        content,
+        all_obs,
+        state.get('synthesis') or {},
+        confirmed_types,
+    )
 
     # Phase 3: Deterministically compile v5 structure + verify/publish/auto-approve methods
     doc, candidates, coverage = build_v5_structure_and_methods(
