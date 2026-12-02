@@ -161,17 +161,27 @@ def setup_profile_for_types(
 
     genre_bound_materials: dict[str, Any] = {
         'has_bound_materials': False,
-        'book_count': 0, 'method_count': 0, 'fingerprint_count': 0, 'excerpt_count': 0,
-        'module_count': 0, 'ready_steps': 0, 'total_steps': 6,
-        'books': [], 'methods': [], 'fingerprints': [], 'modules': [],
+        'book_count': 0, 'method_count': 0, 'technique_count': 0,
+        'fingerprint_count': 0, 'excerpt_count': 0, 'module_count': 0,
+        'atlas_count': 0, 'attitude_count': 0, 'expression_count': 0, 'card_count': 0,
+        'ready_steps': 0, 'total_steps': 6,
+        'books': [], 'methods': [], 'techniques': [], 'fingerprints': [], 'modules': [],
+        'craft_highlights': [],
     }
     if library is not None and normalized and hasattr(library, 'type_corpus_bindings'):
         seen_books: dict[str, dict] = {}
         seen_methods: dict[str, dict] = {}
+        seen_techs: dict[str, dict] = {}
         seen_fps: dict[str, dict] = {}
         seen_mods: dict[str, dict] = {}
+        seen_highlights: list[str] = []
         ready_steps: set[str] = set()
+        max_ready_steps = 0
         max_excerpts = 0
+        max_tech_count = 0
+        max_atlas = 0
+        max_att = 0
+        max_expr = 0
         for tid in normalized:
             try:
                 b = library.type_corpus_bindings(tid)
@@ -182,24 +192,45 @@ def setup_profile_for_types(
             for item in b.get('methods') or ():
                 seen_methods[item['id']] = item
                 ready_steps.update(item.get('stages') or ())
+            for item in b.get('techniques') or ():
+                seen_techs[item['id']] = item
             for item in b.get('fingerprints') or ():
                 seen_fps[item['id']] = item
             for item in b.get('modules') or ():
                 seen_mods[item.get('id') or item.get('name', '')] = item
+            for hl in b.get('craft_highlights') or ():
+                if hl and hl not in seen_highlights:
+                    seen_highlights.append(hl)
             max_excerpts = max(max_excerpts, int(b.get('excerpt_count') or 0))
+            max_tech_count = max(max_tech_count, int(b.get('technique_count') or 0))
+            max_atlas = max(max_atlas, int(b.get('atlas_count') or 0))
+            max_att = max(max_att, int(b.get('attitude_count') or 0))
+            max_expr = max(max_expr, int(b.get('expression_count') or 0))
+            max_ready_steps = max(max_ready_steps, int(b.get('ready_steps') or 0))
+        eff_tech_count = max(max_tech_count, len(seen_techs))
+        eff_card_count = max_atlas + max_att + max_expr
         genre_bound_materials = {
-            'has_bound_materials': bool(seen_books or seen_methods or seen_fps or max_excerpts or seen_mods),
+            'has_bound_materials': bool(
+                seen_books or seen_methods or eff_tech_count or seen_fps or max_excerpts or seen_mods or eff_card_count
+            ),
             'book_count': len(seen_books),
             'method_count': len(seen_methods),
+            'technique_count': eff_tech_count,
             'fingerprint_count': len(seen_fps),
             'excerpt_count': max_excerpts,
             'module_count': len(seen_mods),
-            'ready_steps': len(ready_steps),
+            'atlas_count': max_atlas,
+            'attitude_count': max_att,
+            'expression_count': max_expr,
+            'card_count': eff_card_count,
+            'ready_steps': max(len(ready_steps), max_ready_steps),
             'total_steps': 6,
             'books': list(seen_books.values())[:6],
             'methods': list(seen_methods.values())[:10],
+            'techniques': list(seen_techs.values())[:10],
             'fingerprints': list(seen_fps.values())[:8],
             'modules': list(seen_mods.values())[:6],
+            'craft_highlights': seen_highlights[:10],
         }
 
     ai_defaults = auto_select_genre_preferences(normalized, library=library, target_words=target_words)

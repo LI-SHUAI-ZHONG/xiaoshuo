@@ -263,6 +263,24 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     tags = set(json.loads(r['genre_tags_json'] or '[]'))
                     if tags:
                         tech_tag_sets.append(tags)
+            atlas_tag_sets: list[set[str]] = []
+            if 'character_atlas_entries' in tables:
+                for r in conn.execute("SELECT genre_tags_json FROM character_atlas_entries WHERE status='approved' AND source_kind NOT IN ('builtin_genre_seed','curated')"):
+                    tags = set(json.loads(r['genre_tags_json'] or '[]'))
+                    if tags:
+                        atlas_tag_sets.append(tags)
+            att_tag_sets: list[set[str]] = []
+            if 'attitude_expression_cards' in tables:
+                for r in conn.execute("SELECT genre_tags_json FROM attitude_expression_cards WHERE status='approved' AND source_kind NOT IN ('builtin_genre_seed','curated')"):
+                    tags = set(json.loads(r['genre_tags_json'] or '[]'))
+                    if tags:
+                        att_tag_sets.append(tags)
+            expr_tag_sets: list[set[str]] = []
+            if 'expression_craft_cards' in tables:
+                for r in conn.execute("SELECT genre_tags_json FROM expression_craft_cards WHERE status='approved' AND source_kind NOT IN ('builtin_genre_seed','curated')"):
+                    tags = set(json.loads(r['genre_tags_json'] or '[]'))
+                    if tags:
+                        expr_tag_sets.append(tags)
         from nw.production_methods.sources import MethodReader
         method_tag_sets: list[set[str]] = []
         try:
@@ -280,6 +298,10 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 f_cnt = sum(1 for tags in fp_tag_sets if tid in tags)
                 e_cnt = sum(1 for tags in ex_tag_sets if tid in tags)
                 t_cnt = sum(1 for tags in tech_tag_sets if tid in tags)
+                al_cnt = sum(1 for tags in atlas_tag_sets if tid in tags)
+                at_cnt = sum(1 for tags in att_tag_sets if tid in tags)
+                ex_card_cnt = sum(1 for tags in expr_tag_sets if tid in tags)
+                card_cnt = al_cnt + at_cnt + ex_card_cnt
                 row.update(
                     book_count=len(related),
                     item_count=sum(book['item_count'] for book in related),
@@ -287,8 +309,13 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     fingerprint_count=f_cnt,
                     excerpt_count=e_cnt,
                     technique_count=t_cnt,
+                    atlas_count=al_cnt,
+                    attitude_count=at_cnt,
+                    expression_count=ex_card_cnt,
+                    card_count=card_cnt,
+                    total_asset_count=m_cnt + t_cnt + f_cnt + e_cnt + card_cnt,
                     type_kb_version=kb_versions.get(tid, 0),
-                    has_bound_materials=bool(related or m_cnt or f_cnt or e_cnt or t_cnt),
+                    has_bound_materials=bool(related or m_cnt or f_cnt or e_cnt or t_cnt or card_cnt),
                     coverage=len({d for book in related for d in book['observed_domains']}),
                     coverage_total=len(DOMAINS),
                 )

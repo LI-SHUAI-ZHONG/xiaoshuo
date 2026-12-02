@@ -283,19 +283,40 @@ class KnowledgeMixin:
                     if m_ex not in suggested_examples:
                         suggested_examples.append(m_ex)
                 # Also aggregate 4D craft_technique_cards bound to this type (diverse across dimensions!)
+                technique_items: list[dict[str, Any]] = []
+                atlas_items: list[dict[str, Any]] = []
+                attitude_items: list[dict[str, Any]] = []
+                expression_items: list[dict[str, Any]] = []
                 try:
                     from nw.studio.corpus_audit import list_craft_technique_cards
                     with self.connect() as conn_t:
+                        all_non_seed = [
+                            r for r in conn_t.execute(
+                                "SELECT genre_tags_json FROM craft_technique_cards WHERE status='approved' AND source_kind!='builtin_genre_seed'"
+                            ).fetchall()
+                            if (gts := json.loads(r['genre_tags_json'] or '[]'))
+                            and (canonical_id in gts or type_match([canonical_id], gts))
+                        ]
                         type_techs = list_craft_technique_cards(
                             conn_t, genre_ids=[canonical_id], status='approved', limit=16,
                             include_universal=False, diverse=True,
                         )
-                    technique_count = len(type_techs)
+                    technique_count = max(len(all_non_seed), len([t for t in type_techs if t.get('source_kind') != 'builtin_genre_seed']))
                     for tc in type_techs:
                         ready_step_ids.update(s for s in (tc.get('target_steps') or ()) if s in ORDER)
-                        hl = f"[{tc.get('craft_dimension_name', '')}] {tc['title']}：{str(tc.get('pattern_text') or '')[:120]}"
-                        if len(craft_highlights) < 10 and hl not in craft_highlights:
-                            craft_highlights.append(hl)
+                        is_real_craft = tc.get('source_kind') not in ('builtin_genre_seed', 'verified_excerpt') and tc.get('usage_mode') != 'verified_excerpt'
+                        if is_real_craft and len(technique_items) < 12:
+                            technique_items.append({
+                                'id': tc['id'],
+                                'title': tc['title'],
+                                'dimension': tc.get('craft_dimension_name') or tc.get('craft_dimension') or '',
+                                'source_kind': tc.get('source_kind') or '',
+                                'pattern_text': str(tc.get('pattern_text') or '')[:140],
+                            })
+                        if is_real_craft:
+                            hl = f"[{tc.get('craft_dimension_name', '')}] {tc['title']}：{str(tc.get('pattern_text') or '')[:120]}"
+                            if len(craft_highlights) < 12 and hl not in craft_highlights:
+                                craft_highlights.append(hl)
                         if len(suggested_features) < 16:
                             feat = f"{tc['title']}：{str(tc.get('pattern_text') or '')[:140]}"
                             if feat not in suggested_features:
@@ -309,48 +330,82 @@ class KnowledgeMixin:
                         rtables = {r[0] for r in conn_r.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                         if 'character_atlas_entries' in rtables:
                             for row in conn_r.execute(
-                                "SELECT title, leverage_root, shift_trigger_and_action, genre_tags_json FROM character_atlas_entries "
+                                "SELECT id, title, role_function, leverage_root, shift_trigger_and_action, genre_tags_json FROM character_atlas_entries "
                                 "WHERE status='approved' AND source_kind IN ('reverse_verified_fix', 'reverse_probe', 'targeted_decomp') "
-                                "ORDER BY updated_at DESC LIMIT 20"
+                                "ORDER BY updated_at DESC LIMIT 60"
                             ).fetchall():
                                 gts = json.loads(row['genre_tags_json'] or '[]')
                                 if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                    atlas_items.append({
+                                        'id': row['id'],
+                                        'title': row['title'],
+                                        'role_function': row['role_function'] or '',
+                                        'leverage_root': str(row['leverage_root'] or '')[:90],
+                                    })
                                     feat = f"人物原型「{row['title']}」：依仗={str(row['leverage_root'] or '')[:70]}；反转={str(row['shift_trigger_and_action'] or '')[:70]}"
                                     if len(suggested_features) < 24 and feat not in suggested_features:
                                         suggested_features.append(feat)
+                                    hl = f"[人物原型] {row['title']}：{str(row['leverage_root'] or '')[:90]}"
+                                    if len(craft_highlights) < 16 and hl not in craft_highlights:
+                                        craft_highlights.append(hl)
                                     ready_step_ids.add('story_cards')
                         if 'attitude_expression_cards' in rtables:
                             for row in conn_r.execute(
-                                "SELECT name, dialogue_channel, action_channel, genre_tags_json FROM attitude_expression_cards "
+                                "SELECT id, name, lineage, dialogue_channel, action_channel, genre_tags_json FROM attitude_expression_cards "
                                 "WHERE status='approved' AND source_kind IN ('reverse_verified_fix', 'reverse_probe', 'targeted_decomp') "
-                                "ORDER BY updated_at DESC LIMIT 20"
+                                "ORDER BY updated_at DESC LIMIT 60"
                             ).fetchall():
                                 gts = json.loads(row['genre_tags_json'] or '[]')
                                 if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                    attitude_items.append({
+                                        'id': row['id'],
+                                        'name': row['name'],
+                                        'lineage': row['lineage'] or '',
+                                        'dialogue_channel': str(row['dialogue_channel'] or '')[:90],
+                                    })
                                     ex = f"态度表达「{row['name']}」：{str(row['dialogue_channel'] or '')[:70]}｜动作：{str(row['action_channel'] or '')[:70]}"
                                     if len(suggested_examples) < 24 and ex not in suggested_examples:
                                         suggested_examples.append(ex)
+                                    hl = f"[角色态度] {row['name']}：{str(row['dialogue_channel'] or '')[:90]}"
+                                    if len(craft_highlights) < 16 and hl not in craft_highlights:
+                                        craft_highlights.append(hl)
                                     ready_step_ids.add('draft_chapter')
                         if 'expression_craft_cards' in rtables:
                             for row in conn_r.execute(
-                                "SELECT title, after_craft, why_better, genre_tags_json FROM expression_craft_cards "
+                                "SELECT id, title, category, after_craft, why_better, genre_tags_json FROM expression_craft_cards "
                                 "WHERE status='approved' AND source_kind IN ('reverse_verified_fix', 'reverse_probe', 'targeted_decomp') "
-                                "ORDER BY updated_at DESC LIMIT 20"
+                                "ORDER BY updated_at DESC LIMIT 60"
                             ).fetchall():
                                 gts = json.loads(row['genre_tags_json'] or '[]')
                                 if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                    expression_items.append({
+                                        'id': row['id'],
+                                        'title': row['title'],
+                                        'category': row['category'] or '',
+                                        'after_craft': str(row['after_craft'] or '')[:110],
+                                    })
                                     ex = f"灵动用词「{row['title']}」：{str(row['after_craft'] or '')[:110]}"
                                     if len(suggested_examples) < 24 and ex not in suggested_examples:
                                         suggested_examples.append(ex)
+                                    hl = f"[灵动用词] {row['title']}：{str(row['after_craft'] or '')[:90]}"
+                                    if len(craft_highlights) < 16 and hl not in craft_highlights:
+                                        craft_highlights.append(hl)
                                     ready_step_ids.add('draft_chapter')
                 except Exception:
                     pass
         except Exception:
-            pass
+            technique_items = []
+            atlas_items = []
+            attitude_items = []
+            expression_items = []
 
+        atlas_count = len(atlas_items)
+        attitude_count = len(attitude_items)
+        expression_count = len(expression_items)
+        card_count = atlas_count + attitude_count + expression_count
         has_any = bool(
             books or methods or technique_count or fingerprints or excerpt_count or deconstruct_modules
-            or suggested_includes or suggested_features or suggested_excludes
+            or card_count or suggested_includes or suggested_features or suggested_excludes
         )
         return {
             'type_id': canonical_id,
@@ -361,13 +416,21 @@ class KnowledgeMixin:
             'fingerprint_count': len(fingerprints),
             'excerpt_count': excerpt_count,
             'module_count': len(deconstruct_modules),
+            'atlas_count': atlas_count,
+            'attitude_count': attitude_count,
+            'expression_count': expression_count,
+            'card_count': card_count,
             'ready_steps': len(ready_step_ids),
             'total_steps': len(ORDER),
             'books': books[:10],
             'methods': methods[:24],
+            'techniques': technique_items[:12],
+            'atlas_cards': atlas_items[:8],
+            'attitude_cards': attitude_items[:8],
+            'expression_cards': expression_items[:8],
             'fingerprints': fingerprints[:8],
             'modules': deconstruct_modules[:12],
-            'craft_highlights': craft_highlights[:10],
+            'craft_highlights': craft_highlights[:14],
             'distilled': {
                 'includes': suggested_includes[:24],
                 'features': suggested_features[:24],

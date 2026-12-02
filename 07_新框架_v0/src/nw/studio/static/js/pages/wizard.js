@@ -243,21 +243,27 @@ export async function openWizard({mode, prefill} = {}) {
     const bm = setupProfile?.genre_bound_materials;
     if (!bm) return '';
     if (!bm.has_bound_materials) {
-      return `<div class="notice" style="margin-top:10px"><strong>当前类型尚未绑定参考小说拆解资料</strong>：将先使用内置六步写作资料与四维基座开写；在<a href="#/staging" data-wizard-nav-link>拆解库</a>对同类型小说完成「精准步骤拆解」后，将自动绑定到该类型并随项目卡注入六步工作流。</div>`;
+      return `<div class="notice" style="margin-top:10px"><strong>当前类型尚未绑定参考小说拆解资料</strong>：将先使用内置六步写作资料与四维基座开写；在<a href="#/staging" data-wizard-nav-link>拆解库</a>或<a href="#/reverse" data-wizard-nav-link>反推库</a>推送同类型资料后，将自动绑定到该类型并随项目卡注入六步工作流。</div>`;
     }
-    const methodPreview = (bm.methods || []).slice(0, 4).map(m => `<li>${esc(m.title)}</li>`).join('');
+    const methodPreview = (bm.methods || []).slice(0, 4).map(m => `<li>[核验方法] ${esc(m.title)}</li>`).join('');
+    const highlightPreview = (bm.craft_highlights || []).slice(0, methodPreview ? 4 : 6).map(h => `<li>${esc(h)}</li>`).join('');
     return `<section class="card stack" id="wizardGenreBoundMaterials" style="margin-top:10px;padding:12px 14px">
       <div class="row spread wrap">
-        <strong>本类型已自动绑定拆解资料（立项即注入项目卡与六步流程）</strong>
+        <strong>本类型已自动绑定拆解与反推资料（立项即注入项目卡与六步写作主链）</strong>
         <div class="row wrap" style="gap:6px">
           ${bm.book_count ? `<span class="tag green">参考书 ${bm.book_count} 本</span>` : ''}
-          ${bm.method_count ? `<span class="tag blue">核验方法 ${bm.method_count} 条（覆盖 ${bm.ready_steps}/${bm.total_steps} 步）</span>` : ''}
+          ${bm.method_count ? `<span class="tag blue">核验方法 ${bm.method_count} 条</span>` : ''}
+          ${bm.technique_count ? `<span class="tag green">4D 实战技法 ${bm.technique_count} 条</span>` : ''}
+          ${bm.atlas_count ? `<span class="tag blue">人物图鉴 ${bm.atlas_count} 条</span>` : ''}
+          ${bm.attitude_count ? `<span class="tag blue">态度表达卡 ${bm.attitude_count} 张</span>` : ''}
+          ${bm.expression_count ? `<span class="tag green">灵动用词卡 ${bm.expression_count} 条</span>` : ''}
           ${bm.fingerprint_count ? `<span class="tag green">四维指纹 ${bm.fingerprint_count} 张</span>` : ''}
           ${bm.excerpt_count ? `<span class="tag">三检实文 ${bm.excerpt_count} 段</span>` : ''}
           ${bm.module_count ? `<span class="tag">情绪模块 ${bm.module_count} 个</span>` : ''}
+          ${bm.ready_steps ? `<span class="tag">覆盖 ${bm.ready_steps}/${bm.total_steps} 步</span>` : ''}
         </div>
       </div>
-      ${methodPreview ? `<ul class="muted" style="margin:4px 0 0 18px;font-size:12px">${methodPreview}</ul>` : ''}
+      ${(methodPreview || highlightPreview) ? `<ul class="muted" style="margin:4px 0 0 18px;font-size:12px">${methodPreview}${highlightPreview}</ul>` : ''}
     </section>`;
   }
 
@@ -265,8 +271,17 @@ export async function openWizard({mode, prefill} = {}) {
     const current = genres.find(genre => genre.id === selectedMain);
     const atLimit = types().length >= limits.genre;
     const secondaryLimit = Math.min(2, limits.genre - 1 - Number(Boolean(selectedSub)));
-    const boundBadge = g => g.method_count ? `<span class="tag green" style="font-size:10px;margin-left:4px">${g.method_count}法</span>`
-      : (g.book_count ? `<span class="tag blue" style="font-size:10px;margin-left:4px">${g.book_count}本</span>` : '');
+    const boundBadge = g => {
+      const bits = [];
+      if (g.method_count) bits.push(`${g.method_count}法`);
+      if (g.technique_count) bits.push(`${g.technique_count}技`);
+      if (g.card_count) bits.push(`${g.card_count}卡`);
+      if (g.excerpt_count) bits.push(`${g.excerpt_count}文`);
+      if (!bits.length && g.book_count) bits.push(`${g.book_count}本`);
+      if (!bits.length) return '';
+      const cls = g.method_count || g.card_count ? 'green' : 'blue';
+      return `<span class="tag ${cls}" style="font-size:10px;margin-left:4px">${bits.slice(0, 3).join('·')}</span>`;
+    };
     return `<div id="wizardTypeSelection">
       <div class="row spread"><h2>选择小说题材</h2><input id="genreSearch" placeholder="搜索类型…" aria-label="搜索类型"></div>
       <p class="muted">主类型 1 项 + 子类型最多 1 项 + 副类型最多 2 项（共最多 ${limits.genre} 项）；选定后自动锁定本类型的规则范围、典型资源、已绑定拆解资料与跨题材防污染边界。</p>
