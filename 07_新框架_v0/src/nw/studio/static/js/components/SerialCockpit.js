@@ -364,14 +364,19 @@ export async function openForecastSandboxDrawer(novelId, {onChanged = null} = {}
       const f = $('#createForecastForm');
       const divergence = f.querySelector('[name=divergence]').value.trim();
       if (!divergence) { toast('请填写剧情分歧点', true); return; }
-      await api.post(`/novels/${enc(novelId)}/forecasts`, {
+      const init = await api.post(`/novels/${enc(novelId)}/forecasts`, {
         divergence,
         branch_count: Number(f.querySelector('[name=branch_count]').value || 3),
         horizon: Number(f.querySelector('[name=horizon]').value || 5),
         offline_preview: offline,
+        background: !offline,
       });
+      if (init.async && init.task) {
+        toast('多分支剧情沙盘推演已在后台启动，切换其他板块不会中断');
+        await api.waitTask(init.task.id);
+      }
       toast(offline ? '已生成 0-Token 离线沙盘对比方案' : '已完成多分支剧情沙盘推演');
-      await openForecastSandboxDrawer(novelId, {onChanged});
+      if ($('#drawer')?.open) await openForecastSandboxDrawer(novelId, {onChanged});
     });
     $('#createForecastForm')?.addEventListener('submit', e => {
       e.preventDefault();
@@ -443,12 +448,16 @@ export async function openSemanticDeslopDrawer(novelId, sceneId, {onChanged = nu
         const rawP = f.querySelector('[name=paragraphs]').value.trim();
         const targets = rawP ? rawP.split(/[，,\s]+/).map(s => Number(s)).filter(n => Number.isInteger(n) && n >= 0) : null;
         const extra = f.querySelector('[name=extra_instruction]').value.trim();
-        const res = await api.post(`/novels/${enc(novelId)}/deslop`, {
+        const init = await api.post(`/novels/${enc(novelId)}/deslop`, {
           scene_id: sceneId,
           target_paragraphs: targets,
           extra_instruction: extra,
           apply: false,
+          background: true,
         });
+        if (init.async && init.task) toast('去 AI 味精修已在后台启动，切换其他板块不会中断');
+        const res = (init.async && init.task) ? await api.waitTask(init.task.id) : init;
+        if (!$('#deslopPreviewArea')) return;
         const pres = res.fact_preservation || {};
         $('#deslopPreviewArea').innerHTML = `<div class="card stack" style="gap:8px">
           <div class="row spread wrap">
@@ -779,14 +788,18 @@ export async function openAbBlindJudgeDrawer(novelId, sceneId, {onChanged = null
       e.preventDefault();
       const f = e.currentTarget;
       busy(f.querySelector('[type=submit]'), async () => {
-        const res = await api.post(`/novels/${enc(novelId)}/ab-judge`, {
+        const init = await api.post(`/novels/${enc(novelId)}/ab-judge`, {
           scene_id: sceneId,
           draft_a_id: f.querySelector('[name=draft_a_id]')?.value || '',
           draft_b_id: f.querySelector('[name=draft_b_id]')?.value || '',
           draft_a_text: f.querySelector('[name=draft_a_text]')?.value || '',
           draft_b_text: f.querySelector('[name=draft_b_text]')?.value || '',
           criteria: f.querySelector('[name=criteria]').value.trim(),
+          background: true,
         });
+        if (init.async && init.task) toast('AB 双稿盲评已在后台启动，切换其他板块不会中断');
+        const res = (init.async && init.task) ? await api.waitTask(init.task.id) : init;
+        if (!$('#abJudgeResult')) return;
         $('#abJudgeResult').innerHTML = `<div class="card stack" style="gap:8px">
           <div class="row spread wrap">
             <strong>裁决结果：${esc(res.winner_label)}</strong>

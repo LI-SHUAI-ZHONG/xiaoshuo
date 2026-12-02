@@ -17,6 +17,17 @@ export async function request(path, {method = 'GET', body, signal} = {}) {
   if (!response.ok) throw new ApiError(data.error || data.reason || `请求失败（${response.status}）`, response.status, data);
   return data;
 }
-export const api = {get: (path, signal) => request(path, {signal}), post: (path, body = {}, signal) => request(path, {method: 'POST', body, signal})};
+export const api = {
+  get: (path, signal) => request(path, {signal}),
+  post: (path, body = {}, signal) => request(path, {method: 'POST', body, signal}),
+  async waitTask(taskId, {intervalMs = 1000} = {}) {
+    while (true) {
+      const t = await request(`/background-tasks/${encodeURIComponent(taskId)}`);
+      if (t.status === 'done') return t.result;
+      if (t.status === 'failed') throw new ApiError(t.error || '后台任务执行失败', 500, t);
+      await new Promise(r => setTimeout(r, intervalMs));
+    }
+  },
+};
 export function query(values) { const q = new URLSearchParams(); Object.entries(values).forEach(([k,v]) => { if (v !== '' && v != null) q.set(k, Array.isArray(v) ? v.join(',') : String(v)); }); return q.toString(); }
 export const enc = encodeURIComponent;

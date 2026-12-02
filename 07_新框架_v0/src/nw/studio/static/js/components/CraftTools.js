@@ -487,9 +487,11 @@ export async function openColdReadDrawer(novelId, {sceneId = '', chapterIndex = 
         payload.chapter_end = Number(fd.get('chapter_end') || lastChapter);
       }
       busy($('#submitColdReadBtn'), async () => {
-        const res = await api.post(`/novels/${enc(novelId)}/cold-reads`, payload);
+        const init = await api.post(`/novels/${enc(novelId)}/cold-reads`, {...payload, background: true});
+        if (init.async && init.task) toast('陌生读者冷读已在后台启动，切换其他板块不会中断');
+        const res = (init.async && init.task) ? await api.waitTask(init.task.id) : init;
         toast(`陌生读者冷读已完成：${res.report?.label || ''}`);
-        await paint();
+        if ($('#drawer')?.open) await paint();
         if (onCompleted) await onCompleted();
       }).catch(fail);
     };

@@ -56,7 +56,13 @@ export async function render(ctx){
 
   async function runBatchSend(items,target,btn){
     const targetName=target==='reverse'?'待反推仓库':'待拆解仓库';
-    const res=await api.post('/radar/batch-send',{items,target,max_chapters:500});
+    const init=await api.post('/radar/batch-send',{items,target,max_chapters:500,background:true});
+    let res=init;
+    if(init.async&&init.task){
+      toast(`已在后台启动批量送入${targetName}（${items.length} 本），切换其他板块不会中断`);
+      res=await api.waitTask(init.task.id);
+      if(!ctx.alive())return;
+    }
     const okList=(res.results||[]).filter(r=>r.ok);
     const failList=(res.results||[]).filter(r=>!r.ok);
     toast(`批量送入${targetName}完成：新入库 ${res.imported||0} 本${res.matched_local?`（本地整本命中 ${res.matched_local} 本）`:''} · 已存在 ${res.duplicates||0} 本 · 需补正文 ${res.needs_manual||0} 本`);
@@ -444,11 +450,14 @@ export async function render(ctx){
       e.preventDefault();
       busy(e.target.querySelector('button[type=submit]'),async()=>{
         const fd=new FormData(e.target);
-        const res=await api.post('/radar/fetch',{
+        const init=await api.post('/radar/fetch',{
           platform:fd.get('platform'),
           rank_type:fd.get('rank_type'),
           pages:Number(fd.get('pages')||2),
+          background:true,
         });
+        const res=(init.async&&init.task)?await api.waitTask(init.task.id):init;
+        if(!ctx.alive())return;
         if(res.fetched?.ok && res.saved){
           fetchNote=`采集成功：${res.saved.platform_name}·${res.saved.list_name}（共 ${res.saved.entry_count} 条）已入库。`;
           toast('榜单采集成功');

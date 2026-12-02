@@ -408,15 +408,33 @@ export async function render(ctx){
       openImportReverse(refresh);
       return;
     }
-    const res=await api.post('/reverse-hub/run-book',{book_id:target.book_id,use_llm:deepReverse});
+    const res=await api.post('/reverse-hub/run-book',{book_id:target.book_id,use_llm:deepReverse,background:true});
+    if(res.async&&res.task){
+      toast(`已在后台启动《${target.title||target.book_id}》反推，切换其他板块不会中断`);
+      if(ctx.alive()){
+        await refresh();
+        timer=setTimeout(poll,2000);
+      }
+      return;
+    }
     toast(`《${res.book_title}》反推完成：压测 ${res.excerpts_tested} 段，归入问题库 ${res.gaps_found} 项`);
-    await refresh();
-    openPanel='';
-    openPopover('issues');
+    if(ctx.alive()){
+      await refresh();
+      openPanel='';
+      openPopover('issues');
+    }
   }
 
   async function runOptimize(){
-    const res=await api.post('/reverse-hub/optimize',{require_cross_book:requireCrossBook});
+    const res=await api.post('/reverse-hub/optimize',{require_cross_book:requireCrossBook,background:true});
+    if(res.async&&res.task){
+      toast('已在后台启动沙盒寻优与零退化验证，切换其他板块不会中断');
+      if(ctx.alive()){
+        await refresh();
+        timer=setTimeout(poll,2000);
+      }
+      return;
+    }
     warehouse=res.warehouse;
     renderSummary();
     if(openPanel==='issues')renderIssuesPopover();

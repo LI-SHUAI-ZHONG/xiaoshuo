@@ -164,6 +164,12 @@ class RepositorySync:
             with self.library._task_lock:
                 if any(worker.is_alive() for worker in self.library._tasks.values()):
                     return False
+            if hasattr(self.library, 'bg_tasks') and self.library.bg_tasks.has_running():
+                return False
+            if hasattr(self.library, '_auto_pipeline'):
+                snap = self.library._auto_pipeline.snapshot()
+                if any(v.get('running') for v in snap.values() if isinstance(v, dict)):
+                    return False
         return True
 
     def check_running_source(self) -> bool:

@@ -718,38 +718,28 @@ export async function render(ctx){
       return;
     }
     const sampleMode=fastMode?'key_chapters':'all_chapters';
-    const estOpts={
-      kind:'targeted',
-      sample_mode:sampleMode,
-      sample_count:12,
-      extent:'complete',
-      note:fastMode?'一键快速精拆（12章核心样本）':'一键全书打包通拆（100%正文章节覆盖）',
-    };
-    const est=await api.post(`/staging/${enc(target.id)}/corpus/estimate`,estOpts);
-    const recCalls=Math.max(24,Number(est?.targeted?.recommended_max_calls||64));
     const req={
       kind:'targeted',
       options:{
         extent:'complete',
-        note:estOpts.note,
+        note:fastMode?'一键快速精拆（12章核心样本）':'一键全书打包通拆（100%正文章节覆盖）',
         sample_mode:sampleMode,
         sample_count:12,
         chunk_chars:8000,
-        max_calls:recCalls,
         max_input_chars:64000,
         auto_approve:true,
       },
     };
     await api.post(`/staging/${enc(target.id)}/corpus/jobs`,req);
     selectedBookId=target.id;
-    const cov=est?.targeted?.covered_chapters||target.chapters?.length||0;
-    const batches=est?.targeted?.packed_batches||0;
-    const autoTypeHint=(target.confirmed_types||[]).length?'':'（拆解后自动分析归类打标）';
-    toast(`已启动《${target.title}》${fastMode?`快速精拆（${cov} 章）`:`全书通拆（覆盖 ${cov} 章 · ${batches} 批打包）`}${autoTypeHint}`);
-    await refresh();
-    openPanel='';
-    openPopover('done');
-    await openBookBreakdown(target.id);
+    const autoTypeHint=(target.confirmed_types||[]).length?'':'，拆解后自动分析归类';
+    toast(`已在后台启动《${target.title}》${fastMode?'快速精拆（12章）':'全书通拆'}${autoTypeHint}（切换其他板块不会中断）`);
+    if(ctx.alive()){
+      await refresh();
+      openPanel='';
+      openPopover('done');
+      await openBookBreakdown(target.id);
+    }
   }
 
   async function runOneClickExtract(btn){
@@ -761,12 +751,20 @@ export async function render(ctx){
     }
     const res=await api.post(`/staging/${enc(target.id)}/extract-knowledge`,{
       use_llm:deepExtract,
+      background:true,
     });
+    if(res.async&&res.task){
+      toast(`已在后台启动《${target.title}》知识提取，切换其他板块不会中断`);
+      if(ctx.alive())await refresh();
+      return;
+    }
     const c=res.counts||{};
     toast(`《${target.title}》知识提取完成：类型概念 ${c.type_concepts||0} 条 · 实文范例 ${c.verified_excerpts||0} 段 · 情绪模块 ${c.emotion_modules||0} 项 · 技法同步 ${c.reclassified_techniques||0} 条`);
-    await refresh();
-    if(openPanel==='done'&&detailBookId===target.id){
-      await openBookBreakdown(target.id);
+    if(ctx.alive()){
+      await refresh();
+      if(openPanel==='done'&&detailBookId===target.id){
+        await openBookBreakdown(target.id);
+      }
     }
   }
 

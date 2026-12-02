@@ -1587,6 +1587,12 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
         state['coverage']['detail_ranges'].append({'unit_id': span['unit_id'], 'start': span['start'], 'end': span['end'], 'call_seq': seq})
         state['extract_cursor'] += 1
         save_state(service, job['id'], state, 'extract')
+        live_prog = round(min(0.88, 0.02 + 0.86 * (state['extract_cursor'] / max(1, len(spans)))), 3)
+        with service.connect() as conn:
+            conn.execute(
+                "UPDATE staging_books SET progress=?, updated_at=? WHERE id=? AND status='decomposing'",
+                (live_prog, timestamp(), job['book_id']),
+            )
 
     # Phase 2: Synthesize verified observations into workflow-ready methods
     # (1 call when small; resumable hierarchical batched synthesis for full-book runs!)
@@ -1674,6 +1680,11 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
         state['synthesis'] = synthesis
         state['synthesis_done'] = True
         save_state(service, job['id'], state, 'synthesize')
+        with service.connect() as conn:
+            conn.execute(
+                "UPDATE staging_books SET progress=0.92, updated_at=? WHERE id=? AND status='decomposing'",
+                (timestamp(), job['book_id']),
+            )
 
     # Phase 2.5: If the user didn't pre-select genres before decomposition, automatically analyze & persist
     # exact Main -> Subgenre tags from full-book content + chapter observations + LLM synthesis BEFORE routing!

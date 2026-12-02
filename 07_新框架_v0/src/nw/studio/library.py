@@ -172,6 +172,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         self._tasks: dict[str, threading.Thread] = {}
         self._task_lock = threading.RLock()
         self._auto_pipeline = _AutoPipelineManager()
+        from nw.studio.bg_tasks import BackgroundTaskManager
+        self.bg_tasks = BackgroundTaskManager()
         with self.connect() as conn:
             conn.executescript(SCHEMA)
             columns = {row['name'] for row in conn.execute('PRAGMA table_info(staging_books)')}
@@ -1546,3 +1548,103 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
     def stop_auto_pipeline(self, name: str) -> dict:
         return {'auto': self._auto_pipeline.stop(name)}
+
+    def background_tasks_overview(self, production_app: object | None = None) -> dict:
+        """Aggregate ALL active background tasks across novel production, decomposition, reverse hub, and AI craft tools."""
+        active_items: list[dict] = []
+
+        # 1. Running novel production jobs (6-step workflow)
+        if production_app is not None and hasattr(production_app, 'list_novels'):
+            try:
+                novels = (production_app.list_novels() or {}).get('novels') or []
+                for n in novels:
+                    if n.get('running') or n.get('job_status') == 'running' or n.get('runtime_status') == 'RUNNING':
+                        active_items.append({
+                            'id': f"novel:{n['id']}",
+                            'kind': 'novel_production',
+                            'title': f"制作《{n.get('title') or n['id']}》",
+                            'detail': str(n.get('current_step') or '六步写作推进中'),
+                            'route': f"studio/{n['id']}",
+                            'status': 'running',
+                        })
+            except Exception:
+                pass
+
+        # 2. Active decomposition jobs (with live extract_cursor / spans_total!)
+        try:
+            with self.connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT j.id, j.book_id, j.phase, j.status, j.state_json, b.title, b.progress
+                    FROM corpus_jobs j
+                    JOIN staging_books b ON b.id = j.book_id
+                    WHERE j.status IN ('pending', 'running')
+                    ORDER BY j.updated_at DESC
+                    """
+                ).fetchall()
+            for r in rows:
+                try:
+                    st = json.loads(r['state_json'] or '{}')
+                except Exception:
+                    st = {}
+                spans_total = len(st.get('spans') or ())
+                cursor = int(st.get('extract_cursor') or 0)
+                pct = int(round(float(r['progress'] or 0) * 100))
+                if spans_total > 0 and r['phase'] == 'extract':
+                    detail = f"拆解抽取 {cursor}/{spans_total} 批（{max(pct, int(cursor * 100 / spans_total))}%）"
+                elif r['phase'] == 'synthesize':
+                    detail = '综合提炼与自动类型定标中（90%）'
+                else:
+                    detail = f"拆解阶段：{r['phase'] or 'running'}（{pct}%）"
+                active_items.append({
+                    'id': f"corpus:{r['id']}",
+                    'kind': 'decompose',
+                    'title': f"拆解《{r['title']}》",
+                    'detail': detail,
+                    'route': 'staging',
+                    'status': 'running',
+                })
+        except Exception:
+            pass
+
+        # 3. Running auto-pipeline queues (decompose / update_materials / reverse)
+        auto_snap = self._auto_pipeline.snapshot()
+        queue_meta = {
+            'decompose': ('自动拆解队列', 'staging'),
+            'update_materials': ('自动更新资料队列', 'staging'),
+            'reverse': ('自动反推队列', 'reverse'),
+        }
+        for key, (label, route) in queue_meta.items():
+            qst = auto_snap.get(key) or {}
+            if qst.get('running'):
+                cur_t = qst.get('current_book_title') or ''
+                proc = int(qst.get('processed') or 0)
+                tot = int(qst.get('total') or 0)
+                active_items.append({
+                    'id': f'auto:{key}',
+                    'kind': f'auto_{key}',
+                    'title': label,
+                    'detail': f"{f'《{cur_t}》 ' if cur_t else ''}{proc}/{tot}".strip() or '顺序运行中',
+                    'route': route,
+                    'status': 'running',
+                })
+
+        # 4. Ad-hoc BackgroundTaskManager tasks (extract-knowledge, reverse-book, optimize, radar, novel AI tools)
+        bg_snap = self.bg_tasks.snapshot(limit=25)
+        for t in bg_snap['tasks']:
+            if t['status'] == 'running':
+                active_items.append({
+                    'id': t['id'],
+                    'kind': t['kind'],
+                    'title': t['title'],
+                    'detail': t['summary'],
+                    'route': t['route'],
+                    'status': 'running',
+                })
+
+        return {
+            'running_count': len(active_items),
+            'active': active_items,
+            'recent_tasks': bg_snap['tasks'],
+            'auto': auto_snap,
+        }

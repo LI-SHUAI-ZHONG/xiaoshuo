@@ -142,6 +142,10 @@ class ProductionRoutes:
             data = lib.reverse_hub_state()
         elif segs == ['auto-pipeline', 'status']:
             data = lib.auto_pipeline_status()
+        elif segs == ['background-tasks']:
+            data = lib.background_tasks_overview(app)
+        elif len(segs) == 2 and segs[0] == 'background-tasks':
+            data = lib.bg_tasks.get(segs[1])
         elif segs == ['radar', 'playbooks']:
             types = [t for t in first(query, 'types').split(',') if t]
             data = lib.radar_playbooks(
@@ -263,15 +267,48 @@ class ProductionRoutes:
                 elif action == 'style-reference':
                     data = app.save_style_reference(ident, body)
                 elif action == 'cold-reads':
-                    data = app.run_cold_read(ident, body)
+                    if body.get('background'):
+                        task = lib.bg_tasks.submit(
+                            kind='novel_cold_read',
+                            title='读者冷读评测',
+                            route=f'studio/{ident}',
+                            dedup_key=f'cold_read:{ident}:{body.get("scene_id") or ""}',
+                            fn=lambda _i=ident, _b=dict(body): app.run_cold_read(_i, _b),
+                            summary_fn=lambda r: '读者冷读评测完成，可返回制作台查看反馈',
+                        )
+                        data, status = {'async': True, 'task': task}, 202
+                    else:
+                        data = app.run_cold_read(ident, body)
                 elif action == 'overrides':
                     data = app.record_soft_override(ident, body)
                 elif action == 'volume-summaries':
                     data = app.save_volume_summary_record(ident, body)
                 elif action == 'forecasts':
-                    data = app.create_forecast(ident, body)
+                    if body.get('background'):
+                        task = lib.bg_tasks.submit(
+                            kind='novel_forecast',
+                            title='多路剧情推演',
+                            route=f'studio/{ident}',
+                            dedup_key=f'forecast:{ident}',
+                            fn=lambda _i=ident, _b=dict(body): app.create_forecast(_i, _b),
+                            summary_fn=lambda r: '多路剧情推演完成，可返回制作台择优采用',
+                        )
+                        data, status = {'async': True, 'task': task}, 202
+                    else:
+                        data = app.create_forecast(ident, body)
                 elif action == 'deslop':
-                    data = app.run_deslop(ident, body)
+                    if body.get('background'):
+                        task = lib.bg_tasks.submit(
+                            kind='novel_deslop',
+                            title='去 AI 味精修',
+                            route=f'studio/{ident}',
+                            dedup_key=f'deslop:{ident}:{body.get("scene_id") or ""}',
+                            fn=lambda _i=ident, _b=dict(body): app.run_deslop(_i, _b),
+                            summary_fn=lambda r: '去 AI 味精修完成，可返回制作台查看对照',
+                        )
+                        data, status = {'async': True, 'task': task}, 202
+                    else:
+                        data = app.run_deslop(ident, body)
                 elif action == 'manuscript-imports':
                     data = app.analyze_manuscript_import(ident, body)
                 elif action == 'author-memory':
@@ -281,7 +318,18 @@ class ProductionRoutes:
                 elif action == 'publish-preflight':
                     data = app.publish_preflight(ident, body)
                 elif action == 'ab-judge':
-                    data = app.run_ab_blind_judge(ident, body)
+                    if body.get('background'):
+                        task = lib.bg_tasks.submit(
+                            kind='novel_ab_judge',
+                            title='AB 双稿盲评',
+                            route=f'studio/{ident}',
+                            dedup_key=f'ab_judge:{ident}:{body.get("scene_id") or ""}',
+                            fn=lambda _i=ident, _b=dict(body): app.run_ab_blind_judge(_i, _b),
+                            summary_fn=lambda r: 'AB 双稿盲评完成，可返回制作台查看胜出方案',
+                        )
+                        data, status = {'async': True, 'task': task}, 202
+                    else:
+                        data = app.run_ab_blind_judge(ident, body)
                 elif action == 'fact-ledger':
                     data = app.save_fact_ledger_entry(ident, body)
                 elif action == 'calibration-anchor':
@@ -368,17 +416,31 @@ class ProductionRoutes:
                 else:
                     data = lib.extract_book_type_concepts(segs[1], body)
             elif segs[2] == 'extract-knowledge':
-                if body.get('use_llm'):
-                    from dataclasses import replace as _dc_replace
-                    from nw.config import make_provider as _make_provider
-                    from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
-                    cfg, prov = app._runtime()
-                    if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
-                        cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
-                        prov = _make_provider(cfg)
-                    data = lib.extract_book_knowledge(segs[1], body, provider=prov, model=cfg.model, params=dict(cfg.params))
+                def _do_extract(_bid=segs[1], _b=dict(body)):
+                    if _b.get('use_llm'):
+                        from dataclasses import replace as _dc_replace
+                        from nw.config import make_provider as _make_provider
+                        from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+                        cfg, prov = app._runtime()
+                        if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
+                            cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
+                            prov = _make_provider(cfg)
+                        return lib.extract_book_knowledge(_bid, _b, provider=prov, model=cfg.model, params=dict(cfg.params))
+                    return lib.extract_book_knowledge(_bid, _b)
+
+                if body.get('background'):
+                    b_title = lib._staging_row(segs[1])['title']
+                    task = lib.bg_tasks.submit(
+                        kind='extract_knowledge',
+                        title=f'提取知识《{b_title}》',
+                        route='staging',
+                        dedup_key=f'extract_knowledge:{segs[1]}',
+                        fn=_do_extract,
+                        summary_fn=lambda r: f"《{r.get('book_title', b_title)}》知识提取完成：概念 {(r.get('counts') or {}).get('type_concepts', 0)} 条 · 实文 {(r.get('counts') or {}).get('verified_excerpts', 0)} 段",
+                    )
+                    data, status = {'async': True, 'task': task}, 202
                 else:
-                    data = lib.extract_book_knowledge(segs[1], body)
+                    data = _do_extract()
             elif segs[2]=='verify' or (segs[2]=='decompose' and 'items' in body):
                 raise ValueError('历史局部条目只读。新分析和复核请打开本书的多层结构拆解。')
             else:
@@ -387,7 +449,18 @@ class ProductionRoutes:
                     data = actions[segs[2]](segs[1], body)
         elif len(segs) == 2 and segs[0] == 'radar':
             if segs[1] == 'fetch':
-                data = lib.radar_fetch_live(body)
+                if body.get('background'):
+                    task = lib.bg_tasks.submit(
+                        kind='radar_fetch',
+                        title='扫榜公开采集',
+                        route='radar',
+                        dedup_key=f"radar_fetch:{body.get('platform')}:{body.get('rank_type')}",
+                        fn=lambda _b=dict(body): lib.radar_fetch_live(_b),
+                        summary_fn=lambda r: f"扫榜采集完成：入库 {r.get('entry_count', 0)} 条榜单记录",
+                    )
+                    data, status = {'async': True, 'task': task}, 202
+                else:
+                    data = lib.radar_fetch_live(body)
             elif segs[1] == 'import':
                 data, status = lib.radar_import_chart(body), 201
             elif segs[1] == 'diff':
@@ -407,7 +480,20 @@ class ProductionRoutes:
             elif segs[1] == 'send-to-staging':
                 data = lib.radar_send_to_staging(body)
             elif segs[1] == 'batch-send':
-                data = lib.radar_batch_send(body)
+                if body.get('background'):
+                    tgt = str(body.get('target') or 'decomp')
+                    cnt = len(body.get('items') or ())
+                    task = lib.bg_tasks.submit(
+                        kind='radar_batch_send',
+                        title=f"批量送书至{'待反推仓库' if tgt == 'reverse' else '待拆解仓库'}（{cnt}本）",
+                        route='reverse' if tgt == 'reverse' else 'staging',
+                        dedup_key=f'radar_batch:{tgt}',
+                        fn=lambda _b=dict(body): lib.radar_batch_send(_b),
+                        summary_fn=lambda r: f"批量送书完成：成功入库 {r.get('imported', 0)} 本 · 本地匹配 {r.get('matched_local', 0)} 本",
+                    )
+                    data, status = {'async': True, 'task': task}, 202
+                else:
+                    data = lib.radar_batch_send(body)
             elif segs[1] == 'settings':
                 data = lib.save_radar_settings(body)
         elif segs == ['reverse-hub', 'import']:
@@ -415,23 +501,48 @@ class ProductionRoutes:
         elif segs == ['reverse-hub', 'enqueue']:
             data = lib.enqueue_book_for_reverse(str(body.get('book_id') or ''), source_note=str(body.get('source_note') or ''))
         elif segs == ['reverse-hub', 'run-book']:
-            use_llm = bool(body.get('use_llm', False))
-            if use_llm:
-                from dataclasses import replace as _dc_replace
-                from nw.config import make_provider as _make_provider
-                from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
-                cfg, prov = app._runtime()
-                if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
-                    cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
-                    prov = _make_provider(cfg)
-                data = lib.run_reverse_queue_book(str(body.get('book_id') or ''), use_llm=True, provider=prov, model=cfg.model, params=dict(cfg.params))
+            def _do_rev_book(_bid=str(body.get('book_id') or ''), _use_llm=bool(body.get('use_llm', False))):
+                if _use_llm:
+                    from dataclasses import replace as _dc_replace
+                    from nw.config import make_provider as _make_provider
+                    from nw.studio.corpus_jobs import DECOMPOSE_MIN_TIMEOUT
+                    cfg, prov = app._runtime()
+                    if getattr(cfg, 'timeout', 0) < DECOMPOSE_MIN_TIMEOUT and prov.name != 'fake':
+                        cfg = _dc_replace(cfg, timeout=DECOMPOSE_MIN_TIMEOUT)
+                        prov = _make_provider(cfg)
+                    return lib.run_reverse_queue_book(_bid, use_llm=True, provider=prov, model=cfg.model, params=dict(cfg.params))
+                return lib.run_reverse_queue_book(_bid, use_llm=False)
+
+            if body.get('background'):
+                bid = str(body.get('book_id') or '')
+                b_title = lib._staging_row(bid)['title'] if bid else '指定书籍'
+                task = lib.bg_tasks.submit(
+                    kind='reverse_book',
+                    title=f'反推《{b_title}》',
+                    route='reverse',
+                    dedup_key=f'reverse_book:{bid}',
+                    fn=_do_rev_book,
+                    summary_fn=lambda r: f"《{r.get('book_title', b_title)}》反推完成：压测 {r.get('excerpts_tested', 0)} 段 · 检出 {r.get('gaps_found', 0)} 项缺口",
+                )
+                data, status = {'async': True, 'task': task}, 202
             else:
-                data = lib.run_reverse_queue_book(str(body.get('book_id') or ''), use_llm=False)
+                data = _do_rev_book()
         elif segs == ['reverse-hub', 'optimize']:
-            data = lib.optimize_reverse_warehouse(
-                require_cross_book=bool(body.get('require_cross_book', True)),
-                cluster_id=body.get('cluster_id') or None,
-            )
+            def _do_opt(_rcb=bool(body.get('require_cross_book', True)), _cid=body.get('cluster_id') or None):
+                return lib.optimize_reverse_warehouse(require_cross_book=_rcb, cluster_id=_cid)
+
+            if body.get('background'):
+                task = lib.bg_tasks.submit(
+                    kind='reverse_optimize',
+                    title='反推仓库沙盒寻优修复',
+                    route='reverse',
+                    dedup_key=f"reverse_opt:{body.get('cluster_id') or 'all'}",
+                    fn=_do_opt,
+                    summary_fn=lambda r: f"沙盒寻优完成：验证最佳方案 {r.get('verified_count', 0)} 项 · 冲突拦截 {r.get('blocked_count', 0)} 项",
+                )
+                data, status = {'async': True, 'task': task}, 202
+            else:
+                data = _do_opt()
         elif len(segs) == 4 and segs[:2] == ['reverse-hub', 'clusters']:
             if segs[3] == 'apply':
                 data = lib.apply_reverse_cluster_fix(segs[2])

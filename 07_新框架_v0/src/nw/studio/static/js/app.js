@@ -18,7 +18,7 @@ $('#statusGuards').onclick=()=>{if(['studio','book'].includes(state.route)){pers
 function resetNovelSessionState(){state.logs=[];state.outputs=[];state.problems=[];$('#statusTask').textContent='就绪';$('#statusWords').textContent='0 字';$('#statusBudget').textContent='调用 —';$('#statusGuards').textContent='守卫 0';$('#inspectorContent').innerHTML='';renderPanel();}
 function decodeHashParts(path){return path.split('/').map(s=>{try{return decodeURIComponent(s);}catch{return s;}});}
 $('#globalProjectSelect').onchange=e=>{const prev=store.activeNovel;persist({activeNovel:e.target.value});if(prev!==e.target.value)resetNovelSessionState();if(e.target.value)location.hash=`#/studio/${enc(e.target.value)}`;};
-$('#runPill').onclick=()=>{if($('#runPill').dataset.novel)location.hash=`#/studio/${enc($('#runPill').dataset.novel)}`;};
+$('#runPill').onclick=()=>{const r=$('#runPill').dataset.route;if(r){location.hash=`#/${r}`;return;}if($('#runPill').dataset.novel)location.hash=`#/studio/${enc($('#runPill').dataset.novel)}`;};
 $('#searchTrigger').onclick=openSearch;$('#btnNotifications').onclick=openNotifications;
 document.addEventListener('click',event=>{const target=event.target.closest('button,a');if(!target)return;
   if(target.matches('[data-trash-novel]')) {
@@ -58,9 +58,47 @@ function togglePanel(){persist({panel:!store.panel});$('#bottomPanel').hidden=!s
 export function renderPanel(){ $('#bottomPanel').hidden=!store.panel;$('#panelTabs').innerHTML=[['logs','运行日志'],['problems','问题'],['outputs','输出']].map(([key,label])=>`<button data-panel="${key}" class="${state.panelTab===key?'active':''}">${label}${key==='problems'&&state.problems.length?' · '+state.problems.length:''}</button>`).join('')+'<button id="closePanel" aria-label="收起底部面板">×</button>';$$('[data-panel]').forEach(b=>b.onclick=()=>{state.panelTab=b.dataset.panel;renderPanel();});$('#closePanel').onclick=togglePanel;const items=state[state.panelTab]||[];$('#panelBody').innerHTML=items.length?items.map(e=>`<div class="log-line"><time>${esc(e.ts?date(e.ts):'')}</time><span>${esc(typeof e==='string'?e:e.summary||e.message||e.title||e.kind||'运行记录')}${e.ref?` <button class="ghost" data-log-detail="${items.indexOf(e)}">详情</button>`:''}</span></div>`).join(''):'<span class="faint">暂无记录。制作开始后，这里会显示真实运行结果。</span>';$$('[data-log-detail]').forEach(b=>b.onclick=()=>{const entry=items[Number(b.dataset.logDetail)];drawer('运行记录 · 调用详情',`<p>${esc(entry.summary||'运行记录')}</p><details class="details" open><summary>已记录的调用元数据</summary><pre class="raw-data">${esc(JSON.stringify(entry.ref,null,2))}</pre></details>`);});}
 function sidebar(title, links=[], note=''){ const raw=location.hash.slice(2),path=raw.split('?')[0];$('#sidebarContent').innerHTML=`<div class="sidebar-heading">${esc(title)}</div><nav class="side-nav">${links.map(([route,label,glyph])=>{const active=route.includes('?')?raw===route:path===route;return `<a class="side-link ${active?'active':''}" href="#/${esc(route)}">${icon(glyph)}${esc(label)}</a>`;}).join('')}</nav>${note?`<div class="side-note">${note}</div>`:''}<div class="sidebar-footer">NARRATIVE WORKSPACE<br>LOCAL · PRIVATE · YOURS</div>`; }
 function refreshHeader(){const selected=store.activeNovel;$('#globalProjectSelect').innerHTML='<option value="">选择一本小说</option>'+state.novels.map(n=>`<option value="${esc(n.id)}" ${n.id===selected?'selected':''}>${esc(n.title)}</option>`).join('');renderRunPill();renderNav();}
-function renderRunPill(){const running=state.novels.find(n=>n.running||n.job_status==='running'||n.runtime_status==='RUNNING');$('#runPill').hidden=!running;if(running){$('#runPill').dataset.novel=running.id;$('#runPill').textContent=`● ${running.title} · ${running.current_step||'制作中'}`;}}
-let overviewRequest=false;async function monitorOverview(){if(overviewRequest||document.hidden)return;overviewRequest=true;try{if(state.route!=='studio'){const result=await api.get('/novels');state.novels=result.novels||[];renderRunPill();}renderNav();}catch{/* Page requests surface actionable connection errors. */}finally{overviewRequest=false;}}
-setInterval(monitorOverview,2000);
+const seenBgDone=new Set();let bgInitialized=false;
+function renderRunPill(){
+  const bgActive=state.bgActive||[];
+  if(bgActive.length){
+    const top=bgActive[0];
+    $('#runPill').hidden=false;
+    $('#runPill').dataset.route=top.route||'home';
+    $('#runPill').dataset.novel='';
+    $('#runPill').textContent=bgActive.length===1
+      ?`● ${top.title} · ${top.detail||'后台运行中'}`
+      :`● 后台运行中（${bgActive.length}项）· ${top.title}`;
+    $('#runPill').title=bgActive.map(x=>`${x.title}：${x.detail||''}`).join('\n');
+    return;
+  }
+  const running=state.novels.find(n=>n.running||n.job_status==='running'||n.runtime_status==='RUNNING');
+  $('#runPill').hidden=!running;
+  if(running){
+    $('#runPill').dataset.route=`studio/${enc(running.id)}`;
+    $('#runPill').dataset.novel=running.id;
+    $('#runPill').textContent=`● ${running.title} · ${running.current_step||'制作中'}`;
+    $('#runPill').title='点击返回正在运行的小说制作台';
+  }
+}
+let overviewRequest=false;async function monitorOverview(){if(overviewRequest||document.hidden)return;overviewRequest=true;try{
+  const bg=await api.get('/background-tasks').catch(()=>null);
+  if(bg){
+    state.bgActive=bg.active||[];
+    for(const t of (bg.recent_tasks||[])){
+      if(t.status==='done'||t.status==='failed'){
+        if(bgInitialized&&!seenBgDone.has(t.id)){
+          toast(t.status==='done'?(t.summary||`后台完成：${t.title}`):`后台失败（${t.title}）：${t.error||'请检查配置'}`,t.status==='failed');
+        }
+        seenBgDone.add(t.id);
+      }
+    }
+    bgInitialized=true;
+  }
+  if(state.route!=='studio'){const result=await api.get('/novels');state.novels=result.novels||[];}
+  renderRunPill();renderNav();
+}catch{/* Page requests surface actionable connection errors. */}finally{overviewRequest=false;}}
+setInterval(monitorOverview,2500);
 async function refreshBadges(){
   try {
     const queue=await api.get('/kb/review-queue');

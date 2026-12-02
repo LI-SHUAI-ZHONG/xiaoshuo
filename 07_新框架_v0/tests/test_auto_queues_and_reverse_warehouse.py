@@ -440,3 +440,67 @@ def test_same_book_can_be_imported_into_both_decomp_and_reverse_warehouses_in_ei
     rev_ids = {q['book_id'] for q in lib.reverse_hub_state()['queue']}
     assert {b1_id, b2_id}.issubset(rev_ids)
     assert len(list((lib.root / 'imports').glob('*.txt'))) == 2
+
+
+def test_background_tasks_non_blocking_across_reverse_extract_and_global_overview(tmp_path: Path):
+    studio = StudioService(tmp_path / 'ws_bg', config_path=tmp_path / 'missing.toml')
+    server = create_studio_server(studio, port=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+
+    def req(method: str, path: str, body: dict | None = None):
+        conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=20)
+        conn.request(
+            method,
+            path,
+            json.dumps(body, ensure_ascii=False).encode('utf-8') if body is not None else None,
+            {'Content-Type': 'application/json'} if body is not None else {},
+        )
+        resp = conn.getresponse()
+        raw = resp.read().decode('utf-8')
+        conn.close()
+        return resp.status, json.loads(raw)
+
+    def wait_bg(task_id: str):
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            st, data = req('GET', f'/api/background-tasks/{task_id}')
+            assert st == 200
+            if data['status'] in ('done', 'failed'):
+                return data
+            time.sleep(0.05)
+        raise AssertionError(f'background task {task_id} timed out')
+
+    try:
+        st_imp, imp = req('POST', '/api/reverse-hub/import', {'title': '后台不中断验证', 'filename': 'bg.txt', 'text': _sample_novel('陈安')})
+        assert st_imp == 201
+        bid = imp['book']['id']
+
+        # 1. Single-book reverse runs asynchronously (HTTP 202 immediate return!)
+        st_r, r_init = req('POST', '/api/reverse-hub/run-book', {'book_id': bid, 'use_llm': False, 'background': True})
+        assert st_r == 202 and r_init['async'] is True
+        r_done = wait_bg(r_init['task']['id'])
+        assert r_done['status'] == 'done', r_done
+        assert r_done['result']['excerpts_tested'] >= 1
+
+        # 2. Knowledge extraction runs asynchronously (HTTP 202 immediate return!)
+        st_e, e_init = req('POST', f'/api/staging/{bid}/extract-knowledge', {'use_llm': False, 'background': True})
+        assert st_e == 202 and e_init['async'] is True
+        e_done = wait_bg(e_init['task']['id'])
+        assert e_done['status'] == 'done', e_done
+
+        # 3. Reverse optimize runs asynchronously (HTTP 202 immediate return!)
+        st_o, o_init = req('POST', '/api/reverse-hub/optimize', {'require_cross_book': True, 'background': True})
+        assert st_o == 202 and o_init['async'] is True
+        o_done = wait_bg(o_init['task']['id'])
+        assert o_done['status'] == 'done', o_done
+
+        # 4. Global background tasks overview returns clean summary without errors
+        st_ov, ov = req('GET', '/api/background-tasks')
+        assert st_ov == 200
+        assert len(ov['recent_tasks']) >= 3
+        assert all(t['status'] == 'done' for t in ov['recent_tasks'][:3])
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
