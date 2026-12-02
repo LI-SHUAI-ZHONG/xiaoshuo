@@ -70,6 +70,8 @@ export async function render(ctx){
   let queue=[];
   let warehouse={buckets:[],total_clusters:0,verified_total:0,applied_total:0,blocked_total:0};
   let autoState={reverse:{running:false}};
+  let bgRevRunning=false;
+  let bgOptRunning=false;
   let selectedBookId='';
   let deepReverse=false;        // 不勾=0-Token 极速反推；勾=AI深度复刻盲评
   let requireCrossBook=true;    // 默认勾选：仅限跨书共性(≥2书)防个案过拟合污染
@@ -110,6 +112,11 @@ export async function render(ctx){
               <span class="decomp-big-title">一键反推</span>
               <span class="decomp-big-sub" id="revRunSub">0-Token 管线与门禁压测</span>
             </button>
+            <div class="row wrap" id="revCtrlBar" style="gap:6px;justify-content:center;margin-top:4px">
+              <button type="button" class="button" id="btnRevStart" style="padding:5px 12px;font-size:12px">▶ 开始反推</button>
+              <button type="button" class="secondary" id="btnRevPause" style="padding:5px 12px;font-size:12px" disabled>⏸ 暂停</button>
+              <button type="button" class="ghost" id="btnRevReset" style="padding:5px 10px;font-size:12px" hidden title="将当前书反推状态复位为待反推，方便重新运行">↺ 重置</button>
+            </div>
             <label class="decomp-option-toggle" title="不勾选=0-Token 极速压测；勾选=调用 AI 逆向蓝图 + 沙盒复刻盲评">
               <input type="checkbox" id="chkDeepReverse">
               <span>AI 深度复刻评判</span>
@@ -123,6 +130,9 @@ export async function render(ctx){
               <span class="decomp-big-title">智能寻优修复</span>
               <span class="decomp-big-sub" id="revOptSub">跨书聚类 + 沙盒零退化验证</span>
             </button>
+            <div class="row wrap" id="optCtrlBar" style="gap:6px;justify-content:center;margin-top:4px">
+              <button type="button" class="button" id="btnOptStart" style="padding:5px 12px;font-size:12px">▶ 开始寻优</button>
+            </div>
             <label class="decomp-option-toggle" title="默认勾选：同类问题需在同题材至少 2 本书反复出现才生成修复，防止单本孤例带偏正常写作">
               <input type="checkbox" id="chkCrossBook" checked>
               <span>仅限跨书共性（≥2书）</span>
@@ -226,14 +236,35 @@ export async function render(ctx){
     $('#revIssuesBadge').classList.toggle('running',(warehouse.verified_total||0)>0);
 
     btnAutoRail.classList.toggle('danger-stop',isAutoRunning);
-    btnAutoRail.innerHTML=isAutoRunning?`${icon('pause')} <span>停止自动</span>`:`${icon('play')} <span>自动反推</span>`;
+    btnAutoRail.innerHTML=isAutoRunning?`${icon('pause')} <span>暂停自动</span>`:`${icon('play')} <span>开始自动反推</span>`;
+
+    const runningItem=queue.find(q=>q.status==='running')||null;
+    const target=runningItem||resolveTargetBook();
+    const isAnyRevRunning=Boolean(isAutoRunning||bgRevRunning||runningItem);
+    const btnRS=$('#btnRevStart',ctx.content);
+    const btnRP=$('#btnRevPause',ctx.content);
+    const btnRR=$('#btnRevReset',ctx.content);
+    if(btnRS&&btnRP&&btnRR){
+      btnRS.disabled=!target||isAnyRevRunning;
+      btnRS.textContent=isAnyRevRunning?'反推中…':(target?.status==='failed'?'▶ 继续反推':'▶ 开始反推');
+      btnRP.disabled=!isAnyRevRunning;
+      btnRR.hidden=!(target&&['running','failed','done'].includes(target.status));
+    }
+    const btnOS=$('#btnOptStart',ctx.content);
+    if(btnOS){
+      btnOS.disabled=bgOptRunning;
+      btnOS.textContent=bgOptRunning?'寻优中…':'▶ 开始寻优';
+    }
 
     const pill=$('#revTargetPill');
     if(isAutoRunning){
       pill.innerHTML=`<span class="tag blue">自动顺序反推中</span><strong>${esc(revAuto.current_book_title||'队列运行中')}</strong><span>已完成 ${revAuto.processed||0}/${revAuto.total||'?'} 本（成功 ${revAuto.succeeded||0}）</span>`;
       return;
     }
-    const target=resolveTargetBook();
+    if(runningItem||bgRevRunning){
+      pill.innerHTML=`<span class="tag blue">后台反推中</span><strong>${esc(runningItem?.title||target?.title||'压测中')}</strong><span>切换其他板块不会中断 · 可点「暂停」停止</span>`;
+      return;
+    }
     if(!target){
       pill.innerHTML=`<span>待反推仓库暂无小说 · 请点击右上角导入，或从 <a class="text-link" href="#/radar">扫榜雷达</a> 批量送入待反推仓库</span>`;
       return;
@@ -457,6 +488,21 @@ export async function render(ctx){
     await refresh();
   }
 
+  async function pauseReverseTarget(){
+    const runningItem=queue.find(q=>q.status==='running')||resolveTargetBook();
+    await api.post('/reverse-hub/control',{book_id:runningItem?.book_id||'',action:'pause'});
+    toast('已发送暂停反推指令（本段结束后安全停住，随时可再点开始）');
+    await refresh();
+  }
+
+  async function resetReverseTarget(){
+    const target=queue.find(q=>q.status==='running')||resolveTargetBook();
+    if(!target){toast('请先在待反推仓库选中一本书',true);return;}
+    await api.post('/reverse-hub/control',{book_id:target.book_id,action:'reset'});
+    toast(`已将《${target.title}》复位为待反推状态，现在可以重新开始`);
+    await refresh();
+  }
+
   $('#chkDeepReverse',ctx.content).onchange=e=>{deepReverse=e.target.checked;updateModeLabels();};
   $('#chkCrossBook',ctx.content).onchange=e=>{requireCrossBook=e.target.checked;updateModeLabels();};
   btnPending.onclick=()=>openPopover('pending');
@@ -464,7 +510,11 @@ export async function render(ctx){
   btnAutoRail.onclick=e=>busy(e.currentTarget,()=>toggleAutoReverse());
   $('#btnQuickVerifyRail',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
   $('#btnOneClickReverse',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickReverse());
+  $('#btnRevStart',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOneClickReverse());
+  $('#btnRevPause',ctx.content).onclick=e=>busy(e.currentTarget,()=>pauseReverseTarget());
+  $('#btnRevReset',ctx.content).onclick=e=>busy(e.currentTarget,()=>resetReverseTarget());
   $('#btnOneClickOptimize',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+  $('#btnOptStart',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
   $('#cleanupReverseStorageBtn',ctx.content).onclick=()=>openStorageCleanupModal(refresh);
   $('#importReverseBooks',ctx.content).onclick=()=>openImportReverse(refresh);
   updateModeLabels();
@@ -476,10 +526,12 @@ export async function render(ctx){
     queue=data.queue||[];
     warehouse=data.warehouse||warehouse;
     autoState=data.auto||{reverse:{running:false}};
+    bgRevRunning=Boolean(data.bg_reverse_running);
+    bgOptRunning=Boolean(data.bg_optimize_running);
     renderSummary();
     if(openPanel==='pending')renderPendingPopover();
     if(openPanel==='issues')renderIssuesPopover();
-    if(autoState.reverse?.running||queue.some(q=>q.status==='running')){
+    if(autoState.reverse?.running||bgRevRunning||bgOptRunning||queue.some(q=>q.status==='running')){
       timer=setTimeout(poll,2500);
     }
   }

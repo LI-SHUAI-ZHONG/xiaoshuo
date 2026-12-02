@@ -171,6 +171,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         self.ledger_path = ledger_path
         self._tasks: dict[str, threading.Thread] = {}
         self._task_lock = threading.RLock()
+        self._reverse_stop_events: dict[str, threading.Event] = {}
         self._auto_pipeline = _AutoPipelineManager()
         from nw.studio.bg_tasks import BackgroundTaskManager
         self.bg_tasks = BackgroundTaskManager()
@@ -195,6 +196,11 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             conn.executescript(CHARACTER_ATLAS_SCHEMA)
             _ensure_builtin_atlas_and_attitudes(conn)
             _ensure_auto_pipeline_tables(conn)
+            # Recover any reverse_queue_items left stuck in 'running' from an interrupted prior process
+            conn.execute(
+                "UPDATE reverse_queue_items SET status='queued', last_error='上次进程中断，已自动复位可继续反推', updated_at=? WHERE status='running'",
+                (timestamp(),),
+            )
         migrate_legacy(self)
         recover_corpus_jobs(self)
         from nw.studio.staging_model import recover_decompositions
@@ -1394,10 +1400,15 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             queue = _list_reverse_queue(conn)
             warehouse = _list_reverse_issue_warehouse(conn)
             local_dir = _get_kv_setting(conn, 'radar_local_txt_dir', '')
+        bg_tasks_now = self.bg_tasks.snapshot(limit=20)['tasks']
+        bg_rev_running = any(t['status'] == 'running' and t['kind'] == 'reverse_book' for t in bg_tasks_now)
+        bg_opt_running = any(t['status'] == 'running' and t['kind'] == 'reverse_optimize' for t in bg_tasks_now)
         return {
             'queue': queue,
             'warehouse': warehouse,
             'auto': self._auto_pipeline.snapshot(),
+            'bg_reverse_running': bg_rev_running,
+            'bg_optimize_running': bg_opt_running,
             'local_txt_dir': local_dir,
         }
 
@@ -1461,11 +1472,30 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 (now, book_id),
             )
 
+        stop_ev = threading.Event()
+        with self._task_lock:
+            self._reverse_stop_events[book_id] = stop_ev
+
         report_ids: list[str] = []
         gaps_total = 0
         clusters_touched: list[dict] = []
         try:
             for ex in excerpts:
+                if stop_ev.is_set():
+                    with self.connect() as conn:
+                        conn.execute(
+                            "UPDATE reverse_queue_items SET status='queued', report_ids_json=?, gaps_found=?, last_error='已手动暂停，随时可继续反推', updated_at=? WHERE book_id=?",
+                            (encode(report_ids), gaps_total, timestamp(), book_id),
+                        )
+                    return {
+                        'book_id': book_id,
+                        'book_title': row['title'],
+                        'excerpts_tested': len(report_ids),
+                        'report_ids': report_ids,
+                        'gaps_found': gaps_total,
+                        'clusters_touched': len(clusters_touched),
+                        'paused': True,
+                    }
                 res = self.corpus_run_reverse_probe(
                     {
                         'excerpt_text': ex['text'],
@@ -1508,6 +1538,38 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     (str(exc)[:600], timestamp(), book_id),
                 )
             raise
+        finally:
+            with self._task_lock:
+                if self._reverse_stop_events.get(book_id) is stop_ev:
+                    self._reverse_stop_events.pop(book_id, None)
+
+    def control_reverse_book(self, book_id: str, action: str) -> dict:
+        """Pause or reset a book in the reverse queue so it can never stay stuck."""
+        act = str(action or '').strip().lower()
+        if act not in ('pause', 'reset'):
+            raise ValueError('仅支持 pause 或 reset 操作')
+        with self._task_lock:
+            ev = self._reverse_stop_events.get(book_id)
+            if ev is not None:
+                ev.set()
+            elif not book_id:
+                for sev in self._reverse_stop_events.values():
+                    sev.set()
+        if act == 'pause':
+            self._auto_pipeline.stop('reverse')
+        if book_id:
+            with self.connect() as conn:
+                if act == 'reset':
+                    conn.execute(
+                        "UPDATE reverse_queue_items SET status='queued', last_error='', report_ids_json='[]', gaps_found=0, updated_at=? WHERE book_id=?",
+                        (timestamp(), book_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE reverse_queue_items SET status='queued', last_error='已手动暂停，随时可继续反推', updated_at=? WHERE book_id=? AND status='running'",
+                        (timestamp(), book_id),
+                    )
+        return self.reverse_hub_state()
 
     def optimize_reverse_warehouse(self, *, require_cross_book: bool = True, cluster_id: str | None = None) -> dict:
         with self.connect() as conn:
@@ -1547,6 +1609,10 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         return {'auto': self._auto_pipeline.start_auto_reverse(self, use_llm=use_llm, provider=provider, model=model, params=params)}
 
     def stop_auto_pipeline(self, name: str) -> dict:
+        if name == 'reverse':
+            with self._task_lock:
+                for ev in self._reverse_stop_events.values():
+                    ev.set()
         return {'auto': self._auto_pipeline.stop(name)}
 
     def background_tasks_overview(self, production_app: object | None = None) -> dict:

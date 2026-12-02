@@ -295,3 +295,34 @@ def test_studio_cli_uses_shared_default_and_keeps_explicit_override(tmp_path: Pa
     override = tmp_path / 'explicit.toml'
     assert main(['--config', str(override), 'studio', '--port', '0']) == 0
     assert selected == [shared, override]
+
+
+def test_library_imports_txt_cache_excluded_from_snapshot_and_preserved_on_restore(tmp_path: Path) -> None:
+    remote, root, writer = make_environment(tmp_path)
+    imports_dir = writer.workspace / 'library' / 'imports'
+    imports_dir.mkdir(parents=True, exist_ok=True)
+    cached_txt = imports_dir / 'big_reference_novel.txt'
+    cached_txt.write_text('第一章 原书超大缓存正文，不应打入 GitHub 快照\n' * 100, encoding='utf-8')
+    assert 'library/imports/big_reference_novel.txt' not in data.runtime_sources(writer.workspace)
+    assert 'library/library.db' in data.runtime_sources(writer.workspace)
+    assert writer.sync_once()['state'] == 'synced'
+    manifest = data.load_manifest(writer.folder)
+    names = {entry['path'] for entry in manifest['entries']}
+    assert 'library/library.db' in names
+    assert not any(name.startswith('library/imports/') for name in names)
+
+    project, reader = clone_client(remote, tmp_path / 'reader')
+    reader_imports = project / 'workspace' / 'library' / 'imports'
+    reader_imports.mkdir(parents=True, exist_ok=True)
+    local_only = reader_imports / 'local_only.txt'
+    local_only.write_text('本地拆解缓存文件', encoding='utf-8')
+
+    with closing(sqlite3.connect(writer.workspace / 'library/library.db')) as db:
+        db.execute('INSERT INTO evidence VALUES (?)', ('[FAKE] synced craft & reverse data',))
+        db.commit()
+    assert writer.sync_once()['state'] == 'synced'
+    assert reader.sync_once()['state'] == 'synced'
+    assert local_only.is_file(), 'Restore must not delete local library/imports TXT cache'
+    with closing(sqlite3.connect(project / 'workspace/library/library.db')) as db:
+        rows = [row[0] for row in db.execute('SELECT text FROM evidence')]
+    assert '[FAKE] synced craft & reverse data' in rows

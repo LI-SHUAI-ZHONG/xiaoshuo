@@ -500,6 +500,8 @@ class ProductionRoutes:
             data, status = lib.import_book_for_reverse(body), 201
         elif segs == ['reverse-hub', 'enqueue']:
             data = lib.enqueue_book_for_reverse(str(body.get('book_id') or ''), source_note=str(body.get('source_note') or ''))
+        elif segs == ['reverse-hub', 'control']:
+            data = lib.control_reverse_book(str(body.get('book_id') or ''), str(body.get('action') or 'pause'))
         elif segs == ['reverse-hub', 'run-book']:
             def _do_rev_book(_bid=str(body.get('book_id') or ''), _use_llm=bool(body.get('use_llm', False))):
                 if _use_llm:

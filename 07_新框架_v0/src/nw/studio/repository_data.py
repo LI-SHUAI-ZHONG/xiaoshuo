@@ -51,7 +51,8 @@ def runtime_sources(workspace: Path, projects_root: Path | None = None) -> dict[
         plain_path(folder)
         for path in sorted(folder.rglob('*')):
             relative = path.relative_to(folder.parent)
-            if (any(part in ('locks', '__pycache__', '.secrets', 'secrets', '_sync_backups') for part in relative.parts)
+            if (relative.parts[:2] == ('library', 'imports')
+                    or any(part in ('locks', '__pycache__', '.secrets', 'secrets', '_sync_backups') for part in relative.parts)
                     or path.name.endswith(('-wal', '-shm', '-journal', '.lock', '.tmp', '.log'))
                     or path.name in ('config.toml', '.env') or path.name.startswith('.env.')):
                 continue

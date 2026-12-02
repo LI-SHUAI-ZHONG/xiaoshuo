@@ -500,6 +500,14 @@ def test_background_tasks_non_blocking_across_reverse_extract_and_global_overvie
         assert st_ov == 200
         assert len(ov['recent_tasks']) >= 3
         assert all(t['status'] == 'done' for t in ov['recent_tasks'][:3])
+
+        # 5. Reverse-hub control (pause & reset) cleanly resets book to 'queued'
+        st_rst, hub_after = req('POST', '/api/reverse-hub/control', {'book_id': bid, 'action': 'reset'})
+        assert st_rst == 200
+        q_item = next(q for q in hub_after['queue'] if q['book_id'] == bid)
+        assert q_item['status'] == 'queued' and q_item['gaps_found'] == 0
+        st_p, _ = req('POST', '/api/reverse-hub/control', {'book_id': bid, 'action': 'pause'})
+        assert st_p == 200
     finally:
         server.shutdown()
         server.server_close()
