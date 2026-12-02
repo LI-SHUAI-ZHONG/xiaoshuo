@@ -439,10 +439,11 @@ def harvest_verified_excerpts_from_book(
     chapters: list[dict[str, Any]] | None,
     type_tags: list[str] | tuple[str, ...],
     known_names: list[str] | tuple[str, ...] | None = None,
-    max_excerpts: int = 3,
+    max_excerpts: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Zero-token harvester: extracts 1–3 verbatim slices from Ch1–3, anonymizes names,
-    gates them through 3-check zero-alert verification, and saves clean slices to `library.db`!
+    """Zero-token harvester: extracts verbatim slices across opening + mid + late chapters for long novels
+    (scales dynamically from 3 up to 12 excerpts), anonymizes names, gates through 3-check verification,
+    and saves clean slices to `library.db`!
     """
     units = [
         {'id': f'U{i:04d}', 'level': 'chapter', 'title': str(c.get('title') or f'第{i}章'),
@@ -451,18 +452,39 @@ def harvest_verified_excerpts_from_book(
     ] or [{'id': 'U0001', 'level': 'chapter', 'title': '全文', 'start': 0, 'end': len(raw_text), 'boundary_basis': 'source_file'}]
 
     story_units, _ = classify_story_units(units, raw_text)
-    names = list(known_names) if known_names else _guess_top_character_names(raw_text)
+    total_u = len(story_units)
+    cap = int(max_excerpts) if max_excerpts is not None else min(12, max(3, 3 + total_u // 120))
+    names = list(known_names) if known_names else _guess_top_character_names(raw_text, limit=10)
 
-    plans = [
+    plans: list[tuple[int, bool, str, str]] = [
         (0, False, 'opening_hook', '学习开篇入局节奏、竖屏断行与前段信息推进方式'),
-        (min(1, len(story_units) - 1), False, 'confrontation', '学习现场对白推拉、人物利害交锋与情绪节奏'),
-        (min(2, len(story_units) - 1), True, 'emotional_shock', '学习章末转折力度与断章钩子收束节奏'),
+        (min(1, total_u - 1), False, 'confrontation', '学习现场对白推拉、人物利害交锋与情绪节奏'),
+        (min(2, total_u - 1), True, 'emotional_shock', '学习章末转折力度与断章钩子收束节奏'),
     ]
+    if total_u >= 12 and cap > 3:
+        extra_slots = [
+            (0.12, False, 'dialogue_daily', '学习前期日常轻戏与群像立人节奏'),
+            (0.25, False, 'action_reveal', '学习前中期能力亮相、规则兑现与动作镜头'),
+            (0.40, True, 'confrontation', '学习中前期副本博弈与高压对峙推拉'),
+            (0.55, False, 'emotional_shock', '学习中期大转折、预期反转与情绪爆发'),
+            (0.70, False, 'dialogue_daily', '学习中后期大战余波缓冲、资源整理与伏笔衔接'),
+            (0.82, True, 'action_reveal', '学习后期换地图/高阶战场爆发与压迫感'),
+            (0.92, False, 'confrontation', '学习终盘高阶人物博弈与底牌亮出'),
+            (0.97, True, 'emotional_shock', '学习收官高潮与长线情绪余韵'),
+            (0.18, True, 'opening_hook', '学习新卷/新副本入局切入手法'),
+        ]
+        used_idx = {p[0] for p in plans}
+        for frac, tail_flag, sf, learn in extra_slots:
+            uidx = min(total_u - 1, max(3, int(round(frac * (total_u - 1)))))
+            if uidx not in used_idx:
+                used_idx.add(uidx)
+                plans.append((uidx, tail_flag, sf, learn))
+
     saved: list[dict[str, Any]] = []
     used_hashes: set[str] = set()
 
     for unit_idx, prefer_tail, sf, learn in plans:
-        if len(saved) >= max_excerpts or unit_idx >= len(story_units):
+        if len(saved) >= cap or unit_idx >= total_u:
             break
         u = story_units[unit_idx]
         ch_text = raw_text[u['start']:u['end']]

@@ -142,9 +142,9 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
                           if item['source'] == 'project_card_reference'), {})
         rev_genres = reference_genre_ids(reference) or list(frozen.get('genre_ids') or ())
         rev_mats.extend(step_method_references(calls.journal.store.directory.parent, 'review_and_update',
-                                               rev_genres, limit=2))
+                                               rev_genres, limit=3))
         rev_mats.extend(step_deconstruct_references(calls.journal.store.directory.parent, 'review_and_update',
-                                                    rev_genres, limit=1))
+                                                    rev_genres, limit=4))
         if rev_mats:
             lines = ['\n【本步审稿参考资料（按需参考，无需交回执）】']
             for item in rev_mats:

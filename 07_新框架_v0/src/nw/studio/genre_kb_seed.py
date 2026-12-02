@@ -1346,6 +1346,87 @@ GENRE_TECHNIQUE_SEEDS: tuple[dict[str, Any], ...] = (
 )
 
 
+UNIVERSAL_MACRO_CRAFT_SEEDS: tuple[dict[str, Any], ...] = (
+    {
+        'id': 'seed-macro-arc-dungeon',
+        'title': '单元副本四步闭环与声望善后法',
+        'genre_tags': [],
+        'target_steps': ['book_outline', 'volume_outline', 'chapter_card'],
+        'craft_dimension': 'arc_dungeon',
+        'scene_slot': 'dungeon_arc',
+        'usage_mode': 'write_technique',
+        'pattern_text': '任何秘境/大比/拍卖/案件等单元副本按四拍推进：1.入局亮出硬规则与高淘汰压迫；2.破局展开多方博弈与信息差绕行；3.高潮凭筹码/智谋夺取核心收益；4.出局善后通过旁人震惊重评兑现声望并自然牵出下一卷新隐患。',
+        'boundary_text': '严禁把副本写成无规则平推流水账或收尾后与主线割裂。',
+    },
+    {
+        'id': 'seed-macro-map-switch',
+        'title': '换地图战力软重置与核心资产继承法',
+        'genre_tags': [],
+        'target_steps': ['book_outline', 'volume_outline'],
+        'craft_dimension': 'map_switch_macro',
+        'scene_slot': 'map_switch',
+        'usage_mode': 'write_technique',
+        'pattern_text': '旧地图收官先让主角完成阶段登顶或降维打击，切入新大地图后瞬间将其压回新阶层底层重启危机，但必须完整保留主角的核心金手指、标志性底牌或看家本领，避免读者产生努力清零的剥夺感，并以旧人际切割带出时间沧桑感。',
+        'boundary_text': '切忌换地图后彻底废掉前文核心能力，或无铺垫机械重复旧地图套路。',
+    },
+    {
+        'id': 'seed-macro-progression-economy',
+        'title': '升级境界鸿沟与资源稀缺闭环法',
+        'genre_tags': [],
+        'target_steps': ['book_outline', 'story_cards', 'volume_outline'],
+        'craft_dimension': 'progression_economy',
+        'scene_slot': 'progression',
+        'usage_mode': 'write_technique',
+        'pattern_text': '把成长阶梯做成可见特权鸿沟（高阶拥有低阶无法逾越的权限/手段），每次进阶严格走「资源稀缺缺口→冒险获取→消耗试错→突破瓶颈→兑现新特权」闭环，严控中后期战力膨胀。',
+        'boundary_text': '禁止无代价凭空突破或前后战力尺度自相矛盾。',
+    },
+    {
+        'id': 'seed-macro-expectation-emotion',
+        'title': '风险前置与波浪情绪曲线预期管理法',
+        'genre_tags': [],
+        'target_steps': ['volume_outline', 'chapter_card', 'draft_chapter'],
+        'craft_dimension': 'expectation_emotion',
+        'scene_slot': 'expectation',
+        'usage_mode': 'write_technique',
+        'pattern_text': '出手前先用倒计时、代价账本或退路盘算把风险明码标价拉满压抑期，再经隐忍布局与底牌反杀释放爽感，最后借旁人/权威失态重评收汁，并用半章盘点收获或轻戏余韵缓冲冷却。',
+        'boundary_text': '反杀过程须兑现主角一贯人设承诺，不可临时降智或凭空开挂。',
+    },
+    {
+        'id': 'seed-macro-faction-foreshadow',
+        'title': '计划意外因果链与势力掣肘伏笔网',
+        'genre_tags': [],
+        'target_steps': ['book_outline', 'story_cards', 'volume_outline', 'chapter_card'],
+        'craft_dimension': 'faction_foreshadow',
+        'scene_slot': 'faction_web',
+        'usage_mode': 'write_technique',
+        'pattern_text': '用「制定计划→外部意外阻挠→借底牌反制并触发更深势力牵连」构成滚雪球因果链，让多方势力互相掣肘而非机械排班“打完小的来老的”；前期小道具或旧人先在当场发挥实效，再跨卷草蛇灰线回收。',
+        'boundary_text': '埋下的长线伏笔须登记明确兑现条件，禁止只挖不填。',
+    },
+    {
+        'id': 'seed-macro-living-cast',
+        'title': '高智商反派利益推演与生态配角法',
+        'genre_tags': [],
+        'target_steps': ['story_cards', 'chapter_card', 'review_and_update'],
+        'craft_dimension': 'living_cast',
+        'scene_slot': 'cast_craft',
+        'usage_mode': 'write_technique',
+        'pattern_text': '重要对手必须拥有独立利益诉求与合理反制逻辑，绝不为衬托主角而降智自爆；配角各有清晰执念、强辨识反差标签与独立人生轨迹，即使阶段性退场也保留真实过客感与再逢可能。',
+        'boundary_text': '拒绝用完即弃的工具人台词机或无动机纯恶意反派。',
+    },
+    {
+        'id': 'seed-open-discovery-craft',
+        'title': '大战后轻戏缓冲与交易心理博弈法',
+        'genre_tags': [],
+        'target_steps': ['volume_outline', 'chapter_card', 'draft_chapter'],
+        'craft_dimension': 'open_discovery',
+        'scene_slot': 'open_craft',
+        'usage_mode': 'write_technique',
+        'pattern_text': '高强度冲突落幕后，用逛坊市/清点战利品/交易议价等轻节奏戏码做呼吸调节；在交易或试探场中通过藏拙报价、假意放弃与微表情观察制造非战斗型高张力博弈，并顺手引出下一段线索。',
+        'boundary_text': '轻戏缓冲必须附带至少一项新信息、资源落袋或隐患埋设，不可写成无推进水字。',
+    },
+)
+
+
 def ensure_35_main_genres_seed(conn: sqlite3.Connection) -> dict[str, int]:
     """Idempotently seed all 35 main genres into `type_kb`, `type_concept_knowledge`,
     `character_atlas_entries`, `attitude_expression_cards`, `expression_craft_cards`,
@@ -1543,8 +1624,8 @@ def ensure_35_main_genres_seed(conn: sqlite3.Connection) -> dict[str, int]:
             )
             stats['expressions_seeded'] += 1
 
-    # 5) Seed 6-step x 8-dimension + 35-genre-dedicated 4D Micro-Craft Technique Cards (35/35 complete!)
-    for tk in (*GENRE_TECHNIQUE_SEEDS, *ALL_35_GENRE_TECHNIQUE_PACKS):
+    # 5) Seed 6-step x 15-dimension (8 micro + 6 macro + 1 open discovery) + 35-genre-dedicated Technique Cards!
+    for tk in (*GENRE_TECHNIQUE_SEEDS, *ALL_35_GENRE_TECHNIQUE_PACKS, *UNIVERSAL_MACRO_CRAFT_SEEDS):
         exists = conn.execute('SELECT 1 FROM craft_technique_cards WHERE id=?', (tk['id'],)).fetchone()
         if not exists:
             upsert_craft_technique_card(

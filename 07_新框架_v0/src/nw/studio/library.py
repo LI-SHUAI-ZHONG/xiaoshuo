@@ -1263,20 +1263,32 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                         'drift_guards': vb.get('drift_guards') or [],
                     })
 
-            # 3) 4D Micro-craft techniques sourced from this book
+            # 3) 4D Micro/Macro/Open-Discovery craft techniques sourced from this book (scaled for mega-novels)
             tech_items = []
             if 'craft_technique_cards' in tables:
                 for tr in conn.execute(
-                    'SELECT id, title, craft_dimension, scene_slot, pattern_text, boundary_text, example_quote FROM craft_technique_cards WHERE source_id LIKE ? ORDER BY updated_at DESC LIMIT 120',
+                    'SELECT id, title, craft_dimension, scene_slot, genre_tags_json, target_steps_json, pattern_text, boundary_text, example_quote FROM craft_technique_cards WHERE source_id LIKE ? ORDER BY updated_at DESC LIMIT 600',
                     (f'{book_id}:%',),
                 ).fetchall():
-                    tech_items.append(dict(tr))
+                    gtags = json.loads(tr['genre_tags_json'] or '[]')
+                    tech_items.append({
+                        'id': tr['id'],
+                        'title': tr['title'],
+                        'craft_dimension': tr['craft_dimension'],
+                        'scene_slot': tr['scene_slot'],
+                        'scope': 'universal' if not gtags else 'genre_specific',
+                        'genre_tags': gtags,
+                        'target_steps': json.loads(tr['target_steps_json'] or '[]'),
+                        'pattern_text': tr['pattern_text'],
+                        'boundary_text': tr['boundary_text'],
+                        'example_quote': tr['example_quote'],
+                    })
 
             # 4) Harvested expression craft contrasts sourced from this book
             expr_items = []
             if 'expression_craft_cards' in tables:
                 for er in conn.execute(
-                    'SELECT id, category, title, before_ai, after_craft, why_better, persona_tags_json FROM expression_craft_cards WHERE source_id LIKE ? ORDER BY updated_at DESC LIMIT 80',
+                    'SELECT id, category, title, before_ai, after_craft, why_better, persona_tags_json FROM expression_craft_cards WHERE source_id LIKE ? ORDER BY updated_at DESC LIMIT 200',
                     (f'{book_id}:%',),
                 ).fetchall():
                     expr_items.append({

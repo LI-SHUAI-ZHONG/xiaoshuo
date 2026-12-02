@@ -65,12 +65,16 @@ def format_project_card_prose(reference: dict[str, Any] | None, *, include_instr
                 for cln in cg.splitlines():
                     if cln.strip():
                         lines.append(f'    {cln.strip()}')
-            inc = [str(x).strip() for x in (g.get('includes') or ())[:4] if str(x).strip()]
-            exc = [str(x).strip() for x in (g.get('excludes') or ())[:4] if str(x).strip()]
+            inc = [str(x).strip() for x in (g.get('includes') or ())[:6] if str(x).strip()]
+            exc = [str(x).strip() for x in (g.get('excludes') or ())[:6] if str(x).strip()]
             if inc:
                 lines.append('    包含要点：' + '；'.join(x[:120] for x in inc))
             if exc:
                 lines.append('    排除红线：' + '；'.join(x[:120] for x in exc))
+            cb = g.get('corpus_binding') if isinstance(g.get('corpus_binding'), dict) else {}
+            ch = [str(x).strip() for x in (cb.get('craft_highlights') or ())[:5] if str(x).strip()]
+            if ch:
+                lines.append('    该类型实战拆解写法要点：' + '；'.join(x[:150] for x in ch))
 
     prefs = card.get('preferences') if isinstance(card.get('preferences'), list) else []
     if prefs:
@@ -223,21 +227,21 @@ def _render_reference_block(payload: dict[str, Any]) -> list[str]:
         lines.append(f'- 本步资料使用纪律：{ur[:320]}')
     for key, label in (
         ('step_materials', '本步写作方法资料'),
-        ('corpus_method_references', '同题材拆解参考方法'),
-        ('deconstruct_method_references', '拆解情绪/星月参考证据'),
+        ('corpus_method_references', '拆解参考方法（含同题材与跨题材通用）'),
+        ('deconstruct_method_references', '多维实战技法与副本/节奏参考'),
     ):
         items = payload.get(key)
         if not isinstance(items, list) or not items:
             continue
         lines.append(f'- {label}（按需取用，绝不覆盖上游已定稿事实）：')
-        for item in items[:5]:
+        for item in items[:8]:
             if isinstance(item, dict):
                 k = _nonempty(item.get('key') or item.get('title'))
                 ex = _nonempty(item.get('excerpt') or item.get('operation') or item.get('summary'))
                 if ex:
-                    lines.append(f'  · {("【" + k + "】") if k else ""}{ex[:260]}')
+                    lines.append(f'  · {("【" + k + "】") if k else ""}{ex[:320]}')
             elif _nonempty(item):
-                lines.append(f'  · {_nonempty(item)[:240]}')
+                lines.append(f'  · {_nonempty(item)[:260]}')
     return lines
 
 

@@ -361,8 +361,15 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     kb_refs = pre_draft_reference_pack(store.directory.parent, card['body'], test_mode=store.test_mode)
     from nw.production_methods.sources import step_deconstruct_references, step_method_references
     draft_genre_ids = reference_genre_ids(reference) if reference else []
-    methods = step_method_references(store.directory.parent, 'draft_chapter', draft_genre_ids, limit=2)
-    decon_mods = step_deconstruct_references(store.directory.parent, 'draft_chapter', draft_genre_ids, limit=1)
+    scene_query = ' '.join(
+        str(card['body'].get(k) or '')[:120]
+        for k in ('goal', 'conflict', 'turn', 'summary', 'chapter_synopsis', 'beat_role', 'scene_function', 'text')
+        if card['body'].get(k)
+    )
+    methods = step_method_references(store.directory.parent, 'draft_chapter', draft_genre_ids, limit=4)
+    decon_mods = step_deconstruct_references(
+        store.directory.parent, 'draft_chapter', draft_genre_ids, limit=5, query_text=scene_query,
+    )
     extra_corpus_refs = [*methods, *decon_mods]
     kb_refs = [*kb_refs[:3], *extra_corpus_refs] if extra_corpus_refs else kb_refs
     if 'chapter_word_budget' in card['body'] and 'word_budget' in card['body']:

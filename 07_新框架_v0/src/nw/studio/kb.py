@@ -33,11 +33,13 @@ def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dic
             knowledge['corpus_binding'] = {
                 'book_count': bound.get('book_count', 0),
                 'method_count': bound.get('method_count', 0),
+                'technique_count': bound.get('technique_count', 0),
                 'fingerprint_count': bound.get('fingerprint_count', 0),
                 'excerpt_count': bound.get('excerpt_count', 0),
                 'ready_steps': bound.get('ready_steps', 0),
-                'method_titles': [m['title'] for m in (bound.get('methods') or ())[:8]],
+                'method_titles': [m['title'] for m in (bound.get('methods') or ())[:10]],
                 'fingerprint_titles': [f['title'] for f in (bound.get('fingerprints') or ())[:6]],
+                'craft_highlights': list(bound.get('craft_highlights') or ())[:8],
             }
         knowledge['sha256'] = content_sha256(knowledge)
         rows.append(knowledge)
@@ -45,8 +47,8 @@ def freeze_type_knowledge(library: KnowledgeMixin, types: list[str]) -> list[dic
 
 
 _PROMPT_ARRAY_LIMITS = {
-    'includes': (6, 250), 'excludes': (6, 250), 'features': (6, 250),
-    'examples': (2, 180), 'counterexamples': (2, 180),
+    'includes': (10, 260), 'excludes': (10, 260), 'features': (10, 260),
+    'examples': (4, 200), 'counterexamples': (4, 200),
 }
 
 
@@ -250,6 +252,8 @@ class KnowledgeMixin:
                                             suggested_examples.append(ex)
 
             reader = MethodReader(self.workspace)
+            craft_highlights: list[str] = []
+            technique_count = 0
             if reader.db_path.is_file():
                 for mrow in reader.current_methods():
                     body = mrow['body']
@@ -262,6 +266,11 @@ class KnowledgeMixin:
                         'id': mrow['id'], 'version': mrow['version'], 'title': body['title'],
                         'tasks': list(body.get('tasks') or ()), 'stages': stages,
                     })
+                    ops_preview = ' '.join(op.get('instruction', '')[:120] for op in (body.get('operations') or ())[:1] if isinstance(op, dict)).strip()
+                    if ops_preview and len(craft_highlights) < 8:
+                        hl = f"「{body['title']}」：{ops_preview}"
+                        if hl not in craft_highlights:
+                            craft_highlights.append(hl)
                     for app_item in (body.get('applicability') or ())[:2]:
                         txt = str(app_item).strip()[:180]
                         if txt and txt not in suggested_includes:
@@ -273,11 +282,31 @@ class KnowledgeMixin:
                     m_ex = f"拆解方法「{body['title']}」"
                     if m_ex not in suggested_examples:
                         suggested_examples.append(m_ex)
+                # Also aggregate 4D craft_technique_cards bound to this type (diverse across dimensions!)
+                try:
+                    from nw.studio.corpus_audit import list_craft_technique_cards
+                    with self.connect() as conn_t:
+                        type_techs = list_craft_technique_cards(
+                            conn_t, genre_ids=[canonical_id], status='approved', limit=16,
+                            include_universal=False, diverse=True,
+                        )
+                    technique_count = len(type_techs)
+                    for tc in type_techs:
+                        ready_step_ids.update(s for s in (tc.get('target_steps') or ()) if s in ORDER)
+                        hl = f"[{tc.get('craft_dimension_name', '')}] {tc['title']}：{str(tc.get('pattern_text') or '')[:120]}"
+                        if len(craft_highlights) < 10 and hl not in craft_highlights:
+                            craft_highlights.append(hl)
+                        if len(suggested_features) < 16:
+                            feat = f"{tc['title']}：{str(tc.get('pattern_text') or '')[:140]}"
+                            if feat not in suggested_features:
+                                suggested_features.append(feat)
+                except Exception:
+                    pass
         except Exception:
             pass
 
         has_any = bool(
-            books or methods or fingerprints or excerpt_count or deconstruct_modules
+            books or methods or technique_count or fingerprints or excerpt_count or deconstruct_modules
             or suggested_includes or suggested_features or suggested_excludes
         )
         return {
@@ -285,21 +314,23 @@ class KnowledgeMixin:
             'has_bound_materials': has_any,
             'book_count': len(books),
             'method_count': len(methods),
+            'technique_count': technique_count,
             'fingerprint_count': len(fingerprints),
             'excerpt_count': excerpt_count,
             'module_count': len(deconstruct_modules),
             'ready_steps': len(ready_step_ids),
             'total_steps': len(ORDER),
-            'books': books[:8],
-            'methods': methods[:12],
+            'books': books[:10],
+            'methods': methods[:24],
             'fingerprints': fingerprints[:8],
-            'modules': deconstruct_modules[:8],
+            'modules': deconstruct_modules[:12],
+            'craft_highlights': craft_highlights[:10],
             'distilled': {
-                'includes': suggested_includes[:12],
-                'features': suggested_features[:12],
-                'excludes': suggested_excludes[:12],
-                'examples': suggested_examples[:12],
-                'counterexamples': suggested_counterexamples[:12],
+                'includes': suggested_includes[:16],
+                'features': suggested_features[:16],
+                'excludes': suggested_excludes[:16],
+                'examples': suggested_examples[:16],
+                'counterexamples': suggested_counterexamples[:16],
             },
         }
 
@@ -312,19 +343,27 @@ class KnowledgeMixin:
             dist = bound.get('distilled') or {}
             if not any(dist.get(k) for k in ('includes', 'features', 'excludes', 'examples', 'counterexamples')):
                 continue
-            current = self.get_type(tid)
-            merged_body: dict = {'version': current['version'], 'definition': current['definition']}
-            changed = False
-            for field in ('includes', 'excludes', 'features', 'examples', 'counterexamples'):
-                existing_list = list(current.get(field) or ())
-                additions = [item for item in (dist.get(field) or ()) if item and item not in existing_list]
-                combined = (existing_list + additions)[:100]
-                if combined != existing_list:
-                    changed = True
-                merged_body[field] = combined
-            if changed:
-                saved = self.save_type(tid, merged_body)
-                updated.append({'type_id': tid, 'name': saved['name'], 'version': saved['version']})
+            for _attempt in range(2):
+                current = self.get_type(tid)
+                merged_body: dict = {'version': current['version'], 'definition': current['definition']}
+                changed = False
+                for field in ('includes', 'excludes', 'features', 'examples', 'counterexamples'):
+                    existing_list = list(current.get(field) or ())
+                    additions = [item for item in (dist.get(field) or ()) if item and item not in existing_list]
+                    combined = (existing_list + additions)[:100]
+                    if combined != existing_list:
+                        changed = True
+                    merged_body[field] = combined
+                if not changed:
+                    break
+                try:
+                    saved = self.save_type(tid, merged_body)
+                    updated.append({'type_id': tid, 'name': saved['name'], 'version': saved['version']})
+                    break
+                except ValueError as exc:
+                    if '类型知识已更新' in str(exc) and _attempt == 0:
+                        continue
+                    raise
         return updated
 
     def save_type(self, ident: str, body: dict) -> dict:

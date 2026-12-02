@@ -138,8 +138,8 @@ def matching_methods(reader: MethodReader, types: list[str]) -> list[tuple[dict,
     return methods
 
 
-def step_method_references(workspace: Path, stage: str, types: list[str], *, limit: int = 3) -> list[dict]:
-    """Offer verified methods as reading material directly to the step that uses them."""
+def step_method_references(workspace: Path, stage: str, types: list[str], *, limit: int = 6) -> list[dict]:
+    """Offer verified methods (both genre-matched and cross-genre universal) directly to the step that uses them."""
     reader = MethodReader(workspace)
     if not reader.db_path.is_file():
         return []
@@ -147,6 +147,7 @@ def step_method_references(workspace: Path, stage: str, types: list[str], *, lim
     from nw.studio.method_catalog import FIELDS, method_scope_stages, output_artifacts
 
     result = []
+    seen_titles: set[str] = set()
     try:
         candidates = (
             [row for row, _match in matching_methods(reader, types)]
@@ -155,6 +156,9 @@ def step_method_references(workspace: Path, stage: str, types: list[str], *, lim
         )
         for row in candidates:
             body = row['body']
+            title_norm = str(body.get('title') or '').strip().lower()
+            if title_norm in seen_titles:
+                continue
             outputs = body['outputs']
             if any(out['stage'] not in ORDER or out['field'] not in FIELDS[out['stage']]
                    or out['artifact_kind'] not in output_artifacts(out['stage'], out['field']) for out in outputs):
@@ -163,18 +167,22 @@ def step_method_references(workspace: Path, stage: str, types: list[str], *, lim
                 continue
             if not any(stage in method_scope_stages(scope) for scope in body['scopes']):
                 continue
+            seen_titles.add(title_norm)
+            is_univ = not body.get('type_tags')
+            scope_tag = '[跨题材通用] ' if is_univ else ''
             operations = ' '.join(op['instruction'][:240] for op in body['operations'][:3])
             applies = '、'.join(item[:120] for item in body['applicability'][:2])
             boundary = '、'.join(item[:120] for item in body['non_applicability'][:2])
             checks = '；'.join(acc['check'][:120] for acc in (body.get('acceptance') or ())[:2] if acc.get('check'))
             quote = next((e['quote'][:160] for e in body['evidence'] if e.get('quote')), '')
-            excerpt = f'适用范围：{applies}。做法：{operations}。边界：{boundary}。'
+            excerpt = f'{scope_tag}适用范围：{applies}。做法：{operations}。边界：{boundary}。'
             if checks and stage in ('review_and_update', 'draft_chapter'):
                 excerpt += f' 验收要点：{checks}。'
             if quote:
                 excerpt += f' 原作示例（只看写法）：{quote}'
             result.append({'key': body['title'], 'profile': 'corpus_method', 'excerpt': excerpt,
-                           'source_file': '已核验的小说拆解方法', 'method_id': row['id'], 'version': row['version']})
+                           'source_file': '已核验的小说拆解方法', 'method_id': row['id'], 'version': row['version'],
+                           'scope': 'universal' if is_univ else 'genre_specific'})
             if len(result) >= limit:
                 break
     except (OSError, sqlite3.Error, ValueError):
@@ -182,134 +190,156 @@ def step_method_references(workspace: Path, stage: str, types: list[str], *, lim
     return result
 
 
-def step_deconstruct_references(workspace: Path, stage: str, types: list[str], *, limit: int = 2) -> list[dict]:
-    """Surface plot-free reusable emotion modules, rhythm loops, and Xingyue patterns from book_deconstruct_artifacts."""
-    if stage not in ('book_outline', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'):
+_STEP_PREFER_SLOTS: dict[str, tuple[str, ...]] = {
+    'book_outline': ('map_switch', 'progression', 'dungeon_arc', 'opening', 'faction_web'),
+    'story_cards': ('world_rule', 'progression', 'cast_craft', 'faction_web', 'confrontation'),
+    'volume_outline': ('dungeon_arc', 'map_switch', 'expectation', 'faction_web', 'climax', 'pacing'),
+    'chapter_card': ('hook', 'expectation', 'foreshadow', 'twist', 'dungeon_arc', 'transition'),
+    'draft_chapter': ('confrontation', 'dialogue', 'action_reveal', 'emotional_shock', 'payoff', 'voice', 'daily_light', 'open_craft'),
+    'review_and_update': ('pacing', 'transition', 'cast_craft', 'voice', 'expectation'),
+}
+
+
+def step_deconstruct_references(
+    workspace: Path,
+    stage: str,
+    types: list[str],
+    *,
+    limit: int = 6,
+    prefer_slots: list[str] | tuple[str, ...] | None = None,
+    query_text: str = '',
+) -> list[dict]:
+    """Surface plot-free reusable dungeon/emotion modules, Xingyue patterns, and diverse
+    dual-tier (genre-specific + cross-genre universal) craft technique cards across ALL 6 steps."""
+    if stage not in ('book_outline', 'story_cards', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'):
         return []
     reader = MethodReader(workspace)
     if not reader.db_path.is_file():
         return []
     out: list[dict] = []
+    # Reserve room for diverse 4D technique cards so emotion/Xingyue modules never crowd them out!
+    module_cap = min(2, max(1, limit // 3)) if limit >= 3 else limit
     try:
         with reader.connect() as conn:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if not {'book_deconstruct_artifacts', 'staging_books'} <= tables:
-                return []
-            rows = conn.execute(
-                '''SELECT a.book_id, a.rhythm_registry_json, a.emotion_modules_json,
-                          b.confirmed_types_json, b.status
-                   FROM book_deconstruct_artifacts a
-                   JOIN staging_books b ON b.id = a.book_id
-                   WHERE b.status != 'rejected'
-                   ORDER BY a.updated_at DESC LIMIT 8'''
-            ).fetchall()
-            for row in rows:
-                book_types = json.loads(row['confirmed_types_json'] or '[]')
-                if types and book_types and not type_match(types, book_types):
-                    continue
-                rhythm = json.loads(row['rhythm_registry_json'] or '{}')
-                modules = json.loads(row['emotion_modules_json'] or '[]')
-                xy = rhythm.get('xingyue_evidence') if isinstance(rhythm.get('xingyue_evidence'), dict) else {}
+            if {'book_deconstruct_artifacts', 'staging_books'} <= tables and stage != 'story_cards':
+                rows = conn.execute(
+                    '''SELECT a.book_id, a.rhythm_registry_json, a.emotion_modules_json,
+                              b.confirmed_types_json, b.status
+                       FROM book_deconstruct_artifacts a
+                       JOIN staging_books b ON b.id = a.book_id
+                       WHERE b.status != 'rejected'
+                       ORDER BY a.updated_at DESC LIMIT 12'''
+                ).fetchall()
+                for row in rows:
+                    if len(out) >= module_cap:
+                        break
+                    book_types = json.loads(row['confirmed_types_json'] or '[]')
+                    if types and book_types and not type_match(types, book_types):
+                        continue
+                    rhythm = json.loads(row['rhythm_registry_json'] or '{}')
+                    modules = json.loads(row['emotion_modules_json'] or '[]')
+                    xy = rhythm.get('xingyue_evidence') if isinstance(rhythm.get('xingyue_evidence'), dict) else {}
 
-                if stage in ('book_outline', 'volume_outline'):
-                    for em in modules[:2]:
-                        if not isinstance(em, dict) or not em.get('name'):
-                            continue
-                        chain = str(em.get('emotion_chain') or '').strip()
-                        unit = str(em.get('dramatic_unit') or '').strip()
-                        want = str(em.get('reader_want') or '').strip()
-                        fail = str(em.get('failure_conditions') or '').strip()
-                        excerpt = f'读者期待：{want}。情绪链：{chain}。戏剧单元：{unit}。'
-                        if fail:
-                            excerpt += f' 失效边界：{fail}。'
-                        out.append({'key': f"拆书情绪模块·{em['name']}", 'profile': 'deconstruct_module',
-                                    'excerpt': excerpt[:420], 'source_file': '拆解情绪与节奏库'})
-                        if len(out) >= limit:
-                            return out
-                    if stage == 'volume_outline' and xy.get('situation_shifts'):
-                        shifts = [
-                            f"局面({s.get('before', '')[:24]})→选择({s.get('trigger_choice', '')[:24]})→后果({s.get('after', '')[:24]})→下步({s.get('next_question', '')[:24]})"
-                            for s in xy['situation_shifts'][:2] if isinstance(s, dict)
-                        ]
-                        if shifts:
-                            out.append({'key': '拆书局面位移与后果链参考', 'profile': 'deconstruct_module',
-                                        'excerpt': '脱剧情借鉴段间因果递进：' + '；'.join(shifts),
-                                        'source_file': '拆解情绪与节奏库'})
-                            if len(out) >= limit:
-                                return out
-                elif stage == 'chapter_card':
-                    if xy.get('info_flows'):
-                        flows = [
-                            f"知情差({f.get('asymmetry', '')[:30]})→合法传递({f.get('transfer_event', '')[:35]})→改变决定({f.get('decision_change', '')[:30]})"
-                            for f in xy['info_flows'][:2] if isinstance(f, dict)
-                        ]
-                        if flows:
-                            out.append({'key': '拆书信息穿过角色路径参考', 'profile': 'deconstruct_module',
-                                        'excerpt': '借鉴信息传递结构（不搬原剧情）：' + '；'.join(flows),
-                                        'source_file': '拆解情绪与节奏库'})
-                            if len(out) >= limit:
-                                return out
-                    if xy.get('foreshadow_clues'):
-                        clues = [
-                            f"当下功能({c.get('now_function', '')[:28]})→兑现条件({c.get('payoff_condition', '')[:32]})"
-                            for c in xy['foreshadow_clues'][:2] if isinstance(c, dict)
-                        ]
-                        if clues:
-                            out.append({'key': '拆书伏笔载体与兑现条件参考', 'profile': 'deconstruct_module',
-                                        'excerpt': '让伏笔先在当场有作用再留未来兑现条件：' + '；'.join(clues),
-                                        'source_file': '拆解情绪与节奏库'})
-                            if len(out) >= limit:
-                                return out
-                elif stage == 'draft_chapter':
-                    for em in modules[:2]:
-                        if not isinstance(em, dict) or not em.get('name'):
-                            continue
-                        chain = str(em.get('emotion_chain') or '').strip()
-                        unit = str(em.get('dramatic_unit') or '').strip()
-                        want = str(em.get('reader_want') or '').strip()
-                        fail = str(em.get('failure_conditions') or '').strip()
-                        excerpt = f'读者情绪期待：{want}。情绪拉扯链：{chain}。可演出戏剧单元：{unit}。'
-                        if fail:
-                            excerpt += f' 避免翻车：{fail}。'
-                        out.append({'key': f"拆书情绪模块·{em['name']}", 'profile': 'deconstruct_module',
-                                    'excerpt': excerpt[:380], 'source_file': '拆解情绪与节奏库'})
-                        if len(out) >= limit:
-                            return out
-                elif stage == 'review_and_update':
-                    if xy.get('pacing_diagnoses'):
-                        notes = [str(p.get('note') or '')[:80] for p in xy['pacing_diagnoses'][:2] if isinstance(p, dict) and p.get('note')]
-                        if notes:
-                            out.append({'key': '拆书慢段与缓冲任务诊断参考', 'profile': 'deconstruct_module',
-                                        'excerpt': '审稿优先排查无变化重复段并核验缓冲段剧情任务：' + '；'.join(notes),
-                                        'source_file': '拆解情绪与节奏库'})
-                            if len(out) >= limit:
-                                return out
+                    if stage in ('book_outline', 'volume_outline'):
+                        for em in modules[:2]:
+                            if len(out) >= module_cap:
+                                break
+                            if not isinstance(em, dict) or not em.get('name'):
+                                continue
+                            chain = str(em.get('emotion_chain') or '').strip()
+                            unit = str(em.get('dramatic_unit') or '').strip()
+                            want = str(em.get('reader_want') or '').strip()
+                            fail = str(em.get('failure_conditions') or '').strip()
+                            excerpt = f'读者期待：{want}。情绪链：{chain}。戏剧单元：{unit}。'
+                            if fail:
+                                excerpt += f' 失效边界：{fail}。'
+                            out.append({'key': f"拆书情绪模块·{em['name']}", 'profile': 'deconstruct_module',
+                                        'excerpt': excerpt[:420], 'source_file': '拆解情绪与节奏库'})
+                        if stage == 'volume_outline' and xy.get('situation_shifts') and len(out) < module_cap:
+                            shifts = [
+                                f"局面({s.get('before', '')[:24]})→选择({s.get('trigger_choice', '')[:24]})→后果({s.get('after', '')[:24]})→下步({s.get('next_question', '')[:24]})"
+                                for s in xy['situation_shifts'][:2] if isinstance(s, dict)
+                            ]
+                            if shifts:
+                                out.append({'key': '拆书局面位移与后果链参考', 'profile': 'deconstruct_module',
+                                            'excerpt': '脱剧情借鉴段间因果递进：' + '；'.join(shifts),
+                                            'source_file': '拆解情绪与节奏库'})
+                    elif stage == 'chapter_card':
+                        if xy.get('info_flows') and len(out) < module_cap:
+                            flows = [
+                                f"知情差({f.get('asymmetry', '')[:30]})→合法传递({f.get('transfer_event', '')[:35]})→改变决定({f.get('decision_change', '')[:30]})"
+                                for f in xy['info_flows'][:2] if isinstance(f, dict)
+                            ]
+                            if flows:
+                                out.append({'key': '拆书信息穿过角色路径参考', 'profile': 'deconstruct_module',
+                                            'excerpt': '借鉴信息传递结构（不搬原剧情）：' + '；'.join(flows),
+                                            'source_file': '拆解情绪与节奏库'})
+                        if xy.get('foreshadow_clues') and len(out) < module_cap:
+                            clues = [
+                                f"当下功能({c.get('now_function', '')[:28]})→兑现条件({c.get('payoff_condition', '')[:32]})"
+                                for c in xy['foreshadow_clues'][:2] if isinstance(c, dict)
+                            ]
+                            if clues:
+                                out.append({'key': '拆书伏笔载体与兑现条件参考', 'profile': 'deconstruct_module',
+                                            'excerpt': '让伏笔先在当场有作用再留未来兑现条件：' + '；'.join(clues),
+                                            'source_file': '拆解情绪与节奏库'})
+                    elif stage == 'draft_chapter':
+                        for em in modules[:2]:
+                            if len(out) >= module_cap:
+                                break
+                            if not isinstance(em, dict) or not em.get('name'):
+                                continue
+                            chain = str(em.get('emotion_chain') or '').strip()
+                            unit = str(em.get('dramatic_unit') or '').strip()
+                            want = str(em.get('reader_want') or '').strip()
+                            fail = str(em.get('failure_conditions') or '').strip()
+                            excerpt = f'读者情绪期待：{want}。情绪拉扯链：{chain}。可演出戏剧单元：{unit}。'
+                            if fail:
+                                excerpt += f' 避免翻车：{fail}。'
+                            out.append({'key': f"拆书情绪模块·{em['name']}", 'profile': 'deconstruct_module',
+                                        'excerpt': excerpt[:380], 'source_file': '拆解情绪与节奏库'})
+                    elif stage == 'review_and_update':
+                        if xy.get('pacing_diagnoses') and len(out) < module_cap:
+                            notes = [str(p.get('note') or '')[:80] for p in xy['pacing_diagnoses'][:2] if isinstance(p, dict) and p.get('note')]
+                            if notes:
+                                out.append({'key': '拆书慢段与缓冲任务诊断参考', 'profile': 'deconstruct_module',
+                                            'excerpt': '审稿优先排查无变化重复段并核验缓冲段剧情任务：' + '；'.join(notes),
+                                            'source_file': '拆解情绪与节奏库'})
     except (OSError, sqlite3.Error, ValueError):
         return []
-    # Also surface 4D-routed micro-craft technique cards matching (genre_ids x step_id)
+    # Surface diverse, dual-tier (genre-specific + cross-genre universal) craft technique cards matching (genre_ids x step_id)
     if len(out) < limit:
         try:
             from nw.studio.corpus_audit import list_craft_technique_cards
+            eff_slots = tuple(prefer_slots) if prefer_slots else _STEP_PREFER_SLOTS.get(stage, ())
             with reader.connect() as conn:
                 techs = list_craft_technique_cards(
                     conn,
                     genre_ids=types or None,
                     step_id=stage,
                     status='approved',
-                    limit=(limit - len(out)) + 4,
+                    limit=(limit - len(out)) + 6,
+                    include_universal=True,
+                    diverse=True,
+                    prefer_slots=eff_slots,
+                    query_text=query_text,
                 )
             for card in techs:
                 if card.get('usage_mode') == 'verified_excerpt':
                     continue
-                prefix = f"[{card['craft_dimension_name']}·{card['scene_slot_name']}·{card['usage_mode_name']}] "
+                scope_label = '跨题材通用' if card.get('scope') == 'universal' else '同题材'
+                prefix = f"[{scope_label}·{card['craft_dimension_name']}·{card['scene_slot_name']}] "
                 body_txt = prefix + str(card.get('pattern_text') or '').strip()
                 if card.get('boundary_text'):
                     body_txt += f"（边界：{card['boundary_text'][:100]}）"
                 out.append({
                     'key': f"拆解技法·{card['title']}",
                     'profile': 'craft_technique',
-                    'excerpt': body_txt[:380],
-                    'source_file': '四维精准技法库',
+                    'scope': card.get('scope', 'genre_specific'),
+                    'craft_dimension': card.get('craft_dimension', ''),
+                    'excerpt': body_txt[:400],
+                    'source_file': '多维精准技法库',
                 })
                 if len(out) >= limit:
                     break

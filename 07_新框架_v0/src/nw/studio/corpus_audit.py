@@ -40,6 +40,7 @@ MICRO_CRAFT_DIMENSIONS: tuple[dict[str, Any], ...] = (
     {
         'id': 'opening_hook',
         'name': '开场切入与立人',
+        'layer': 'micro',
         'description': '前300–600字不靠科普直接拖入现场、立住主角欲望与眼下困境、抛出可读悬念。',
         'default_steps': ['book_outline', 'chapter_card', 'draft_chapter'],
         'scene_slots': ['opening', 'hook'],
@@ -48,46 +49,52 @@ MICRO_CRAFT_DIMENSIONS: tuple[dict[str, Any], ...] = (
     {
         'id': 'verbal_duel',
         'name': '高压对峙与语言交锋',
+        'layer': 'micro',
         'description': '潜台词、试探、反问、打断与立场碰撞；遮住名字也能从腔调和思路分清谁在说话。',
         'default_steps': ['story_cards', 'draft_chapter', 'review_and_update'],
         'scene_slots': ['confrontation', 'dialogue'],
-        'keywords': ('对白', '对话', '语言', '交锋', '对峙', '试探', '潜台词', '声线', '腔调', '呛声', '反问'),
+        'keywords': ('对白', '对话', '语言', '交锋', '对峙', '试探', '潜台词', '声线', '腔调', '呛声', '反问', '谈判', '博弈'),
     },
     {
         'id': 'inner_monologue_shift',
         'name': '情绪波动与内心博弈',
+        'layer': 'micro',
         'description': '带着入场心情与自身认知，受他人言行或局势刺激产生实时情绪起伏、算计、动摇与决策拐点。',
         'default_steps': ['chapter_card', 'draft_chapter', 'review_and_update'],
         'scene_slots': ['emotional_shock', 'confrontation'],
-        'keywords': ('内心', '心理', '情绪', '心境', '心情', '动摇', '猜疑', '自嘲', '憋屈', '冲击', '应激'),
+        'keywords': ('内心', '心理', '情绪', '心境', '心情', '动摇', '猜疑', '自嘲', '憋屈', '冲击', '应激', '算计'),
     },
     {
         'id': 'spatial_camera',
         'name': '空间镜头与画面感',
+        'layer': 'micro',
         'description': '空间坐标、站位高低距离、视线/声响移焦、爆发实拍三拍特写，杜绝真空白板对白。',
         'default_steps': ['draft_chapter', 'review_and_update'],
         'scene_slots': ['action_reveal', 'confrontation', 'opening'],
-        'keywords': ('画面', '镜头', '空间', '站位', '特写', '五感', '感官', '动作', '细节', '实景', '意象', '打斗'),
+        'keywords': ('画面', '镜头', '空间', '站位', '特写', '五感', '感官', '动作', '细节', '实景', '意象', '打斗', '拆招'),
     },
     {
         'id': 'transition_craft',
         'name': '转场时机与无痕切场',
-        'description': '砍掉无效赶路过场，用物件/声响/未落话头切场，跨时空硬切前两句落稳新时空与处境。',
-        'default_steps': ['chapter_card', 'draft_chapter', 'review_and_update'],
-        'scene_slots': ['transition', 'pacing'],
-        'keywords': ('转场', '切场', '跳时', '过渡', '承接', '缓冲', '留白', '快慢', '详略', '收束'),
+        'layer': 'micro',
+        'description': '砍掉无效赶路过场，用物件/声响/未落话头切场，大战后用缓冲轻戏调节奏，跨时空硬切前两句落稳新处境。',
+        'default_steps': ['volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'],
+        'scene_slots': ['transition', 'pacing', 'daily_light'],
+        'keywords': ('转场', '切场', '跳时', '过渡', '承接', '缓冲', '留白', '快慢', '详略', '收束', '坊市', '闭关', '整理战利品'),
     },
     {
         'id': 'payoff_chain',
         'name': '爽点设计与代入兑现',
-        'description': '受压/轻视→主角凭本事筹码反制→实利落袋+旁人失态与态度倒转，主角全程握主导权。',
+        'layer': 'micro',
+        'description': '受压/轻视→主角凭本事筹码反制→实利落袋+旁人/权威失态与态度倒转，主角全程握主导权。',
         'default_steps': ['volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'],
         'scene_slots': ['payoff', 'climax'],
-        'keywords': ('爽点', '打脸', '反杀', '兑现', '翻盘', '高潮', '筹码', '收益', '震惊', '失态', '压抑', '解气'),
+        'keywords': ('爽点', '打脸', '反杀', '兑现', '翻盘', '高潮', '筹码', '收益', '震惊', '失态', '压抑', '解气', '扮猪吃虎'),
     },
     {
         'id': 'plot_turn_design',
         'name': '剧情走向、信息差与伏笔',
+        'layer': 'micro',
         'description': '局面位移、配角因私心传递信息、信息差反转、伏笔埋设与合理回收、章尾真钩子。',
         'default_steps': ['book_outline', 'volume_outline', 'chapter_card'],
         'scene_slots': ['twist', 'foreshadow', 'hook'],
@@ -96,15 +103,81 @@ MICRO_CRAFT_DIMENSIONS: tuple[dict[str, Any], ...] = (
     {
         'id': 'diction_cadence',
         'name': '用词密度与句式呼吸',
+        'layer': 'micro',
         'description': '贴合题材的文白寄存器、长短句呼吸切换、去翻译腔与去AI套式、日常轻戏烟火趣味。',
         'default_steps': ['draft_chapter', 'review_and_update'],
         'scene_slots': ['voice', 'daily_light'],
         'keywords': ('用词', '句式', '语感', '文风', '节奏', '呼吸', '烟火', '白描', '口语', '文白', '日常', '反差'),
     },
+    # --- 6 Long-Form Macro/Structural Craft Dimensions + 1 Open Discovery Slot ---
+    {
+        'id': 'arc_dungeon',
+        'name': '副本与卷级闭环设计',
+        'layer': 'macro',
+        'description': '秘境/大比/拍卖/战场/案件等单元副本的「入局→规则限制与多方博弈→高潮收割→出局善后与声望涨落」完整闭环。',
+        'default_steps': ['book_outline', 'volume_outline', 'chapter_card'],
+        'scene_slots': ['dungeon_arc', 'climax', 'payoff'],
+        'keywords': ('副本', '秘境', '试炼', '大比', '拍卖会', '入局', '破局', '出局', '善后', '夺宝', '卷级', '阶段目标', '分卷'),
+    },
+    {
+        'id': 'map_switch_macro',
+        'name': '换地图与宏观架构递进',
+        'layer': 'macro',
+        'description': '金字塔分层世界、旧图登顶降维打击→新图底层重启的战力软重置、核心金手指/资产跨图继承与旧友离去的沧桑感。',
+        'default_steps': ['book_outline', 'volume_outline'],
+        'scene_slots': ['map_switch', 'climax'],
+        'keywords': ('换地图', '飞升', '传送', '新地图', '上位面', '下位面', '分层', '金字塔', '跨界', '战力重置', '核心资产继承', '沧桑'),
+    },
+    {
+        'id': 'progression_economy',
+        'name': '升级体系与资源经济闭环',
+        'layer': 'macro',
+        'description': '境界鸿沟与特权可视化、资源稀缺→获取→消耗→瓶颈突破闭环、能力代价与反噬、战力膨胀控制。',
+        'default_steps': ['book_outline', 'story_cards', 'volume_outline'],
+        'scene_slots': ['progression', 'world_rule'],
+        'keywords': ('升级', '境界', '突破', '瓶颈', '资源', '稀缺', '闭环', '灵石', '丹药', '炼器', '功法', '特权', '战力膨胀', '经济'),
+    },
+    {
+        'id': 'expectation_emotion',
+        'name': '预期管理与情绪曲线设计',
+        'layer': 'macro',
+        'description': '风险前置与代价明码标价、倒计时压迫→隐忍布局→绝地爆发→旁人可视化重评→余韵冷却的波浪曲线，以及主角人设承诺兑现。',
+        'default_steps': ['volume_outline', 'chapter_card', 'draft_chapter'],
+        'scene_slots': ['expectation', 'payoff', 'emotional_shock'],
+        'keywords': ('预期管理', '情绪曲线', '风险前置', '倒计时', '蓄力', '隐忍', '稳健', '余韵', '人设兑现', '底牌', '波浪', '压抑'),
+    },
+    {
+        'id': 'faction_foreshadow',
+        'name': '因果网、势力博弈与长线伏笔',
+        'layer': 'macro',
+        'description': '「计划→意外→底牌反杀」因果链、多方势力互相掣肘关系网（杜绝打完小的来老的）、草蛇灰线跨百章埋收。',
+        'default_steps': ['book_outline', 'story_cards', 'volume_outline', 'chapter_card'],
+        'scene_slots': ['faction_web', 'foreshadow', 'twist'],
+        'keywords': ('势力', '关系网', '因果链', '计划', '意外', '多线', '草蛇灰线', '长线伏笔', '回收', '旧人重逢', '掣肘', '暗线'),
+    },
+    {
+        'id': 'living_cast',
+        'name': '立体人物、高智商反派与生态配角',
+        'layer': 'macro',
+        'description': '主角核心执念与行为逻辑、高智商不降智反派的独立利益推演、有独立人生轨迹的非工具人配角群像与宿命感。',
+        'default_steps': ['story_cards', 'chapter_card', 'review_and_update'],
+        'scene_slots': ['cast_craft', 'confrontation'],
+        'keywords': ('群像', '配角', '非工具人', '生态', '反派', '不降智', '执念', '动机', '过客', '人物弧', '强标签', '反差萌'),
+    },
+    {
+        'id': 'open_discovery',
+        'name': '开放发现与特色奇巧写法',
+        'layer': 'open',
+        'description': '不受固定维度限制，自由收纳原作中任意高价值的独创写法（如奇观营造、战斗拆招、交易心理战、悬疑误导、喜剧反差等）。',
+        'default_steps': ['volume_outline', 'chapter_card', 'draft_chapter'],
+        'scene_slots': ['open_craft', 'pacing', 'voice'],
+        'keywords': ('奇巧', '独创', '自由发现', '交易', '心理战', '奇观', '误导', '反差', '喜剧', '拆招', '套路反转'),
+    },
 )
 
 MICRO_CRAFT_MAP: dict[str, dict[str, Any]] = {d['id']: d for d in MICRO_CRAFT_DIMENSIONS}
 MICRO_CRAFT_IDS: tuple[str, ...] = tuple(d['id'] for d in MICRO_CRAFT_DIMENSIONS)
+CORE_MICRO_CRAFT_IDS: tuple[str, ...] = tuple(d['id'] for d in MICRO_CRAFT_DIMENSIONS if d.get('layer') == 'micro')
 
 SCENE_SLOT_LABELS: dict[str, str] = {
     'opening': '开篇黄金三章',
@@ -121,6 +194,14 @@ SCENE_SLOT_LABELS: dict[str, str] = {
     'daily_light': '日常轻戏与群像烟火',
     'voice': '全篇用词与语感基调',
     'pacing': '节拍张弛与详略控制',
+    'dungeon_arc': '副本/秘境/大比闭环',
+    'map_switch': '换地图与位面跃迁',
+    'progression': '升级突破与资源经济',
+    'world_rule': '世界硬规则与代价约束',
+    'expectation': '预期管理与情绪蓄放',
+    'faction_web': '势力博弈与因果网',
+    'cast_craft': '立体群像与高智商反派',
+    'open_craft': '开放发现特色技法',
 }
 
 USAGE_MODES: dict[str, str] = {
@@ -202,12 +283,24 @@ def infer_scene_slot(dimension: str, text: str = '', scene_function: str = '') -
             return 'opening'
         if slot == 'hook' and any(k in blob for k in ('钩子', '章尾', '章末', '悬念')):
             return 'hook'
-        if slot == 'foreshadow' and any(k in blob for k in ('伏笔', '铺垫', '回收')):
+        if slot == 'foreshadow' and any(k in blob for k in ('伏笔', '铺垫', '回收', '草蛇灰线')):
             return 'foreshadow'
         if slot == 'climax' and any(k in blob for k in ('高潮', '卷末', '决战')):
             return 'climax'
-        if slot == 'daily_light' and any(k in blob for k in ('日常', '轻松', '幽默', '烟火')):
+        if slot == 'daily_light' and any(k in blob for k in ('日常', '轻松', '幽默', '烟火', '坊市', '闭关', '缓冲')):
             return 'daily_light'
+        if slot == 'dungeon_arc' and any(k in blob for k in ('副本', '秘境', '试炼', '大比', '拍卖')):
+            return 'dungeon_arc'
+        if slot == 'map_switch' and any(k in blob for k in ('换地图', '飞升', '传送', '新地图', '上位面')):
+            return 'map_switch'
+        if slot == 'progression' and any(k in blob for k in ('升级', '境界', '突破', '瓶颈', '资源')):
+            return 'progression'
+        if slot == 'expectation' and any(k in blob for k in ('预期', '风险前置', '倒计时', '情绪曲线', '隐忍')):
+            return 'expectation'
+        if slot == 'faction_web' and any(k in blob for k in ('势力', '因果链', '关系网', '多线')):
+            return 'faction_web'
+        if slot == 'cast_craft' and any(k in blob for k in ('群像', '非工具人', '反派', '执念', '配角')):
+            return 'cast_craft'
     return dim['scene_slots'][0]
 
 
@@ -305,6 +398,7 @@ def upsert_craft_technique_card(
         'source_id': str(source_id or ''),
         'title': title_clean,
         'genre_tags': norm_genres,
+        'scope': 'universal' if not norm_genres else 'genre_specific',
         'excluded_genres': norm_excl,
         'target_steps': steps,
         'craft_dimension': dim,
@@ -332,6 +426,10 @@ def list_craft_technique_cards(
     usage_mode: str | None = None,
     status: str | None = 'approved',
     limit: int = 80,
+    include_universal: bool = True,
+    diverse: bool = False,
+    prefer_slots: list[str] | tuple[str, ...] | None = None,
+    query_text: str = '',
 ) -> list[dict[str, Any]]:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if 'craft_technique_cards' not in tables:
@@ -355,26 +453,36 @@ def list_craft_technique_cards(
         sql += ' WHERE ' + ' AND '.join(clauses)
     sql += ' ORDER BY updated_at DESC'
     rows = conn.execute(sql, params).fetchall()
-    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
-    out: list[dict[str, Any]] = []
-    for r in rows:
+    want_raw = list(genre_ids) if genre_ids else []
+    want_genres = set(canonical_types(want_raw)) if want_raw else set()
+    want_subs = {g for g in want_genres if str(g).startswith('SUB_')}
+    pref_slots = set(prefer_slots or ())
+    q_tokens = [tok for tok in str(query_text or '').split() if len(tok) >= 2][:12]
+
+    scored: list[tuple[float, int, dict[str, Any]]] = []
+    for idx_row, r in enumerate(rows):
         gtags = json.loads(r['genre_tags_json'] or '[]')
         excl = set(json.loads(r['excluded_genres_json'] or '[]'))
         steps = json.loads(r['target_steps_json'] or '[]')
+        is_universal = not gtags
         if want_genres:
             if excl & want_genres:
                 continue
-            if gtags and not (set(gtags) & want_genres):
+            if is_universal:
+                if not include_universal:
+                    continue
+            elif not (set(gtags) & want_genres):
                 continue
         if step_id and steps and step_id not in steps:
             continue
         dim = r['craft_dimension']
-        out.append({
+        card = {
             'id': r['id'],
             'source_kind': r['source_kind'],
             'source_id': r['source_id'],
             'title': r['title'],
             'genre_tags': gtags,
+            'scope': 'universal' if is_universal else 'genre_specific',
             'excluded_genres': list(excl),
             'target_steps': steps,
             'craft_dimension': dim,
@@ -389,10 +497,87 @@ def list_craft_technique_cards(
             'status': r['status'],
             'created_at': r['created_at'],
             'updated_at': r['updated_at'],
-        })
-        if len(out) >= limit:
-            break
-    return out
+        }
+        score = 0.0
+        if want_genres:
+            gset = set(gtags)
+            if want_subs and (gset & want_subs):
+                score += 32.0
+            elif gset & want_genres:
+                score += 22.0
+            elif is_universal:
+                score += 14.0
+        # Real decomposed/book-sourced cards get slight freshness priority over static builtin seeds when tied
+        if r['source_kind'] in ('targeted_decomp', 'reverse_probe', 'emotion_module'):
+            score += 4.0
+        if pref_slots and r['scene_slot'] in pref_slots:
+            score += 10.0
+        if q_tokens:
+            blob = f"{r['title']} {r['pattern_text']} {r['boundary_text']}"
+            score += sum(3.0 for tok in q_tokens if tok in blob)
+        scored.append((score, -idx_row, card))
+
+    if not scored:
+        return []
+
+    if want_genres or pref_slots or q_tokens or diverse:
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+
+    if not diverse or len(scored) <= 1:
+        return [item[2] for item in scored[:limit]]
+
+    # Dimension-diverse + genre/universal interleaved selection so ANY prefix slice [:k] gets rich multi-angle craft!
+    seen_ids: set[str] = set()
+    dim_counts_sel: dict[str, int] = {}
+
+    genre_pool = [c for _, _, c in scored if c['scope'] == 'genre_specific']
+    univ_pool = [c for _, _, c in scored if c['scope'] == 'universal']
+    target_univ = min(len(univ_pool), max(1, limit // 3)) if (want_genres and univ_pool and limit >= 3) else 0
+    target_genre = max(0, limit - target_univ) if want_genres else limit
+
+    def _pick_diverse_bucket(pool: list[dict[str, Any]], quota: int) -> list[dict[str, Any]]:
+        picked: list[dict[str, Any]] = []
+        if quota <= 0:
+            return picked
+        for c in pool:
+            if len(picked) >= quota:
+                break
+            if c['id'] in seen_ids:
+                continue
+            if dim_counts_sel.get(c['craft_dimension'], 0) == 0:
+                picked.append(c)
+                seen_ids.add(c['id'])
+                dim_counts_sel[c['craft_dimension']] = 1
+        for c in pool:
+            if len(picked) >= quota:
+                break
+            if c['id'] in seen_ids:
+                continue
+            picked.append(c)
+            seen_ids.add(c['id'])
+            dim_counts_sel[c['craft_dimension']] = dim_counts_sel.get(c['craft_dimension'], 0) + 1
+        return picked
+
+    if want_genres:
+        picked_g = _pick_diverse_bucket(genre_pool, target_genre)
+        picked_u = _pick_diverse_bucket(univ_pool, target_univ)
+        # Interleave (2 genre : 1 universal) so callers taking any prefix [:k] get both tiers!
+        selected: list[dict[str, Any]] = []
+        gi = ui = 0
+        while (gi < len(picked_g) or ui < len(picked_u)) and len(selected) < limit:
+            for _ in range(2):
+                if gi < len(picked_g) and len(selected) < limit:
+                    selected.append(picked_g[gi])
+                    gi += 1
+            if ui < len(picked_u) and len(selected) < limit:
+                selected.append(picked_u[ui])
+                ui += 1
+        if len(selected) < limit:
+            selected.extend(_pick_diverse_bucket([c for _, _, c in scored], limit - len(selected)))
+    else:
+        selected = _pick_diverse_bucket([c for _, _, c in scored], limit)
+
+    return selected[:limit]
 
 
 def reclassify_existing_materials(

@@ -534,3 +534,78 @@ def partition_concepts_by_genre(
         for tid, cmap in per_type.items()
         if any(cmap.values())
     }
+
+
+_UNIVERSAL_ELIGIBLE_DIMS: frozenset[str] = frozenset({
+    'opening_hook', 'verbal_duel', 'inner_monologue_shift', 'spatial_camera',
+    'transition_craft', 'payoff_chain', 'plot_turn_design', 'diction_cadence',
+    'arc_dungeon', 'expectation_emotion', 'faction_foreshadow', 'living_cast',
+    'open_discovery',
+})
+
+
+def classify_craft_scope(
+    item_text: str,
+    book_types: list[str] | tuple[str, ...],
+    *,
+    explicit_scope: str = '',
+    explicit_tags: list[str] | tuple[str, ...] | None = None,
+    craft_dimension: str = '',
+    conn: sqlite3.Connection | None = None,
+    auto_universal: bool = False,
+) -> tuple[str, list[str]]:
+    """Decide whether a craft observation/technique is cross-genre `universal` (`[]`)
+    or `genre_specific` (precisely routed main/sub tags).
+
+    Evaluates setting contamination on the desensitized craft text (never raw novel quotes)
+    so genuine cross-genre techniques are freed across genres while setting-bound craft stays isolated!
+    """
+    tmap = catalog.type_map()
+    valid_book = [t for t in catalog.canonical_types(list(book_types or ())) if t in tmap]
+    text = str(item_text or '')
+    scope_hint = str(explicit_scope or '').strip().lower()
+
+    mains_lex, subs_by_parent = _catalog_lexicon()
+    kb_extras = _load_type_kb_extras(conn)
+
+    book_mains: list[str] = []
+    for tid in valid_book:
+        parent = tmap[tid].get('parent_id') or tid
+        if parent not in book_mains:
+            book_mains.append(parent)
+
+    _GENERIC_STORY_WORDS = frozenset({
+        '线索', '秘密', '谜团', '反转', '真相', '谎言', '伪装', '陷阱', '动机', '规则',
+        '副本', '升级', '独立', '野心', '清醒', '人性', '烟火', '拉扯', '反差', '羁绊',
+        '热血', '日常', '吐槽', '轻快', '弟子', '长老', '人群', '对手', '筹码', '代价',
+        '博弈', '交易', '权威', '危机', '悬念', '破局', '布局', '伏笔', '高潮', '余波',
+    })
+    setting_hits = 0
+    for gid in (book_mains or list(mains_lex.keys())):
+        pos_sig, _ = MAIN_GENRE_SIGNATURES.get(gid, ((), ()))
+        for term in pos_sig:
+            if len(term) >= 2 and term not in _GENERIC_STORY_WORDS and term in text:
+                setting_hits += 1
+        for sub in subs_by_parent.get(gid, ()):
+            if sub['id'] in valid_book and sub['name'] in text:
+                setting_hits += 2
+        for feat in kb_extras.get(gid, {}).get('features', ()):
+            if len(feat) >= 2 and feat not in _GENERIC_STORY_WORDS and feat in text:
+                setting_hits += 1
+
+    # 1) Explicit universal scope from LLM (verified zero genre-setting contamination)
+    if scope_hint in ('universal', 'cross_genre', 'general') and setting_hits == 0:
+        return 'universal', []
+
+    # 2) Explicit genre-specific scope or explicit non-empty target_types narrowing
+    if scope_hint in ('genre', 'genre_specific') or (explicit_tags and any(t in tmap for t in explicit_tags)):
+        routed = route_item_to_genres(text, valid_book, conn=conn, explicit_tags=explicit_tags)
+        return ('genre_specific', routed) if routed else ('universal', [])
+
+    # 3) Optional automatic scope detection for open-discovery/untagged pure craft with ZERO genre cues
+    if auto_universal and setting_hits == 0 and (not craft_dimension or craft_dimension in _UNIVERSAL_ELIGIBLE_DIMS):
+        return 'universal', []
+
+    # 4) Otherwise route strictly to matching main/sub genre(s)
+    routed = route_item_to_genres(text, valid_book, conn=conn, explicit_tags=explicit_tags)
+    return ('genre_specific', routed) if routed else ('universal', [])

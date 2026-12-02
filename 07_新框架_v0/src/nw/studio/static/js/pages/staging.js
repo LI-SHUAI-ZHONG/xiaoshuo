@@ -214,7 +214,7 @@ function renderCategoryItemsHtml(section){
   }
   if(key==='techniques'){
     return items.map(t=>`<div class="wh-detail-card">
-      <div class="row spread wrap"><strong>${esc(t.title)}</strong><span class="tag">${esc(t.craft_dimension||'技法')}</span></div>
+      <div class="row spread wrap"><strong>${esc(t.title)}</strong><div class="row wrap" style="gap:4px">${t.scope==='universal'?'<span class="tag green">跨题材通用</span>':''}<span class="tag">${esc(t.craft_dimension||'技法')}</span></div></div>
       <p>${esc(t.pattern_text||'')}</p>
       ${t.boundary_text?`<p>边界：${esc(t.boundary_text)}</p>`:''}
       ${t.example_quote?`<blockquote class="wh-detail-quote">${esc(t.example_quote)}</blockquote>`:''}
