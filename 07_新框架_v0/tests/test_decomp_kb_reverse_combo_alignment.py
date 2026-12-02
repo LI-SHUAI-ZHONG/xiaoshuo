@@ -386,6 +386,90 @@ def test_kb_filters_and_reverse_hub_end_to_end_combo_isolation(tmp_path: Path) -
         assert cid_m in affected_ids and cid_f in affected_ids
         with lib.connect() as conn:
             assert conn.execute("SELECT count(*) FROM type_kb WHERE type_id LIKE 'SUB_%'").fetchone()[0] == 0
+            # Verify historical reverse_gap_reports were compacted once clusters were applied & purged!
+            raw_excerpts_left = conn.execute(
+                "SELECT count(*) FROM reverse_gap_reports WHERE length(excerpt_text) > 0 OR blueprint_json != '{}'"
+            ).fetchone()[0]
+            assert raw_excerpts_left == 0
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_slim_git_snapshot_excludes_debug_bloat_and_is_deterministic(tmp_path: Path) -> None:
+    from nw.studio import repository_data as rdata
+
+    ws = tmp_path / 'ws_slim'
+    lib = LibraryService(ws)
+    book = lib.import_book({
+        'title': '凡人修仙传测试',
+        'filename': 'fanren.txt',
+        'text': '第一章 山村\n' + ('韩立四灵根在七玄门低调收集灵石筑基逆袭。\n' * 30),
+    }, queue_for_decomposition=True)
+    lib.ensure_book_combo(book['id'])
+
+    # Plant bulky transient junk: corpus_calls disk files, corpus_calls DB rows, cancelled job, radar cache, completed job bulky state
+    calls_dir = lib.root / 'corpus_calls' / 'job_dead_1'
+    calls_dir.mkdir(parents=True, exist_ok=True)
+    (calls_dir / '00001.output.json').write_text('{"raw":"' + ('x' * 60000) + '"}', encoding='utf-8')
+    with lib.connect() as conn:
+        conn.execute(
+            "INSERT INTO corpus_jobs(id, book_id, kind, status, control, phase, source_sha256, base_version, options_json, runtime_json, state_json, error, original_book_status, created_at, updated_at) "
+            "VALUES('job_dead_1', ?, 'targeted', 'cancelled', '', 'extract', 'sha_dead', 0, '{}', '{}', ?, '', 'queued', '2026-01-01', '2026-01-01')",
+            (book['id'], json.dumps({'extracted': [{'big': 'y' * 80000}], 'spans': [1, 2, 3]})),
+        )
+        conn.execute(
+            "INSERT INTO corpus_jobs(id, book_id, kind, status, control, phase, source_sha256, base_version, options_json, runtime_json, state_json, error, original_book_status, created_at, updated_at) "
+            "VALUES('job_done_1', ?, 'targeted', 'completed', '', 'publish', 'sha_done', 0, '{}', '{}', ?, '', 'archived', '2026-01-01', '2026-01-01')",
+            (book['id'], json.dumps({
+                'inferred_combo': {'reason': '凡人修仙'},
+                'covered_chapters': 10,
+                'extracted': [{'huge_raw': 'z' * 80000}],
+                'document': {'units': ['u' * 20000]},
+            })),
+        )
+        conn.execute(
+            "INSERT INTO corpus_calls(job_id, seq, call_key, phase, status, request_sha256, input_path, output_path, result_json, error, created_at, updated_at) "
+            "VALUES('job_dead_1', 1, 'k1', 'extract', 'ok', 'sha', 'in', 'out', ?, '', '2026-01-01', '2026-01-01')",
+            ('{"dump":"' + ('w' * 80000) + '"}',),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO chart_snapshots(id, platform, platform_name, list_name, source_mode, source_url, captured_date, entry_count, quality_status, quality_notes_json, signature_sha256, meta_json, created_at) "
+            "VALUES('cs1', 'qidian', '起点', '畅销榜', 'live', '', '2026-01-01', 1, 'ok', '[]', 'sig', '{}', '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO chart_entries(id, snapshot_id, rank, title, author, genre_raw, mapped_type_ids_json, status_text, words, metric_name, metric_value, metrics_json, tags_json, desc_text, book_url, book_key, extra_json) "
+            "VALUES('ce1', 'cs1', 1, '榜单书', '作者', '仙侠', '[]', '连载', 100000, '月票', 1000, '{}', '[]', ?, '', 'k1', '{}')",
+            ('简介' * 5000,),
+        )
+
+    snap_dir = tmp_path / 'git-runtime'
+    snap1 = rdata.snapshot(ws, snap_dir)
+    snap2 = rdata.snapshot(ws, snap_dir)
+    # 1. Byte-for-byte deterministic across repeated snapshots!
+    assert snap1['changed'] is True
+    assert snap2['changed'] is False
+    assert snap1['content_sha256'] == snap2['content_sha256']
+
+    # 2. Zero imports/*.txt and zero corpus_calls/* disk files in manifest!
+    paths = [e['path'] for e in snap1['entries']]
+    assert not any('/imports/' in p for p in paths)
+    assert not any('/corpus_calls/' in p for p in paths)
+    assert 'library/library.db' in paths
+
+    # 3. Restore to a clean target and verify transient bloat is gone while real combo & book assets survive 100%!
+    restored_ws = tmp_path / 'restored_ws'
+    restored_ws.mkdir()
+    rdata.restore(snap_dir, restored_ws)
+    restored_lib = LibraryService(restored_ws)
+    with restored_lib.connect() as conn:
+        assert conn.execute('SELECT count(*) FROM corpus_calls').fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM corpus_jobs WHERE status='cancelled'").fetchone()[0] == 0
+        assert conn.execute('SELECT count(*) FROM chart_entries').fetchone()[0] == 0
+        done_st = json.loads(conn.execute("SELECT state_json FROM corpus_jobs WHERE id='job_done_1'").fetchone()[0])
+        assert done_st.get('covered_chapters') == 10
+        assert done_st.get('inferred_combo') == {'reason': '凡人修仙'}
+        assert 'extracted' not in done_st and 'document' not in done_st
+        # Real staging book + combo profile are 100% preserved!
+        assert conn.execute('SELECT count(*) FROM staging_books').fetchone()[0] == 1
+        assert conn.execute('SELECT count(*) FROM combo_profiles').fetchone()[0] >= 1

@@ -663,6 +663,27 @@ class StagingMixin:
                         freed_bytes += p.stat().st_size
                         p.unlink(missing_ok=True)
                         orphans_removed += 1
+            # Reclaim dead/completed LLM debug call JSONs under library/corpus_calls & compact DB bloat!
+            calls_dir = (self.root / 'corpus_calls').resolve()
+            calls_bytes_before = sum(f.stat().st_size for f in calls_dir.rglob('*') if f.is_file()) if calls_dir.is_dir() else 0
+            try:
+                from nw.studio.repository_data import compact_library_db
+                with self.connect() as conn:
+                    compact_library_db(
+                        conn,
+                        drop_radar_cache=True,
+                        drop_dead_jobs=True,
+                        compact_completed_jobs=True,
+                        drop_corpus_calls=True,
+                        compact_reverse_reports=True,
+                        library_root=self.root,
+                        vacuum=True,
+                    )
+            except Exception:
+                pass
+            calls_bytes_after = sum(f.stat().st_size for f in calls_dir.rglob('*') if f.is_file()) if calls_dir.is_dir() else 0
+            if calls_bytes_before > calls_bytes_after:
+                freed_bytes += calls_bytes_before - calls_bytes_after
         else:
             raise ValueError(f'未知清理模式：{mode}')
 

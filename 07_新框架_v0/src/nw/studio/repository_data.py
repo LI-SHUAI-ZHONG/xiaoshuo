@@ -51,7 +51,7 @@ def runtime_sources(workspace: Path, projects_root: Path | None = None) -> dict[
         plain_path(folder)
         for path in sorted(folder.rglob('*')):
             relative = path.relative_to(folder.parent)
-            if (relative.parts[:2] == ('library', 'imports')
+            if (relative.parts[:2] in (('library', 'imports'), ('library', 'corpus_calls'), ('library', 'cache'), ('library', 'tmp'))
                     or any(part in ('locks', '__pycache__', '.secrets', 'secrets', '_sync_backups') for part in relative.parts)
                     or path.name.endswith(('-wal', '-shm', '-journal', '.lock', '.tmp', '.log'))
                     or path.name in ('config.toml', '.env') or path.name.startswith('.env.')):
@@ -66,6 +66,196 @@ def runtime_files(workspace: Path, projects_root: Path | None = None) -> list[Pa
     return list(runtime_sources(workspace, projects_root).values())
 
 
+_COMPLETED_JOB_SUMMARY_KEYS: tuple[str, ...] = (
+    'book_combo_id',
+    'book_combo_profile',
+    'inferred_combo',
+    'covered_chapters',
+    'total_story_chapters',
+    'extract_cursor',
+    'published_version',
+    'published_methods',
+    'published_craft_fingerprints',
+    'published_voice_fingerprint',
+    'published_craft_techniques_count',
+    'published_universal_techniques_count',
+    'published_atlas_count',
+    'published_attitude_count',
+    'published_expression_count',
+    'published_type_concepts',
+    'harvested_excerpts_count',
+    'backfilled_topics_count',
+    'synced_type_kb',
+    'xingyue_notes_count',
+    'routed_type_breakdown',
+)
+
+
+def _canonical_compact_json(obj: object) -> str:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def compact_library_db(
+    conn: sqlite3.Connection,
+    *,
+    drop_radar_cache: bool = True,
+    drop_dead_jobs: bool = True,
+    compact_completed_jobs: bool = True,
+    drop_corpus_calls: bool = True,
+    compact_reverse_reports: bool = True,
+    book_ids: list[str] | tuple[str, ...] | None = None,
+    library_root: Path | None = None,
+    vacuum: bool = True,
+) -> dict[str, int]:
+    """Deterministically strip transient LLM debug traces, aborted job blobs, ephemeral radar
+    caches, and raw reverse-sandbox dumps while preserving 100% of real decomposition results,
+    verified methods, combo profiles, 4D craft/atlas/attitude/expression/excerpt/concept cards,
+    and active/pending reverse clusters.
+    NEVER modifies timestamps so repeated snapshots of unchanged data stay byte-identical.
+    """
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    stats = {
+        'corpus_calls_deleted': 0,
+        'dead_jobs_deleted': 0,
+        'completed_jobs_compacted': 0,
+        'radar_rows_deleted': 0,
+        'reverse_reports_compacted': 0,
+        'disk_call_dirs_removed': 0,
+    }
+    changed = False
+    scoped_books = [str(b) for b in (book_ids or ()) if str(b).strip()]
+
+    # 1. Remove raw LLM call debug records (and optional disk trace folders for completed/dead jobs)
+    dead_or_done_job_ids: list[str] = []
+    if 'corpus_jobs' in tables:
+        if scoped_books:
+            ph = ','.join('?' for _ in scoped_books)
+            rows_j = conn.execute(
+                f"SELECT id, status FROM corpus_jobs WHERE book_id IN ({ph}) AND status IN ('completed','cancelled','failed')",
+                scoped_books,
+            ).fetchall()
+        else:
+            rows_j = conn.execute(
+                "SELECT id, status FROM corpus_jobs WHERE status IN ('completed','cancelled','failed')"
+            ).fetchall()
+        dead_or_done_job_ids = [str(r[0]) for r in rows_j]
+
+    if drop_corpus_calls and 'corpus_calls' in tables:
+        if scoped_books:
+            if dead_or_done_job_ids:
+                ph = ','.join('?' for _ in dead_or_done_job_ids)
+                cur = conn.execute(f'DELETE FROM corpus_calls WHERE job_id IN ({ph})', dead_or_done_job_ids)
+                stats['corpus_calls_deleted'] = int(cur.rowcount or 0)
+        else:
+            cur = conn.execute('DELETE FROM corpus_calls')
+            stats['corpus_calls_deleted'] = int(cur.rowcount or 0)
+        if stats['corpus_calls_deleted'] > 0:
+            changed = True
+
+    if library_root is not None and dead_or_done_job_ids:
+        calls_dir = library_root / 'corpus_calls'
+        if calls_dir.is_dir():
+            for jid in dead_or_done_job_ids:
+                jdir = calls_dir / jid
+                if jdir.is_dir():
+                    shutil.rmtree(jdir, ignore_errors=True)
+                    stats['disk_call_dirs_removed'] += 1
+
+    # 2. Remove dead cancelled/failed corpus_jobs and compact completed job intermediate blobs
+    if 'corpus_jobs' in tables:
+        if drop_dead_jobs:
+            if scoped_books:
+                ph = ','.join('?' for _ in scoped_books)
+                cur = conn.execute(
+                    f"DELETE FROM corpus_jobs WHERE book_id IN ({ph}) AND status IN ('cancelled','failed')",
+                    scoped_books,
+                )
+            else:
+                cur = conn.execute("DELETE FROM corpus_jobs WHERE status IN ('cancelled','failed')")
+            stats['dead_jobs_deleted'] = int(cur.rowcount or 0)
+            if stats['dead_jobs_deleted'] > 0:
+                changed = True
+
+        if compact_completed_jobs:
+            if scoped_books:
+                ph = ','.join('?' for _ in scoped_books)
+                done_rows = conn.execute(
+                    f"SELECT id, state_json FROM corpus_jobs WHERE book_id IN ({ph}) AND status='completed'",
+                    scoped_books,
+                ).fetchall()
+            else:
+                done_rows = conn.execute("SELECT id, state_json FROM corpus_jobs WHERE status='completed'").fetchall()
+            for jid, raw_st in done_rows:
+                try:
+                    st = json.loads(raw_st or '{}')
+                except Exception:
+                    continue
+                if not isinstance(st, dict):
+                    continue
+                slim = {k: st[k] for k in _COMPLETED_JOB_SUMMARY_KEYS if k in st}
+                new_json = _canonical_compact_json(slim)
+                if new_json != (raw_st or ''):
+                    conn.execute('UPDATE corpus_jobs SET state_json=? WHERE id=?', (new_json, jid))
+                    stats['completed_jobs_compacted'] += 1
+                    changed = True
+
+    # 3. Drop ephemeral web-scraped radar chart cache (keeps author `topic_decisions` 100% intact!)
+    if drop_radar_cache and not scoped_books:
+        for rtbl in ('chart_entries', 'chart_snapshots'):
+            if rtbl in tables:
+                cur = conn.execute(f'DELETE FROM {rtbl}')
+                cnt = int(cur.rowcount or 0)
+                stats['radar_rows_deleted'] += cnt
+                if cnt > 0:
+                    changed = True
+
+    # 4. Compact reverse_gap_reports not needed by any currently open reverse_issue_clusters
+    if compact_reverse_reports and 'reverse_gap_reports' in tables:
+        active_rids: set[str] = set()
+        if 'reverse_issue_clusters' in tables:
+            for (rjson,) in conn.execute('SELECT report_ids_json FROM reverse_issue_clusters').fetchall():
+                try:
+                    for rid in json.loads(rjson or '[]'):
+                        if rid:
+                            active_rids.add(str(rid))
+                except Exception:
+                    pass
+        rep_rows = conn.execute(
+            'SELECT id, excerpt_text, replication_draft, blueprint_json, plumbing_audit_json FROM reverse_gap_reports'
+        ).fetchall()
+        for rid, ex_txt, rep_draft, bp_json, pa_json in rep_rows:
+            if str(rid) in active_rids:
+                continue
+            new_pa = pa_json or '{}'
+            try:
+                pa_obj = json.loads(pa_json or '{}')
+                if isinstance(pa_obj, dict):
+                    pa_obj.pop('compiled_briefing_preview', None)
+                    ra = pa_obj.get('replicability_audit')
+                    if isinstance(ra, dict) and 'extracted_techniques' in ra:
+                        ra = {k: v for k, v in ra.items() if k != 'extracted_techniques'}
+                        pa_obj['replicability_audit'] = ra
+                    new_pa = _canonical_compact_json(pa_obj)
+            except Exception:
+                pass
+            if (ex_txt or '') != '' or (rep_draft or '') != '' or (bp_json or '{}') != '{}' or new_pa != (pa_json or '{}'):
+                conn.execute(
+                    "UPDATE reverse_gap_reports SET excerpt_text='', replication_draft='', blueprint_json='{}', plumbing_audit_json=? WHERE id=?",
+                    (new_pa, rid),
+                )
+                stats['reverse_reports_compacted'] += 1
+                changed = True
+
+    if changed:
+        conn.commit()
+    if vacuum:
+        freelist = int(conn.execute('PRAGMA freelist_count').fetchone()[0] or 0)
+        if changed or freelist > 0:
+            conn.commit()
+            conn.execute('VACUUM')
+    return stats
+
+
 def frozen_copy(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.suffix == '.db':
@@ -75,6 +265,8 @@ def frozen_copy(source: Path, target: Path) -> None:
         with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True)) as live, \
                 closing(sqlite3.connect(target)) as saved:
             live.backup(saved)
+            if source.name == 'library.db':
+                compact_library_db(saved, vacuum=True)
             if saved.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                 raise ValueError('小说资料库完整性检查失败')
     else:

@@ -1956,12 +1956,29 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         synced = self.sync_corpus_to_type_kb(target_types) if target_types else []
         now = timestamp()
         affected_combos: list[dict] = []
+        compact_stats: dict[str, int] = {}
         with self.connect() as conn:
             _ensure_auto_pipeline_tables(conn)
             for b in decomp_targets:
                 conn.execute('UPDATE staging_books SET decomp_pushed_at=?, updated_at=? WHERE id=?', (now, now, b['id']))
             for b in kb_targets:
                 conn.execute('UPDATE staging_books SET knowledge_pushed_at=?, updated_at=? WHERE id=?', (now, now, b['id']))
+            # Strip dead/intermediate LLM call traces & raw batch blobs for pushed books so only real materials ship
+            try:
+                from nw.studio.repository_data import compact_library_db
+                compact_stats = compact_library_db(
+                    conn,
+                    drop_radar_cache=False,
+                    drop_dead_jobs=True,
+                    compact_completed_jobs=True,
+                    drop_corpus_calls=True,
+                    compact_reverse_reports=False,
+                    book_ids=list(seen_push_books),
+                    library_root=self.root,
+                    vacuum=False,
+                )
+            except Exception:
+                compact_stats = {}
             for cid in affected_combo_ids:
                 try:
                     det_c = _get_combo_profile_detail(conn, cid)
@@ -1990,6 +2007,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'synced_types_count': len(synced),
             'synced_type_kb': synced,
             'affected_combos': affected_combos,
+            'compacted': compact_stats,
             'message': (
                 f"已安全推送 {len(pushed_titles)} 本书资料入精准方案库并清出仓库"
                 f"（命中组合：{combo_labels_txt or '已归档'} · 技法重整 {int(reclass.get('reclassified_count') or 0)} 条）。"

@@ -186,7 +186,7 @@ class RepositorySync:
             if not force:
                 raise SyncError(
                     'BUSY',
-                    'GitHub 正在后台推送本机资料快照（大文件通常需 1~2 分钟）。可等它自动推完，或直接点下方按钮跳过等待立即重启客户端。',
+                    'GitHub 正在后台推送精简资料快照（仅同步拆解、知识库与反推成果）。可稍候自动完成，或点击下方按钮立即重启客户端。',
                 )
             if self.library is not None and hasattr(self.library, 'pause_all_background_work'):
                 self.library.pause_all_background_work()
@@ -328,7 +328,7 @@ class RepositorySync:
                             self.saved['runtime_sha'] = stored['content_sha256']
                         self.restore_required = False
                         self._save_marker()
-                self._set('syncing', '正在后台向 GitHub 推送本机资料快照（大文件约需 1~2 分钟，不影响当前使用）')
+                self._set('syncing', '正在后台向 GitHub 推送精简资料快照（仅同步拆解、知识库与反推成果，不含原书正文与调试日志）')
                 self.git.push()
                 head = self.git.run('rev-parse', 'HEAD')
                 now = datetime.now(timezone.utc).isoformat()

@@ -728,6 +728,19 @@ def purge_applied_reverse_clusters(conn: sqlite3.Connection) -> dict[str, Any]:
     ]
     conn.execute("DELETE FROM reverse_issue_clusters WHERE status='applied'")
     pushed_total = _record_reverse_pushed(conn, entries)
+    try:
+        from nw.studio.repository_data import compact_library_db
+        compact_library_db(
+            conn,
+            drop_radar_cache=False,
+            drop_dead_jobs=False,
+            compact_completed_jobs=False,
+            drop_corpus_calls=False,
+            compact_reverse_reports=True,
+            vacuum=False,
+        )
+    except Exception:
+        pass
     return {'purged_count': len(rows), 'pushed_total': pushed_total}
 
 
@@ -811,6 +824,19 @@ def apply_cluster_fix(conn: sqlite3.Connection, cluster_id: str, *, purge_after_
     if purge_after_apply:
         conn.execute('DELETE FROM reverse_issue_clusters WHERE id=?', (cluster_id,))
         pushed_total = _record_reverse_pushed(conn, [{'title': cl['title'], 'asset_kind': asset_kind, 'asset_id': asset_id}])
+        try:
+            from nw.studio.repository_data import compact_library_db
+            compact_library_db(
+                conn,
+                drop_radar_cache=False,
+                drop_dead_jobs=False,
+                compact_completed_jobs=False,
+                drop_corpus_calls=False,
+                compact_reverse_reports=True,
+                vacuum=False,
+            )
+        except Exception:
+            pass
         cl['status'] = 'applied'
         cl['applied_asset_kind'] = asset_kind
         cl['applied_asset_id'] = asset_id

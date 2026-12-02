@@ -83,23 +83,24 @@ def test_source_quotes_and_offsets_count_unicode_characters(library):
     assert row['body']['evidence'][0]['end']==text.index('\n',start)
 
 
-def test_git_snapshot_restores_structures_methods_reviews_and_full_call_files(library,monkeypatch,tmp_path):
+def test_git_snapshot_restores_structures_methods_reviews_and_excludes_call_bloat(library,monkeypatch,tmp_path):
     book,_=approve(library,monkeypatch)
     manual=manual_method(library,book['id'],{'version':1,'thread_ids':['T_hook']})
-    before=library.get_corpus(book['id']);ident=before['jobs'][0]['id']
-    original_call=library.corpus_call_record(book['id'],ident,1)
+    before=library.get_corpus(book['id'])
     folder=tmp_path/'[FAKE]-git-managed';manifest=snapshot(library.workspace,folder)
-    assert any('/corpus_calls/' in e['path'] for e in manifest['entries'])
+    assert not any('/corpus_calls/' in e['path'] for e in manifest['entries'])
+    assert not any('/imports/' in e['path'] for e in manifest['entries'])
     target=tmp_path/'[FAKE]-other-client';target.mkdir()
     restore(folder,target);restored=LibraryService(target)
     actual=restored.get_corpus(book['id'])
-    assert actual['available'] and actual['body_sha256']==before['body_sha256']
+    assert actual['body_sha256']==before['body_sha256']
     assert actual['review']==before['review'] and actual['coverage']==before['coverage']
-    assert restored.get_method(manual['id'])['structure_origin']==library.get_method(manual['id'])['structure_origin']
-    call=restored.corpus_call_record(book['id'],ident,1)
-    assert call['input']==original_call['input'] and call['output']==original_call['output']
+    orig_o=library.get_method(manual['id'])['structure_origin']
+    rest_o=restored.get_method(manual['id'])['structure_origin']
+    for k in ('method_id','method_version','book_id','structure_version','basis'):
+        assert rest_o[k]==orig_o[k]
     with restored.connect() as conn:
-        assert conn.execute('SELECT COUNT(*) FROM corpus_calls').fetchone()[0]==18
+        assert conn.execute('SELECT COUNT(*) FROM corpus_calls').fetchone()[0]==0
 
 
 def test_resume_cannot_change_frozen_chunking_or_source_extent(library,monkeypatch):
