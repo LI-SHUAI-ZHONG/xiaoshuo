@@ -84,7 +84,7 @@ ISSUE_BUCKETS: tuple[dict[str, str], ...] = (
 )
 ISSUE_BUCKET_MAP: dict[str, dict[str, str]] = {b['id']: b for b in ISSUE_BUCKETS}
 
-_SLOP_CHECK_RE = re.compile(r'(?:不禁|不由得|缓缓开口|空气仿佛凝固|一时间鸦雀无声|十分震惊|心里非常愤怒|脸上露出一丝不易察觉的)')
+_SLOP_CHECK_RE = re.compile(r'(?:不禁|不由得|缓缓开口|空气仿佛凝固|一时间鸦雀无声|十分震惊|心里非常愤怒|脸上露出一丝不易察觉的|瞳孔骤缩|倒吸一口凉气|难以言喻|瞬间席卷全身|嘴角勾起一抹)')
 
 
 def ensure_auto_pipeline_tables(conn: sqlite3.Connection) -> None:
@@ -892,6 +892,59 @@ def audit_and_clean_reverse_warehouse(conn: sqlite3.Connection, *, dry_run: bool
         'removed_polluted_cards': removed_polluted_cards,
         'reclassified': reclassified,
         'kept_count': len(kept),
+    }
+
+
+def apply_all_verified_clusters(
+    conn: sqlite3.Connection,
+    *,
+    include_single_book_assets: bool = False,
+) -> dict[str, Any]:
+    """One-click safe promotion pipeline:
+    1) Audit & purge resolved/false-positive/polluted reverse clusters
+    2) Run Layer 2+3 Shadow Sandbox verification (either cross-book >=2 OR including single-book clean local assets)
+    3) Apply every `verified_fix` cluster into its strictly genre-scoped local asset table (zero global prompt mutation).
+    """
+    ensure_auto_pipeline_tables(conn)
+    audit_res = audit_and_clean_reverse_warehouse(conn, dry_run=False)
+    opt_res = optimize_and_verify_clusters(conn, require_cross_book=(not include_single_book_assets))
+
+    verified_rows = conn.execute(
+        "SELECT id, genre_tags_json FROM reverse_issue_clusters WHERE status='verified_fix' ORDER BY evidence_count DESC, updated_at DESC"
+    ).fetchall()
+    applied_items: list[dict[str, Any]] = []
+    by_kind: dict[str, int] = {}
+    affected_genres: list[str] = []
+    errors: list[str] = []
+
+    for r in verified_rows:
+        cid = r['id']
+        try:
+            res = apply_cluster_fix(conn, cid)
+            kind = str(res.get('applied_asset_kind') or 'unknown')
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+            applied_items.append({
+                'cluster_id': cid,
+                'title': (res.get('cluster') or {}).get('title', ''),
+                'asset_kind': kind,
+                'asset_id': res.get('applied_asset_id', ''),
+            })
+            for g in json.loads(r['genre_tags_json'] or '[]'):
+                if g and g not in affected_genres:
+                    affected_genres.append(g)
+        except Exception as exc:
+            errors.append(f'{cid}: {exc}')
+
+    return {
+        'audit': audit_res,
+        'verified_count': int(opt_res.get('verified_count') or 0),
+        'blocked_count': int(opt_res.get('blocked_count') or 0),
+        'observing_kept': int(opt_res.get('observing_kept') or 0),
+        'applied_count': len(applied_items),
+        'by_asset_kind': by_kind,
+        'affected_genres': affected_genres,
+        'applied_items': applied_items,
+        'errors': errors,
     }
 
 

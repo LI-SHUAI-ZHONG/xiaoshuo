@@ -722,8 +722,9 @@ def reclassify_existing_materials(
             created_or_updated += 1
             by_source['verified_excerpts'] += 1
 
-    # 4. approved production_methods
+    # 4. approved production_methods (supports both legacy flat keys and v2 structured operations/type_tags/outputs)
     if {'production_methods', 'production_method_versions'} <= tables:
+        from nw.studio.method_catalog import method_scope_stages
         rows = conn.execute(
             '''SELECT m.id, v.body_json FROM production_methods m
                JOIN production_method_versions v ON v.method_id=m.id AND v.version=m.approved_version
@@ -732,11 +733,52 @@ def reclassify_existing_materials(
         for r in rows:
             body = json.loads(r['body_json'] or '{}')
             title = str(body.get('title') or r['id']).strip()
-            pattern = str(body.get('operation') or body.get('meaning') or body.get('summary') or '').strip()
+            ops_list = body.get('operations') if isinstance(body.get('operations'), list) else []
+            ops_text = '；'.join(
+                str(op.get('instruction') or op.get('text') or '').strip()[:220]
+                for op in ops_list[:3]
+                if isinstance(op, dict) and str(op.get('instruction') or op.get('text') or '').strip()
+            )
+            pattern = (
+                ops_text
+                or str(body.get('operation') or body.get('meaning') or body.get('summary') or '').strip()
+            )
             if not pattern:
                 continue
-            gtags = body.get('types') or []
-            stages = body.get('stages') or []
+            gtags = body.get('type_tags') or body.get('types') or []
+            stages: list[str] = []
+            for raw_st in (body.get('stages') or ()):
+                if isinstance(raw_st, str) and raw_st in SIX_STEP_LABELS and raw_st not in stages:
+                    stages.append(raw_st)
+            for out_spec in (body.get('outputs') or ()):
+                if isinstance(out_spec, dict):
+                    st = str(out_spec.get('stage') or '').strip()
+                    if st in SIX_STEP_LABELS and st not in stages:
+                        stages.append(st)
+            if not stages:
+                for sc in (body.get('scopes') or ()):
+                    for st in method_scope_stages(str(sc)):
+                        if st in SIX_STEP_LABELS and st not in stages:
+                            stages.append(st)
+            non_app = body.get('non_applicability')
+            app_list = body.get('applicability')
+            boundary_parts: list[str] = []
+            if isinstance(non_app, list) and non_app:
+                boundary_parts.append('禁用于：' + '；'.join(str(x).strip()[:100] for x in non_app[:2] if str(x).strip()))
+            elif isinstance(non_app, str) and non_app.strip():
+                boundary_parts.append(non_app.strip()[:140])
+            if isinstance(app_list, list) and app_list:
+                boundary_parts.append('适用于：' + '；'.join(str(x).strip()[:100] for x in app_list[:2] if str(x).strip()))
+            elif isinstance(app_list, str) and app_list.strip():
+                boundary_parts.append(app_list.strip()[:140])
+            boundary_text = '｜'.join(boundary_parts) or str(body.get('excludes_when') or body.get('applies_when') or '')
+            acc_checks = ' '.join(
+                str(ac.get('check') or '') for ac in (body.get('acceptance') or ()) if isinstance(ac, dict)
+            )
+            quote = next(
+                (str(ev.get('quote') or '').strip()[:220] for ev in (body.get('evidence') or ()) if isinstance(ev, dict) and ev.get('quote')),
+                '',
+            )
             dim = infer_craft_dimension(f'{title} {pattern}')
             upsert_craft_technique_card(
                 conn,
@@ -746,8 +788,9 @@ def reclassify_existing_materials(
                 target_steps=stages,
                 craft_dimension=dim,
                 scene_slot=infer_scene_slot(dim, f'{title} {pattern}'),
-                usage_mode=infer_usage_mode(f'{title} {pattern} {body.get("check", "")}'),
-                boundary_text=str(body.get('excludes_when') or body.get('applies_when') or '')[:260],
+                usage_mode=infer_usage_mode(f'{title} {pattern} {acc_checks} {body.get("check", "")}'),
+                boundary_text=boundary_text[:280],
+                example_quote=quote,
                 source_kind='production_method',
                 source_id=str(r['id']),
                 ts=ts,
@@ -755,10 +798,10 @@ def reclassify_existing_materials(
             created_or_updated += 1
             by_source['production_methods'] += 1
 
-    # 5. book_deconstruct_artifacts (emotion_modules)
+    # 5. book_deconstruct_artifacts (emotion_modules + rhythm_registry patterns)
     if {'book_deconstruct_artifacts', 'staging_books'} <= tables:
         rows = conn.execute(
-            '''SELECT a.book_id, a.emotion_modules_json, b.confirmed_types_json
+            '''SELECT a.book_id, a.emotion_modules_json, a.rhythm_registry_json, b.title AS book_title, b.confirmed_types_json
                FROM book_deconstruct_artifacts a
                JOIN staging_books b ON b.id=a.book_id
                WHERE b.status!='rejected' '''
@@ -791,6 +834,63 @@ def reclassify_existing_materials(
                 )
                 created_or_updated += 1
                 by_source['book_deconstruct_artifacts'] += 1
+
+            rhythm = json.loads(r['rhythm_registry_json'] or '{}')
+            if isinstance(rhythm, dict):
+                ce = str(rhythm.get('core_engine') or '').strip()
+                sf = str(rhythm.get('story_framework') or '').strip()
+                rh_loops = [x for x in (rhythm.get('rh_loops') or ()) if isinstance(x, dict)]
+                is_placeholder = ('可点击' in ce) or ('以客观量化体检为基线' in ce)
+                if not is_placeholder and ((ce and len(ce) >= 18) or rh_loops):
+                    parts = [p for p in (f'核心驱动：{ce}' if ce else '', f'结构骨架：{sf}' if sf else '') if p]
+                    if rh_loops:
+                        loop_txt = '；'.join(
+                            str(lp.get('loop') or lp.get('summary') or lp.get('name') or '').strip()[:80]
+                            for lp in rh_loops[:3]
+                            if str(lp.get('loop') or lp.get('summary') or lp.get('name') or '').strip()
+                        )
+                        if loop_txt:
+                            parts.append(f'爽点循环：{loop_txt}')
+                    pat = '；'.join(parts)
+                    if len(pat) >= 24:
+                        dim = infer_craft_dimension(pat)
+                        upsert_craft_technique_card(
+                            conn,
+                            title=f"长篇节奏骨架·{str(r['book_title'])[:16]}",
+                            pattern_text=pat[:500],
+                            genre_tags=gtags,
+                            target_steps=['book_outline', 'volume_outline', 'chapter_card'],
+                            craft_dimension=dim,
+                            scene_slot=infer_scene_slot(dim, pat),
+                            usage_mode='write_technique',
+                            boundary_text='仅复用脱敏节奏推进框架，严禁照搬原作人名、设定或情节。',
+                            source_kind='rhythm_registry',
+                            source_id=f"{r['book_id']}:rhythm",
+                            ts=ts,
+                        )
+                        created_or_updated += 1
+                        by_source['book_deconstruct_artifacts'] += 1
+                for lidx, lp in enumerate(rh_loops[:3], 1):
+                    lname = str(lp.get('name') or lp.get('loop_type') or '').strip()
+                    ldesc = str(lp.get('pattern') or lp.get('summary') or lp.get('description') or '').strip()
+                    if lname and len(ldesc) >= 16:
+                        dim = infer_craft_dimension(f'{lname} {ldesc}')
+                        upsert_craft_technique_card(
+                            conn,
+                            title=f"节奏闭环·{lname[:26]}",
+                            pattern_text=ldesc[:500],
+                            genre_tags=gtags,
+                            target_steps=['volume_outline', 'chapter_card', 'draft_chapter'],
+                            craft_dimension=dim,
+                            scene_slot=infer_scene_slot(dim, ldesc),
+                            usage_mode='write_technique',
+                            boundary_text='按题材与篇幅节奏复用钩子—兑现循环，禁止机械套用。',
+                            source_kind='rhythm_registry',
+                            source_id=f"{r['book_id']}:rh{lidx}",
+                            ts=ts,
+                        )
+                        created_or_updated += 1
+                        by_source['book_deconstruct_artifacts'] += 1
 
     return {
         'reclassified_count': created_or_updated,

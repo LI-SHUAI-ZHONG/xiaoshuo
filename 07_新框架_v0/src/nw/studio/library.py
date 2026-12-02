@@ -107,6 +107,7 @@ from nw.studio.character_atlas import (
 )
 from nw.studio.auto_pipeline import (
     AutoPipelineManager as _AutoPipelineManager,
+    apply_all_verified_clusters as _apply_all_verified_clusters,
     apply_cluster_fix as _apply_cluster_fix,
     audit_and_clean_reverse_warehouse as _audit_and_clean_reverse_warehouse,
     enqueue_reverse_book as _enqueue_reverse_book,
@@ -252,8 +253,14 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                     fp_tag_sets.append(set(json.loads(r['type_tags_json'] or '[]')))
             ex_tag_sets: list[set[str]] = []
             if 'verified_corpus_excerpts' in tables:
-                for r in conn.execute("SELECT type_tags_json FROM verified_corpus_excerpts WHERE status='approved'"):
+                for r in conn.execute("SELECT type_tags_json FROM verified_corpus_excerpts WHERE status IN ('verified', 'approved')"):
                     ex_tag_sets.append(set(json.loads(r['type_tags_json'] or '[]')))
+            tech_tag_sets: list[set[str]] = []
+            if 'craft_technique_cards' in tables:
+                for r in conn.execute("SELECT genre_tags_json FROM craft_technique_cards WHERE status='approved' AND source_kind!='builtin_genre_seed'"):
+                    tags = set(json.loads(r['genre_tags_json'] or '[]'))
+                    if tags:
+                        tech_tag_sets.append(tags)
         from nw.production_methods.sources import MethodReader
         method_tag_sets: list[set[str]] = []
         try:
@@ -270,14 +277,16 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 m_cnt = sum(1 for tags in method_tag_sets if tid in tags)
                 f_cnt = sum(1 for tags in fp_tag_sets if tid in tags)
                 e_cnt = sum(1 for tags in ex_tag_sets if tid in tags)
+                t_cnt = sum(1 for tags in tech_tag_sets if tid in tags)
                 row.update(
                     book_count=len(related),
                     item_count=sum(book['item_count'] for book in related),
                     method_count=m_cnt,
                     fingerprint_count=f_cnt,
                     excerpt_count=e_cnt,
+                    technique_count=t_cnt,
                     type_kb_version=kb_versions.get(tid, 0),
-                    has_bound_materials=bool(related or m_cnt or f_cnt or e_cnt),
+                    has_bound_materials=bool(related or m_cnt or f_cnt or e_cnt or t_cnt),
                     coverage=len({d for book in related for d in book['observed_domains']}),
                     coverage_total=len(DOMAINS),
                 )
@@ -1339,7 +1348,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 'type_concepts': concept_count,
                 'verified_excerpts': len(anatomy_res.get('harvested_excerpts') or ()),
                 'emotion_modules': len(anatomy_res.get('emotion_modules') or ()),
-                'reclassified_techniques': int(reclass_res.get('created') or reclass_res.get('upserted') or 0),
+                'reclassified_techniques': int(reclass_res.get('reclassified_count') or reclass_res.get('created') or reclass_res.get('upserted') or 0),
                 'synced_types': len(concepts_res.get('synced_type_kb') or ()),
             },
             'concepts': concepts_res,
@@ -1753,7 +1762,32 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         with self.connect() as conn:
             res = _apply_cluster_fix(conn, cluster_id)
             wh = _list_reverse_issue_warehouse(conn)
-        return {**res, 'warehouse': wh}
+        gtags = list((res.get('cluster') or {}).get('genre_tags') or ())
+        synced = self.sync_corpus_to_type_kb(gtags) if gtags else []
+        return {**res, 'synced_type_kb': synced, 'warehouse': wh}
+
+    def apply_all_reverse_clusters(self, *, include_single_book_assets: bool = False) -> dict:
+        """Audit, verify via Shadow Sandbox, promote all safe reverse fixes into main asset tables,
+        reclassify decomposed production methods, and sync every affected genre into `type_kb`.
+        """
+        with self.connect() as conn:
+            res = _apply_all_verified_clusters(conn, include_single_book_assets=include_single_book_assets)
+            active_types: list[str] = list(res.get('affected_genres') or ())
+            for row in conn.execute("SELECT confirmed_types_json FROM staging_books WHERE status!='rejected'").fetchall():
+                for tid in json.loads(row['confirmed_types_json'] or '[]'):
+                    if tid and tid not in active_types:
+                        active_types.append(tid)
+        reclass = self.corpus_reclassify_materials()
+        synced = self.sync_corpus_to_type_kb(active_types) if active_types else []
+        with self.connect() as conn:
+            wh = _list_reverse_issue_warehouse(conn)
+        return {
+            **res,
+            'reclassified_count': int(reclass.get('reclassified_count') or 0),
+            'reclassified_by_source': reclass.get('by_source') or {},
+            'synced_type_kb': synced,
+            'warehouse': wh,
+        }
 
     def rollback_reverse_cluster_fix(self, cluster_id: str) -> dict:
         with self.connect() as conn:
@@ -1929,6 +1963,11 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 for tid in json.loads(row['confirmed_types_json'] or '[]'):
                     if tid not in active_types:
                         active_types.append(tid)
+            if 'reverse_issue_clusters' in tables:
+                for row in conn.execute("SELECT genre_tags_json FROM reverse_issue_clusters WHERE status='applied'").fetchall():
+                    for tid in json.loads(row['genre_tags_json'] or '[]'):
+                        if tid not in active_types:
+                            active_types.append(tid)
         synced = self.sync_corpus_to_type_kb(active_types) if active_types else []
         books = self.list_staging()['books']
         with self.connect() as conn:

@@ -132,6 +132,7 @@ export async function render(ctx){
             </button>
             <div class="row wrap" id="optCtrlBar" style="gap:6px;justify-content:center;margin-top:4px">
               <button type="button" class="button" id="btnOptStart" style="padding:5px 12px;font-size:12px">▶ 开始寻优</button>
+              <button type="button" class="secondary" id="btnOptApplyAll" style="padding:5px 12px;font-size:12px" title="先经四层防污染审计与沙盒零退化验证，再将所有合格局部资产一键写入主资料库并同步类型知识库">🚀 一键入库主资料库</button>
             </div>
             <label class="decomp-option-toggle" title="默认勾选：同类问题需在同题材至少 2 本书反复出现才生成修复，防止单本孤例带偏正常写作">
               <input type="checkbox" id="chkCrossBook" checked>
@@ -420,11 +421,13 @@ export async function render(ctx){
           `).join('')}
         </div>
       </div>
-      <div class="decomp-pop-footer">
-        <button type="button" class="button" style="padding:5px 10px;font-size:11px;width:100%" id="popRunOptimize">🛡 一键执行跨书寻优与沙盒零退化验证</button>
+      <div class="decomp-pop-footer" style="flex-direction:column;gap:6px">
+        <button type="button" class="secondary" style="padding:5px 10px;font-size:11px;width:100%" id="popRunOptimize">🛡 仅执行沙盒寻优与零退化验证</button>
+        <button type="button" class="button" style="padding:5px 10px;font-size:11px;width:100%" id="popApplyAllVerified">🚀 一键验证并推送全部合格方案至主资料库</button>
       </div>`;
     $('#closeRevIssues',issuesPop).onclick=closePopovers;
     $('#popRunOptimize',issuesPop).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+    $('#popApplyAllVerified',issuesPop).onclick=e=>busy(e.currentTarget,()=>runApplyAllVerified());
     $$('[data-open-bucket]',issuesPop).forEach(btn=>{
       btn.onclick=()=>{activeBucketId=btn.dataset.openBucket;renderIssuesPopover();};
     });
@@ -473,6 +476,21 @@ export async function render(ctx){
     toast(`沙盒寻优完成：已验证最佳方案 ${res.verified_count} 项 · 冲突拦截 ${res.blocked_count} 项 · 孤例观察 ${res.observing_kept} 项`);
   }
 
+  async function runApplyAllVerified(){
+    const includeSingle=!requireCrossBook;
+    const res=await api.post('/reverse-hub/apply-all',{include_single_book_assets:includeSingle});
+    warehouse=res.warehouse;
+    renderSummary();
+    if(openPanel==='issues')renderIssuesPopover();
+    else openPopover('issues');
+    if(!res.applied_count&&res.observing_kept>0&&requireCrossBook){
+      toast(`当前勾选了「仅限跨书共性（≥2书）」，有 ${res.observing_kept} 项单书反推方案暂在观察中；取消勾选后再点「一键入库」即可安全推送单书局部卡`,true);
+      return;
+    }
+    const syncedN=(res.synced_type_kb||[]).length;
+    toast(`已安全推送 ${res.applied_count||0} 项反推方案至主资料库（技法重整 ${res.reclassified_count||0} 条 · 同步类型库 ${syncedN} 个 · 拦截 ${res.blocked_count||0} 项）`);
+  }
+
   async function toggleAutoReverse(){
     if(autoState.reverse?.running){
       await api.post('/auto-pipeline/stop',{name:'reverse'});
@@ -515,6 +533,7 @@ export async function render(ctx){
   $('#btnRevReset',ctx.content).onclick=e=>busy(e.currentTarget,()=>resetReverseTarget());
   $('#btnOneClickOptimize',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
   $('#btnOptStart',ctx.content).onclick=e=>busy(e.currentTarget,()=>runOptimize());
+  $('#btnOptApplyAll',ctx.content).onclick=e=>busy(e.currentTarget,()=>runApplyAllVerified());
   $('#cleanupReverseStorageBtn',ctx.content).onclick=()=>openStorageCleanupModal(refresh);
   $('#importReverseBooks',ctx.content).onclick=()=>openImportReverse(refresh);
   updateModeLabels();

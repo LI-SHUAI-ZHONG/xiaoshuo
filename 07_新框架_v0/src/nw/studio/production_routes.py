@@ -562,6 +562,10 @@ class ProductionRoutes:
                 data, status = {'async': True, 'task': task}, 202
             else:
                 data = _do_opt()
+        elif segs == ['reverse-hub', 'apply-all']:
+            data = lib.apply_all_reverse_clusters(
+                include_single_book_assets=bool(body.get('include_single_book_assets', False)),
+            )
         elif len(segs) == 4 and segs[:2] == ['reverse-hub', 'clusters']:
             if segs[3] == 'apply':
                 data = lib.apply_reverse_cluster_fix(segs[2])

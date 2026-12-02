@@ -204,7 +204,7 @@ class KnowledgeMixin:
 
                 if 'verified_corpus_excerpts' in tables:
                     for row in conn.execute(
-                        "SELECT type_tags_json FROM verified_corpus_excerpts WHERE status='approved'"
+                        "SELECT type_tags_json FROM verified_corpus_excerpts WHERE status IN ('verified', 'approved')"
                     ).fetchall():
                         etags = json.loads(row['type_tags_json'] or '[]')
                         if canonical_id in etags or (etags and type_match([canonical_id], etags)):
@@ -302,6 +302,49 @@ class KnowledgeMixin:
                                 suggested_features.append(feat)
                 except Exception:
                     pass
+
+                # Also fold verified reverse-warehouse & targeted-decomp Atlas / Attitude / Expression cards into type_kb!
+                try:
+                    with self.connect() as conn_r:
+                        rtables = {r[0] for r in conn_r.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                        if 'character_atlas_entries' in rtables:
+                            for row in conn_r.execute(
+                                "SELECT title, leverage_root, shift_trigger_and_action, genre_tags_json FROM character_atlas_entries "
+                                "WHERE status='approved' AND source_kind IN ('reverse_verified_fix', 'reverse_probe', 'targeted_decomp') "
+                                "ORDER BY updated_at DESC LIMIT 20"
+                            ).fetchall():
+                                gts = json.loads(row['genre_tags_json'] or '[]')
+                                if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                    feat = f"人物原型「{row['title']}」：依仗={str(row['leverage_root'] or '')[:70]}；反转={str(row['shift_trigger_and_action'] or '')[:70]}"
+                                    if len(suggested_features) < 24 and feat not in suggested_features:
+                                        suggested_features.append(feat)
+                                    ready_step_ids.add('story_cards')
+                        if 'attitude_expression_cards' in rtables:
+                            for row in conn_r.execute(
+                                "SELECT name, dialogue_channel, action_channel, genre_tags_json FROM attitude_expression_cards "
+                                "WHERE status='approved' AND source_kind IN ('reverse_verified_fix', 'reverse_probe', 'targeted_decomp') "
+                                "ORDER BY updated_at DESC LIMIT 20"
+                            ).fetchall():
+                                gts = json.loads(row['genre_tags_json'] or '[]')
+                                if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                    ex = f"态度表达「{row['name']}」：{str(row['dialogue_channel'] or '')[:70]}｜动作：{str(row['action_channel'] or '')[:70]}"
+                                    if len(suggested_examples) < 24 and ex not in suggested_examples:
+                                        suggested_examples.append(ex)
+                                    ready_step_ids.add('draft_chapter')
+                        if 'expression_craft_cards' in rtables:
+                            for row in conn_r.execute(
+                                "SELECT title, after_craft, why_better, genre_tags_json FROM expression_craft_cards "
+                                "WHERE status='approved' AND source_kind IN ('reverse_verified_fix', 'reverse_probe', 'targeted_decomp') "
+                                "ORDER BY updated_at DESC LIMIT 20"
+                            ).fetchall():
+                                gts = json.loads(row['genre_tags_json'] or '[]')
+                                if canonical_id in gts or (gts and type_match([canonical_id], gts)):
+                                    ex = f"灵动用词「{row['title']}」：{str(row['after_craft'] or '')[:110]}"
+                                    if len(suggested_examples) < 24 and ex not in suggested_examples:
+                                        suggested_examples.append(ex)
+                                    ready_step_ids.add('draft_chapter')
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -326,18 +369,29 @@ class KnowledgeMixin:
             'modules': deconstruct_modules[:12],
             'craft_highlights': craft_highlights[:10],
             'distilled': {
-                'includes': suggested_includes[:16],
-                'features': suggested_features[:16],
-                'excludes': suggested_excludes[:16],
-                'examples': suggested_examples[:16],
-                'counterexamples': suggested_counterexamples[:16],
+                'includes': suggested_includes[:24],
+                'features': suggested_features[:24],
+                'excludes': suggested_excludes[:24],
+                'examples': suggested_examples[:24],
+                'counterexamples': suggested_counterexamples[:24],
             },
         }
 
     def sync_corpus_to_type_kb(self, type_ids: list[str] | tuple[str, ...]) -> list[dict]:
         """Merge plot-free distilled corpus bindings into `type_kb` for each specified type option without overwriting manual edits."""
         updated: list[dict] = []
-        valid = [tid for tid in dict.fromkeys(catalog.canonical_types(list(type_ids))) if tid in catalog.type_map()]
+        mapping = catalog.type_map()
+        valid: list[str] = []
+        for raw in type_ids:
+            if not isinstance(raw, str):
+                continue
+            ident = raw.strip().removeprefix('genre.')
+            if ident not in mapping:
+                continue
+            parent = mapping[ident].get('parent_id')
+            for item in ([parent, ident] if parent else [ident]):
+                if item and item in mapping and item not in valid:
+                    valid.append(item)
         for tid in valid:
             bound = self.type_corpus_bindings(tid)
             dist = bound.get('distilled') or {}
