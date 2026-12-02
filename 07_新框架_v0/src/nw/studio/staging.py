@@ -190,31 +190,34 @@ class StagingMixin:
         text = body.get('text', '')
         filename = str(body.get('filename') or '').strip()
         local_path_raw = str(body.get('local_path') or '').strip().strip('"').strip("'")
+        if (not isinstance(text, str) or not text.strip()) and body.get('epub_base64'):
+            from nw.studio.radar_search import decode_uploaded_epub_base64
+            decoded_epub, epub_meta = decode_uploaded_epub_base64(str(body.get('epub_base64') or ''))
+            if not decoded_epub.strip():
+                raise ValueError('上传的 EPUB 文件未解析到有效正文')
+            text = decoded_epub
+            if not body.get('title') and epub_meta.get('title'):
+                body = {**body, 'title': epub_meta['title']}
+            if not filename or filename.lower().endswith('.epub'):
+                stem = Path(filename).stem if filename else (epub_meta.get('title') or '导入小说')
+                filename = f'{stem}.txt'
         if (not isinstance(text, str) or not text.strip()) and local_path_raw:
+            from nw.studio.radar_search import read_local_book_file
             lp = Path(local_path_raw)
             if not lp.is_file():
                 raise ValueError(f'本机文件不存在：{local_path_raw}')
-            if lp.suffix.lower() not in ('.txt', '.md'):
-                raise ValueError('仅支持导入 TXT / Markdown 文件')
-            if lp.stat().st_size > max_bytes:
-                raise ValueError('本机文件超过 64 MiB 上限')
-            raw_bytes = lp.read_bytes()
-            decoded = ''
-            for enc_name in ('utf-8-sig', 'utf-8', 'gb18030', 'gbk'):
-                try:
-                    decoded = raw_bytes.decode(enc_name)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            if not decoded.strip():
-                raise ValueError('本机文件内容为空或编码无法识别（支持 UTF-8 / GB18030 / GBK）')
-            text = decoded
+            info = read_local_book_file(lp)
+            text = info['text']
+            if not body.get('title') and (info.get('meta') or {}).get('title'):
+                body = {**body, 'title': info['meta']['title']}
             if not filename:
-                filename = lp.name
+                filename = f'{lp.stem}.txt' if lp.suffix.lower() == '.epub' else lp.name
         if not filename:
             filename = '导入小说.txt'
+        if Path(filename).suffix.lower() == '.epub':
+            filename = f'{Path(filename).stem}.txt'
         if Path(filename).suffix.lower() not in ('.txt', '.md'):
-            raise ValueError('初版支持 TXT / Markdown 文件')
+            raise ValueError('支持导入 TXT / Markdown / EPUB 文件')
         if not isinstance(text, str) or not text.strip() or len(text.encode('utf-8')) > max_bytes:
             raise ValueError('请导入非空、UTF-8 内容不超过 64 MiB 的小说')
         title = str(body.get('title') or Path(filename).stem).strip()

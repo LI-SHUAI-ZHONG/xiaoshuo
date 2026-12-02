@@ -437,21 +437,105 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
     def radar_overview(self, *, platform: str = '') -> dict:
         from nw.platform_playbooks import list_platform_playbooks, recommend_monetization_platforms
+        from nw.studio.radar_search import SEARCH_SOURCES, scan_local_book_library
         with self.connect() as conn:
             snapshots = _list_chart_snapshots(conn, platform=platform, limit=40)
             aggregation = _aggregate_chart_snapshots(conn, platform=platform) if snapshots else {'snapshot_count': 0, 'skipped_duplicates': [], 'platforms': []}
             topics = _list_topic_decisions(conn, limit=30)
             _attach_staging_links(conn, aggregation=aggregation, topics=topics)
             local_txt_dir = _get_kv_setting(conn, 'radar_local_txt_dir', '')
+        local_lib = scan_local_book_library(local_txt_dir) if local_txt_dir else {'total': 0}
         return {
             'platforms': list(RADAR_PLATFORMS.values()),
+            'search_sources': list(SEARCH_SOURCES),
             'playbooks': list_platform_playbooks(),
             'beginner_recommendations': recommend_monetization_platforms(scale='long', experience='beginner'),
             'snapshots': snapshots,
             'aggregation': aggregation,
             'topics': topics,
             'local_txt_dir': local_txt_dir,
+            'local_library_count': int(local_lib.get('total') or 0),
         }
+
+    def radar_search_catalog(self, body: dict, *, fetcher: object | None = None) -> dict:
+        """Full-catalog multi-source book search (Local Library + Public-Domain Full + Qimao + Qidian + Snapshots)."""
+        from nw.studio.radar_search import search_full_catalog
+        opts = body if isinstance(body, dict) else {}
+        with self.connect() as conn:
+            local_dir = str(opts.get('local_txt_dir') or '').strip() or _get_kv_setting(conn, 'radar_local_txt_dir', '')
+            min_w = opts.get('min_words')
+            max_w = opts.get('max_words')
+            min_words = int(min_w) if str(min_w or '').strip().isdigit() else None
+            max_words = int(max_w) if str(max_w or '').strip().isdigit() else None
+            full_raw = opts.get('full_only')
+            full_only = full_raw is True or str(full_raw or '').strip().lower() in ('1', 'true', 'yes')
+            return search_full_catalog(
+                conn,
+                query=str(opts.get('query') or opts.get('q') or '').strip(),
+                source=str(opts.get('source') or 'all').strip(),
+                genre=str(opts.get('genre') or '').strip(),
+                status_filter=str(opts.get('status') or opts.get('status_filter') or '').strip(),
+                full_only=full_only,
+                min_words=min_words,
+                max_words=max_words,
+                sort=str(opts.get('sort') or 'click').strip(),
+                page=int(opts.get('page') or 1),
+                page_size=int(opts.get('page_size') or 30),
+                local_txt_dir=local_dir,
+                fetcher=fetcher,
+            )
+
+    def radar_download_to_local(self, body: dict, *, fetcher: object | None = None) -> dict:
+        """Download a legally free public-domain / direct-link full book directly to `local_txt_dir` (and optionally enqueue)."""
+        from nw.studio.radar_search import download_public_full_book, save_book_text_to_local_dir
+        if not isinstance(body, dict):
+            raise ValueError('请求体必须是对象')
+        title = str(body.get('title') or '').strip()
+        download_url = str(body.get('download_url') or body.get('book_url') or body.get('url') or '').strip()
+        if not download_url:
+            raise ValueError('请提供合法的公开免费全本下载链接（支持 .txt / .md / .epub 或维基文库页面）')
+        with self.connect() as conn:
+            local_dir = str(body.get('local_txt_dir') or '').strip() or _get_kv_setting(conn, 'radar_local_txt_dir', '')
+        if not local_dir:
+            raise ValueError('请先配置本地整本保存目录（例如 D:\\小说下载）')
+        dl = download_public_full_book(
+            title=title or '公开免费全本',
+            download_url=download_url,
+            author=str(body.get('author') or '').strip(),
+            platform=str(body.get('platform') or 'public_full').strip(),
+            platform_name=str(body.get('platform_name') or '公开免费全本').strip(),
+            desc_text=str(body.get('desc_text') or '').strip(),
+            max_chapters=int(body.get('max_chapters') or 200),
+            fetcher=fetcher,
+        )
+        if not dl.get('ok'):
+            return dl
+        final_title = str(dl.get('title') or title or '公开免费全本').strip()
+        saved_path = save_book_text_to_local_dir(local_dir, final_title, dl['text'])
+        out: dict[str, Any] = {
+            'ok': True,
+            'title': final_title,
+            'words': dl.get('words', 0),
+            'chapters_fetched': dl.get('chapters_fetched', 0),
+            'saved_local_path': saved_path,
+            'local_txt_dir': local_dir,
+            'source_note': dl.get('source_note', ''),
+        }
+        target = str(body.get('target') or '').strip().lower()
+        if target in ('decomp', 'reverse', 'both'):
+            sent = self.radar_send_to_staging({
+                'title': final_title,
+                'author': dl.get('author') or str(body.get('author') or ''),
+                'platform': dl.get('platform') or str(body.get('platform') or 'public_full'),
+                'mapped_type_ids': body.get('mapped_type_ids') or [],
+                'mode': 'text',
+                'text': dl['text'],
+                'target': target,
+                'extent': 'complete',
+            })
+            out['sent'] = sent
+            out['book'] = sent.get('book')
+        return out
 
     def get_radar_settings(self) -> dict:
         with self.connect() as conn:
@@ -523,19 +607,79 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         chapters_fetched = 0
         stopped_at_vip = False
         matched_local_file = ''
+        saved_local_path = ''
         source_note = ''
-        if mode == 'fetch' and not pasted_text:
-            # First check user-configured local whole-book TXT folder for an instant full-novel match!
-            local_dir = str(body.get('local_txt_dir') or '').strip()
-            if not local_dir:
-                with self.connect() as conn:
-                    local_dir = _get_kv_setting(conn, 'radar_local_txt_dir', '')
-            local_match = _find_local_book_file(local_dir, title) if local_dir else None
+        local_dir = str(body.get('local_txt_dir') or '').strip()
+        if not local_dir:
+            with self.connect() as conn:
+                local_dir = _get_kv_setting(conn, 'radar_local_txt_dir', '')
+        save_to_local = bool(body.get('save_to_local', True))
+        direct_local_path = str(body.get('local_path') or '').strip()
+        download_url = str(body.get('download_url') or '').strip()
+
+        if body.get('epub_base64') and not pasted_text:
+            from nw.studio.radar_search import decode_uploaded_epub_base64
+            ep_text, ep_meta = decode_uploaded_epub_base64(str(body.get('epub_base64') or ''))
+            if not ep_text.strip():
+                raise ValueError('上传的 EPUB 文件未解析到有效正文')
+            final_text = _format_radar_book_text(
+                title=title or ep_meta.get('title') or 'EPUB导入小说',
+                author=author or ep_meta.get('author') or '',
+                platform_name=pname,
+                book_url=book_url,
+                desc_text=desc_text or ep_meta.get('desc') or '',
+                raw_body=ep_text,
+            )
+            source_note = f'扫榜雷达上传 EPUB 整本导入（{pname}）'
+            extent = 'complete'
+        elif mode == 'fetch' and not pasted_text:
+            from nw.studio.radar_search import (
+                download_public_full_book,
+                read_local_book_file,
+                save_book_text_to_local_dir,
+            )
+            local_match = None
+            if direct_local_path:
+                lp = Path(direct_local_path)
+                if lp.is_file():
+                    info = read_local_book_file(lp)
+                    local_match = {'path': info['path'], 'filename': info['filename'], 'text': info['text']}
+            if local_match is None and local_dir:
+                local_match = _find_local_book_file(local_dir, title)
             if local_match:
                 final_text = local_match['text']
                 matched_local_file = local_match['filename']
-                source_note = f'扫榜雷达匹配本地整本（{matched_local_file}）'
+                source_note = f'全量雷达读取本地整本（{matched_local_file}）'
                 extent = 'complete'
+            elif download_url:
+                dl = download_public_full_book(
+                    title=title,
+                    download_url=download_url,
+                    author=author,
+                    platform=pid,
+                    platform_name=pname,
+                    desc_text=desc_text,
+                    max_chapters=max_chapters,
+                    fetcher=fetcher,
+                )
+                if not dl.get('ok'):
+                    return {
+                        'ok': False,
+                        'blocked': bool(dl.get('blocked')),
+                        'needs_manual_text': True,
+                        'reason': str(dl.get('reason') or '下载公开免费全本失败，请手动上传本地 TXT/EPUB'),
+                        'prefill': {
+                            'title': title, 'author': author, 'platform': pid, 'platform_name': pname,
+                            'book_url': book_url or download_url, 'desc_text': desc_text,
+                            'mapped_type_ids': confirmed_types, 'target': target,
+                        },
+                    }
+                final_text = dl['text']
+                chapters_fetched = int(dl.get('chapters_fetched') or 0)
+                source_note = str(dl.get('source_note') or f'全量雷达公开全本直下（{pname}）')
+                extent = 'complete'
+                if save_to_local and local_dir:
+                    saved_local_path = save_book_text_to_local_dir(local_dir, title, final_text)
             else:
                 fetched = _fetch_public_book_sample(
                     title=title,
@@ -551,7 +695,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                         'ok': False,
                         'blocked': bool(fetched.get('blocked')),
                         'needs_manual_text': True,
-                        'reason': str(fetched.get('reason') or '未能自动抓取公开试读章节，请配置本地整本 TXT 文件夹或手动上传/粘贴正文'),
+                        'reason': str(fetched.get('reason') or '未能自动抓取公开试读章节，请配置本地整本目录或手动上传/粘贴正文'),
                         'prefill': {
                             'title': title,
                             'author': author,
@@ -568,6 +712,8 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
                 stopped_at_vip = bool(fetched.get('stopped_at_vip'))
                 source_note = str(fetched.get('source_note') or f'扫榜雷达公开免费章抓取（{pname}）')
                 extent = 'partial' if stopped_at_vip else 'complete'
+                if save_to_local and local_dir and not stopped_at_vip:
+                    saved_local_path = save_book_text_to_local_dir(local_dir, title, final_text)
         else:
             if not pasted_text:
                 raise ValueError('请提供要导入的小说试读正文或本地文件内容')
@@ -637,6 +783,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
             'reverse_item': reverse_item,
             'duplicate': duplicate,
             'matched_local_file': matched_local_file,
+            'saved_local_path': saved_local_path,
             'chapters_fetched': chapters_fetched,
             'stopped_at_vip': stopped_at_vip,
             'auto_typed': auto_typed,

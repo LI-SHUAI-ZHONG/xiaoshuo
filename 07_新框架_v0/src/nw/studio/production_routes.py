@@ -136,6 +136,19 @@ class ProductionRoutes:
             data = lib.book_deconstruct_breakdown(segs[1])
         elif segs == ['radar']:
             data = lib.radar_overview(platform=first(query, 'platform'))
+        elif segs == ['radar', 'search']:
+            data = lib.radar_search_catalog({
+                'query': first(query, 'q') or first(query, 'query'),
+                'source': first(query, 'source', 'all'),
+                'genre': first(query, 'genre'),
+                'status': first(query, 'status'),
+                'full_only': first(query, 'full_only'),
+                'min_words': first(query, 'min_words'),
+                'max_words': first(query, 'max_words'),
+                'sort': first(query, 'sort', 'click'),
+                'page': first(query, 'page', '1'),
+                'page_size': first(query, 'page_size', '30'),
+            })
         elif segs == ['radar', 'settings']:
             data = lib.get_radar_settings()
         elif segs == ['reverse-hub']:
@@ -479,6 +492,10 @@ class ProductionRoutes:
                     data = lib.radar_title_workshop(body)
             elif segs[1] == 'send-to-staging':
                 data = lib.radar_send_to_staging(body)
+            elif segs[1] == 'search':
+                data = lib.radar_search_catalog(body)
+            elif segs[1] == 'download-local':
+                data = lib.radar_download_to_local(body)
             elif segs[1] == 'batch-send':
                 if body.get('background'):
                     tgt = str(body.get('target') or 'decomp')

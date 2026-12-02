@@ -1929,7 +1929,7 @@ def find_local_book_file(local_dir: str, title: str) -> dict[str, Any] | None:
         return None
 
     for p in entries:
-        if not p.is_file() or p.suffix.lower() not in ('.txt', '.md'):
+        if not p.is_file() or p.suffix.lower() not in ('.txt', '.md', '.epub'):
             continue
         try:
             if p.stat().st_size > 64 * 1024 * 1024 or p.stat().st_size < 100:
@@ -1950,6 +1950,13 @@ def find_local_book_file(local_dir: str, title: str) -> dict[str, Any] | None:
         return None
     candidates.sort(key=lambda x: (x[0], len(x[1].name)))
     chosen = candidates[0][1]
+    if chosen.suffix.lower() == '.epub':
+        from nw.studio.radar_search import read_local_book_file
+        try:
+            info = read_local_book_file(chosen)
+            return {'path': info['path'], 'filename': info['filename'], 'text': info['text']}
+        except Exception:
+            return None
     raw = chosen.read_bytes()
     text = ''
     for enc_name in ('utf-8-sig', 'utf-8', 'gb18030', 'gbk'):

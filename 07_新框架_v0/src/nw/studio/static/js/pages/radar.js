@@ -6,13 +6,35 @@ const FEASIBILITY_CLASS={high:'green',medium:'amber',low:''};
 const VERIFY_LABEL={verified:'已拆文验证',pending_deconstruction:'待拆文验证',unconfirmed:'待复核'};
 const VERIFY_CLASS={verified:'green',pending_deconstruction:'amber',unconfirmed:''};
 
+const SEARCH_GENRES=[
+  ['','全部题材'],
+  ['GENRE_XUANHUAN','玄幻'],['GENRE_XIANXIA','仙侠'],['GENRE_WUXIA','武侠'],
+  ['GENRE_QIHUAN','奇幻'],['GENRE_DUSHI','都市'],['GENRE_LISHI','历史'],
+  ['GENRE_KEHUAN','科幻'],['GENRE_MOSHI','末世'],['GENRE_XUANYI','悬疑'],
+  ['GENRE_LINGYI','灵异'],['GENRE_QINGXIAOSHUO','轻小说'],['GENRE_ZHUTIAN','诸天'],
+  ['GENRE_YANQING','言情'],['GENRE_ZHONGDIAN','种田'],['GENRE_QUANMOU','权谋'],
+  ['GENRE_YOUXI','游戏'],
+];
+
 export async function render(ctx){
   let data=null;
-  let tab=['collect','aggregate','topics','playbooks'].includes(ctx.params.get('tab'))?ctx.params.get('tab'):'collect';
+  let tab=['search','collect','aggregate','topics','playbooks'].includes(ctx.params.get('tab'))?ctx.params.get('tab'):'search';
   let platformFilter=ctx.params.get('platform')||'';
   let diffResult=null;
   let fetchNote='';
   let recScale='long',recExp='beginner',recGenre='',recList=null;
+  let searchState={
+    query:'',
+    source:'local',
+    genre:'',
+    status:'',
+    full_only:false,
+    sort:'click',
+    page:1,
+    result:null,
+    selected:new Set(),
+    loading:false,
+  };
   const sendableBooks=new Map();
   const batchGroups=new Map();
   let sendableSeq=0;
@@ -103,64 +125,78 @@ export async function render(ctx){
 
   function openLocalDirModal(){
     const cur=data?.local_txt_dir||'';
-    modal('配置本地整本小说文件夹（自动同名匹配）',
+    modal('配置本地免费全本小说目录（支持 .txt / .md / .epub）',
       `<div class="stack" style="gap:10px">
-        <p class="muted" style="margin:0">如果你电脑里已经存了合法持有的整本小说 <code>.txt</code> / <code>.md</code>，填好文件夹路径后，在扫榜雷达点「进待拆解 / 进待反推」或「批量上传」时，系统会优先自动匹配同名整本直接入库（无匹配时才自动抓取公开免费章）。</p>
-        <label class="field"><span>本地小说文件夹绝对路径（留空则关闭自动匹配）</span>
-          <input id="radarLocalDirInput" value="${esc(cur)}" placeholder="例如：D:\\小说库">
+        <p class="muted" style="margin:0">填好本机小说文件夹路径（例如 <code>D:\\小说下载</code>）后：1）在「全量搜书」可直接全量扫描检索该目录下的 <code>.txt</code> / <code>.md</code> / <code>.epub</code> 全本并一键送拆解/反推；2）从公版库或公开直链下载的免费全本也会自动保存一份到该目录；3）榜单书目送拆解时会优先同名匹配此目录中的全本。</p>
+        <label class="field"><span>本地小说文件夹绝对路径（留空则关闭）</span>
+          <input id="radarLocalDirInput" value="${esc(cur)}" placeholder="例如：D:\\小说下载">
         </label>
       </div>`,
-      `<button class="secondary" data-close-modal>取消</button><button class="button" id="saveRadarLocalDir">保存目录</button>`);
+      `<button class="secondary" data-close-modal>取消</button><button class="button" id="saveRadarLocalDir">保存目录并刷新</button>`);
     $('#saveRadarLocalDir').onclick=ev=>busy(ev.currentTarget,async()=>{
       const val=$('#radarLocalDirInput')?.value||'';
       const res=await api.post('/radar/settings',{local_txt_dir:val});
       data.local_txt_dir=res.local_txt_dir||'';
       $('#modalBackdrop').close();
-      toast(data.local_txt_dir?`已绑定本地整本目录：${data.local_txt_dir}`:'已清空本地整本目录');
-      paint();
+      toast(data.local_txt_dir?`已绑定本地全本目录：${data.local_txt_dir}`:'已清空本地全本目录');
+      searchState.result=null;
+      await load();
     });
+  }
+
+  function bytesToBase64(buf){
+    const bytes=new Uint8Array(buf);
+    let bin='';
+    const chunk=0x8000;
+    for(let i=0;i<bytes.length;i+=chunk){
+      bin+=String.fromCharCode(...bytes.subarray(i,i+chunk));
+    }
+    return btoa(bin);
   }
 
   function openSendToStagingModal(item,target='decomp'){
     const targetName=target==='reverse'?'待反推仓库':'待拆解仓库';
-    const hasUrl=Boolean((item.book_url||'').trim())||Boolean(data?.local_txt_dir);
+    const hasUrl=Boolean((item.local_path||'').trim())||Boolean((item.download_url||'').trim())||Boolean((item.book_url||'').trim())||Boolean(data?.local_txt_dir);
     let mode=hasUrl?'fetch':'paste';
     let fallbackNotice='';
     let localFileText='';
+    let localEpubB64='';
     const typesList=Array.isArray(item.mapped_type_ids)?item.mapped_type_ids:[];
     const renderBody=()=>{
       const body=`<div class="stack" style="gap:12px">
         <div class="notice" style="margin:0;font-size:13px">
           <strong>《${esc(item.title||'')}》</strong>${item.author?` · ${esc(item.author)}`:''}${item.platform_name||item.platform?` · <span class="tag">${esc(item.platform_name||item.platform)}</span>`:''} · 目标：<span class="tag ${target==='reverse'?'amber':'blue'}">${esc(targetName)}</span>
           ${typesList.length?`<div style="margin-top:6px">已自动匹配类型：${typesList.map(t=>`<span class="tag blue">${esc(t)}</span>`).join(' ')}</div>`:'<div class="muted" style="margin-top:6px">暂未自动映射到标准类型，可在仓库中确认分类。</div>'}
-          ${data?.local_txt_dir?`<div class="muted" style="margin-top:4px">已启用本地整本自动匹配目录：<code>${esc(data.local_txt_dir)}</code></div>`:''}
-          ${item.book_url?`<div class="muted" style="margin-top:4px;word-break:break-all">公开页：${esc(item.book_url)}</div>`:''}
+          ${item.local_path?`<div class="muted" style="margin-top:4px">📦 已命中本地整本：<code>${esc(item.local_path)}</code></div>`:(data?.local_txt_dir?`<div class="muted" style="margin-top:4px">本地全本目录：<code>${esc(data.local_txt_dir)}</code>（下载后自动同步保存）</div>`:'')}
+          ${item.download_url?`<div class="muted" style="margin-top:4px;word-break:break-all">🌐 公版全本直链：${esc(item.download_url)}</div>`:''}
+          ${item.book_url&&item.book_url!==item.download_url?`<div class="muted" style="margin-top:4px;word-break:break-all">公开页：${esc(item.book_url)}</div>`:''}
         </div>
         ${fallbackNotice?`<p class="notice warning" style="margin:0">${esc(fallbackNotice)}</p>`:''}
         <div class="tabs corpus-tabs" id="radarSendTabs">
-          <button type="button" data-send-mode="fetch" class="${mode==='fetch'?'active':''}">自动获取（本地整本/公开免费章）</button>
-          <button type="button" data-send-mode="file" class="${mode==='file'?'active':''}">上传本地 TXT / MD</button>
+          <button type="button" data-send-mode="fetch" class="${mode==='fetch'?'active':''}">自动获取（本地全本/公版直下/公开章）</button>
+          <button type="button" data-send-mode="file" class="${mode==='file'?'active':''}">上传本地 TXT / MD / EPUB</button>
           <button type="button" data-send-mode="paste" class="${mode==='paste'?'active':''}">直接粘贴正文</button>
         </div>
         <div id="radarSendModeBox" class="stack" style="gap:10px">
           ${mode==='fetch'?`
-            <label class="field"><span>公开书籍链接（优先匹配本地整本目录；否则抓公开免费章，遇 VIP/登录立即停止）</span>
-              <input id="radarSendUrl" value="${esc(item.book_url||'')}" placeholder="https://...">
+            <label class="field"><span>公开下载链接 / 书籍页（已命中本地全本则直读；公版直链一键下全本；商业站抓公开免费章）</span>
+              <input id="radarSendUrl" value="${esc(item.download_url||item.book_url||'')}" placeholder="https://...">
             </label>
-            <label class="field"><span>最多抓取公开免费章节数</span>
+            <label class="field"><span>最多抓取公开章节数（全本纯文本/EPUB 不受此限制）</span>
               <select id="radarSendMaxCh">
                 <option value="500" selected>全部公开免费章（最多 500 章，遇 VIP/登录即停）</option>
+                <option value="120">最多前 120 章</option>
                 <option value="50">最多前 50 章</option>
                 <option value="20">最多前 20 章</option>
                 <option value="12">前 12 章</option>
-                <option value="3">前 3 章（黄金三章）</option>
               </select>
             </label>
+            ${data?.local_txt_dir&&!item.local_path?`<label class="check-row" style="margin:0"><input type="checkbox" id="radarSaveLocalChk" checked> <span>在线下载后同步保存整本到 <code>${esc(data.local_txt_dir)}</code></span></label>`:''}
           `:mode==='file'?`
-            <label class="field"><span>选择本地小说文件（TXT / MD，支持整本，自动绑定书名与类型）</span>
-              <input type="file" id="radarSendFile" accept=".txt,.md,text/plain,text/markdown">
+            <label class="field"><span>选择本地小说文件（支持 .txt / .md / .epub 整本，自动解析章节并绑定书名与类型）</span>
+              <input type="file" id="radarSendFile" accept=".txt,.md,.epub,text/plain,text/markdown,application/epub+zip">
             </label>
-            <label class="field"><span>文件编码</span>
+            <label class="field"><span>TXT/MD 文件编码（EPUB 自动识别）</span>
               <select id="radarSendEnc"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select>
             </label>
           `:`
@@ -187,17 +223,27 @@ export async function render(ctx){
         if(!f)return;
         try{
           if(f.size>64*1024*1024)throw new Error('文件超过 64 MiB');
-          const encName=$('#radarSendEnc')?.value||'utf-8';
-          localFileText=new TextDecoder(encName,{fatal:true}).decode(await f.arrayBuffer());
-          $('#radarSendStatus').textContent=`已读取「${f.name}」（约 ${localFileText.length} 字），点击右下角按钮即可送入${targetName}。`;
+          const buf=await f.arrayBuffer();
+          if(f.name.toLowerCase().endsWith('.epub')){
+            localEpubB64=bytesToBase64(buf);
+            localFileText='';
+            $('#radarSendStatus').textContent=`已载入 EPUB「${f.name}」（${(f.size/1024/1024).toFixed(2)} MB），点击右下角按钮将自动解包章节送入${targetName}。`;
+          }else{
+            localEpubB64='';
+            const encName=$('#radarSendEnc')?.value||'utf-8';
+            localFileText=new TextDecoder(encName,{fatal:true}).decode(buf);
+            $('#radarSendStatus').textContent=`已读取「${f.name}」（约 ${localFileText.length} 字），点击右下角按钮即可送入${targetName}。`;
+          }
         }catch(err){
           localFileText='';
+          localEpubB64='';
           $('#radarSendStatus').textContent=`读取失败：${err.message}`;
         }
       });
 
       $('#confirmRadarSend').onclick=ev=>busy(ev.currentTarget,async()=>{
         const jump=Boolean($('#radarSendJump')?.checked);
+        const inputUrl=(mode==='fetch'?($('#radarSendUrl')?.value||''):(item.book_url||'')).trim();
         const payload={
           title:item.title,
           author:item.author||'',
@@ -205,7 +251,10 @@ export async function render(ctx){
           genre_raw:item.genre_raw||item.genre||'',
           mapped_type_ids:typesList,
           desc_text:item.desc_text||'',
-          book_url:(mode==='fetch'?($('#radarSendUrl')?.value||''):(item.book_url||'')).trim(),
+          book_url:item.book_url||inputUrl,
+          download_url:item.download_url||(mode==='fetch'&&/\.(txt|md|epub)(\?|$)|wikisource\.org/i.test(inputUrl)?inputUrl:''),
+          local_path:mode==='fetch'?(item.local_path||''):'',
+          save_to_local:Boolean($('#radarSaveLocalChk')?.checked??true),
           target,
           auto_decompose:false,
         };
@@ -213,14 +262,24 @@ export async function render(ctx){
           payload.mode='fetch';
           payload.max_chapters=Number($('#radarSendMaxCh')?.value||500);
         }else if(mode==='file'){
-          if(!localFileText.trim()){
+          if(!localFileText.trim()&&!localEpubB64){
             const f=$('#radarSendFile')?.files?.[0];
-            if(!f)throw new Error('请先选择本地 TXT / MD 文件');
-            const encName=$('#radarSendEnc')?.value||'utf-8';
-            localFileText=new TextDecoder(encName,{fatal:true}).decode(await f.arrayBuffer());
+            if(!f)throw new Error('请先选择本地 TXT / MD / EPUB 文件');
+            const buf=await f.arrayBuffer();
+            if(f.name.toLowerCase().endsWith('.epub')){
+              localEpubB64=bytesToBase64(buf);
+            }else{
+              const encName=$('#radarSendEnc')?.value||'utf-8';
+              localFileText=new TextDecoder(encName,{fatal:true}).decode(buf);
+            }
           }
-          payload.mode='text';
-          payload.text=localFileText;
+          if(localEpubB64){
+            payload.mode='epub';
+            payload.epub_base64=localEpubB64;
+          }else{
+            payload.mode='text';
+            payload.text=localFileText;
+          }
         }else{
           const txt=String($('#radarSendText')?.value||'').trim();
           if(!txt)throw new Error('请先粘贴正文');
@@ -237,33 +296,53 @@ export async function render(ctx){
         }
         if($('#modalBackdrop')?.open)$('#modalBackdrop').close();
         if($('#drawer')?.open)$('#drawer').close();
-        const localMsg=res.matched_local_file?`（自动匹配本地整本：${res.matched_local_file}）`:'';
-        const chMsg=res.chapters_fetched>0?`（抓取公开免费章 ${res.chapters_fetched} 章${res.stopped_at_vip?'，遇 VIP 已自动停止':''}）`:'';
-        toast(`《${item.title}》已送入${targetName}${localMsg}${chMsg}${res.auto_typed?'，已自动确认类型':''}`);
+        const localMsg=res.matched_local_file?`（已读取本地整本：${res.matched_local_file}）`:'';
+        const savedMsg=res.saved_local_path?`（已同步保存到 ${res.saved_local_path}）`:'';
+        const chMsg=res.chapters_fetched>0?`（抓取 ${res.chapters_fetched} 章${res.stopped_at_vip?'，遇 VIP 已自动停止':''}）`:'';
+        toast(`《${item.title}》已送入${targetName}${localMsg}${savedMsg}${chMsg}${res.auto_typed?'，已自动确认类型':''}`);
         if(jump&&res.next_hash){
           location.hash=res.next_hash;
           return;
         }
+        searchState.result=null;
         await load();
       }).catch(fail);
     };
     renderBody();
   }
 
-  ctx.sidebar('扫榜雷达与选题决策',[
-    ['radar?tab=collect','扫榜采集与导入','spark'],
+  ctx.sidebar('全量搜书与扫榜雷达',[
+    ['radar?tab=search','全量搜书与免费全本','spark'],
+    ['radar?tab=collect','扫榜采集与万能导入','layers'],
     ['radar?tab=aggregate','跨榜聚合与趋势差分','layers'],
     ['radar?tab=topics','选题决策与拆解验证','book'],
     ['radar?tab=playbooks','赚钱平台与榜单规则','shield'],
     ['staging','进入拆解库','decompose'],
     ['reverse','进入反推库','reverse'],
     ['atlas','对照类型图鉴','atlas'],
-  ],'<strong>扫榜 → 拆解库 / 反推库 闭环</strong>支持单本双键与批量双键一键送入「待拆解仓库」与「待反推仓库」，并支持本地整本 TXT 文件夹自动同名匹配。');
+  ],'<strong>全量搜书 + 免费全本闭环</strong>支持检索本地目录（.txt/.md/.epub）、公版免费全本直下（古登堡/维基文库）及七猫/起点公开书库，一键下载保存到本地并送入待拆解/待反推仓库。');
 
   async function load(){
     const q=platformFilter?`?platform=${enc(platformFilter)}`:'';
     data=await api.get(`/radar${q}`,ctx.signal);
     if(!ctx.alive())return;
+    if(tab==='search'&&!searchState.result){
+      const initSource=data.local_txt_dir?'local':'snapshots';
+      searchState.source=initSource;
+      try{
+        searchState.result=await api.post('/radar/search',{
+          query:searchState.query,
+          source:initSource,
+          genre:searchState.genre,
+          status:searchState.status,
+          full_only:searchState.full_only,
+          sort:searchState.sort,
+          page:searchState.page,
+          page_size:30,
+        });
+      }catch(_err){}
+      if(!ctx.alive())return;
+    }
     paint();
   }
 
@@ -275,31 +354,30 @@ export async function render(ctx){
     ctx.content.innerHTML=`<div class="page">
       <div class="page-heading">
         <div>
-          <div class="eyebrow">MARKET RADAR · CHART AGGREGATION · TOPIC DECISIONS</div>
-          <h1>扫榜雷达与选题决策</h1>
-          <p class="page-description">多平台实时公开采集 + 万能粘贴导入 → 跨榜去重聚合与期次趋势差分 → 证据约束选题（拆书后自动回填验证）</p>
+          <div class="eyebrow">FULL-CATALOG SEARCH · FREE FULL-NOVEL LIBRARY · MARKET RADAR</div>
+          <h1>全量搜书与扫榜雷达</h1>
+          <p class="page-description">全量检索本地免费全本（.txt/.md/.epub）+ 公版全本一键直下 + 公开书库/榜单筛选 → 批量送入待拆解仓库与待反推仓库</p>
         </div>
         <div class="row wrap">
           <select id="radarPlatformFilter" aria-label="按平台筛选">
             <option value="">全部平台</option>
             ${platforms.map(p=>`<option value="${esc(p.id)}" ${platformFilter===p.id?'selected':''}>${esc(p.name)}（${esc(p.full_name)}）</option>`).join('')}
           </select>
-          <button type="button" class="secondary" id="btnConfigLocalDir">${data.local_txt_dir?'已绑本地整本目录':'配置本地整本目录'}</button>
+          <button type="button" class="secondary" id="btnConfigLocalDir">${data.local_txt_dir?`本地目录（${data.local_library_count||0} 本）`:'配置本地全本目录'}</button>
           <a class="secondary" href="#/staging">去拆解库</a>
           <a class="secondary" href="#/reverse">去反推库</a>
         </div>
       </div>
 
       <div class="row wrap corpus-toolbar">
-        <span class="tag blue">已存快照 ${snaps.length} 份</span>
+        ${data.local_txt_dir?`<span class="tag green" title="${esc(data.local_txt_dir)}">📦 本地书库：${esc(data.local_txt_dir)}（${data.local_library_count||0} 本）</span>`:'<span class="tag amber">未配置本地全本目录（点击右上角绑定）</span>'}
+        <span class="tag blue">已存榜单快照 ${snaps.length} 份</span>
         <span class="tag">覆盖平台 ${(agg.platforms||[]).length} 个</span>
         <span class="tag green">已验证选题 ${topics.filter(t=>t.verification_status==='verified').length}</span>
-        <span class="tag amber">待拆文验证 ${topics.filter(t=>t.verification_status==='pending_deconstruction').length}</span>
-        ${data.local_txt_dir?`<span class="tag blue" title="${esc(data.local_txt_dir)}">本地整本目录：${esc(data.local_txt_dir)}</span>`:''}
       </div>
 
       <div class="tabs corpus-tabs">
-        ${[['collect','扫榜采集与万能导入'],['aggregate','跨榜聚合与趋势差分'],['topics','选题决策与拆解验证'],['playbooks','赚钱平台与榜单规则库（6大平台）']].map(([id,label])=>
+        ${[['search','🔍 全量搜书与免费全本'],['collect','扫榜采集与万能导入'],['aggregate','跨榜聚合与趋势差分'],['topics','选题决策与拆解验证'],['playbooks','赚钱平台与榜单规则库']].map(([id,label])=>
           `<button data-radar-tab="${id}" class="${tab===id?'active':''}">${label}</button>`
         ).join('')}
       </div>
@@ -320,10 +398,271 @@ export async function render(ctx){
   }
 
   function paintTab(){
-    if(tab==='collect') paintCollect();
+    if(tab==='search') paintSearch();
+    else if(tab==='collect') paintCollect();
     else if(tab==='aggregate') paintAggregate();
     else if(tab==='playbooks') paintPlaybooks();
     else paintTopics();
+  }
+
+  async function runCatalogSearch(override={}){
+    Object.assign(searchState,override);
+    searchState.loading=true;
+    searchState.selected=new Set();
+    paintSearch();
+    try{
+      const res=await api.post('/radar/search',{
+        query:searchState.query,
+        source:searchState.source,
+        genre:searchState.genre,
+        status:searchState.status,
+        full_only:searchState.full_only,
+        sort:searchState.sort,
+        page:searchState.page,
+        page_size:30,
+      });
+      if(!ctx.alive())return;
+      searchState.result=res;
+    }finally{
+      searchState.loading=false;
+      if(ctx.alive())paintSearch();
+    }
+  }
+
+  function paintSearch(){
+    const sources=data.search_sources||[
+      {id:'all',name:'全部可用源'},
+      {id:'local',name:'本地免费全本库'},
+      {id:'public_full',name:'公版免费全本（可直下）'},
+      {id:'qimao',name:'七猫免费书库'},
+      {id:'qidian',name:'起点公开检索'},
+      {id:'snapshots',name:'已采榜单总库'},
+    ];
+    const res=searchState.result;
+    const entries=res?.entries||[];
+    const notes=res?.source_notes||[];
+    const fullReadyEntries=entries.filter(e=>e.can_download_full);
+    const selectedEntries=entries.filter((_,idx)=>searchState.selected.has(idx));
+
+    const availBadge=e=>{
+      if(e.availability==='local_full'){
+        return `<span class="tag green">📦 本地全本${e.file_ext?` ${esc(e.file_ext)}`:''}</span>${e.file_size_mb?` <small class="muted">${e.file_size_mb} MB</small>`:''}`;
+      }
+      if(e.availability==='public_full'){
+        return `<span class="tag blue">🌐 公版全本可直下</span>`;
+      }
+      return `<span class="tag amber">📖 公开目录/试读</span>`;
+    };
+
+    $('#radarTabBody').innerHTML=`<div class="stack">
+      <section class="card stack">
+        <div class="row spread wrap">
+          <div>
+            <h3>全量搜书雷达（支持本地全本 + 公版直下 + 公开书库多维筛选）</h3>
+            <p class="muted" style="margin:4px 0 0">商业网文平台严格遵守合规原则不破解字体加密或 VIP 付费墙；优先检索您的本地免费全本目录（<code>${esc(data.local_txt_dir||'未配置')}</code>）与公版免费全本库（古登堡 / 中文维基文库），且商业站检索结果若在本地存在同名整本将自动升级为「📦 本地全本可直拆」。</p>
+          </div>
+          <div class="row wrap" style="gap:6px">
+            <button type="button" class="secondary" id="btnQuickLocalScan">🔄 仅扫本地全本目录</button>
+            <button type="button" class="secondary" id="btnQuickPublicFull">🌐 浏览公版免费全本</button>
+          </div>
+        </div>
+
+        <form id="radarSearchForm" class="stack" style="gap:10px">
+          <div class="row wrap" style="gap:8px;align-items:flex-end">
+            <label class="field" style="flex:2;min-width:220px"><span>书名 / 作者 / 题材关键词（留空则按筛选条件全量浏览）</span>
+              <input id="radarSearchQuery" value="${esc(searchState.query)}" placeholder="例如：凡人修仙传 / 西游记 / 三国 / 诡秘 / 修仙">
+            </label>
+            <label class="field" style="min-width:170px"><span>检索来源</span>
+              <select id="radarSearchSource">
+                ${sources.map(s=>`<option value="${esc(s.id)}" ${searchState.source===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field" style="min-width:120px"><span>题材</span>
+              <select id="radarSearchGenre">
+                ${SEARCH_GENRES.map(([gid,gname])=>`<option value="${esc(gid)}" ${searchState.genre===gid?'selected':''}>${esc(gname)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field" style="min-width:120px"><span>连载状态</span>
+              <select id="radarSearchStatus">
+                <option value="" ${searchState.status===''?'selected':''}>全部状态</option>
+                <option value="completed" ${searchState.status==='completed'?'selected':''}>仅看已完结</option>
+                <option value="ongoing" ${searchState.status==='ongoing'?'selected':''}>连载中</option>
+              </select>
+            </label>
+            <button type="submit" class="button" ${searchState.loading?'disabled':''}>${searchState.loading?'搜索中…':'立即全量搜索'}</button>
+          </div>
+          <div class="row wrap" style="gap:14px;align-items:center">
+            <label class="check-row" style="margin:0">
+              <input type="checkbox" id="radarSearchFullOnly" ${searchState.full_only?'checked':''}>
+              <span>仅看可直接获取全本（本地全本 + 公版可直下）</span>
+            </label>
+            <small class="muted">本地目录支持 <code>.txt</code> / <code>.md</code> / <code>.epub</code> 原生解析，下载的免费全本自动保存到 <code>${esc(data.local_txt_dir||'已配置的本地目录')}</code></small>
+          </div>
+        </form>
+
+        <details class="details">
+          <summary>🔗 公开免费全本直链一键下载到本地（支持公开 .txt / .md / .epub 下载直链或维基文库页面）</summary>
+          <form id="radarDirectDlForm" class="row wrap" style="gap:8px;margin-top:10px;align-items:flex-end">
+            <label class="field" style="flex:2;min-width:240px"><span>公开免费全本直链 URL</span>
+              <input name="download_url" required placeholder="https://www.gutenberg.org/...txt 或 https://zh.wikisource.org/wiki/...">
+            </label>
+            <label class="field" style="flex:1;min-width:140px"><span>书名（可选，自动识别）</span>
+              <input name="title" placeholder="例如：西游记">
+            </label>
+            <label class="field" style="min-width:150px"><span>下载后动作</span>
+              <select name="target">
+                <option value="decomp">保存到本地并进待拆解</option>
+                <option value="reverse">保存到本地并进待反推</option>
+                <option value="">仅保存到本地目录</option>
+              </select>
+            </label>
+            <button type="submit" class="button">一键下载全本</button>
+          </form>
+        </details>
+      </section>
+
+      <section class="card stack">
+        <div class="row spread wrap" style="gap:8px">
+          <div class="row wrap" style="gap:6px;align-items:center">
+            <h3 style="margin:0">搜索结果${res?`（本页 ${entries.length} 本 / 共命中 ${res.total||entries.length} 本 · 第 ${searchState.page} 页）`:''}</h3>
+            ${notes.map(n=>`<span class="tag ${n.ok?'':'amber'}" title="${esc(n.note||'')}">${esc(n.source)}：${n.count}</span>`).join('')}
+          </div>
+          <div class="row wrap" style="gap:6px">
+            ${selectedEntries.length?`
+              <button type="button" class="button" id="btnBatchSelDecomp">选中批量进待拆解（${selectedEntries.length}）</button>
+              <button type="button" class="secondary" id="btnBatchSelReverse">选中批量进待反推（${selectedEntries.length}）</button>
+            `:(fullReadyEntries.length?batchSendButtonsHtml(fullReadyEntries,{labelDecomp:'本页全本全部进待拆解',labelReverse:'本页全本全部进待反推',compact:true}):'')}
+          </div>
+        </div>
+
+        ${searchState.loading?loading():(entries.length?`<div class="table-wrap"><table class="data-table">
+          <thead><tr>
+            <th style="width:30px"><input type="checkbox" id="radarSelAllChk" ${selectedEntries.length===entries.length&&entries.length>0?'checked':''} aria-label="全选本页"></th>
+            <th>书名 / 作者 / 简介</th>
+            <th>来源与可获取方式</th>
+            <th>题材映射</th>
+            <th>状态 / 估算字数</th>
+            <th>操作（下载 / 拆解 / 反推）</th>
+          </tr></thead>
+          <tbody>${entries.map((e,idx)=>{
+            const isSel=searchState.selected.has(idx);
+            const itemForSend={
+              ...e,
+              platform:e.platform||'custom',
+              platform_name:e.platform_name||e.platform||'全量搜书',
+              mapped_type_ids:e.mapped_type_ids||[],
+            };
+            return `<tr>
+              <td><input type="checkbox" data-search-chk="${idx}" ${isSel?'checked':''}></td>
+              <td>
+                <strong>《${esc(e.title)}》</strong>${e.author?` <small class="muted">· ${esc(e.author)}</small>`:''}
+                ${e.local_filename?`<br><small class="muted">文件：<code>${esc(e.local_filename)}</code></small>`:''}
+                ${e.desc_text?`<br><small class="faint">${esc(e.desc_text.slice(0,85))}</small>`:''}
+              </td>
+              <td>
+                <span class="tag">${esc(e.platform_name||e.platform)}</span><br>
+                <div style="margin-top:4px">${availBadge(e)}</div>
+              </td>
+              <td>${esc(e.genre_raw||'—')}${(e.mapped_type_ids||[]).length?`<br><small class="muted">${esc(e.mapped_type_ids.join(', '))}</small>`:''}</td>
+              <td>
+                ${esc(e.status_text||'—')}
+                ${e.words!=null?`<br><small class="muted">约 ${Math.round(e.words/10000*10)/10} 万字</small>`:''}
+              </td>
+              <td>
+                <div class="row wrap" style="gap:5px">
+                  ${stagingActionHtml(itemForSend,{label:e.availability==='local_full'?'直进待拆解':(e.availability==='public_full'?'下全本进拆解':'进待拆解'),reverseLabel:'进待反推',compact:true})}
+                  ${e.download_url&&e.availability==='public_full'?`<button type="button" class="ghost" style="padding:2px 8px;font-size:11.5px;border:1px solid var(--border)" data-save-local-idx="${idx}">仅存本地</button>`:''}
+                </div>
+              </td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>
+        <div class="row spread wrap" style="margin-top:8px">
+          <small class="muted">${notes.map(n=>n.note).filter(Boolean).join(' ｜ ')}</small>
+          <div class="row" style="gap:8px">
+            <button type="button" class="secondary" id="btnSearchPrev" ${searchState.page<=1?'disabled':''}>← 上一页</button>
+            <span class="tag">第 ${searchState.page} 页</span>
+            <button type="button" class="secondary" id="btnSearchNext" ${res?.has_next?'':'disabled'}>下一页 →</button>
+          </div>
+        </div>`:empty('未检索到匹配书目',data.local_txt_dir?`当前筛选下未找到结果。你可以切换「检索来源」为「公版免费全本」或「全部可用源」，或将合法下载的免费全本 .txt/.epub 放入 ${data.local_txt_dir} 后点「仅扫本地全本目录」。`:'请先点击右上角绑定本地免费全本目录（如 D:\\小说下载），或切换至「公版免费全本 / 七猫免费书库」检索。','','spark'))}
+      </section>
+    </div>`;
+
+    $('#radarSearchForm').onsubmit=e=>{
+      e.preventDefault();
+      runCatalogSearch({
+        query:($('#radarSearchQuery')?.value||'').trim(),
+        source:$('#radarSearchSource')?.value||'all',
+        genre:$('#radarSearchGenre')?.value||'',
+        status:$('#radarSearchStatus')?.value||'',
+        full_only:Boolean($('#radarSearchFullOnly')?.checked),
+        page:1,
+      }).catch(fail);
+    };
+    $('#btnQuickLocalScan').onclick=()=>runCatalogSearch({source:'local',query:'',genre:'',status:'',full_only:false,page:1}).catch(fail);
+    $('#btnQuickPublicFull').onclick=()=>runCatalogSearch({source:'public_full',full_only:true,page:1}).catch(fail);
+
+    $('#radarDirectDlForm')?.addEventListener('submit',e=>{
+      e.preventDefault();
+      busy(e.target.querySelector('button[type=submit]'),async()=>{
+        const fd=new FormData(e.target);
+        const dlRes=await api.post('/radar/download-local',{
+          download_url:String(fd.get('download_url')||'').trim(),
+          title:String(fd.get('title')||'').trim(),
+          target:String(fd.get('target')||''),
+        });
+        if(!dlRes.ok)throw new Error(dlRes.reason||'下载失败');
+        toast(`《${dlRes.title}》全本已保存到 ${dlRes.saved_local_path}${dlRes.book?' 并已入库':''}`);
+        e.target.reset();
+        searchState.result=null;
+        await load();
+      });
+    });
+
+    $('#radarSelAllChk')?.addEventListener('change',e=>{
+      if(e.target.checked){
+        searchState.selected=new Set(entries.map((_,i)=>i));
+      }else{
+        searchState.selected=new Set();
+      }
+      paintSearch();
+    });
+    $$('[data-search-chk]').forEach(chk=>{
+      chk.onchange=()=>{
+        const i=Number(chk.dataset.searchChk);
+        if(chk.checked)searchState.selected.add(i);
+        else searchState.selected.delete(i);
+        paintSearch();
+      };
+    });
+    $('#btnBatchSelDecomp')?.addEventListener('click',e=>busy(e.currentTarget,()=>runBatchSend(selectedEntries,'decomp',e.currentTarget)));
+    $('#btnBatchSelReverse')?.addEventListener('click',e=>busy(e.currentTarget,()=>runBatchSend(selectedEntries,'reverse',e.currentTarget)));
+    $$('[data-save-local-idx]').forEach(btn=>{
+      btn.onclick=()=>busy(btn,async()=>{
+        const item=entries[Number(btn.dataset.saveLocalIdx)];
+        if(!item)return;
+        const dlRes=await api.post('/radar/download-local',{
+          title:item.title,
+          author:item.author||'',
+          platform:item.platform||'public_full',
+          platform_name:item.platform_name||'公版免费全本',
+          download_url:item.download_url||item.book_url||'',
+          target:'',
+        });
+        if(!dlRes.ok)throw new Error(dlRes.reason||'保存失败');
+        toast(`《${dlRes.title}》已下载保存到 ${dlRes.saved_local_path}`);
+        await runCatalogSearch({page:searchState.page});
+      });
+    });
+
+    $('#btnSearchPrev')?.addEventListener('click',()=>{
+      if(searchState.page>1)runCatalogSearch({page:searchState.page-1}).catch(fail);
+    });
+    $('#btnSearchNext')?.addEventListener('click',()=>{
+      if(res?.has_next)runCatalogSearch({page:searchState.page+1}).catch(fail);
+    });
+
+    bindSendButtons($('#radarTabBody'));
   }
 
   function paintCollect(){
