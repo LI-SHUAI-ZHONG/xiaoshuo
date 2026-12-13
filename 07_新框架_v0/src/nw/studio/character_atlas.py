@@ -23,6 +23,7 @@ Provides:
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import sqlite3
 from typing import Any
@@ -362,6 +363,92 @@ BUILTIN_ATTITUDE_CARDS: tuple[dict[str, Any], ...] = (
     },
 )
 
+# Runtime-merged v6.9 etiquette, respectful consultation & stranger-distance cards
+# (preserves 26-card DB seeding contract while enriching every read-only & live runtime query).
+EXTENDED_ETIQUETTE_ATTITUDE_CARDS: tuple[dict[str, Any], ...] = (
+    {
+        'id': 'att-respectful-consult', 'lineage': 'affinity_tension', 'attitude_key': 'respectful_consult', 'name': '礼貌尊重·问策留余地',
+        'trigger_cognition': '对对方保持基本尊重与分寸，愿意把决定权留给当事人，顺着对方答复给委婉提点',
+        'perceived_tier_scope': '正派贵人/体面同门/专业合作方（初识到熟络通用）',
+        'keywords': ['礼貌', '尊重', '委婉', '问打算', '建议', '商量', '留余地', '称呼', '分寸'],
+        'dialogue_channel': '先带恰当称呼礼貌点出关键事，问对方准备怎么做；听完对方的真实或藏锋答复后，顺着其选择委婉给出分寸建议，不越界替人拍板。',
+        'action_channel': '让出半步、轻推物件或稍顿半拍给对方思量空间，省去多余说教与生硬命令。',
+        'behavior_channel': '把已知的客观利害说清便留出决定权，对方点头才继续深谈，对方保留也不追逼。',
+        'inner_channel': '守住彼此体面与边界，从对方怎么回答里顺便看清其成色与分寸。',
+    },
+    {
+        'id': 'att-villain-beneficial-advice', 'lineage': 'probing_game', 'attitude_key': 'villain_beneficial_advice', 'name': '体面套话·利己建言',
+        'trigger_cognition': '想借温和客气的互动摸清对方底细，并把对方不动声色推向对自己最有利的选择',
+        'perceived_tier_scope': '反派掌事/政敌/利益对手',
+        'keywords': ['套话', '利己建议', '为你好', '试探打算', '引局', '笑面建议', '反派套话'],
+        'dialogue_channel': '同样使用得体称呼与客套话，先温言询问对方下一步打算以探虚实，随后顺着对方软肋给出貌似周全、实则服务自身利益或毁证入局的建议。',
+        'action_channel': '举止周全不露锋芒，添茶递物恰到好处，绝不靠蠢坏冷笑暴露敌意。',
+        'behavior_channel': '表面替对方省事或解忧，暗地把退路、时限或证物悄悄收拢到自己手里。',
+        'inner_channel': '每个问题都在量对方的筹码与软肋，每条建议都在替自己的暗线清障。',
+    },
+    {
+        'id': 'att-polite-stranger-distance', 'lineage': 'probing_game', 'attitude_key': 'polite_stranger_distance', 'name': '初见客气·礼貌疏离',
+        'trigger_cognition': '彼此素昧平生或初次因共同事件交集，守住教养礼数，同时保持清晰戒备与社交距离',
+        'perceived_tier_scope': '陌生人/初识关键人物（破冰前初始阶段）',
+        'keywords': ['初见', '陌生', '距离', '礼貌疏离', '分寸', '客气', '防备'],
+        'dialogue_channel': '称呼客气周正、直奔眼前共事主题，不自来熟套近乎，也不轻易交底结盟。',
+        'action_channel': '保持清晰身位与视线距离，谈完正事即礼貌告辞，不拖泥带水。',
+        'behavior_channel': '按眼前事件公事公办、各取所需，直到后续经历真正立信才逐步拉近关系。',
+        'inner_channel': '把对方当作独立有主见的外人来观察，绝不先入为主当成自己人。',
+    },
+    # v7.0 stratified human-nature value pursuit & uncontrived mirror contrast runtime cards
+    {
+        'id': 'att-superior-talent-hunger', 'lineage': 'affinity_tension', 'attitude_key': 'superior_talent_hunger', 'name': '上位惜才·望兴赏识',
+        'trigger_cognition': '上位者渴望宗门/基业兴盛与可靠栋梁，发现对方拿出真本事、稳重格局并直击痛点时生出真正欣赏与资源倾斜',
+        'perceived_tier_scope': '长老/掌权者/高管/基地首领 → 务实展现真本事的主角',
+        'keywords': ['上位者欣赏', '惜才', '兴盛', '真传', '提拔', '刮目相看', '实绩', '赏识'],
+        'dialogue_channel': '收起客套敷衍，用简短务实的追问核验对方见识与担当，认可后干脆给出具体资源或进门机会，话不多却字字带分量。',
+        'action_channel': '放下手里茶盏或卷宗，头一回把目光真正定在对方身上，顺手递出令牌、名额或特许去处。',
+        'behavior_channel': '只认实绩与心性稳重，一旦确认对方能扛事便在关键规则里替其留一道实打实的通道。',
+        'inner_channel': '平庸趋附之辈见得太多，肯沉下心琢磨高价值实事又懂进退分寸的年轻人，值得压一注。',
+    },
+    {
+        'id': 'att-excellent-woman-intrigue', 'lineage': 'affinity_tension', 'attitude_key': 'excellent_woman_intrigue', 'name': '独立清醒·识锋重才',
+        'trigger_cognition': '有独立抱负与眼界的同行者或对手，不吃浅薄奉承，只在对方展现真实本事与克制深浅时生出审视与好奇',
+        'perceived_tier_scope': '有眼界的同辈/独立核心角色 → 藏锋有实力的对手或同行者',
+        'keywords': ['独立', '眼界', '藏锋', '深浅', '好奇', '欣赏', '审视'],
+        'dialogue_channel': '语态从容清亮、平等落落大方，不搞无脑吹捧，而是借关键细节轻巧试探对方深浅，字里行间透出自身主见与见识。',
+        'action_channel': '对浮夸讨好只礼貌颔首即掠过，却在看见对方沉稳留手或一眼切中要害时停步多看半拍。',
+        'behavior_channel': '专注自身实力与筹码积累，只把真正有深度、站得住脚的对手或同行者放进眼里。',
+        'inner_channel': '这人手里分明还留着底牌，偏偏不显山露水；往后多半还有交锋或合作。',
+    },
+    {
+        'id': 'att-ordinary-peer-value-gap', 'lineage': 'probing_game', 'attitude_key': 'ordinary_peer_value_gap', 'name': '求稳护利·落差生隙',
+        'trigger_cognition': '习惯守成求稳的同辈向往上位体面与现成安稳，见对方冒实险步步跨向更高层级时自然生出不甘与落差',
+        'perceived_tier_scope': '求稳同辈/同事/NPC → 专注突破的主角',
+        'keywords': ['求稳', '守成', '体面', '安稳', '不甘', '镜像对比', '落差'],
+        'dialogue_channel': '热衷聊眼前体面、人情门路与现成安稳，碰上对方拒绝凑热闹或被上位者单留时，话里自然带出几分酸意或想拉回同一层次的试探。',
+        'action_channel': '眼神追着上位者的动向和现成好处，手里攥着寻常份例却不肯冒实险下苦功。',
+        'behavior_channel': '把力气花在经营近处人情和维持表面体面上，而非死磕高难度突破。',
+        'inner_channel': '明明资历更老、门路更熟，凭什么对方反而先得了赏识？只是自己又不愿吃那份苦、担那份险。',
+    },
+    {
+        'id': 'att-casual-camaraderie', 'lineage': 'affinity_tension', 'attitude_key': 'casual_camaraderie', 'name': '松弛家常·随口闲聊与人情',
+        'trigger_cognition': '日常熟人、同门或无利害冲突的同行者相处，彼此放松不设防，无需算账试探',
+        'perceived_tier_scope': '熟人/师徒/家人/日常同门（非博弈场景首选）',
+        'keywords': ['家常', '闲聊', '熟人', '打趣', '同行', '日常', '关心', '松弛', '师兄', '师父'],
+        'dialogue_channel': '直接说顺口大白话、随口开两句玩笑或叮嘱日常小事，不绕弯子、不谈筹码价码，连续问答可零动作快拍推进。',
+        'action_channel': '无需端茶叩桌等刻意微动作，顺手干着眼前的活计或并肩走着就把话聊完。',
+        'behavior_channel': '顺手帮个小忙、丢过吃食或随口提个醒，不求回报也不记人情账。',
+        'inner_channel': '心里放松踏实，把对方当真实相处的人而非利益棋子。',
+    },
+    {
+        'id': 'att-blunt-frankness', 'lineage': 'affinity_tension', 'attitude_key': 'blunt_frankness', 'name': '直脾气快语·懒得客套绕弯',
+        'trigger_cognition': '性子爽利、时间紧迫或痴迷实事，烦透虚头巴脑的拉扯与客套，有话直捅窗户纸',
+        'perceived_tier_scope': '直爽同道/急脾气前辈/实战派角色',
+        'keywords': ['直爽', '干脆', '快语', '抢白', '不耐烦', '直说', '痛快'],
+        'dialogue_channel': '一句话能说完的事绝不说两句，直接打断客套问最要紧的真问题，答话也是干脆的“行/不行/走”。',
+        'action_channel': '零琐碎手部小动作，说完拎起东西就走或当场动手试。',
+        'behavior_channel': '看重真手艺与痛快人，最烦讨价还价的弯弯绕。',
+        'inner_channel': '有这工夫磨嘴皮子，事情早干完了。',
+    },
+)
+
 # ── Curated Character Atlas Entries across 6 Role Functions x Major Genres ──
 BUILTIN_ATLAS_ENTRIES: tuple[dict[str, Any], ...] = (
     {
@@ -374,25 +461,85 @@ BUILTIN_ATLAS_ENTRIES: tuple[dict[str, Any], ...] = (
         'excluded_genres': ['GENRE_DUSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO'],
         'vs_superior': '表面：谄媚抢梯子、眼色极快；背地：琢磨借其名头狐假虎威',
         'vs_peer': '表面：阴阳怪气、明褒暗贬；背地：嫉妒排挤、专挑对方短板踩',
-        'vs_subordinate': '表面：轻蔑看低、借规矩克扣刁难；背地：拿踩压底层寻找优越感与安全感',
-        'leverage_root': '背靠某位内门执事/管事亲戚，手里攥着杂役月例或考核签字的微小实权，且极度害怕自己失宠跌回最底层。',
-        'shift_trigger_and_action': '一旦靠山失势或主角当众亮出碾压实力/更高阶令符，立刻触发「轻蔑崩塌」：刻薄话卡在半截、玉牌脱手落地、称呼一秒改成敬称。',
-        'relation_chain_hint': '必绑定1名中上位靠山（谄媚依附线）+ 1名下位主角（轻蔑施压→被打脸反转线），绝不无缘无故作恶。',
+        'vs_subordinate': '表面：轻蔑看低、随口刁难；背地：拿踩压底层寻找优越感与安全感',
+        'leverage_root': '背靠某位内门亲戚或管事，手里有点微小差遣权，极度害怕自己失宠跌回泥里。',
+        'shift_trigger_and_action': '一旦靠山失势或主角当众亮出真本事，立刻触发「轻蔑崩塌」：刻薄话卡在半截、脸色发白往后缩、称呼一秒改口。',
+        'relation_chain_hint': '必绑定具体靠山与自身恐惧根源，绝不为坏而坏。',
     },
     {
         'id': 'atlas-protagonist-underdog',
         'role_function': 'protagonist',
-        'title': '底层起势·藏锋算明账型主角',
-        'self_tier': '初期下位（客观实力持续跃迁，外界认知滞后）',
+        'title': '沉稳有骨气·重真手艺与底线的实干型主角',
+        'self_tier': '初期下位（真本事持续精进，不卑不亢）',
         'gender_profile': '通用（男/女主皆宜）',
         'genre_tags': [],
         'excluded_genres': [],
-        'vs_superior': '表面：守礼克制、不卑不亢；背地：冷静记账、专盯规则漏洞与上位者分歧',
-        'vs_peer': '表面：讲规矩重实利、不吃暗亏；背地：用小事试人品，值得交则托底，阴险者留后手',
-        'vs_subordinate': '表面：不端架子、公道分利；背地：护短记恩，关键时刻替自己人撑腰',
-        'leverage_root': '吃过底层无依无靠的苦，深知退让换不来体面，习惯把每一步风险折算成实在筹码。',
-        'shift_trigger_and_action': '筹码凑齐或被踩到底线时触发「隐忍破防·反客为主」：垂眼骤抬、直接打断上位者训话、把实证拍上桌案夺回主导权。',
-        'relation_chain_hint': '主角客观成长不断提速，但各配角对主角的 `perceived_tier` 分批次滞后更新，持续制造“不知情者仍轻蔑→亮牌打脸→旁人改观”的多轮爽感。',
+        'vs_superior': '表面：不卑不亢、说话实在不端公文腔；背地：有主见、不盲从，凭真手艺立身',
+        'vs_peer': '表面：待人松弛自然、熟人面前有烟火气；背地：恩怨分明，对真心相待者重情护短',
+        'vs_subordinate': '表面：平和实在、不摆架子；背地：关键时刻扛得住事',
+        'leverage_root': '靠亲手摸索出来的真本事、敏锐眼力与一股韧劲破局，有血有肉有喜怒，绝不是每句话都讨价还价的冷血算账机器。',
+        'shift_trigger_and_action': '被逼到底线或时机成熟时触发「反客为主」：不再多费口舌，直接用干脆利落的行动或一击定音改写局面。',
+        'relation_chain_hint': '平时说话朴素顺口像真活人，独处肯钻研，动手不拖泥带水。',
+    },
+    {
+        'id': 'atlas-protagonist-spirited-wanderer',
+        'role_function': 'protagonist',
+        'title': '潇洒松弛·带少年锐气与冷幽默的闯荡型主角',
+        'self_tier': '野生闯荡者（眼界活络、胆大心细）',
+        'gender_profile': '通用（男/女主皆宜）',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：礼数点到为止、说话敞亮带点轻巧机锋；背地：不受死规矩束缚，随时留着脱身后路',
+        'vs_peer': '表面：随口打趣自嘲、爱憎分明；背地：看人极准，认准的朋友两肋插刀',
+        'vs_subordinate': '表面：插科打诨没架子；背地：绝不拿弱者当垫脚石',
+        'leverage_root': '见惯山野江湖风浪，脑子活、反应快，越是险境越能苦中作乐想出奇招。',
+        'shift_trigger_and_action': '碰上仗势欺人触及底线之事，笑意一收当场拔剑/亮招，绝不站在原地跟人磨嘴皮子讲规矩。',
+        'relation_chain_hint': '为全书注入松弛呼吸感与野生生命力，彻底打破四平八稳的模范办事员主角套路。',
+    },
+    {
+        'id': 'atlas-ally-warm-sharp-elder',
+        'role_function': 'key_ally',
+        'title': '嘴硬心软·爱数落却生死兜底的护短师长/老前辈',
+        'self_tier': '中高位（散漫长辈/师父/老手艺人）',
+        'gender_profile': '通用（男/女长辈皆宜）',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：懒散不买账、说话噎人；背地：守着自己的老底线谁也不给面子',
+        'vs_peer': '表面：倚老卖老斗嘴；背地：看透世情懒得争虚名',
+        'vs_subordinate': '表面：成天嫌徒弟/后辈笨手笨脚；背地：把最好的东西悄悄留给自家孩子，外人敢动一下当场翻脸',
+        'leverage_root': '半辈子攒下的真功夫与老资格，对自家晚辈只有真情护短，从不搞等价交易那一套。',
+        'shift_trigger_and_action': '平时歪在椅上骂骂咧咧，真见自家后辈吃亏受欺，二话不说拎起家伙一人堵在对方大门口。',
+        'relation_chain_hint': '与主角形成极具人情味与笑点的师徒/长晚辈日常，冲淡冰冷功利感。',
+    },
+    {
+        'id': 'atlas-ally-blunt-craft-obsessive',
+        'role_function': 'key_ally',
+        'title': '直来直去·痴迷真手艺懒得客套的怪才同道',
+        'self_tier': '平级奇才（剑痴/丹痴/技术狂/法医怪才）',
+        'gender_profile': '通用',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：不懂溜须拍马、有错直指；背地：只服真本事不服头衔',
+        'vs_peer': '表面：话少直白、不会拐弯抹角；背地：一旦发现对方懂行就拉着聊个没完',
+        'vs_subordinate': '表面：只看手底下活干得地道不地道；背地：心眼极实不害人',
+        'leverage_root': '把全部心思扑在技艺/大道本身，不通人情世故却有一双看穿虚实的毒眼。',
+        'shift_trigger_and_action': '原本把所有来客拒之门外，见主角随手露出一手真门道，当场拽住主角袖子追问到底。',
+        'relation_chain_hint': '对话零潜台词零讨价还价，句句直奔好玩的内行门道，跟圆滑角色形成鲜明声口反差。',
+    },
+    {
+        'id': 'atlas-antagonist-zealot-pride',
+        'role_function': 'core_antagonist',
+        'title': '道心偏执·自负骄狂不屑算小账的强者宿敌',
+        'self_tier': '中高位天骄/枭雄',
+        'gender_profile': '通用',
+        'genre_tags': [],
+        'excluded_genres': [],
+        'vs_superior': '表面：孤傲守礼；背地：野心勃勃渴望超越前人证自己的道',
+        'vs_peer': '表面：锋芒毕露、言出必践；背地：只把真正能威胁自己的强者视作磨刀石',
+        'vs_subordinate': '表面：令行禁止、赏罚极重；背地：不屑克扣底层三瓜两枣的小管事行径',
+        'leverage_root': '强横的天赋实力与绝对自负的道心信念，与主角是大道之争、理念之争或宿命死结，绝非算计几两碎银的账房先生。',
+        'shift_trigger_and_action': '从最初俯视无视，到亲眼见主角接下自己杀招后眼底燃起真正战意，堂堂正正布下生死大局。',
+        'relation_chain_hint': '把核心冲突从“柜台克扣打脸”拔高到真正震撼人心的高手宿命碰撞。',
     },
     {
         'id': 'atlas-core-antagonist-rational',
@@ -864,40 +1011,114 @@ def upsert_attitude_card(conn: sqlite3.Connection, body: dict[str, Any]) -> dict
     return _att_row_to_dict(conn.execute('SELECT * FROM attitude_expression_cards WHERE id=?', (cid,)).fetchone())
 
 
+_RETURNING_ELDER_ATLAS_RE = re.compile(r'(?:归来的隐世长辈|隐世老祖|满级大佬重来|退休老祖|老祖归来)')
+_EXPLICIT_ELDER_START_RE = re.compile(r'(?:隐世长辈|隐世老祖|老祖归来|满级重来|满级大佬|退休大佬|重回巅峰)')
+_UNDERDOG_START_RE = re.compile(r'(?:底层|凡人|凡骨|罪卒|杂役|学徒|少年|新人|草根|废柴|贫寒|小人物|顶罪|起势|死囚|外门)')
+_LEDGER_ATTITUDE_NAME_RE = re.compile(r'(?:原账|查账|台账|核销)')
+_LEDGER_SCENE_CUE_RE = re.compile(r'(?:原账|账册|查账|对账|财务|审计|核销|股权|商战|账房)')
+
+
 def select_atlas_for_planning(
     conn: sqlite3.Connection | None,
     genre_ids: list[str] | tuple[str, ...] | None = None,
     *,
     combo_id: str | None = None,
-    limit: int = 4,
+    limit: int = 5,
+    protagonist_context: str = '',
 ) -> list[dict[str, Any]]:
-    """Select concise, role-diverse Character Atlas references for Step 2 (`story_cards`) & Step 4."""
+    """Select concise, role-diverse Character Atlas references for Step 2 (`story_cards`) & Step 4.
+
+    Layered retrieval with strict cross-combo / cross-genre firewall:
+      - Layer 1: exact `combo_id` entries (highest priority)
+      - Layer 2: same-genre & universal curated entries (`combo_id == ''`, respecting `excluded_genres`)
+        so rich curated archetypes (e.g., `atlas-protagonist-underdog`, `atlas-core-antagonist-rational`,
+        `atlas-authority-figure`) are NEVER silently locked out when `combo_id` only holds partial mid-book rows!
+    """
     strict_combo = str(combo_id or '').strip()
-    entries = list_atlas_entries(conn, genre_ids=None if strict_combo else genre_ids, combo_id=strict_combo or None, status='approved', limit=40)
+    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    pctx = str(protagonist_context or '').strip()
+    wants_elder_protag = bool(pctx and _EXPLICIT_ELDER_START_RE.search(pctx))
+    is_underdog_start = bool(pctx and _UNDERDOG_START_RE.search(pctx)) and not wants_elder_protag
+    entries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    if strict_combo:
+        for e in list_atlas_entries(conn, combo_id=strict_combo, status='approved', limit=40):
+            seen_ids.add(e['id'])
+            entries.append({**e, '_layer': 'combo_exact'})
+    # Layer 2: genre-filtered curated/base entries ONLY (`combo_id == ''`, NEVER borrow from another combo!)
+    base_entries = list_atlas_entries(conn, genre_ids=list(want_genres) or None, combo_id=None, status='approved', limit=60)
+    for e in base_entries:
+        if e['id'] in seen_ids:
+            continue
+        if strict_combo and str(e.get('combo_id') or '').strip():
+            continue
+        seen_ids.add(e['id'])
+        entries.append({**e, '_layer': 'genre_base'})
     if not entries:
         return []
-    want_genres = set(canonical_types(list(genre_ids))) if (genre_ids and not strict_combo) else set()
-    # Rank genre-specific matches first, then pick role-function-diverse entries
+
     scored: list[tuple[int, dict[str, Any]]] = []
     for e in entries:
+        title_s = str(e.get('title') or '')
+        is_returning_elder = e.get('role_function') == 'protagonist' and bool(_RETURNING_ELDER_ATLAS_RE.search(title_s))
+        if is_returning_elder and is_underdog_start:
+            continue  # Never let returning-elder protagonist template overwrite an underdog/novice start!
         sc = 10
-        if e.get('source_kind') != 'curated':
+        if e.get('_layer') == 'combo_exact':
+            sc += 28
+        elif e.get('source_kind') != 'curated':
             sc += 15
         if want_genres and (set(e.get('genre_tags') or ()) & want_genres):
             sc += 25
+        # Curated universal underdog protagonist / rational antagonist / authority are high-value anchors
+        if e['id'] in ('atlas-protagonist-underdog', 'atlas-core-antagonist-rational', 'atlas-authority-figure'):
+            sc += 18
+        if is_returning_elder and not wants_elder_protag:
+            sc -= 50  # Unless author explicitly asks for returning-elder start, keep underdog protagonist preferred
         scored.append((sc, e))
     scored.sort(key=lambda kv: (-kv[0], kv[1]['id']))
+
     picked: list[dict[str, Any]] = []
     used_roles: set[str] = set()
+    # First pass: maximize role diversity (protagonist + antagonist + authority + ally/broker)
     for _sc, e in scored:
         rf = e['role_function']
-        if rf in used_roles and len(picked) < limit - 1:
+        if rf in used_roles:
             continue
         used_roles.add(rf)
-        picked.append(e)
+        picked.append({k: v for k, v in e.items() if k != '_layer'})
         if len(picked) >= limit:
             break
+    # Second pass: backfill up to limit if fewer unique roles existed
+    if len(picked) < limit:
+        picked_ids = {p['id'] for p in picked}
+        for _sc, e in scored:
+            if e['id'] in picked_ids:
+                continue
+            picked.append({k: v for k, v in e.items() if k != '_layer'})
+            picked_ids.add(e['id'])
+            if len(picked) >= limit:
+                break
     return picked
+
+
+def _match_attitude_by_ref(pool: list[dict[str, Any]], ref: str) -> dict[str, Any] | None:
+    """Match an explicit attitude reference by id, attitude_key, or Chinese name substring."""
+    needle = str(ref or '').strip()
+    if not needle:
+        return None
+    for c in pool:
+        if needle == c.get('id') or needle == c.get('attitude_key') or needle == c.get('name'):
+            return c
+    for c in pool:
+        nm = str(c.get('name') or '')
+        if needle in nm or (len(nm) >= 2 and nm in needle):
+            return c
+    for c in pool:
+        for kw in (c.get('keywords') or ()):
+            if kw and (kw in needle or needle in kw):
+                return c
+    return None
 
 
 def select_attitudes_for_scene(
@@ -910,23 +1131,108 @@ def select_attitudes_for_scene(
     limit_base: int = 2,
     limit_shift: int = 1,
 ) -> list[dict[str, Any]]:
-    """Dynamically select 1–2 matching 4-channel attitude cards + up to 1 attitude-shift physical-action card.
+    """Dynamically select role-bound & layered 4-channel attitude cards + attitude-shift cards.
 
-    Strictly grounded in the characters' OWN subjective `asymmetric_relations` (perceived_tier,
-    surface_attitude, true_attitude, attitude, knows_about_target), target combo_id / genre_ids, and scene cues.
+    Priority order (strict cross-combo & cross-genre firewall preserved):
+      1. Explicit `scene_attitude_plan` bindings (`actor -> target: attitude / shift_to`) and
+         present characters' `bound_attitudes`, tagged with `bound_pair` so Step 5B knows EXACTLY
+         which character executes which 4-channel script!
+      2. Layered retrieval pool: exact `combo_id` cards (+18) + curated/same-genre base cards
+         (`combo_id == ''`, respecting `excluded_genres` — NEVER borrowing another combo's cards),
+         fixing the silent empty-list failure under `strict_combo`.
     """
     strict_combo = str(combo_id or '').strip()
-    want_genres = set(canonical_types(list(genre_ids))) if (genre_ids and not strict_combo) else set()
-    all_cards = list_attitude_cards(
-        conn,
-        genre_ids=None if strict_combo else (list(want_genres) or None),
-        combo_id=strict_combo or None,
-        status='approved',
-        limit=120,
-    )
+    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    all_cards: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    if strict_combo:
+        for c in list_attitude_cards(conn, combo_id=strict_combo, status='approved', limit=80):
+            seen_ids.add(c['id'])
+            all_cards.append({**c, '_layer': 'combo_exact'})
+    for c in list_attitude_cards(conn, genre_ids=list(want_genres) or None, combo_id=None, status='approved', limit=120):
+        if c['id'] in seen_ids:
+            continue
+        if strict_combo and str(c.get('combo_id') or '').strip():
+            continue
+        seen_ids.add(c['id'])
+        all_cards.append({**c, '_layer': 'genre_base'})
+    # Merge v6.9 runtime etiquette & stranger-distance cards in-memory (keeps 26-card DB seed contract intact
+    # while immediately upgrading every read-only and live DB runtime query!)
+    for c in (*BUILTIN_ATTITUDE_CARDS, *EXTENDED_ETIQUETTE_ATTITUDE_CARDS):
+        if c['id'] in seen_ids:
+            continue
+        seen_ids.add(c['id'])
+        all_cards.append({
+            **c, 'lineage_name': (ATTITUDE_LINEAGE_MAP.get(c['lineage']) or {}).get('name', c['lineage']),
+            'genre_tags': list(c.get('genre_tags') or ()), 'source_kind': 'curated', '_layer': 'genre_base',
+        })
     if not all_cards:
         return []
+
     sb = scene_body or {}
+    picked: list[dict[str, Any]] = []
+    picked_ids: set[str] = set()
+    max_total = max(limit_base + limit_shift, 4) if isinstance(sb.get('scene_attitude_plan'), list) and sb.get('scene_attitude_plan') else (limit_base + limit_shift)
+
+    # 1. Explicit role-bound selection from `scene_attitude_plan`
+    raw_plan = sb.get('scene_attitude_plan')
+    if isinstance(raw_plan, list):
+        for entry in raw_plan[:6]:
+            if not isinstance(entry, dict):
+                continue
+            actor = str(entry.get('actor') or entry.get('character') or '').strip()
+            target = str(entry.get('target') or '').strip()
+            pair_label = f'{actor} → {target}' if (actor and target) else actor
+            trigger_note = str(entry.get('trigger') or '').strip()
+            for field_key, is_shift in (('attitude', False), ('shift_to', True)):
+                ref_val = str(entry.get(field_key) or '').strip()
+                if not ref_val:
+                    continue
+                matched = _match_attitude_by_ref(all_cards, ref_val)
+                if matched and matched['id'] not in picked_ids:
+                    picked_ids.add(matched['id'])
+                    clean_card = {k: v for k, v in matched.items() if k != '_layer'}
+                    if pair_label:
+                        clean_card['bound_pair'] = pair_label + ('（态度骤转）' if is_shift else '')
+                    if trigger_note and is_shift:
+                        clean_card['bound_trigger'] = trigger_note
+                    picked.append(clean_card)
+                    if len(picked) >= max_total:
+                        return picked
+
+    # 1b. Explicit character-card `bound_attitudes` fallback for present cast
+    if len(picked) < max_total:
+        for c in (char_cards or ()):
+            body = c.get('body') if isinstance(c.get('body'), dict) else c
+            if not isinstance(body, dict):
+                continue
+            cname = str(body.get('name') or '').strip()
+            for ref_val in (body.get('bound_attitudes') or ())[:2]:
+                matched = _match_attitude_by_ref(all_cards, str(ref_val or ''))
+                if matched and matched['id'] not in picked_ids:
+                    picked_ids.add(matched['id'])
+                    clean_card = {k: v for k, v in matched.items() if k != '_layer'}
+                    if cname:
+                        clean_card['bound_pair'] = f'{cname}（角色绑定态度）'
+                    picked.append(clean_card)
+                    if len(picked) >= max_total:
+                        return picked
+
+    # 2. Scene/relationship keyword scoring across layered pool to fill remaining base/shift slots
+    beats_blob = ' '.join(str(b) for b in (sb.get('plot_beats') or ()) if b) if isinstance(sb.get('plot_beats'), list) else ''
+    scene_blob = ' '.join(
+        str(sb.get(k) or '')
+        for k in ('title', 'chapter_synopsis', 'goal', 'conflict', 'choice', 'planned_result', 'chapter_payoff', 'arc_beat', 'emotional_arc')
+    ) + (' ' + beats_blob if beats_blob else '')
+    present_tokens: set[str] = set()
+    for c in (char_cards or ()):
+        if isinstance(c, dict):
+            if cid := str(c.get('card_id') or c.get('id') or '').strip():
+                present_tokens.add(cid)
+            body_p = c.get('body') if isinstance(c.get('body'), dict) else c
+            if isinstance(body_p, dict):
+                if nm := str(body_p.get('name') or '').strip():
+                    present_tokens.add(nm)
     rel_texts: list[str] = []
     for c in (char_cards or ()):
         body = c.get('body') if isinstance(c.get('body'), dict) else c
@@ -935,38 +1241,58 @@ def select_attitudes_for_scene(
         for rel in (body.get('asymmetric_relations') or ()):
             if not isinstance(rel, dict):
                 continue
+            tid = str(rel.get('target_id') or '').strip()
+            tnm = str(rel.get('target_name') or '').strip()
+            if present_tokens and (scene_blob.strip() or len(char_cards or ()) >= 2):
+                if not ((tid and tid in present_tokens) or (tnm and tnm in present_tokens) or (tnm and len(tnm) >= 2 and tnm in scene_blob)):
+                    continue
             rel_texts.append(' '.join(
                 str(rel.get(k) or '')
                 for k in ('perceived_tier', 'surface_attitude', 'true_attitude', 'attitude', 'trust', 'knows_about_target')
             ))
-        for k in ('current_mood', 'public_persona', 'emotional_traits', 'memory_anchor'):
+        for k in ('current_mood', 'public_persona', 'emotional_traits', 'memory_anchor', 'operating_code', 'cognitive_ceiling'):
             if body.get(k):
                 rel_texts.append(str(body[k]))
     if isinstance(sb.get('character_initial_moods'), dict):
         rel_texts.extend(str(v) for v in sb['character_initial_moods'].values() if v)
-    scene_blob = ' '.join(
-        str(sb.get(k) or '')
-        for k in ('title', 'goal', 'conflict', 'choice', 'planned_result', 'chapter_payoff', 'arc_beat', 'emotional_arc')
-    )
     full_blob = ' '.join(rel_texts) + ' ' + scene_blob
+    # A completed script is more specific than chapter plans or character
+    # histories. Use performed events and dialogue to qualify unbound examples.
+    performed_text = ' '.join(
+        str(row[field]) for row in (sb.get('chapter_script') or ()) if isinstance(row, dict)
+        for field in ('action_and_natural_turn', 'action_and_drama_flow', 'key_plot_actions',
+                      'dialogue_subtext_anchors', 'dialogue_register_and_subtext', 'scene_exit_state')
+        if row.get(field)
+    ).strip() or scene_blob
+    # A local handoff can specify the participants' register without implying
+    # any change of allegiance or status. It qualifies ordinary manners only.
+    base_text = performed_text + ' ' + ' '.join(
+        str(row['courtesy_handoff_cue']) for row in (sb.get('chapter_script') or ())
+        if isinstance(row, dict) and row.get('courtesy_handoff_cue'))
 
     base_scored: list[tuple[int, dict[str, Any]]] = []
     shift_scored: list[tuple[int, dict[str, Any]]] = []
     for card in all_cards:
-        score = 0
-        for kw in (card.get('keywords') or ()):
-            if kw and kw in full_blob:
-                score += 12
-        if card['name'] and card['name'][:2] in full_blob:
-            score += 8
+        if card['id'] in picked_ids:
+            continue
+        current_text = performed_text if card['lineage'] == 'attitude_shift' else base_text
+        keywords = [kw for kw in (card.get('keywords') or ()) if isinstance(kw, str) and kw.strip()]
+        hits = [kw for kw in keywords if (kw in current_text if len(kw) > 1
+                else re.search(rf'(?<!\w){re.escape(kw)}(?!\w)', current_text))]
+        name = re.sub(r'^(?:【[^】]*】)+', '', str(card.get('name') or '')).strip()
+        named = bool(name and name in current_text)
+        if not hits and not named:
+            continue
+        score = len(hits) * 12 + (8 if named else 0)
+        if card.get('_layer') == 'combo_exact':
+            score += 18
         if want_genres and (set(card.get('genre_tags') or ()) & want_genres):
             score += 20
         if card.get('source_kind') != 'curated':
             score += 10
+        if _LEDGER_ATTITUDE_NAME_RE.search(str(card.get('name') or '')) and not _LEDGER_SCENE_CUE_RE.search(full_blob):
+            continue
         if card['lineage'] == 'attitude_shift':
-            # Prefer attitude-shift physical-action templates when payoff/arc_beat/reversal cues exist
-            if sb.get('chapter_payoff') or sb.get('arc_beat') or any(k in scene_blob for k in ('反杀', '反转', '改口', '松动', '打脸', '翻盘', '转折', '亮底牌')):
-                score += 10
             shift_scored.append((score, card))
         else:
             base_scored.append((score, card))
@@ -974,17 +1300,21 @@ def select_attitudes_for_scene(
     base_scored.sort(key=lambda kv: (-kv[0], kv[1]['id']))
     shift_scored.sort(key=lambda kv: (-kv[0], kv[1]['id']))
 
-    picked: list[dict[str, Any]] = []
-    used_lineages: set[str] = set()
+    used_lineages: set[str] = {str(p.get('lineage') or '') for p in picked}
+    base_count = sum(1 for p in picked if p.get('lineage') != 'attitude_shift')
+    shift_count = sum(1 for p in picked if p.get('lineage') == 'attitude_shift')
+
     for sc, card in base_scored:
-        if sc <= 0 and picked:
+        if base_count >= limit_base or len(picked) >= max_total:
             break
-        if card['lineage'] in used_lineages and len(picked) > 0:
+        if sc <= 0 and base_count > 0:
+            break
+        if card['lineage'] in used_lineages and base_count > 0:
             continue
         used_lineages.add(card['lineage'])
-        picked.append(card)
-        if len(picked) >= limit_base:
-            break
-    if limit_shift > 0 and shift_scored and shift_scored[0][0] > 0:
-        picked.append(shift_scored[0][1])
+        picked.append({k: v for k, v in card.items() if k != '_layer'})
+        picked_ids.add(card['id'])
+        base_count += 1
+    if shift_count < limit_shift and len(picked) < max_total and shift_scored and shift_scored[0][0] > 0:
+        picked.append({k: v for k, v in shift_scored[0][1].items() if k != '_layer'})
     return picked

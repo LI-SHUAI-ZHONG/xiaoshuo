@@ -280,13 +280,21 @@ def auto_select_craft_profiles(
     target_words: int | None = None,
     library: Any = None,
     combo_id: str | None = None,
+    combo_profile: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Deterministically pick non-conflicting genre-aligned profiles for all 4 craft domains."""
+    """Deterministically pick non-conflicting genre/trope-aligned profiles for all 4 craft domains."""
     cid = str(combo_id or '').strip()
+    trope_ov: dict[str, dict[str, Any]] = {}
+    if isinstance(combo_profile, dict) and (combo_profile.get('main_type') or combo_profile.get('tropes')):
+        from nw.studio.combo_playbooks import combo_pillar_overrides
+        trope_ov = combo_pillar_overrides(combo_profile)
     out: dict[str, dict[str, Any]] = {}
     for domain in CRAFT_DOMAINS:
-        bid = default_domain_base_id(domain, types)
-        meta = domain_base_map(domain)[bid]
+        bmap = domain_base_map(domain)
+        ov = trope_ov.get(domain) if isinstance(trope_ov.get(domain), dict) else {}
+        cand_bid = str(ov.get('base_id') or '').strip()
+        bid = cand_bid if cand_bid in bmap else default_domain_base_id(domain, types)
+        meta = bmap[bid]
         fp_ids: list[str] = []
         if library is not None and (types or cid):
             try:
@@ -301,10 +309,13 @@ def auto_select_craft_profiles(
                 fp_ids = [fp['id'] for fp in fps[:2] if fp.get('id')]
             except Exception:
                 fp_ids = []
+        merged_knobs = deepcopy(meta['default_knobs'])
+        if isinstance(ov.get('knobs'), dict):
+            merged_knobs.update(ov['knobs'])
         prof: dict[str, Any] = {
             'base_id': bid,
             'base_name': meta['name'],
-            'knobs': deepcopy(meta['default_knobs']),
+            'knobs': merged_knobs,
             'fingerprint_ids': fp_ids,
         }
         if domain == 'voice':

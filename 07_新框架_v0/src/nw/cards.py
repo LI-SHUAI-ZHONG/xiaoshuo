@@ -30,10 +30,14 @@ _REQUIRED = {
 }
 _OPTIONAL = {
     'brief': ('pov', 'reader_promise', 'author_words', 'interpretation', 'completion', 'acceptance'),
-    'world': ('cost', 'history', 'locations', 'resources', 'permissions', 'structural_tension',
-              'factions_and_hierarchy', 'time_and_terminology'),
+    'world': ('cost', 'history', 'locations', 'scene_visuals', 'resources', 'permissions', 'structural_tension',
+              'factions_and_hierarchy', 'time_and_terminology', 'current_state',
+              'professions_and_classes', 'physics_and_power_engine', 'advancement_paths',
+              'world_autonomous_events', 'opening_and_scene_world_anchors',
+              'lifecycle_status', 'travel_and_connections', 'exploration_hooks', 'lore_exposition_seeds'),
     'character': ('need', 'wound', 'strength', 'flaw', 'voice', 'relationship', 'scene_function',
-                  'background', 'core_conflict', 'behavior', 'boundaries', 'change_conditions',
+                  'background', 'life_background', 'daily_life_and_routine', 'personal_key_events',
+                  'character_depth', 'core_conflict', 'behavior', 'boundaries', 'change_conditions',
                   'ability_cost', 'independent_goal',
                   'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
                   'world_binding', 'story_function',
@@ -41,30 +45,55 @@ _OPTIONAL = {
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
                   'memory_anchor', 'ooc_redline', 'appellations',
                   'personality', 'emotional_traits',
-                  'arc_start', 'arc_direction', 'current_state', 'current_mood'),
+                  'world_cognition', 'advancement_cognition', 'resource_cognition', 'goal_cognition', 'identity_expertise',
+                  'values_and_worldview_scale', 'high_value_pursuit', 'disdained_and_despised', 'obsession_or_distortion',
+                  'initial_distance_to_protagonist', 'interaction_etiquette_and_tactics',
+                  'cognitive_ceiling', 'cognitive_baseline', 'public_knowledge_scope', 'ongoing_affairs',
+                  'operating_code', 'bound_atlas_id',
+                  'arc_start', 'arc_direction', 'current_state', 'current_mood',
+                  'lifecycle_status', 'first_appear_stage', 'appear_stage', 'last_known_location', 'attitudes_by_tier'),
     'style': ('reference', 'pov', 'syntax', 'avoid'),
     'taboo': ('reason',),
     'plot': ('choice', 'resistance', 'ending_direction', 'central_question', 'payoff_window',
-             'reader_promise', 'protagonist_want', 'cost', 'key_turns', 'ending_echo',
-             'core_selling_point', 'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger'),
+             'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'cost', 'key_turns', 'ending_echo',
+             'core_selling_point', 'world_factions_and_stakes', 'protagonist_daily_life_base', 'macro_events_and_schemes',
+             'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger',
+             'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise', 'paradigm_id'),
     'scene': ('function', 'location', 'spatial_anchor', 'story_time', 'time_and_span', 'entering_state', 'conflict', 'choice',
               'planned_result', 'allowed_disclosure', 'disclosure_order', 'length_flexibility', 'narrative_person',
-              'chapter_synopsis', 'emotional_arc', 'arc_beat', 'chapter_payoff', 'reader_gains',
-              'chapter_hook', 'target_words_hint'),
+              'chapter_synopsis', 'emotional_arc', 'arc_beat', 'protagonist_arc_shift',
+              'arc_id', 'arc_beat_role', 'payoff_type', 'leverage_note',
+              'chapter_rhythm_type', 'tension_level', 'beat_role', 'rhythm_gear_plan',
+              'chosen_craft', 'camera_plan', 'locked_npc_realms',
+              'chapter_payoff', 'reader_gains',
+              'chapter_hook', 'target_words_hint', 'track_focus', 'pruned_non_essentials',
+              'chapter_causal_spine', 'zoom_mode',
+              'obstacle_and_reversal', 'solo_thinking_and_prep', 'value_contrast_and_setup_chain',
+              'protagonist_inner_shift', 'causal_order_note',
+              'lookahead_note', 'stage_engine', 'paradigm_id'),
     'promise': ('due', 'introduced_at', 'misdirection', 'partial_payoff', 'invalidation_reason'),
     'rule': ('number',),
-    'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift',
-               'chapter_outline_summary', 'volume_antagonist', 'volume_promises'),
-    'chapter': ('reader_promise', 'inherits_from', 'pov', 'time_and_span', 'location', 'spatial_anchor',
+    'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift', 'protagonist_arc_stage',
+               'chapter_outline_summary', 'volume_antagonist', 'volume_promises', 'paradigm_id'),
+    'chapter': ('reader_promise', 'inherits_from', 'pov', 'narrative_person', 'time_and_span', 'location', 'spatial_anchor',
                 'core_event', 'key_choice_and_cost',
-                'chapter_payoff', 'reader_gains', 'chapter_hook', 'knowledge_boundary', 'disclosure_order', 'cast_notes',
-                'chapter_synopsis', 'emotional_arc', 'arc_beat', 'actual_summary', 'target_words_hint'),
+                'chapter_payoff', 'reader_gains', 'chapter_hook', 'knowledge_boundary', 'disclosure_order', 'cast_notes', 'promise_plan',
+                'chapter_synopsis', 'emotional_arc', 'arc_beat', 'protagonist_arc_shift',
+                'arc_id', 'arc_beat_role', 'payoff_type', 'leverage_note',
+                'chapter_rhythm_type', 'tension_level', 'beat_role', 'rhythm_gear_plan',
+                'chosen_craft', 'camera_plan', 'locked_npc_realms',
+                'actual_summary', 'target_words_hint',
+                'chapter_causal_spine', 'zoom_mode',
+                'obstacle_and_reversal', 'solo_thinking_and_prep', 'value_contrast_and_setup_chain',
+                'protagonist_inner_shift', 'causal_order_note',
+                'track_focus', 'pruned_non_essentials', 'lookahead_note', 'stage_engine', 'paradigm_id'),
 }
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
-          'scene': ('characters', 'plot_beats'), 'rule': ('effect_notes',),
+          'character': ('bound_attitudes',),
+          'scene': ('characters', 'plot_beats', 'skip_fast', 'forbidden_spoiler_terms', 'state_delta_summary'), 'rule': ('effect_notes',),
           'volume': ('chapter_roadmap',),
-          'chapter': ('characters', 'scene_splits', 'plot_beats')}
-_MAPS = {'scene': ('character_goals', 'character_initial_moods'), 'chapter': ('character_initial_moods',)}
+          'chapter': ('characters', 'scene_splits', 'plot_beats', 'skip_fast', 'forbidden_spoiler_terms', 'state_delta_summary')}
+_MAPS = {'scene': ('character_goals', 'character_initial_moods'), 'chapter': ('character_goals', 'character_initial_moods')}
 _READABLE_IDENTITIES = {
     'plot': 'title', 'volume': 'title', 'chapter': 'title', 'world': 'title', 'character': 'name',
 }
@@ -89,16 +118,22 @@ def _body(kind: str, value: object) -> dict:
             identity = _READABLE_IDENTITIES[kind]
             optional.update(required - {identity})
             required = {identity}
+    if kind == 'chapter' and isinstance(value, dict) and value.get('chapter_script'):
+        from nw.substep_pipeline import validate_chapter_script_valve
+        if not validate_chapter_script_valve(value):
+            required.discard('consequence')
+            optional.add('consequence')
     lists = set(_LISTS.get(kind, ())) | {'holders', 'tags', 'unknowns'}
     maps = set(_MAPS.get(kind, ()))
     structured = {'plot': {'length_plan'}, 'chapter': {'word_budget'}, 'volume': {'word_budget'},
                   'scene': {'word_budget', 'chapter_word_budget', 'length_policy'}}.get(kind, set())
     extra = {
-        'character': {'casting', 'asymmetric_relations', 'arc_milestones', 'state_history', 'updated_at_chapter'},
+        'character': {'casting', 'asymmetric_relations', 'arc_milestones', 'state_history', 'updated_at_chapter', 'first_appear_chapter'},
         'world': {'state_history', 'updated_at_chapter'},
-        'plot': {'members', 'single_volume'},
-        'volume': {'reused_from_book', 'pacing_table'},
-        'chapter': {'updated_at_chapter'},
+        'plot': {'members', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap'},
+        'volume': {'reused_from_book', 'pacing_table', 'sub_arcs', 'volume_arcs', 'volume_stages', 'volume_l2_cast', 'detailed_chapters', 'secret_unlock_ledger'},
+        'chapter': {'updated_at_chapter', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition'},
+        'scene': {'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition'},
     }.get(kind, set())
     if (not isinstance(value, dict) or
             not required <= value.keys() or
@@ -113,6 +148,10 @@ def _body(kind: str, value: object) -> dict:
         raise ValueError(f'Invalid {kind} updated_at_chapter')
     if 'single_volume' in value and type(value['single_volume']) is not bool:
         raise ValueError('Invalid plot single_volume flag')
+    if 'core_mystery_and_symbol' in value:
+        cms = value['core_mystery_and_symbol']
+        if not (_text(cms) or (isinstance(cms, dict) and cms and all(_text(k) and _text(v) for k, v in cms.items()))):
+            raise ValueError('Invalid plot core_mystery_and_symbol')
     if 'reused_from_book' in value and type(value['reused_from_book']) is not bool:
         raise ValueError('Invalid volume reused_from_book flag')
     if 'pacing_table' in value:
@@ -123,6 +162,25 @@ def _body(kind: str, value: object) -> dict:
             for row in pt
         ):
             raise ValueError('Invalid volume pacing_table')
+    if 'sub_arcs' in value:
+        sa = value['sub_arcs']
+        if not isinstance(sa, list) or any(not isinstance(row, dict) or not _text(row.get('title')) for row in sa):
+            raise ValueError(f'Invalid {kind} sub_arcs')
+    if 'volume_arcs' in value:
+        va = value['volume_arcs']
+        if not isinstance(va, list) or any(not isinstance(row, dict) or not _text(row.get('title')) for row in va):
+            raise ValueError(f'Invalid {kind} volume_arcs')
+    if 'event_closures' in value:
+        ec = value['event_closures']
+        if not isinstance(ec, list) or any(not isinstance(row, dict) or not _text(row.get('event')) for row in ec):
+            raise ValueError(f'Invalid {kind} event_closures')
+    if 'scene_attitude_plan' in value:
+        sap = value['scene_attitude_plan']
+        if not isinstance(sap, list) or any(
+            not isinstance(row, dict) or not _text(row.get('actor') or row.get('character') or row.get('attitude'))
+            for row in sap
+        ):
+            raise ValueError(f'Invalid {kind} scene_attitude_plan')
     if 'asymmetric_relations' in value:
         rels = value['asymmetric_relations']
         if not isinstance(rels, list) or any(not isinstance(r, dict) or not _text(r.get('target_id') or r.get('target_name')) for r in rels):
@@ -151,7 +209,7 @@ def _body(kind: str, value: object) -> dict:
                 check_book(value[key], allow_estimates='single_volume' in value)
             else:
                 check_budget(value[key])
-    if kind == 'scene' and 'narrative_person' in value:
+    if kind in ('scene', 'chapter') and 'narrative_person' in value:
         from nw.materials.narration import PERSONS
         if value['narrative_person'] not in PERSONS:
             raise ValueError('场景叙述人称不在可用形式中')

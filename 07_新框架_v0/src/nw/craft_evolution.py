@@ -486,7 +486,10 @@ CALIBRATION_ANCHOR_FILENAME = 'book_calibration_anchor.json'
 
 
 def load_book_calibration_anchor(store: Store) -> dict[str, Any] | None:
-    path = store.directory / CALIBRATION_ANCHOR_FILENAME
+    path = store.data_file(CALIBRATION_ANCHOR_FILENAME)
+    if not path.exists():
+        legacy = store.directory / CALIBRATION_ANCHOR_FILENAME
+        path = legacy if legacy.exists() else path
     if not path.exists():
         return None
     try:
@@ -515,7 +518,9 @@ def save_book_calibration_anchor(
         'chars': len(clean),
         'updated_at': now(),
     }
-    (store.directory / CALIBRATION_ANCHOR_FILENAME).write_text(
+    target = store.data_file(CALIBRATION_ANCHOR_FILENAME)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8',
     )
     return payload
@@ -543,7 +548,7 @@ def auto_extract_chapter1_calibration_anchor(
 
     from nw.pre_review_gate import run_pre_review_gate
 
-    paras = [p.strip() for p in re.split(r'\n+', text) if len(p.strip()) >= 25]
+    paras = [p.strip() for p in re.split(r'\n+', text) if len(p.strip()) >= 2]
     if not paras:
         return None
 
@@ -558,24 +563,30 @@ def auto_extract_chapter1_calibration_anchor(
             tot += len(paras[end])
             if tot >= 380:
                 break
-        cand = '\n'.join(buf).strip()
+        # CRITICAL anti-drift fix: preserve `\n\n` blank-line paragraph separators so Ch 2..N
+        # calibration anchors NEVER flatten Chapter 1's clean paragraph breathing into a dense block!
+        cand = '\n\n'.join(buf).strip()
         if len(cand) < 140 or len(cand) > 950:
             continue
         gate = run_pre_review_gate(None, '', cand)
         stats = gate['metrics']
+        has_short_anchor_or_beat = any(len(x) <= 36 for x in buf)
+        has_med_narrative = any(42 <= len(x) <= 145 for x in buf)
+        no_sticky_wall = all(len(x) <= 190 for x in buf)
         score = (
             100
             - gate['hard_count'] * 60
             - gate['review_required_count'] * 30
             - gate['warning_count'] * 8
             + (20 if 0.12 <= stats['dialogue_ratio'] <= 0.55 else 0)
+            + (16 if (has_short_anchor_or_beat and has_med_narrative and no_sticky_wall) else 0)
             + (15 if start == 0 else 0)  # Prefer opening hook window if equally clean
         )
         if score > best_score:
             best_score = score
             best_win = cand
 
-    chosen = best_win or text[:750].strip()
+    chosen = best_win or '\n\n'.join(paras[:6])[:750].strip()
     if len(chosen) < 80:
         return None
     return save_book_calibration_anchor(store, chosen, chapter_index=first_ch, source='chapter1_auto')

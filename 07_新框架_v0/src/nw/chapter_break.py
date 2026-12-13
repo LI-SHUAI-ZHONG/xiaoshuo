@@ -6,7 +6,8 @@ from nw.models import Draft
 from nw.store import Store
 
 
-WRITING = ('本章在 2000–2500 个非空白字符之间都可。场景字数只是分配建议，按事件、人物动作与对话的自然段落写，'
+WRITING = ('本章自然收束篇幅通常在 2000–3500 个非空白字符之间（轻章 2000–2500 字即可，高潮章可自然延展；遵循本项目篇幅标尺）。'
+           '场景字数只是分配建议，按事件、人物动作与对话的自然段落写，'
            '给后续待写场留出展开空间，最后一场在完整段落或叙事节拍收束处换章，悬念可以留到下一章。')
 REVIEW_CONTRACT = '[CHAPTER_END_REVIEW_V1]'
 REVIEW = (REVIEW_CONTRACT + ' 审读本章实际末段，在 notes 字符串自由意见后另起三行依次填写“章末状态：natural 或 revise”、'

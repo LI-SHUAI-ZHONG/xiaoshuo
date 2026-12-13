@@ -103,3 +103,57 @@ def effective_brief_text(text: str, policy: dict | None) -> str:
         if isinstance(old, dict) and set(old) <= set(LENGTH_FIELDS):
             text = prefix
     return text + BRIEF_LENGTH + canonical(length_fields(policy))
+
+
+def resolve_chapter_word_budget(
+    prefs: Mapping | None = None,
+    *,
+    target_words: int | None = None,
+    length_mode: str = '',
+) -> dict[str, int | str]:
+    """Single source of truth for per-chapter word budget across Steps 1–6 & Pre-Review Gate.
+
+    Eliminates conflicting hardcoded ranges (`2000–2500` vs `2500–3500` vs `3800`) while
+    preserving `CHAPTER_MIN_WORDS`/`CHAPTER_MAX_WORDS` for legacy tiered-quota tests.
+    """
+    p = prefs if isinstance(prefs, Mapping) else {}
+    lp = p.get('length_preferences') if isinstance(p.get('length_preferences'), Mapping) else {}
+    mode = str(length_mode or p.get('length_mode') or lp.get('length_mode') or '').strip().lower()
+    tw_raw = target_words if target_words is not None else (p.get('target_words') or lp.get('target_words'))
+    tw = int(tw_raw) if isinstance(tw_raw, (int, float)) and int(tw_raw) > 0 else None
+    tc_raw = p.get('chapter_count') or p.get('target_chapters') or lp.get('chapter_count') or lp.get('target_chapters')
+    tc = int(tc_raw) if isinstance(tc_raw, (int, float)) and int(tc_raw) > 0 else None
+    ch_target_raw = p.get('chapter_target_words') or lp.get('chapter_target_words')
+    ch_target = int(ch_target_raw) if isinstance(ch_target_raw, (int, float)) and int(ch_target_raw) > 0 else None
+    if ch_target is None and tw is not None and tc is not None:
+        ch_target = max(800, round(tw / tc / 100) * 100)
+
+    if ch_target is not None:
+        lo = max(800, round(ch_target * 0.8 / 100) * 100)
+        hi = max(lo + 400, round(ch_target * 1.2 / 100) * 100)
+        hard_max = max(hi + 400, round(ch_target * 1.4 / 100) * 100)
+        return {
+            'min_words': lo,
+            'target_min': lo,
+            'target_max': hi,
+            'avg_words': ch_target,
+            'max_words': hard_max,
+            'label': f'约 {lo}–{hi} 字（全书均章约 {ch_target} 字，弹性上限 {hard_max} 字）',
+        }
+    if mode == 'micro_short' or (tw is not None and tw <= 35_000):
+        return {
+            'min_words': MICRO_SHORT_CHAPTER_MIN,
+            'target_min': 1800,
+            'target_max': 3200,
+            'avg_words': 2500,
+            'max_words': 3800,
+            'label': '1,800–3,200 字（短篇快节拍，上限 3,800 字）',
+        }
+    return {
+        'min_words': 2000,
+        'target_min': 2200,
+        'target_max': 3500,
+        'avg_words': 2800,
+        'max_words': 4000,
+        'label': '2,200–3,500 字（高潮章可自然延至 4,000 字）',
+    }

@@ -132,6 +132,9 @@ def start_job(store: Store, request: JobRequest) -> JobRef:
             not all(text(key) and isinstance(val, dict) for key, val in request.governance_inputs.items()) or
             request.governance_inputs and request.mode != 'design'):
         raise ValueError('MATERIAL_GOVERNANCE: design governance_inputs require stage or scope mappings')
+    if 'author_volume_stage_revision' in request.governance_inputs and (
+            request.design_scope != 'volume' or not request.creative_workflow):
+        raise ValueError('作者改卷需在六步制作的卷级设计任务中提交')
     materials = resolve_materials(store.directory.parent, request.materials)
     if request.production_method_policy:
         from nw.production_methods.policy import normalize

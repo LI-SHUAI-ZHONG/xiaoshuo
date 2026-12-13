@@ -218,22 +218,42 @@ def test_strict_zero_borrowing_across_all_six_step_recall_paths(tmp_path: Path) 
         if ex['passed']:
             save_verified_excerpt(conn, ex, combo_id=cid_a)
 
-        # Positive recall on exact Combo A
+        # The production reader opens a separate SQLite connection.
+        conn.commit()
+
+        # Positive recall on exact Combo A (Layer 1 combo-bound cards prioritized first!)
         assert len(list_craft_technique_cards(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=cid_a, step_id='draft_chapter')) == 1
-        assert len(select_atlas_for_planning(conn, ['GENRE_XUANHUAN'], combo_id=cid_a)) == 1
-        assert len(select_attitudes_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=cid_a, scene_body={'conflict': '查账配额试探'})) == 1
-        assert len(select_expression_craft_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=cid_a)) == 1
+        atl_a = select_atlas_for_planning(conn, ['GENRE_XUANHUAN'], combo_id=cid_a)
+        assert any(e['title'] == '算盘精明的庶务族老' and e.get('combo_id') == cid_a for e in atl_a)
+        att_a = select_attitudes_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=cid_a, scene_body={'conflict': '查账配额试探'})
+        assert any(c['name'] == '查账试探式冷压' and c.get('combo_id') == cid_a for c in att_a)
+        exp_a = select_expression_craft_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=cid_a)
+        assert any(c['title'] == '用账面缺口替代直白嘲讽' and c.get('combo_id') == cid_a for c in exp_a)
         assert len(step_deconstruct_references(tmp_path, 'draft_chapter', ['GENRE_XUANHUAN'], combo_id=cid_a)) >= 1
         if ex['passed']:
             assert build_writer_verified_excerpts_packet(conn, type_tags=['GENRE_XUANHUAN'], combo_id=cid_a) is not None
 
-        # STRICT ZERO-BORROWING on sibling combo & cross-channel combo!
+        # STRICT CROSS-COMBO FIREWALL on sibling combo & cross-channel combo!
+        # Corpus-extracted books/techniques/excerpts & BOM listings stay 100% empty (`[]` / `None`);
+        # layered runtime selectors may serve universal/same-genre curated base (`combo_id == ''`),
+        # and MUST NEVER borrow ANY card bound to `cid_a` (or any other combo)!
+        from nw.studio.character_atlas import list_atlas_entries, list_attitude_cards
+        from nw.studio.expression_craft import list_expression_craft_cards
         for other_cid in (cid_sib, cid_fem):
             assert get_combo_bound_assets(conn, other_cid)['total_assets'] == 0
             assert list_craft_technique_cards(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid, step_id='draft_chapter') == []
-            assert select_atlas_for_planning(conn, ['GENRE_XUANHUAN'], combo_id=other_cid) == []
-            assert select_attitudes_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid, scene_body={'conflict': '查账配额试探'}) == []
-            assert select_expression_craft_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid) == []
+            assert list_atlas_entries(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid) == []
+            assert list_attitude_cards(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid) == []
+            assert list_expression_craft_cards(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid) == []
+            other_atl = select_atlas_for_planning(conn, ['GENRE_XUANHUAN'], combo_id=other_cid)
+            assert all(str(e.get('combo_id') or '') == '' for e in other_atl)
+            assert not any(e['title'] == '算盘精明的庶务族老' for e in other_atl)
+            other_att = select_attitudes_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid, scene_body={'conflict': '查账配额试探'})
+            assert all(str(c.get('combo_id') or '') == '' for c in other_att)
+            assert not any(c['name'] == '查账试探式冷压' for c in other_att)
+            other_exp = select_expression_craft_for_scene(conn, genre_ids=['GENRE_XUANHUAN'], combo_id=other_cid)
+            assert all(str(c.get('combo_id') or '') == '' for c in other_exp)
+            assert not any(c['title'] == '用账面缺口替代直白嘲讽' for c in other_exp)
             assert build_writer_verified_excerpts_packet(conn, type_tags=['GENRE_XUANHUAN'], combo_id=other_cid) is None
             assert step_method_references(tmp_path, 'draft_chapter', ['GENRE_XUANHUAN'], combo_id=other_cid) == []
             assert step_deconstruct_references(tmp_path, 'draft_chapter', ['GENRE_XUANHUAN'], combo_id=other_cid) == []
@@ -295,11 +315,15 @@ def test_wizard_project_card_and_reverse_cluster_combo_propagation(tmp_path: Pat
         optimize_and_verify_clusters(conn, require_cross_book=False, cluster_id=clusters[0]['id'])
         applied = apply_cluster_fix(conn, clusters[0]['id'], purge_after_apply=True)
         assert applied['purged'] is True
-        # Card is bound ONLY to female combo, NEVER visible to male combo!
+        # Card is bound ONLY to female combo, NEVER visible to male combo (layered curated base only)!
+        from nw.studio.expression_craft import list_expression_craft_cards
         fem_cards = select_expression_craft_for_scene(conn, combo_id=wiz['combo_id'])
         assert any(c['title'] == '以停顿控场替代直白宣示' for c in fem_cards)
         male_other = normalize_combo_spec({'channel': 'male', 'main_type': 'AT_DUSHI', 'sub_types': [], 'tropes': ['TR_SHANGZHAN']})['id']
-        assert select_expression_craft_for_scene(conn, combo_id=male_other) == []
+        assert list_expression_craft_cards(conn, combo_id=male_other) == []
+        male_cards = select_expression_craft_for_scene(conn, combo_id=male_other)
+        assert all(str(c.get('combo_id') or '') == '' for c in male_cards)
+        assert not any(c['title'] == '以停顿控场替代直白宣示' for c in male_cards)
 
 
 def test_combo_http_endpoints(tmp_path: Path) -> None:

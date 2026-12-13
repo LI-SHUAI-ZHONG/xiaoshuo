@@ -1,6 +1,7 @@
 """Apply author-reviewed prose and state in one SQLite transaction."""
 from dataclasses import asdict
 import json
+import logging
 from uuid import uuid4
 
 from nw.call_control import execution_lock
@@ -8,7 +9,7 @@ from nw.materials.scoped import check_scope_acceptance
 from nw.store import Store, now
 from nw.story_delta import check_delta, draft_ref, manifest_refs, prepare_delta, read_delta
 from nw.story_dependencies import add_dependency
-from nw.story_models import AcceptanceRequest, StateDelta, StateHead
+from nw.story_models import AcceptanceRequest, CardRef, StateDelta, StateHead
 from nw.story_state import (baseline_for, branch_row, current_head, existing_commit, replay,
                             revision_state, selected_operations, text, write_revision)
 from nw.task_models import Ref, canonical, content_sha256
@@ -190,6 +191,31 @@ def _accept_in_transaction(store: Store, requests: list[AcceptanceRequest], head
     card_updates = apply_post_acceptance_card_updates(store, snapshot, deltas)
     if card_updates:
         snapshot['last_card_updates'] = card_updates
+    # Auto-record zero-token long-range momentum, payoff rotation, golden-finger stage & cast attitude shifts
+    try:
+        from nw.cards import read_card
+        from nw.momentum_ledger import record_chapter_momentum_in_tx
+        active_by_id = {
+            row['card_id']: read_card(store, CardRef(row['card_id'], row['version']))
+            for row in snapshot.get('settings', [])
+        }
+        ch_deltas: dict[int, dict] = {}
+        for sc_id, d in deltas.items():
+            sc_obj = store.get('scene', sc_id)
+            ch_obj = store.get('chapter', sc_obj.chapter_id)
+            ch_deltas.setdefault(ch_obj.index, {})[sc_id] = d
+        for ch_idx_m, sub_d in sorted(ch_deltas.items()):
+            ch_card_m = active_by_id.get(f'chapter_{ch_idx_m}')
+            record_chapter_momentum_in_tx(
+                store,
+                branch_id=head.branch_id,
+                chapter_index=ch_idx_m,
+                ch_body=(ch_card_m or {}).get('body'),
+                deltas=sub_d,
+                active_by_id=active_by_id,
+            )
+    except Exception as exc:
+        logging.getLogger(__name__).warning('momentum_ledger update failed during accept_batch: %s', exc)
     result = StateHead(head.branch_id, head.revision + 1)
     write_revision(store, result, head.revision, commit_id, digest, snapshot)
     updated = [scene_id for scene_id in order if scene_id in deltas]
@@ -227,6 +253,12 @@ def accept_batch(store: Store, requests: list[AcceptanceRequest], expected_head:
         if checkpoint is not None:
             acceptance_checkpoint(store, checkpoint, expected, result)
     store._export_accepted(export)
+    # L10 fix: automatically extract Chapter 1 calibration anchor upon core acceptance (not only via Studio UI)
+    try:
+        from nw.craft_evolution import auto_extract_chapter1_calibration_anchor
+        auto_extract_chapter1_calibration_anchor(store, branch=expected_head.branch_id, force=False)
+    except Exception as exc:
+        logging.getLogger(__name__).warning('auto_extract_chapter1_calibration_anchor failed: %r', exc)
     return result
 
 

@@ -103,7 +103,7 @@ _NEGATION_PAIR_RE = re.compile(r'没[^，。！？\n]{1,12}[，,]也没[^，。�
 _DRAMATIC_CLICHE_WORD_RE = re.compile(r'(?:死寂|轰然|骤然|猛地|瞬间)')
 _IDLE_PROP_RE = re.compile(r'(?:磨砂|骨瓷|紫檀|冷白光|空调外机|百叶窗|霓虹倒影|咖啡拉花)')
 _CAMERA_ACTION_VERB_RE = re.compile(
-    r'(?:拿起|放下|转身|抬头|低头|伸手|收回|迈步|推开|合上|坐下|起身|看向|望向|点点头|摇摇头)'
+    r'(?:拿起|放下|转身|抬头|低头|收回|坐下|起身|望向|点点头|摇摇头)'
 )
 
 # Empirical prose-balance markers (calibrated on 151k real human web-novel chapters)
@@ -129,8 +129,160 @@ _MODERN_SLANG_RE = re.compile(
     r'(?:yyds|绝绝子|破防了|芭比Q|显眼包|社死|内卷|摆烂|PUA|CPU|DNA动了|emo了|纯爱战神|泰裤辣|尊嘟假嘟)',
     re.IGNORECASE,
 )
+# Stage-A deterministic quality & platform guards
+_ANACHRONISM_GENRES = frozenset({
+    'GENRE_XUANHUAN', 'GENRE_XIANXIA', 'GENRE_WUXIA', 'GENRE_LISHI', 'GENRE_QIHUAN',
+})
+_MODERN_EXEMPT_GENRES = frozenset({
+    'GENRE_DUSHI', 'GENRE_KEHUAN', 'GENRE_WEILAI', 'GENRE_DIANJING', 'GENRE_YOUXI', 'GENRE_ZHUTIAN',
+})
+_ANACHRONISM_SLANG_RE = re.compile(
+    r'(?:零帧启动|零帧|液压|血条|拉满|开挂|(?<![A-Za-z])(?:NPC|buff|debuff|BOSS)(?![A-Za-z]))',
+    re.IGNORECASE,
+)
+_PLATFORM_GORE_RE = re.compile(
+    r'(?:排泄物|大小便失禁|下身失禁|裤裆湿透|尿湿裤裆|捣烂眼球|眼球爆碎|脑浆四溅|碎尸万段|啃食内脏|解剖级|爆出脑浆)'
+)
+_REALM_TOKEN_RE = re.compile(r'([\u4e00-\u9fff]{2}境)(?!界)')
+_STRAY_XIANXIA_TIER_RE = re.compile(
+    r'((?:炼气|练气|筑基|金丹|元婴|化神|合体|渡劫)(?:初期|中期|后期|巅峰|圆满|[一二三四五六七八九十]+层|境)?)'
+)
+_NON_REALM_JING_WORDS = frozenset({
+    '绝境', '死境', '险境', '困境', '秘境', '梦境', '意境', '心境', '处境', '环境',
+    '边境', '国境', '境内', '境外', '北境', '南境', '东境', '西境', '关境', '塞境',
+    '州境', '郡境', '县境', '府境', '省境', '城境', '镇境', '乡境', '山境', '海境',
+    '幻境', '佳境', '胜境', '仙境', '化境', '极境', '老境', '晚境', '家境', '尘境',
+    '逆境', '顺境', '人境', '凡境', '奇境', '窘境', '止境', '无境', '实境', '旧境',
+    '新境', '此境', '同境', '高境', '低境', '本境', '外境', '内境', '异境', '灵境',
+    '古境', '荒境', '暗境', '幽境', '冥境', '凶境', '生境', '魔境', '鬼境', '佛境',
+    '道境', '战境', '画境', '诗境', '禅境', '物境', '情境', '语境', '全境', '越境',
+    '出境', '入境', '过境', '临境', '离境', '分境', '破境', '跌境', '卡境', '跨境',
+    '俗境', '世境', '虚境', '危境', '苦境', '安境', '恶境', '惨境', '净境', '清境', '妙境', '至境',
+    '一境', '二境', '三境', '四境', '五境', '六境', '七境', '八境', '九境', '十境',
+    '前境', '后境', '上境', '下境', '中境', '初境', '末境', '大境', '小境', '重境',
+})
+_EXCLUSIVE_PHYSICAL_TRAITS = ('独眼', '独臂', '断臂', '盲眼', '瞎眼', '哑巴')
+DEFAULT_STRICT_MAX_CHAPTER_WORDS = 3800
 _PREACHING_RE = re.compile(
     r'(?:其实人生就是这样|他终于明白了一个道理|这或许就是生活的真相|世事无常，人生亦然|命运总是喜欢开玩笑)'
+)
+_OVER_EXPLANATION_RE = re.compile(
+    r'(?:因为|所以|怪不得|原来如此|这分明是|也就是说|说白了|换句话说|正因如此|由此可见|省得|免得|难怪|想必是|之所以|要知道|须知|所谓|只因|其实这是因为)'
+)
+_TRANSIT_FILLER_RE = re.compile(
+    r'(?:转身走出|沿着[^，。！？\n]{1,10}(?:走|行)|顺着[^，。！？\n]{1,10}(?:路|坡|阶|巷)|迈步走向|一步步走|一路走到|走回[^，。！？\n]{1,8}|缓步走出|穿过走廊|走下(?:台阶|石阶|高台)|推门走出|往回走)'
+)
+_NON_PLOT_ACTION_RE = re.compile(
+    r'(?:抖了抖[^，。！？\n]{0,6}袖|甩着[^，。！？\n]{0,6}袖|拂案|扬了扬下巴|下巴抬得|抬起[^，。！？\n]{0,4}眼皮|'
+    r'缩回脖子|眼珠[^，。！？\n]{0,8}滚了|喉结(?:一滚|重重一滚|上下滚动)|指节捏得|点点头|摇摇头|'
+    r'直起身|居高临下盯|皱了皱眉|叹了口气|深吸一口气|搓了搓手|叩在[^，。！？\n]{0,6}边|抽动两下|晃了晃)'
+)
+_INTENSIFIER_STACK_RE = re.compile(
+    r'(?:狠狠|硬生生|生生|猛地|骤然|轰然|死死|彻底|狂躁|恶毒|凶狠|狰狞|刺骨|滔天|森然|'
+    r'撕心裂肺|气急败坏|恼羞成怒|猪肝色|筛糠般|冰冷[^，。！？\n]{0,3}弧度|千万根[^，。！？\n]{0,3}钢针)'
+)
+_LONG_DIALOGUE_LEAD_RE = re.compile(r'(?:^|\n)[^“”「」\n]{32,}[：:][“「]')
+_DIALOGUE_EXPR_TAG_RE = re.compile(
+    r'(?:语气(?:平缓|温和|放软|低沉|冷冷|急促|冰冷|淡淡|柔和|僵硬|发虚)|'
+    r'脸上的?笑意(?:收住|一僵|敛去|淡了)|脸色(?:一沉|沉下来|一变|骤变|发白|发青)|'
+    r'声音(?:压得很低|压低|低下去|拔高|发紧|发颤)|又?发了狠|嘴还硬|喘着粗气|像长辈劝人|带着笑意|皮笑肉不笑)[^。！？\n]{0,18}[：:][“「]'
+)
+_IMPLICIT_NARRATOR_EXPLAIN_RE = re.compile(
+    r'(?:(?:搁在|换在)平时|(?:搁在|换在)平日|平日走到|平日里?只够|残本(?:只够|所载)|'
+    r'原够他(?:在[^，。！？\n]{1,10})?换|原是留着[^，。！？\n]{1,10}|原就差一线|'
+    r'只够(?:抵去|补半日|补足)|换了地方[，,]?[^，。！？\n]{1,8}也得|'
+    r'(?:一落到|若径直归到)[^，。！？\n]{1,8}名下[，,]?[^，。！？\n]{0,8}便要|'
+    r'(?:要赶到|从这里上去)[^，。！？\n]{0,8}[，,]?得先|'
+    r'恰与[^，。！？\n]{1,10}(?:那一笔|旧线|图上)相合|'
+    r'(?:认得[^，。！？\n]{1,8}[，,]?)?看不清上头的小字|还没用脚验过)'
+)
+_PRE_EXPLAIN_FLASHBACK_RE = re.compile(
+    r'(?:(?:突然|忽然|猛然)想起|早?留了个心眼|我知道他在怕什么|为了他搭上|不值当[；;，,]|'
+    r'同住[^，。！？\n]{1,6}[多三五]年|前[两三几]个?月[^。！？\n]{0,16}(?:扣|骂|打|欺)|'
+    r'[两三五]年前[^。！？\n]{0,16}(?:断腿|踹|求|被|欺|骂))'
+)
+_ADDRESSED_ORDER_RE = re.compile(
+    r'(?:(?:转头|回头|侧头|抬眼)?(?:对|向|朝|冲|看着|看向|吩咐|交代)(?:站在[^，。！？\n]{1,6}的)?([\u4e00-\u9fff]{2,3}?)(?:说|道|下令|嘱咐|交代|喝问|喝道)?)[：:][“「][^”」]{4,}[”」]'
+)
+_SCENE_BREAK_LINE_RE = re.compile(r'^(?:…{2,}|\.{3,}|-{3,}|\*{3,}|—{2,})$')
+_PROCESS_INSPECTION_RE = re.compile(
+    r'(?:提笔蘸墨|蘸墨|凑到[^，。！？\n]{0,6}灯[^，。！？\n]{0,4}照|拿[^，。！？\n]{0,8}布擦|'
+    r'擦[^，。！？\n]{0,4}(?:绞轴|铁轴)|闻了闻|凑近闻|铜秤盘|轻磕了一下|沙沙声|翻来覆去(?:查看|摸)|仔细检查了一遍)'
+)
+_PROTAG_PASSIVE_Q_RE = re.compile(
+    r'(?:[“「][^”」\n]{2,26}[？?][”」]\s*(?:我|[\u4e00-\u9fff]{2,3})问|(?:我|[\u4e00-\u9fff]{2,3})问[：:][“「][^”」\n]{2,26}[？?][”」])'
+)
+_NARRATOR_COMMENTARY_RE = re.compile(
+    r'(?:这辈子[^。！？\n]{1,10}(?:也就到头了|算完了|休想翻身)|'
+    r'(?:干系|牵扯)这么大|'
+    r'明天(?:谁进来|他进来)看见都会起疑|'
+    r'(?:只配|只会)招来灭顶之灾|'
+    r'修为已(?:稳破|突破)[^。！？\n]{1,28}怀里揣着|'
+    r'至于[^。！？\n]{1,28}(?:自己会头疼|自己头疼去吧|留给他去头疼)|'
+    r'(?:若是|要是)[^。！？\n]{4,24}(?:都会起疑|未必肯放活口|绝不会放过))'
+)
+_CHAPTER_TAIL_RECAP_RE = re.compile(
+    r'(?:修为已(?:稳破|突破)|怀里揣着[^。！？\n]{2,30}(?:至于|只待)|至于[^。！？\n]{1,28}(?:自己会头疼|留给[^。！？\n]{1,6}头疼))'
+)
+_SUMMARY_ACTION_COMP_RE = re.compile(
+    r'(?:探头确认|迈步走出|反手将[^，。！？\n]{1,6}虚掩|喘匀两口气|停了一息|迅速摸遍|第一时间收回)'
+)
+_MICRO_BODY_CAMERA_RE = re.compile(
+    r'(?:右手|左手|左掌|右掌|掌心|指腹|指尖|手指|五指|鞋尖|脚跟|袖中|袖口|袖底|襟前|衣襟|目光|抬眼)'
+)
+_EVASIVE_OUTCOME_RE = re.compile(
+    r'(?:手指在[^，。！？\n]{1,6}划了一下[^。！？\n]{0,10}(?:再没动静|不动了|没了动静)|仍抢在[^，。！？\n]{1,10}(?:之前|前))'
+)
+_TONE_SMILE_TELEMETRY_RE = re.compile(
+    r'(?:(?:语声|语气|嗓音|话音)(?:却|倒|依旧|仍旧)?(?:沉稳|温和|平缓|缓和|轻快|冷峻|克制)了几分|'
+    r'语气(?:克制却|依旧温雅|平缓却|温雅却|干脆|平和|平淡|冷淡|从容)|'
+    r'语声(?:清亮从容|清亮|温和|沉稳|平缓)|声音清亮|'
+    r'(?:面上|脸上)(?:仍|依旧|依然)?(?:维持|保持)(?:着)?(?:从容|温和|淡淡)?(?:浅笑|微笑|笑意)|'
+    r'神色(?:清冷|平和|淡漠|从容|温和|凝重|微沉|冷峻|阴沉|既羡慕|平静)|'
+    r'满脸(?:向往|震惊|嫉妒|得意|轻蔑|欣喜|崇拜)|脸色(?:铁青|微变|难看|松缓了几分)|'
+    r'笑吟吟|笑眯眯|温声笑道|温和一笑|淡然一笑|笑容不减半分|'
+    r'嘴角(?:极轻地|微微|淡淡)?(?:扬起|勾起|扬了)一(?:丝|抹|分)(?:兴味|笑意|弧度|嘲讽|冷笑)|'
+    r'眼(?:底|中)(?:掠过|闪过|带起)一(?:分|丝|抹)(?:真切)?(?:欣赏|赞许|寒意|冷意|讥讽|玩味)|'
+    r'礼数周全[，,]不卑不亢)'
+)
+_NARRATOR_MOTIVE_RESUME_RE = re.compile(
+    r'(?:(?:她|他)是[^，。！？\n]{2,14}(?:嫡女|世子|长老|掌门|宗师|高手|管事)[，,]自幼|'
+    r'(?:她|他|这位)一向只认[^，。！？\n]{2,18}|压根懒得理会|'
+    r'(?:她|他)懂[^，。！？\n]{2,14}[，,]一眼便看出|'
+    r'偏偏眼前这个[^，。！？\n]{2,16}[，,]既能[^。！？\n]{4,32}还能|'
+    r'那是[^，。！？\n]{2,16}(?:挤破头|梦寐以求|求之不得)[^。！？\n]{0,24}(?:单是|光是)|'
+    r'已经把[^，。！？\n]{2,12}最挂心的软肋露出来了|说明[^，。！？\n]{1,10}根本没|'
+    r'(?:心里|心中)暗暗记下(?:这个名字|此人|这笔账)|'
+    r'(?:原打算|原本打算|早打算)(?:塞给|用来|趁机|借机)|'
+    r'早料到这位[^，。！？\n]{1,10}(?:见识非凡|来者不善|心怀鬼胎|不会善罢甘休)|'
+    r'绝非寻常[^，。！？\n]{1,10}能轻易|'
+    r'心里有数[，,][^。！？\n]{2,18}(?:别想|不敢|不会))'
+)
+_POLITE_FORMULA_CLICHE_RE = re.compile(
+    r'(?:冒昧问一句|冒昧打听一句|既如此|我倒有个不情之请|'
+    r'至于怎么[^。！？\n]{1,12}(?:自己拿主意|你自己定)|全凭[^，。！？\n]{1,6}自己拿主意|'
+    r'省得(?:白白糟蹋|你在[^，。]{1,8}面前|耽误))'
+)
+_PUPPET_AND_EXIT_CLICHE_RE = re.compile(
+    r'(?:指尖(?:轻轻)?一顿|霍然起身|袖袍一拂|手猛地一僵|嘴唇动了动|停了半拍|'
+    r'目送[^。！？\n]{2,14}(?:背影|剑影|远去)|'
+    r'转身(?:也)?往[^，。！？\n]{2,12}走去|往[^，。！？\n]{2,10}方向去了|转身大步走向)'
+)
+_PAST_TENSE_RETRO_RE = re.compile(
+    r'(?:(?:半月前|数日前|前些日子|几天前|前两周)(?:他|她)在[^，。！？\n]{2,18}(?:劈过|拆过|试过|见过|听过|练过)[^，。！？\n]{0,18}[，,][^。！？\n]{0,16}(?:发现|得知|明白|总结))'
+)
+_MUNDANE_CHORE_SKIP_PROCESS_RE = re.compile(
+    r'(?:(?:扫完地|擦了擦桌子|叠好被子|烧水洗漱|洗漱完毕|收拾完屋子|整理完床铺|吃完早饭后|吃过午饭后)|'
+    r'(?:盘腿修炼了一夜|打坐了一夜|修炼了一会儿)[，,][^。！？\n]{0,12}(?:感觉修为精进|修为又涨了|实力大增|顺理成章突破)|'
+    r'暗暗发誓[^。！？\n]{2,18}(?:出人头地|变强|甩在身后|踩在脚下))'
+)
+_MICRO_TIMER_RE = re.compile(r'(?:[二三四五六七八九]十息|[一二三四五六七八九]十余息)')
+_SCENE_SENSORY_ANCHOR_RE = re.compile(
+    r'(?:日光|阳光|斜阳|夕阳|余晖|暮色|晨光|天光|灯火|火光|烛火|月光|星光|雪光|霞光|灯光|灯管|光晕|微光|蓝光|红光|白光|暖灯|路灯|台灯|霓虹|车灯|大灯|荧光|阴影|幽暗|昏黄|惨白|暗红|幽蓝|昏暗|漆黑|灯影|'
+    r'暮雾|山雾|晨雾|薄雾|冷雾|浓雾|雾气|白雾|夜雾|雨雾|细雨|暴雨|雨水|雨滴|积水|山风|晚风|冷风|寒风|夜风|海风|风声|潮气|寒意|湿冷|闷热|冰凉|阴冷|湿滑|潮冷|燥热|冷气|暖气|水汽|'
+    r'药香|苦腥|霉味|烟气|铁锈|机油|血腥|腥味|焦味|烟味|酒气|香水|茶香|饭香|泥土|消毒水|汽油|油烟|花香|檀香|墨香|尘土|灰尘|咖啡|'
+    r'水声|滴水|钟声|虫鸣|鸟鸣|脚步声|回音|回响|鸣笛|轰鸣|滋滋|沙沙|嗒嗒|嘀嗒|咔哒|刺耳|嘶鸣|雨声|鼓声|琴声|笑声|喧闹|嘈杂|寂静|死寂|车轮|引擎|警报|广播|电流|'
+    r'石壁|山崖|药畦|青石|木阶|石阶|瓦檐|回廊|远山|山道|广场|石台|站台|铁轨|走廊|楼梯|车厢|窗外|窗台|玻璃|巷口|街灯|街道|病房|大厅|办公室|会议室|实验室|舱室|甲板|城墙|城门|宫殿|庭院|院落|长廊|茶楼|客栈|酒馆|集市|渡口|码头|田埂|屋檐|铁门|木门)'
 )
 _IDIOM_STACK_RE = re.compile(r'(?<![\u4e00-\u9fff])(?:[\u4e00-\u9fff]{4}[、，,]){3,}[\u4e00-\u9fff]{4}(?![\u4e00-\u9fff])')
 _TELEGRAPH_CHOP_RE = re.compile(r'(?:^|\n)(?:[^。！？\n]{1,6}[。！？]){4,}')
@@ -149,8 +301,8 @@ _DIALOGUE_QUOTE_RE = re.compile(r'“[^”\n]{1,400}”|「[^」\n]{1,400}」|"[
 _CJK_TOKEN_RE = re.compile(r'[\u4e00-\u9fff]{2,6}')
 
 _FOUR_CHANNEL_FIX_HINT = (
-    '用直接情绪、人物利害算账与口语因果推进（因为/所以/省得/免得/索性）、带脾气对白或有真实后果的动作重写，'
-    '切勿机械替换为无后果的慢速手眼道具微动作。'
+    '拉回角色视角内部，用直接动作后果、带脾气的锋利对白与简短直觉推进事件，'
+    '切勿堆砌无用解释词（因为/所以/省得/免得）或无后果的慢速摆拍微动作。'
 )
 
 
@@ -596,6 +748,8 @@ def _scan_empirical_ai_patterns(
     issues: list[dict[str, Any]],
     *,
     voice_spec: dict[str, Any] | None = None,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    is_opening_chapter: bool = False,
 ) -> None:
     """150k-chapter empirically calibrated AI-rhetoric and micro-action checks (Fusion I)."""
     if not raw_text:
@@ -659,14 +813,14 @@ def _scan_empirical_ai_patterns(
 
     narr_dash_count = narration_text.count('——')
     narr_dash_per_1k = narr_dash_count * 1000.0 / total_chars
-    if narr_dash_count >= 10 and narr_dash_per_1k >= 2.5:
+    if narr_dash_count >= 5 and narr_dash_per_1k >= 2.0:
         pos = narration_text.find('——')
         issues.append(_issue(
             'PRE_NARRATION_EM_DASH_OVERLOAD', 'voice_rhetoric', 'review_required',
-            f'旁白破折号「——」过密（{narr_dash_count} 处，{narr_dash_per_1k:.1f}/千字；人类正常破折号不禁用但单场不宜高频堆叠）。',
+            f'旁白破折号「——」过密（{narr_dash_count} 处，{narr_dash_per_1k:.1f}/千字；易变臃肿解说腔，拖慢短句转折）。',
             quote=_snippet(raw_text, pos, pos + 2),
             location=_paragraph_index_at(raw_text, pos),
-            fix_hint='保留关键转折/对话打断处的破折号，其余改为自然句号或逗号顺叙。',
+            fix_hint='删去旁白解说性破折号，改用利落短句和直接动作结果推进，仅保留极少数对话打断处的破折号。',
             overridable=True,
             tier='review_required',
         ))
@@ -696,10 +850,10 @@ def _scan_empirical_ai_patterns(
         if commas >= 4 and verbs >= 5 and not _COLLOQUIAL_CONNECTIVE_RE.search(p):
             issues.append(_issue(
                 'PRE_ACTION_LIST_CAMERA', 'voice_balance', 'warning',
-                f'第{idx}段呈摄像机式连续动作清单（{verbs} 处机械动作动词连缀、缺少内心因果衔接）。',
+                f'第{idx}段呈无目的机械摆拍动作串（{verbs} 处重复抬头/低头/点头/拿起放下）。',
                 quote=p[:120],
                 location=f'第{idx}段',
-                fix_hint='删去无后果过场动作，补入人物当下判断或直接情绪。',
+                fix_hint='删去无后果机械摆拍（拿起/放下/点头/摇头），改成能看清角色实际做法与结果的清晰实操动作链，切勿在动作里硬塞旁白心理。',
                 overridable=True,
                 tier='advisory',
             ))
@@ -765,6 +919,18 @@ def _scan_empirical_ai_patterns(
             or cad == 'measured_layered'
             or base_vid in _CLASSICAL_OR_LAYERED_VOICES
         )
+    evasive_hits = list(_EVASIVE_OUTCOME_RE.finditer(narration_text))
+    micro_timers = list(_MICRO_TIMER_RE.finditer(narration_text))
+    if evasive_hits or len(micro_timers) >= 2:
+        ev_desc = '；'.join(m.group(0) for m in (evasive_hits[:2] + micro_timers[:2]))
+        issues.append(_issue(
+            'PRE_EVASIVE_OR_MICRO_TIMER_CLICHE', 'voice_balance', 'warning',
+            f'检测到疑似虚晃式结局/拗口桥接或生硬微秒计时（{ev_desc}）。',
+            fix_hint='动作与生死结果请干脆直白落地，不靠手指划地等微动作虚晃，也不用几十息这类秒表计时压扁戏剧空间。',
+            overridable=True,
+            tier='advisory',
+        ))
+
     if stats['chars'] >= 400:
         eff_connective = float(stats['colloquial_connective_per_1k'])
         if is_classical_or_layered:
@@ -772,21 +938,375 @@ def _scan_empirical_ai_patterns(
             denom = narr_clean_len if narr_clean_len >= 200 else max(1, stats['chars'])
             classical_hits = len(_CLASSICAL_FLOW_CONNECTIVE_RE.findall(narration_text))
             eff_connective = round(eff_connective + classical_hits * 1000.0 / max(1, denom), 2)
-            dry_median_limit = 34.0
+            dry_median_limit = 45.0
             dry_conn_limit = 3.5
-            norm_hint = '古典/厚重语体常模约 26–32 字'
+            norm_hint = '古典/厚重语体常模约 26–38 字'
         else:
-            dry_median_limit = 28.0
+            dry_median_limit = 42.0
             dry_conn_limit = 5.5
-            norm_hint = '人类手机端常模约 23 字'
+            norm_hint = '人类手机端常模约 23–35 字'
         if eff_connective <= dry_conn_limit and stats['narration_sentence_median'] >= dry_median_limit:
             issues.append(_issue(
                 'PRE_DRY_NARRATION', 'voice_balance', 'warning',
-                f'叙述偏干硬（衔接词 {eff_connective:.1f}/千字，纯叙述中位句长 {stats["narration_sentence_median"]:.0f} 字，{norm_hint}）。',
-                fix_hint='补入自然的人物内心因果算账（因为/所以/省得/免得/索性/偏偏/便/随即）并拉短过长说明句。',
+                f'叙述偏干硬冗长（纯叙述中位句长 {stats["narration_sentence_median"]:.0f} 字，{norm_hint}；像旁观报告而非角色亲历）。',
+                fix_hint='精简冗长静态说明句，用清晰可见的实操动作链、先发现再开口的对白与事件转折推进，切勿把连贯动作切碎成电报体，也切勿靠硬塞“因为/所以/省得/免得”等解释词凑流利感。',
                 overridable=True,
                 tier='advisory',
             ))
+
+        # Opening chapter allows 1-2 brief coordinate sentences in para 0; real-time events strictly reject narrator explanation words!
+        expl_scope = narration_text
+        if is_opening_chapter:
+            narr_paras = [p for p in narration_text.split('\n') if p.strip()]
+            if len(narr_paras) > 2:
+                expl_scope = '\n'.join(narr_paras[1:])
+        narr_clean_len = len(re.sub(r'\s+', '', expl_scope))
+        expl_hits = _OVER_EXPLANATION_RE.findall(expl_scope)
+        expl_density = len(expl_hits) * 1000.0 / max(1, narr_clean_len)
+        if narr_clean_len >= 300 and len(expl_hits) >= 5 and expl_density >= 4.0:
+            top_expl = '、'.join(dict.fromkeys(expl_hits[:5]))
+            issues.append(_issue(
+                'PRE_OVER_EXPLANATION_CLUTTER', 'voice_balance', 'warning',
+                f'实时事件中旁白剧情解释词偏密（命中 {len(expl_hits)} 处，{expl_density:.1f}/千字：{top_expl}），请核查是否偏向旁观解说而非直接演活现场。',
+                fix_hint='仅在全书开场或跨大地图定坐标时允许极简定锚，实时事件中删除“因为/所以/原来如此/要知道/所谓”式作者解说，改由人物带着身份认知与利益说出口或直接演结果。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        # Genre-stratified readability & diction audit (v6.8): catch rare/obscure, awkward/translationese & depressing-label words!
+        try:
+            from nw.genre_kb_bridge import (
+                UNIVERSAL_AWKWARD_PHRASES,
+                UNIVERSAL_DEPRESSING_LABELS,
+                UNIVERSAL_RARE_OBSCURE_CHARS,
+                get_genre_diction_profile,
+            )
+            dp = get_genre_diction_profile(genre_ids)
+            rare_hits = [ch for ch in UNIVERSAL_RARE_OBSCURE_CHARS if ch in narration_text]
+            awk_hits = [ph for ph in UNIVERSAL_AWKWARD_PHRASES if ph in narration_text]
+            dep_pool = list(UNIVERSAL_DEPRESSING_LABELS) + list(dp.get('extra_avoid') or ())
+            dep_hits = list(dict.fromkeys(w for w in dep_pool if w in narration_text))
+            total_diction_hits = len(rare_hits) + len(awk_hits) + len(dep_hits)
+            if narr_clean_len >= 250 and (len(rare_hits) >= 2 or total_diction_hits >= 3):
+                found_parts: list[str] = []
+                if rare_hits:
+                    found_parts.append('生僻冷门字:' + '、'.join(rare_hits[:5]))
+                if awk_hits:
+                    found_parts.append('拗口/译制词:' + '、'.join(awk_hits[:4]))
+                if dep_hits:
+                    found_parts.append('压抑/闷重词:' + '、'.join(dep_hits[:4]))
+                rec_sample = '、'.join(str(x) for x in (dp.get('recommended_words') or ())[:8])
+                issues.append(_issue(
+                    'PRE_RARE_AWKWARD_OR_DEPRESSING_DICTION', 'voice_balance', 'warning',
+                    f'检测到生僻/拗口/压抑词偏多（{"；".join(found_parts)}），易造成扫读卡顿或闷重感。',
+                    fix_hint=f'改用常见顺口、贴合本题材（{dp["label"]}）的清亮实词（如：{rec_sample}），以事实细节代压抑结论词。',
+                    overridable=True,
+                    tier='advisory',
+                ))
+        except Exception:
+            pass
+
+        # v6.9 anti-telemetry & anti-narrator-motive-resume checks: stop explaining characters to readers!
+        tele_hits = list(_TONE_SMILE_TELEMETRY_RE.finditer(narration_text))
+        if narr_clean_len >= 250 and len(tele_hits) >= 2:
+            sample_t = '；'.join(dict.fromkeys(m.group(0)[:20] for m in tele_hits[:3]))
+            issues.append(_issue(
+                'PRE_TONE_SMILE_TELEMETRY', 'voice_balance', 'warning',
+                f'检测到 {len(tele_hits)} 处播报式语气变化/微笑标签或作者点评（{sample_t}），稀释语言本身张力。',
+                quote=_snippet(raw_text, tele_hits[0].start(), tele_hits[0].end()),
+                fix_hint='删掉“语声沉稳了几分 / 面上仍维持微笑 / 眼底掠过欣赏 / 礼数周全”等播报标签，把人物心思与礼数直接压进称呼、台词内容和停顿里。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        resume_hits = list(_NARRATOR_MOTIVE_RESUME_RE.finditer(narration_text))
+        if narr_clean_len >= 250 and len(resume_hits) >= 2:
+            sample_r = '；'.join(dict.fromkeys(m.group(0)[:24] for m in resume_hits[:3]))
+            issues.append(_issue(
+                'PRE_NARRATOR_MOTIVE_RESUME_EXPLAIN', 'voice_balance', 'warning',
+                f'检测到 {len(resume_hits)} 处旁白替主角或配角解说身世简历、动机或后续打算（{sample_r}），破坏读者自行代入感。',
+                quote=_snippet(raw_text, resume_hits[0].start(), resume_hits[0].end()),
+                fix_hint='删去旁白替人物报出身、懂什么法门、原打算干嘛与“心里暗暗记下/心里有数”式解说，改由人物自己用带称呼、有礼貌的高浓度对白回合或具体行动演出来，关键事实点出即收。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        chore_skip_hits = list(_MUNDANE_CHORE_SKIP_PROCESS_RE.finditer(narration_text))
+        if narr_clean_len >= 250 and len(chore_skip_hits) >= 2:
+            sample_cs = '；'.join(dict.fromkeys(m.group(0)[:22] for m in chore_skip_hits[:3]))
+            issues.append(_issue(
+                'PRE_MUNDANE_CHORE_OR_SKIP_PROCESS', 'voice_balance', 'warning',
+                f'检测到 {len(chore_skip_hits)} 处无价值日常琐事或跳过独处思考与铺垫过程的空泛口号（{sample_cs}）。',
+                quote=_snippet(raw_text, chore_skip_hits[0].start(), chore_skip_hits[0].end()),
+                fix_hint='省略无价值的扫地洗漱流水账与“暗暗发誓/修炼一夜精进”式跳过过程写法，把独处篇幅留给主角观察细节、盘算普通价值与高价值差距、试错推演破局门道的真实思考过程。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        # v7.2: demote rigid dialogue-ratio / sentence-length / stock-word policing!
+        # Only flag extreme run-on wall sentences (>= 120 chars without break) and protect high-tension sneaking/escape from transit false positives.
+        sents_all = [re.sub(r'\s+', '', s) for s in _SENTENCE_SPLIT_RE.split(raw_text) if len(re.sub(r'\s+', '', s)) >= 2]
+        extreme_walls = [s for s in sents_all if len(s) >= 120]
+        if extreme_walls:
+            issues.append(_issue(
+                'PRE_LONG_BLOATED_SENTENCES', 'voice_balance', 'warning',
+                f'检测到 {len(extreme_walls)} 句超过 120 字的无断句超长砖墙句，建议按自然呼吸切开以利阅读。',
+                quote=extreme_walls[0][:60],
+                fix_hint='按自然语义停顿拆开超长无断句砖墙，保持顺畅呼吸感（不限制正常长短句交错）。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        transit_hits = list(_TRANSIT_FILLER_RE.finditer(narration_text))
+        high_tension_escape = bool(re.search(r'潜行|血迹|渗血|追兵|追杀|巡山|屏息|止血|脱身|埋伏|刀伤', narration_text))
+        if narr_clean_len >= 300 and len(transit_hits) >= 8 and not high_tension_escape:
+            sample = '；'.join(m.group(0) for m in transit_hits[:3])
+            issues.append(_issue(
+                'PRE_TRANSIT_FILLER_RISK', 'voice_balance', 'warning',
+                f'检测到 {len(transit_hits)} 处平淡赶路/移动过场描写（{sample}），请核查是否拖慢事件节奏。',
+                fix_hint='若属无戏可演的平淡赶路，可顺着戏眼利落跳过；若为高危脱险、潜行避巡或氛围过渡则完整保留。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        non_plot_act_hits = list(_NON_PLOT_ACTION_RE.finditer(narration_text))
+        non_plot_per_1k = len(non_plot_act_hits) * 1000.0 / max(1, narr_clean_len)
+        if narr_clean_len >= 300 and len(non_plot_act_hits) >= 6 and non_plot_per_1k >= 2.5:
+            sample = '；'.join(dict.fromkeys(m.group(0) for m in non_plot_act_hits[:4]))
+            issues.append(_issue(
+                'PRE_NON_PLOT_MICRO_ACTION_BLOAT', 'voice_balance', 'warning',
+                f'检测到 {len(non_plot_act_hits)} 处高频重复微动作（{sample}），请核查是否显得零碎。',
+                fix_hint='精简重复的套路小动作（如反复抖袖、滚喉结、叩桌、皱眉叹气），把镜头重心留在主要人物、整体空间和真正推动局面的动作上。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        intens_hits = _INTENSIFIER_STACK_RE.findall(narration_text)
+        intens_per_1k = len(intens_hits) * 1000.0 / max(1, narr_clean_len)
+        if narr_clean_len >= 300 and len(intens_hits) >= 8 and intens_per_1k >= 3.5:
+            sample = '、'.join(dict.fromkeys(intens_hits[:5]))
+            severe_shout = len(intens_hits) >= 12 and intens_per_1k >= 4.8
+            issues.append(_issue(
+                'PRE_ADJECTIVE_INTENSIFIER_STACK', 'voice_rhetoric', 'warning',
+                f'旁白强情绪修饰词/AI嘶吼套词堆砌过重（命中 {len(intens_hits)} 处，{intens_per_1k:.1f}/千字：{sample}），像拿喇叭嘶吼，削弱白描与呼吸感。',
+                fix_hint='删减“死死/硬生生/骤然/森然/筛糠般/冰冷弧度”等嘶吼套词与过度碎裂短句，改用克制精准的动词、自然长短句呼吸与活人对白推动张力。',
+                overridable=True,
+                tier='review_required' if severe_shout else 'advisory',
+            ))
+
+        long_leads = list(_LONG_DIALOGUE_LEAD_RE.finditer(raw_text))
+        if stats['chars'] >= 400 and len(long_leads) >= 5:
+            issues.append(_issue(
+                'PRE_DIALOGUE_TAG_BLOAT', 'voice_balance', 'warning',
+                f'检测到 {len(long_leads)} 处超长台词前导动作/解释串（每句超过 32 字再开口），容易打断对白节奏。',
+                fix_hint='适当把过长的动作/铺垫从台词前导里拆出，让人物对白与关键动作错落推进。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        expr_tags = list(_DIALOGUE_EXPR_TAG_RE.finditer(raw_text))
+        if stats['chars'] >= 400 and len(expr_tags) >= 5:
+            sample = '；'.join(dict.fromkeys(m.group(0)[:18] for m in expr_tags[:3]))
+            issues.append(_issue(
+                'PRE_DIALOGUE_EXPRESSION_TAG_BLOAT', 'voice_balance', 'warning',
+                f'检测到 {len(expr_tags)} 处高频神态/语气播报式对白标签（{sample}），容易削弱台词本身张力。',
+                fix_hint='精简重复的“语气平缓/笑意收住/脸色一沉/声音低下去”标签，多让台词本身与人物反应带出情绪。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        impl_expl = list(_IMPLICIT_NARRATOR_EXPLAIN_RE.finditer(narration_text))
+        if narr_clean_len >= 300 and len(impl_expl) >= 2:
+            sample_ie = '；'.join(dict.fromkeys(m.group(0)[:20] for m in impl_expl[:4]))
+            issues.append(_issue(
+                'PRE_IMPLICIT_NARRATOR_EXPLAIN', 'voice_balance', 'warning',
+                f'检测到 {len(impl_expl)} 处无连词隐性旁白解释（{sample_ie}），像在向读者科普规则、算账或向审稿自证守边界。',
+                quote=_snippet(raw_text, impl_expl[0].start(), impl_expl[0].end()),
+                fix_hint='请结合上下文标出前后两次讲明的同一事实；首次出现的事实、感受和必要因果可以直叙。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        pre_expl = list(_PRE_EXPLAIN_FLASHBACK_RE.finditer(narration_text))
+        if narr_clean_len >= 300 and len(pre_expl) >= 3:
+            sample = '；'.join(dict.fromkeys(m.group(0)[:16] for m in pre_expl[:3]))
+            issues.append(_issue(
+                'PRE_SUDDEN_MEMORY_EXPLAIN', 'voice_balance', 'warning',
+                f'检测到 {len(pre_expl)} 处中途插入回忆记恨或事前解释（{sample}），容易显得在给读者找补解释而非写正在发生。',
+                fix_hint='回忆如果让人读懂当下的反应或情绪转变就保留；仅在重复已明的往事时删并。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        paras = [p.strip() for p in re.split(r'\n+', raw_text) if p.strip()]
+        unclosed_orders: list[tuple[int, str]] = []
+        for pidx in range(len(paras) - 1):
+            m_ord = _ADDRESSED_ORDER_RE.search(paras[pidx])
+            if not m_ord:
+                continue
+            target_name = m_ord.group(1)
+            if target_name in ('自己', '众人', '大家', '门外', '屋里', '四周', '旁边'):
+                continue
+            nxt = paras[pidx + 1]
+            is_next_break = bool(_SCENE_BREAK_LINE_RE.match(nxt))
+            is_protag_cut = nxt.startswith(('我', '他', '她', '说完', '话落', '转身')) and target_name not in nxt
+            if is_next_break or is_protag_cut:
+                unclosed_orders.append((pidx + 1, f'第{pidx + 1}段向「{target_name}」说话/下令后未等其回应即切走'))
+        if unclosed_orders:
+            issues.append(_issue(
+                'PRE_UNCLOSED_ORDER_OR_CUT', 'voice_balance', 'warning',
+                f'有 {len(unclosed_orders)} 处对话后切换叙述（{"；".join(row[1] for row in unclosed_orders[:2])}），请对照后文判断是否漏掉必要回应。',
+                location=f'第{unclosed_orders[0][0]}段',
+                fix_hint='只有后文行动确实依赖一个尚未交代的答复，才指出断处。能从后文读出的回应和有意的沉默都可保留。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        scene_breaks = sum(1 for p in paras if _SCENE_BREAK_LINE_RE.match(p))
+        if (stats['chars'] < 1800 and scene_breaks >= 3) or (stats['chars'] < 3800 and scene_breaks >= 5):
+            issues.append(_issue(
+                'PRE_FRAGMENTED_TASK_CHOP', 'voice_balance', 'warning',
+                f'单章（{stats["chars"]} 字）出现 {scene_breaks} 处硬切转场（拆成 {scene_breaks + 1} 段场景），疑似拆得过碎赶场。',
+                fix_hint='按本章戏份自然收拢到 1–3 个饱满场景段，给足现场画面感与人物拉扯呼吸，避免把故事切碎成赶场片段。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        # Detect single-spot prolonged trivial counter-procedure stall (higher quote threshold so dramatic confrontation scenes aren't falsely flagged)
+        all_quotes = _DIALOGUE_QUOTE_RE.findall(raw_text)
+        if stats['chars'] >= 1500 and scene_breaks == 0 and len(all_quotes) >= 26:
+            _shift_re = re.compile(r'(?:入夜|天擦黑|夜深|次日|天亮|天明|半个时辰后|一炷香后|走出.{0,8}(?:后|不久)|离开.{0,8}(?:后|不久)|回到.{1,8}|转进.{1,8}|来到.{1,8}(?:外|前|口|里))')
+            mid_paras = paras[max(2, len(paras) // 5): max(3, len(paras) * 4 // 5)]
+            has_mid_shift = any(_shift_re.search(p[:42]) for p in mid_paras)
+            if not has_mid_shift:
+                issues.append(_issue(
+                    'PRE_PROLONGED_SINGLE_SPOT_TALK', 'voice_balance', 'warning',
+                    f'单章（{stats["chars"]} 字）在同一地点连续堆叠 {len(all_quotes)} 句对话且全程未见明显场景推进，请核查是否围着琐碎手续原地扯皮（若属高张力摊牌大戏可忽略）。',
+                    fix_hint='若属重要人物高张力博弈/情感拉扯可保留；若只是围着签字、单据等琐碎手续原地打转，请精简手续交流并推进下一实质剧情。',
+                    overridable=True,
+                    tier='advisory',
+                ))
+
+        micro_body_hits = _MICRO_BODY_CAMERA_RE.findall(narration_text)
+        micro_body_per_1k = len(micro_body_hits) * 1000.0 / max(1, narr_clean_len)
+        if narr_clean_len >= 800 and len(micro_body_hits) >= 16 and micro_body_per_1k >= 6.5 and stats['dialogue_ratio'] < 0.16:
+            issues.append(_issue(
+                'PRE_MICRO_BODY_CAMERA_DRIFT', 'voice_balance', 'warning',
+                f'非对话叙述高频堆叠局部手眼/衣袖/脚尖微距词（共 {len(micro_body_hits)} 处，{micro_body_per_1k:.1f}/千字）且对白占比偏低（{stats["dialogue_ratio"]*100:.1f}%），疑似镜头沉迷局部细节、淡化空间感与人物冲突。',
+                fix_hint='把镜头拉回完整空间与主要人物核心冲突，用清晰全局动作和有来有往的人物拉扯推进，减少反复拍手掌、指尖、袖口、鞋尖。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        proc_hits = list(_PROCESS_INSPECTION_RE.finditer(narration_text))
+        if narr_clean_len >= 300 and len(proc_hits) >= 3:
+            sample = '、'.join(dict.fromkeys(m.group(0) for m in proc_hits[:4]))
+            issues.append(_issue(
+                'PRE_USELESS_PROCESS_INSPECTION', 'voice_balance', 'warning',
+                f'检测到 {len(proc_hits)} 处疑似不推动剧情的过程/反复检查描写（{sample}），请核查是否可精简。',
+                fix_hint='连读前后，若后一次动作只把同一结果又演一遍，可合并；人物的习惯、情绪和关系也可能通过一件小事显出来。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        passive_qs = list(_PROTAG_PASSIVE_Q_RE.finditer(raw_text))
+        if stats['chars'] >= 400 and len(passive_qs) >= 3:
+            issues.append(_issue(
+                'PRE_PASSIVE_QUESTION_CHAIN', 'voice_balance', 'warning',
+                f'有 {len(passive_qs)} 处相近问句，请看它们各自引出了什么。',
+                fix_hint='人物可以出于关心或好奇直接问。如果几个问答只复述读者已知的事，再合并。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        comm_hits = list(_NARRATOR_COMMENTARY_RE.finditer(narration_text))
+        tail_recap_m = _CHAPTER_TAIL_RECAP_RE.search(narration_text[max(0, len(narration_text) - 260):])
+        if narr_clean_len >= 300 and (len(comm_hits) >= 2 or tail_recap_m is not None):
+            first_c = comm_hits[0] if comm_hits else tail_recap_m
+            sample_c = '；'.join(dict.fromkeys(m.group(0)[:20] for m in comm_hits[:3])) if comm_hits else (tail_recap_m.group(0)[:24] if tail_recap_m else '')
+            issues.append(_issue(
+                'PRE_NARRATOR_COMMENTARY_SUMMARY', 'voice_balance', 'warning',
+                f'检测到旁白替角色解说结论或章尾复盘总结（{sample_c}），削弱画面代入感。',
+                quote=_snippet(raw_text, first_c.start(), first_c.end()) if (comm_hits and first_c) else '',
+                fix_hint='避免旁观解说或章尾复盘总结，回到角色当下的感官、自然念头、亲手发现的实证与落地行动收束。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        comp_hits = list(_SUMMARY_ACTION_COMP_RE.finditer(narration_text))
+        if narr_clean_len >= 300 and len(comp_hits) >= 3:
+            sample_a = '、'.join(dict.fromkeys(m.group(0) for m in comp_hits[:4]))
+            issues.append(_issue(
+                'PRE_SUMMARY_ACTION_COMPRESSION', 'voice_balance', 'warning',
+                f'检测到 {len(comp_hits)} 处偏提纲汇报式的压缩动作短语（{sample_a}），请核查是否缺少亲历画面感。',
+                fix_hint='从视角人物的眼睛和当下处境顺叙展开具体行动与直接结果，既连贯有画面感，也不站在旁边做大纲式总结。',
+                overridable=True,
+                tier='advisory',
+            ))
+
+        if narr_clean_len >= 1000:
+            sensory_hits = len(set(_SCENE_SENSORY_ANCHOR_RE.findall(narration_text)))
+            if sensory_hits < 2:
+                issues.append(_issue(
+                    'PRE_FLAT_STAGE_NO_SCENE', 'voice_balance', 'warning',
+                    f'场景空间锚点过少（全篇仅 {sensory_hits} 处地点/环境词），像无落脚点的白板对话。',
+                    fix_hint='换场或开篇可用一句精炼短段独立点明新地点定场，或在人物动作与目光落点处带出空间实感（避免百字死景堆砌）。',
+                    overridable=True,
+                    tier='advisory',
+                ))
+
+        # Detect robotic full-name subject repetition in narration (e.g., "陈默...陈默...陈默..." 30 times like a lab log)
+        narr_sents = [
+            cleaned
+            for part in re.split(r'[。！？!?\n]+', narration_text)
+            if len(cleaned := re.sub(r'^[\s\u3000，、；：—…]+', '', part)) >= 5
+        ]
+        if len(narr_sents) >= 20:
+            _non_name_starts = frozenset({
+                '此时', '此刻', '这时', '那人', '众人', '四周', '空气', '远处', '眼前', '身后',
+                '片刻', '不过', '只是', '然而', '但是', '所以', '因此', '其实', '原来', '忽然',
+                '突然', '接着', '随后', '于是', '只见', '话音', '目光', '声音', '院里', '门外',
+                '屋内', '石阶', '风从', '一缕', '一股', '一道', '一块', '这回', '今日', '当年',
+            })
+            lead_counts: dict[str, int] = {}
+            for s in narr_sents:
+                m_lead = re.match(r'^([\u4e00-\u9fff]{2,3})', s)
+                if not m_lead:
+                    continue
+                tok = m_lead.group(1)
+                # Prefer 2-char prefix if followed by common verb/particle; check both 2-char and 3-char candidates
+                cand = tok[:2]
+                if cand not in _non_name_starts:
+                    lead_counts[cand] = lead_counts.get(cand, 0) + 1
+                if len(tok) == 3 and tok not in _non_name_starts:
+                    lead_counts[tok] = lead_counts.get(tok, 0) + 1
+            if lead_counts:
+                # Pick longest name if 3-char count is close to its 2-char prefix count
+                top_tok, top_cnt = max(lead_counts.items(), key=lambda kv: (kv[1], len(kv[0])))
+                top_ratio = top_cnt / max(1, len(narr_sents))
+                # Also check max consecutive narration paragraphs starting with the same name
+                narr_paras = [
+                    re.sub(r'^[\s\u3000]+', '', p)
+                    for p in re.split(r'\n+', narration_text)
+                    if len(re.sub(r'\s+', '', p)) >= 8
+                ]
+                max_run = 0
+                cur_run = 0
+                for np in narr_paras:
+                    if np.startswith(top_tok):
+                        cur_run += 1
+                        if cur_run > max_run:
+                            max_run = cur_run
+                    else:
+                        cur_run = 0
+                if (top_cnt >= 10 and top_ratio >= 0.25) or max_run >= 4:
+                    issues.append(_issue(
+                        'PRE_PROTAGONIST_NAME_REPETITION', 'voice_balance', 'warning',
+                        f'非对话叙述中「{top_tok}…」作句首主语高频复读（共 {top_cnt}/{len(narr_sents)} 句，占 {top_ratio*100:.1f}%，最长连续 {max_run} 段以此开头），读感偏机械记录。',
+                        fix_hint='单视角连续叙事里主语已清晰时，自然交替使用“他/她”、承前省主语、或以环境动静/物品变化/对手反应起句，让句子有活人的呼吸和流畅节奏。',
+                        overridable=True,
+                        tier='advisory',
+                    ))
 
 
 def run_pre_review_gate(
@@ -802,11 +1322,17 @@ def run_pre_review_gate(
     voice_spec: dict[str, Any] | None = None,
     craft_specs: dict[str, Any] | None = None,
     extra_secret_terms: set[str] | None = None,
+    forbidden_spoiler_terms: list[str] | tuple[str, ...] | set[str] | None = None,
     extra_canonical_names: set[str] | None = None,
     style_whitelist: list[str] | tuple[str, ...] | None = None,
     outline_text: str = '',
     verbatim_anchors: list[str] | tuple[str, ...] | None = None,
     outline_copy_min_han: int = 16,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    allowed_realms: list[str] | set[str] | tuple[str, ...] | None = None,
+    exclusive_trait_owners: dict[str, str] | None = None,
+    max_chapter_words: int | None = DEFAULT_STRICT_MAX_CHAPTER_WORDS,
+    publish_safe_combat: bool = True,
 ) -> dict[str, Any]:
     """Run zero-token deterministic checks on a freshly drafted scene before Step 16 LLM review."""
     raw = (draft_text or '')
@@ -925,6 +1451,53 @@ def run_pre_review_gate(
                     tier='blocking',
                 ))
 
+    # 2b. Step 3/4 Secret-Unlock Ledger spoiler-term guard (Loophole L2)
+    locked_spoiler_terms: list[str] = [
+        str(t).strip() for t in (forbidden_spoiler_terms or ()) if str(t or '').strip()
+    ]
+    if isinstance(scene_card_body, dict) and isinstance(scene_card_body.get('forbidden_spoiler_terms'), list):
+        for t in scene_card_body['forbidden_spoiler_terms']:
+            ts = str(t or '').strip()
+            if ts and ts not in locked_spoiler_terms:
+                locked_spoiler_terms.append(ts)
+    if store is not None and disclosure:
+        try:
+            from dataclasses import replace as _dc_rep_sl
+            from nw.fact_ledger import collect_active_secret_locks
+            _hd_sl = current_head(store, branch)
+            _tgt_sl = _dc_rep_sl(_hd_sl, revision=revision) if revision is not None else _hd_sl
+            _st_sl = revision_state(store, _tgt_sl)
+            _vol_bodies = []
+            for _sr in (_st_sl.get('settings') or ()):
+                _cd = read_card(store, CardRef(_sr['card_id'], _sr['version']))
+                if _cd.get('kind') == 'volume' and isinstance(_cd.get('body'), dict):
+                    _vol_bodies.append(_cd['body'])
+            if _vol_bodies:
+                _sl_res = collect_active_secret_locks(_vol_bodies, int(disclosure[0]))
+                for t in (_sl_res.get('forbidden_terms') or ()):
+                    ts = str(t or '').strip()
+                    if ts and ts not in locked_spoiler_terms:
+                        locked_spoiler_terms.append(ts)
+        except Exception:
+            pass
+    if stripped and locked_spoiler_terms:
+        seen_leaked: set[str] = set()
+        for term in locked_spoiler_terms:
+            if len(term) < 2 or term in _COMMON_STOPWORDS or term in seen_leaked:
+                continue
+            pos = stripped.find(term)
+            if pos >= 0:
+                seen_leaked.add(term)
+                issues.append(_issue(
+                    'PRE_SPOILER_TERM_LEAK', 'pov_leak', 'hard',
+                    f'正文提前泄露了未到解锁章的秘密禁词「{term}」（来自卷级秘密解锁台账/本章防剧透清单）。',
+                    quote=_snippet(stripped, pos, pos + len(term)),
+                    location=_paragraph_index_at(stripped, pos),
+                    fix_hint=f'删除或改写涉及「{term}」的提前泄底句，仅保留当前章节允许角色感知的表层异常。',
+                    overridable=True,
+                    tier='review_required',
+                ))
+
     # 3. AI-cliche, empirically calibrated AI-rhetoric & active voice_spec anti-drift bans
     active_bans: set[str] = set()
     if isinstance(voice_spec, dict) and voice_spec.get('enabled', True):
@@ -959,7 +1532,11 @@ def run_pre_review_gate(
                     tier='advisory',
                 ))
 
-        _scan_empirical_ai_patterns(stripped, scan_text, narration_text, stats, issues, voice_spec=voice_spec)
+        _is_open_ch = bool(isinstance(scene_card_body, dict) and int(scene_card_body.get('chapter_index') or 0) == 1)
+        _scan_empirical_ai_patterns(
+            stripped, scan_text, narration_text, stats, issues,
+            voice_spec=voice_spec, genre_ids=genre_ids, is_opening_chapter=_is_open_ch,
+        )
 
         if 'no_modern_slang' in active_bans:
             if m := _MODERN_SLANG_RE.search(scan_text):
@@ -1006,12 +1583,12 @@ def run_pre_review_gate(
                     tier='advisory',
                 ))
 
-        # Paragraph wall check
-        if stats['max_paragraph_chars'] > 450:
+        # Paragraph wall check (aligned with mobile vertical reading & 7-method paragraph separation)
+        if stats['max_paragraph_chars'] > 240:
             issues.append(_issue(
                 'PRE_PARAGRAPH_WALL', 'voice_cliche', 'warning',
-                f'存在超长段落墙（最长单段 {stats["max_paragraph_chars"]} 字，建议不超过 350 字以利手机端阅读）。',
-                fix_hint='按动作切换、视角转移或对话起承拆分成自然短段。',
+                f'存在超长粘连段落墙（最长单段 {stats["max_paragraph_chars"]} 字，建议单段不超过 180–220 字以保持手机竖屏呼吸感）。',
+                fix_hint='按七法分段（新地点单立短段定场、换镜头焦点换段、换行动主体换段、对话一人一轮、关键硬结果独句成段）切开空行。',
                 overridable=True,
                 tier='advisory',
             ))
@@ -1056,6 +1633,26 @@ def run_pre_review_gate(
     if stripped:
         _scan_self_stated_counts(stripped, issues)
 
+    # 5c. Stage-A Deterministic Quality & Platform Guards (anachronism slang, realm whitelist,
+    #     intra-sentence repeat, exclusive physical trait drift, publish-safe combat, strict word cap)
+    if stripped:
+        _scan_stage_a_quality_guards(
+            stripped,
+            scan_text,
+            narration_text,
+            stats,
+            issues,
+            store=store,
+            branch=branch,
+            revision=revision,
+            canonical_names=canonical_names,
+            genre_ids=genre_ids,
+            allowed_realms=allowed_realms,
+            exclusive_trait_owners=exclusive_trait_owners,
+            max_chapter_words=max_chapter_words,
+            publish_safe_combat=publish_safe_combat,
+        )
+
     # 6. Optional word budget check via existing scene_length_feedback
     if store is not None and scene_id and manifest and stripped:
         try:
@@ -1070,6 +1667,59 @@ def run_pre_review_gate(
                 overridable=True,
                 tier='advisory',
             ))
+
+    blind_reader_report: dict[str, Any] = {'passed': True, 'blocking_count': 0, 'advisory_count': 0, 'issues': [], 'metrics': {}}
+    _br_genres: list[str] = list(genre_ids) if genre_ids else []
+    _br_pov_name = ''
+    if store is not None:
+        try:
+            if not _br_genres:
+                from nw.project_card import project_card_reference, reference_genre_ids
+                _pref = project_card_reference(store)
+                if _pref:
+                    _br_genres = list(reference_genre_ids(_pref) or ())
+            if pov_id:
+                _row_pov = store.connection.execute(
+                    'SELECT body_json FROM cards WHERE card_id=? ORDER BY version DESC LIMIT 1',
+                    (pov_id,),
+                ).fetchone()
+                if _row_pov and _row_pov[0]:
+                    _br_pov_name = str(json.loads(_row_pov[0]).get('name') or '')
+        except Exception:
+            pass
+    try:
+        from nw.blind_reader_critic import run_blind_reader_regression_checks
+        blind_reader_report = run_blind_reader_regression_checks(
+            stripped, genre_ids=_br_genres or None, pov_name=_br_pov_name, source_names=tuple(canonical_names),
+        )
+    except Exception:
+        pass
+
+    # Elevate deterministic blind-reader & Ring-4 hard regressions into `review_required` issues so
+    # all V1–V8 physical rulers (rare chars, five shells of disguised explanation, zero-risk prop/travel bloat,
+    # skipped high-risk escape, micro-expression telemetry, live time stamps & POV leaks) NEVER silently pass!
+    from nw.first_principles_compiler import CANONICAL_BLIND_AND_RING_REVIEW_CODES
+    _elevate_codes = (
+        CANONICAL_BLIND_AND_RING_REVIEW_CODES - {'BLIND_EMPTY_SCENERY_OPENING'}
+        if len(stripped) < 120
+        else CANONICAL_BLIND_AND_RING_REVIEW_CODES
+    )
+    existing_codes = {str(r.get('code') or '') for r in issues}
+    for brow in (blind_reader_report.get('issues') or ())[:16]:
+        bcode = str(brow.get('code') or '')
+        if bcode in _elevate_codes and bcode not in existing_codes and str(brow.get('severity') or '') in ('hard', 'review'):
+            issues.append(_issue(
+                bcode,
+                'blind_reader_craft',
+                'warning',
+                str(brow.get('diagnosis') or bcode),
+                location=f"第{brow.get('paragraph_index', 1)}段",
+                quote=str(brow.get('excerpt') or '')[:80],
+                fix_hint='按盲读回归诊断局部精修，保持其余健康段落不动。',
+                overridable=True,
+                tier='review_required',
+            ))
+            existing_codes.add(bcode)
 
     hard_count = sum(1 for row in issues if row['severity'] == 'hard')
     review_required_items = [row for row in issues if row.get('tier') == 'review_required']
@@ -1087,13 +1737,29 @@ def run_pre_review_gate(
         action = 'pass'
 
     handoff_lines: list[str] = []
+    handed_codes: set[str] = set()
     if issues:
-        handoff_lines.append('【0-Token 写后机检线索（事实与工艺镜头须重点核实，无需凭空重找）】')
-        for idx, row in enumerate(issues[:8], start=1):
-            sev = '硬错' if row['severity'] == 'hard' else ('须核验' if row['severity'] == 'review_required' else '预警')
-            loc = f'（{row["location"]}）' if row.get('location') else ''
-            q = f'｜摘录：{row["quote"]}' if row.get('quote') else ''
-            handoff_lines.append(f'{idx}. [{sev}/{row["category"]}]{loc} {row["message"]}{q}')
+        # Prioritize hard & review_required issues first; cap low-priority advisory style nitpicks to 2
+        # so the reviewer stays focused on story, fact consistency & genre payoff instead of micro-tics.
+        priority_issues = [r for r in issues if r.get('severity') == 'hard' or r.get('tier') == 'review_required']
+        advisory_issues = [r for r in issues if r not in priority_issues]
+        selected_handoff = [*priority_issues[:6], *advisory_issues[:2]][:6]
+        if selected_handoff:
+            handoff_lines.append('【0-Token 写后机检线索（优先核实硬错与事实项，次要文风预警仅作参考、切勿为修小词毁掉好文气）】')
+            for idx, row in enumerate(selected_handoff, start=1):
+                handed_codes.add(str(row.get('code') or ''))
+                sev = '硬错' if row['severity'] == 'hard' else ('须核验' if row.get('tier') == 'review_required' else '预警')
+                loc = f'（{row["location"]}）' if row.get('location') else ''
+                q = f'｜摘录：{row["quote"]}' if row.get('quote') else ''
+                handoff_lines.append(f'{idx}. [{sev}/{row["category"]}]{loc} {row["message"]}{q}')
+    blind_handoff = [row for row in blind_reader_report.get('issues', ())
+                     if row.get('code') not in handed_codes and row.get('code') != 'BLIND_RARE_OBSCURE_CHARS']
+    if blind_handoff:
+        handoff_lines.append('【v8.0 盲读读者回归体检线索（专抓旁白解说/现在进行时碎动作/情绪标签/上帝视角越界/人景分离）】')
+        for bidx, brow in enumerate(blind_handoff[:6], start=1):
+            handoff_lines.append(
+                f"{bidx}. [P{brow['paragraph_index']}/{brow['code']}] 「{brow['excerpt']}」→ {brow['diagnosis']}"
+            )
 
     return {
         'passed': hard_count == 0 and review_required_count == 0,
@@ -1104,6 +1770,7 @@ def run_pre_review_gate(
         'warning_count': warning_count,
         'issues': issues,
         'review_required_items': review_required_items,
+        'blind_reader_regressions': blind_reader_report,
         'pov_id': pov_id,
         'pov_secret_terms_checked': len(secret_terms),
         'canonical_names_checked': len(canonical_names),
@@ -1170,6 +1837,252 @@ def _scan_self_stated_counts(stripped: str, issues: list[dict[str, Any]]) -> Non
                 overridable=True,
                 tier='review_required',
             ))
+
+
+_INTRA_SENT_IGNORE_PHRASES = frozenset({
+    '这个时候', '那个时候', '与此同时', '就在这时', '一动不动', '不由分说', '不可思议',
+})
+
+
+def _derive_store_stage_a_context(
+    store: Store | None,
+    *,
+    branch: str = 'main',
+    revision: int | None = None,
+) -> tuple[set[str], set[str], dict[str, str]]:
+    """Derive genre_ids, declared realm whitelist, and exclusive physical trait owners from store."""
+    derived_genres: set[str] = set()
+    declared_realms: set[str] = set()
+    trait_holders: dict[str, set[str]] = {}
+    if store is None:
+        return derived_genres, declared_realms, {}
+    try:
+        from nw.project_card import project_card_reference, reference_genre_ids
+        ref = project_card_reference(store)
+        if ref:
+            derived_genres.update(str(g).strip() for g in reference_genre_ids(ref) if str(g).strip())
+    except Exception:
+        pass
+    try:
+        from dataclasses import replace as _dc_replace
+        from nw.story_models import CardRef
+        head = current_head(store, branch)
+        target_head = _dc_replace(head, revision=revision) if revision is not None else head
+        st = revision_state(store, target_head)
+        for ref_row in (st.get('settings') or ()):
+            card = read_card(store, CardRef(ref_row['card_id'], ref_row['version']))
+            body = card.get('body') if isinstance(card.get('body'), dict) else {}
+            ckind = card.get('kind')
+            if ckind in ('plot', 'world', 'book_outline'):
+                blob = json.dumps(body, ensure_ascii=False)
+                _nr_pfx = frozenset('入出于在到进破跌跨踏临离处落陷置身全之的此这那为成有无已方才仍尚')
+                for m in _REALM_TOKEN_RE.finditer(blob):
+                    tok = m.group(1)
+                    if tok not in _NON_REALM_JING_WORDS and tok[-2:] not in _NON_REALM_JING_WORDS and tok[0] not in _nr_pfx:
+                        declared_realms.add(tok)
+            elif ckind == 'character':
+                cname = str(body.get('name') or '').strip()
+                if not cname:
+                    continue
+                cblob = ' '.join(
+                    str(body.get(k) or '')
+                    for k in ('identity_and_appearance', 'memory_anchor', 'physical_state', 'public_persona', 'text')
+                )
+                for trait in _EXCLUSIVE_PHYSICAL_TRAITS:
+                    if trait in cblob:
+                        trait_holders.setdefault(trait, set()).add(cname)
+    except Exception:
+        pass
+    exclusive_owners = {t: next(iter(owners)) for t, owners in trait_holders.items() if len(owners) == 1}
+    # Only enforce auto-derived realm whitelist when at least 2 distinct realm tiers are declared
+    if len(declared_realms) < 2:
+        declared_realms = set()
+    return derived_genres, declared_realms, exclusive_owners
+
+
+def _find_intra_sentence_repeat(sentence: str) -> str | None:
+    """Return a >=4 Han-char repeated phrase inside a single sentence, or None."""
+    if len(sentence) < 10:
+        return None
+    for length in (6, 5, 4):
+        seen: dict[str, int] = {}
+        for i in range(0, len(sentence) - length + 1):
+            sub = sentence[i : i + length]
+            if not re.fullmatch(r'[\u4e00-\u9fff]+', sub):
+                continue
+            if len(set(sub)) <= 2 or sub in _INTRA_SENT_IGNORE_PHRASES:
+                continue
+            prev = seen.get(sub)
+            if prev is not None and i >= prev + length:
+                return sub
+            if prev is None:
+                seen[sub] = i
+    return None
+
+
+def _scan_stage_a_quality_guards(
+    stripped: str,
+    scan_text: str,
+    narration_text: str,
+    stats: dict[str, Any],
+    issues: list[dict[str, Any]],
+    *,
+    store: Store | None = None,
+    branch: str = 'main',
+    revision: int | None = None,
+    canonical_names: set[str] | None = None,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    allowed_realms: list[str] | set[str] | tuple[str, ...] | None = None,
+    exclusive_trait_owners: dict[str, str] | None = None,
+    max_chapter_words: int | None = DEFAULT_STRICT_MAX_CHAPTER_WORDS,
+    publish_safe_combat: bool = True,
+) -> None:
+    store_genres, store_realms, store_traits = _derive_store_stage_a_context(
+        store, branch=branch, revision=revision,
+    )
+    eff_genres = {str(g).strip() for g in (genre_ids or ()) if str(g).strip()} or store_genres
+    eff_realms = {str(r).strip() for r in (allowed_realms or ()) if str(r).strip()} if allowed_realms is not None else store_realms
+    eff_traits = dict(exclusive_trait_owners) if exclusive_trait_owners is not None else store_traits
+
+    # 1. Strict chapter word cap (2,500-3,500 target; > 3,800 triggers Step 6 compress/split)
+    if max_chapter_words is not None and int(max_chapter_words) > 0:
+        total_w = int(stats.get('cjk_words') or count_words(stripped))
+        if total_w > int(max_chapter_words):
+            issues.append(_issue(
+                'PRE_CHAPTER_OVERSIZED', 'word_budget', 'warning',
+                f'本章代码实测字数为 {total_w} 字，超过单章严格上限 {int(max_chapter_words)} 字（建议控制在 2,500–3,500 字）。',
+                fix_hint='请在第 6 步压缩冗余过渡/重复描写，或在自然钩子处拆分为两章。',
+                overridable=True,
+                tier='review_required',
+            ))
+
+    # 2. Platform publish-safe combat guard (default ON; preserves crisp lethal martial action)
+    if publish_safe_combat:
+        for m in list(_PLATFORM_GORE_RE.finditer(scan_text))[:3]:
+            issues.append(_issue(
+                'PRE_PLATFORM_GORE_GUARD', 'platform_safety', 'warning',
+                f'检测到可能触发平台卡审或模型安全拒答的低俗/过激猎奇词「{stripped[m.start():m.end()]}」。',
+                quote=_snippet(stripped, m.start(), m.end()),
+                location=_paragraph_index_at(stripped, m.start()),
+                fix_hint='保留拳拳到肉与狠辣搏杀张力，替换为干净利落的高武/仙侠动作描写（符合主流网文平台过审标准）。',
+                overridable=True,
+                tier='review_required',
+            ))
+
+    # 3. Genre-aware modern/industrial anachronism slang guard
+    is_ancient_or_fantasy = bool(
+        eff_genres
+        and not (eff_genres & _MODERN_EXEMPT_GENRES)
+        and any(
+            g in _ANACHRONISM_GENRES or g.startswith(('SUB_XUANHUAN', 'SUB_XIANXIA', 'SUB_WUXIA', 'SUB_LISHI', 'SUB_QIHUAN'))
+            for g in eff_genres
+        )
+    )
+    if is_ancient_or_fantasy:
+        no_panel = _SYSTEM_PANEL_RE.sub(lambda m: ' ' * (m.end() - m.start()), scan_text)
+        for m in list(_ANACHRONISM_SLANG_RE.finditer(no_panel))[:3]:
+            issues.append(_issue(
+                'PRE_ANACHRONISM_SLANG', 'voice_cliche', 'warning',
+                f'非现代/科幻题材正文中出现出戏热梗或现代工业词「{stripped[m.start():m.end()]}」。',
+                quote=_snippet(stripped, m.start(), m.end()),
+                location=_paragraph_index_at(stripped, m.start()),
+                fix_hint='替换为符合本书时代与题材语感的自然表达（如用“刹那/重闸/铁钳”替代“零帧/液压”）。',
+                overridable=True,
+                tier='review_required',
+            ))
+
+    # 4. Declared realm-tier whitelist check (prevents stray '通脉境' outside book's tier list)
+    if eff_realms:
+        flagged_realms: set[str] = set()
+        _non_realm_prefixes = frozenset('入出于在到进破跌跨踏临离处落陷置身全之的此这那为成有无已方才仍尚')
+        for m in _REALM_TOKEN_RE.finditer(scan_text):
+            tok = m.group(1)
+            if (
+                tok in _NON_REALM_JING_WORDS
+                or tok[-2:] in _NON_REALM_JING_WORDS
+                or tok[0] in _non_realm_prefixes
+                or tok in eff_realms
+                or tok in flagged_realms
+            ):
+                continue
+            flagged_realms.add(tok)
+            issues.append(_issue(
+                'PRE_UNDEFINED_REALM', 'fact_consistency', 'warning',
+                f'正文出现未在书纲/世界卡境界体系中声明的境界词「{tok}」（已声明体系：{sorted(eff_realms)[:6]}）。',
+                quote=_snippet(stripped, m.start(), m.end()),
+                location=_paragraph_index_at(stripped, m.start()),
+                fix_hint='替换为本书已锁定境界体系中的对应阶位名称，保持全书战力标尺统一。',
+                overridable=True,
+                tier='review_required',
+            ))
+            if len(flagged_realms) >= 3:
+                break
+        if len(flagged_realms) < 3:
+            realm_prefixes = {r[:2] for r in eff_realms if len(r) >= 2}
+            for m in _STRAY_XIANXIA_TIER_RE.finditer(scan_text):
+                tok = m.group(1)
+                if len(tok) < 3 or tok[:2] in realm_prefixes or tok in flagged_realms:
+                    continue
+                flagged_realms.add(tok)
+                issues.append(_issue(
+                    'PRE_UNDEFINED_REALM', 'fact_consistency', 'warning',
+                    f'正文出现未在书纲/世界卡境界体系中声明的境界词「{tok}」（已声明体系：{sorted(eff_realms)[:6]}）。',
+                    quote=_snippet(stripped, m.start(), m.end()),
+                    location=_paragraph_index_at(stripped, m.start()),
+                    fix_hint='替换为本书已锁定境界体系中的对应阶位名称，保持全书战力标尺统一。',
+                    overridable=True,
+                    tier='review_required',
+                ))
+                if len(flagged_realms) >= 3:
+                    break
+
+    # 5. Intra-sentence phrase duplication guard (>=4 Han chars repeated in the same sentence)
+    rep_hits = 0
+    for m in re.finditer(r'[^。！？!?\n]{10,}', narration_text):
+        sent = m.group(0)
+        dup = _find_intra_sentence_repeat(sent)
+        if dup:
+            issues.append(_issue(
+                'PRE_INTRA_SENTENCE_REPEAT', 'voice_cliche', 'warning',
+                f'同一句内重复出现短语「{dup}」，语感啰嗦。',
+                quote=_snippet(stripped, m.start(), m.end()),
+                location=_paragraph_index_at(stripped, m.start()),
+                fix_hint=f'保留一处「{dup}」，将重复的另一处删去或换用更精准的描写。',
+                overridable=True,
+                tier='review_required',
+            ))
+            rep_hits += 1
+            if rep_hits >= 3:
+                break
+
+    # 6. Cross-chapter exclusive physical trait ownership drift (e.g. '独眼' drifting from 老姜头 to 赵莽)
+    if eff_traits and canonical_names:
+        other_names = {n for n in canonical_names if len(n) >= 2}
+        _kinship_before_trait = ('父亲', '老父', '老爹', '生父', '母亲', '师父', '恩师', '儿子', '女儿', '兄长', '大哥', '义父')
+        _causal_harm_verbs = ('构陷', '打断', '震断', '砍断', '废去', '废掉', '刺瞎', '弄瞎', '害得', '逼得')
+        for trait, owner in eff_traits.items():
+            for m in re.finditer(re.escape(trait), scan_text):
+                left_win = scan_text[max(0, m.start() - 24) : m.start()]
+                wide_win = scan_text[max(0, m.start() - 28) : min(len(scan_text), m.end() + 12)]
+                if owner in wide_win:
+                    continue
+                if any(k in left_win[-6:] for k in _kinship_before_trait):
+                    continue
+                wrong_person = next((nm for nm in other_names if nm != owner and nm in left_win), None)
+                if wrong_person:
+                    after_wrong = left_win.split(wrong_person, 1)[-1]
+                    if any(v in after_wrong for v in _causal_harm_verbs):
+                        continue
+                    issues.append(_issue(
+                        'PRE_FEATURE_TRAIT_DRIFT', 'fact_consistency', 'warning',
+                        f'疑似角色专属体貌特征串人：「{trait}」在设定中仅属「{owner}」，此处却紧邻「{wrong_person}」。',
+                        quote=_snippet(stripped, m.start(), m.end()),
+                        location=_paragraph_index_at(stripped, m.start()),
+                        fix_hint=f'核对此处人物是否为「{wrong_person}」，若是则删去或替换为「{wrong_person}」本人的外貌特征。',
+                        overridable=True,
+                        tier='review_required',
+                    ))
+                    break
 
 
 def format_pre_review_rewrite_feedback(report: dict[str, Any]) -> str:

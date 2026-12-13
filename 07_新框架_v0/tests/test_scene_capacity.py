@@ -16,7 +16,7 @@ from story_fixture import draft_for, proposal
 from test_novel_flow import Model, config, setup_story
 
 
-@pytest.mark.parametrize('revisions,margin,stage', [(0, 300, '审稿'), (1, 2100, '修订')])
+@pytest.mark.parametrize('revisions,margin,stage', [(0, 300, '审稿'), (1, 2600, '修订')])
 def test_downstream_overflow_pauses_before_writing(tmp_path, revisions, margin, stage):
     with Store(tmp_path, create=True, test_mode=True) as store:
         scene, = setup_story(store, count=1)

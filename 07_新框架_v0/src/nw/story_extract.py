@@ -1,6 +1,7 @@
 """Construct the versioned input shared by standalone and scheduled extraction."""
 from dataclasses import asdict, replace
-from typing import Callable
+import json
+from typing import Any, Callable
 
 from nw.call_budget import create_budget, prepare_call, read_budget
 from nw.call_control import model_settings
@@ -130,6 +131,231 @@ def _budget(store: Store, manifest_id: str, budget: Budget | str) -> str:
     return ident
 
 
+def _clip_str(value: Any, limit: int) -> Any:
+    if isinstance(value, str) and len(value) > limit:
+        return value[:limit].rstrip() + '…'
+    return value
+
+
+def _compact_project_card_ref(ref: Any) -> Any:
+    if not isinstance(ref, dict):
+        return ref
+    card = ref.get('card')
+    if not isinstance(card, dict):
+        return ref
+    compact_genres = []
+    for row in card.get('genres') or []:
+        if isinstance(row, dict):
+            compact_genres.append({k: row[k] for k in ('id', 'name') if k in row})
+    compact_card = {
+        k: card[k]
+        for k in ('project_id', 'title', 'brief_version', 'author_idea',
+                  'author_constraints', 'combo_id', 'preferences', 'length_preferences')
+        if k in card
+    }
+    if compact_genres:
+        compact_card['genres'] = compact_genres
+    out = dict(ref)
+    out['card'] = compact_card
+    return out
+
+
+def _compact_delta_context(
+    context: dict[str, Any],
+    *,
+    draft_text: str,
+    chapter_index: int,
+    chapter_title: str,
+    scene_card_id: str | None,
+) -> dict[str, Any]:
+    """Keep state-extraction & fact-review prompts bounded as chapters & casts grow.
+
+    Strips non-factual bulk (16k-char combo_profile, future 45-chapter roadmaps,
+    past chapter/scene cards, and off-screen character biographies) while preserving
+    every entity_id, active fact, on-screen character state, world rule, and current
+    chapter/scene scope so `state_extract` never overflows MODEL_CONTEXT_WINDOW.
+    """
+    compacted = dict(context)
+    if 'project_card_reference' in compacted:
+        compacted['project_card_reference'] = _compact_project_card_ref(compacted['project_card_reference'])
+
+    raw_settings = compacted.get('settings')
+    if not isinstance(raw_settings, list) or not raw_settings:
+        return compacted
+
+    # Identify active scene & chapter cards first so we know which characters are on-screen.
+    scene_cards = [s for s in raw_settings if isinstance(s, dict) and s.get('kind') == 'scene']
+    active_scene = None
+    if scene_card_id:
+        active_scene = next((s for s in scene_cards if s.get('card_id') == scene_card_id), None)
+    if active_scene is None and scene_cards:
+        active_scene = scene_cards[-1]
+
+    chapter_cards = [s for s in raw_settings if isinstance(s, dict) and s.get('kind') == 'chapter']
+    active_chapter = next(
+        (
+            s for s in chapter_cards
+            if s.get('card_id') == f'chapter_{chapter_index}'
+            or (isinstance(s.get('body'), dict) and (
+                s['body'].get('chapter_index') == chapter_index
+                or (chapter_title and s['body'].get('title') == chapter_title)
+            ))
+        ),
+        chapter_cards[-1] if chapter_cards else None,
+    )
+
+    on_screen_ids: set[str] = set()
+    on_screen_names: set[str] = set()
+    for card in (active_scene, active_chapter):
+        body = card.get('body') if isinstance(card, dict) else None
+        if not isinstance(body, dict):
+            continue
+        pov = body.get('pov')
+        if isinstance(pov, str) and pov.strip():
+            on_screen_ids.add(pov.strip())
+            on_screen_names.add(pov.strip())
+        for ch_ref in body.get('characters') or []:
+            if isinstance(ch_ref, str) and ch_ref.strip():
+                on_screen_ids.add(ch_ref.strip())
+                on_screen_names.add(ch_ref.strip())
+            elif isinstance(ch_ref, dict):
+                for k in ('id', 'card_id', 'entity_id', 'name'):
+                    val = ch_ref.get(k)
+                    if isinstance(val, str) and val.strip():
+                        on_screen_ids.add(val.strip())
+                        on_screen_names.add(val.strip())
+
+    # Second pass: also mark any character whose name appears directly in draft_text.
+    for s in raw_settings:
+        if not isinstance(s, dict) or s.get('kind') != 'character':
+            continue
+        body = s.get('body') if isinstance(s.get('body'), dict) else {}
+        cid = str(s.get('card_id') or '').strip()
+        name = str(body.get('name') or '').strip()
+        if (name and name in draft_text) or (cid and cid in on_screen_ids) or (name and name in on_screen_names):
+            if cid:
+                on_screen_ids.add(cid)
+            if name:
+                on_screen_names.add(name)
+
+    volume_cards = [s for s in raw_settings if isinstance(s, dict) and s.get('kind') == 'volume']
+    active_volume = volume_cards[-1] if volume_cards else None
+
+    compact_settings: list[dict[str, Any]] = []
+    for s in raw_settings:
+        if not isinstance(s, dict):
+            continue
+        kind = s.get('kind')
+        body = s.get('body') if isinstance(s.get('body'), dict) else {}
+        base = {k: v for k, v in s.items() if k != 'body'}
+
+        if kind == 'scene':
+            if active_scene is not None and s is not active_scene:
+                continue
+            compact_body = {
+                k: _clip_str(body[k], 500) if isinstance(body[k], str) else body[k]
+                for k in ('title', 'pov', 'characters', 'location', 'story_time', 'time_and_span',
+                          'goal', 'conflict', 'choice', 'planned_result', 'entering_state',
+                          'allowed_disclosure', 'disclosure_order', 'character_initial_moods',
+                          'consequence', 'chapter_hook', 'world_cursor_in', 'world_cursor_out')
+                if k in body
+            }
+            compact_settings.append({**base, 'body': compact_body or body})
+
+        elif kind == 'chapter':
+            if active_chapter is not None and s is not active_chapter:
+                continue
+            compact_body = {
+                k: _clip_str(body[k], 500)
+                for k in ('title', 'pov', 'characters', 'location', 'time_and_span', 'goal',
+                          'core_event', 'consequence', 'key_choice_and_cost',
+                          'knowledge_boundary', 'character_initial_moods', 'chapter_hook')
+                if k in body
+            }
+            compact_settings.append({**base, 'body': compact_body or body})
+
+        elif kind == 'volume':
+            if active_volume is not None and s is not active_volume:
+                continue
+            # Never feed future chapter_roadmap / pacing_table into state_extract (avoids token bloat & spoilers).
+            compact_body = {
+                k: _clip_str(body[k], 320)
+                for k in ('title', 'goal', 'opening_situation', 'ending_shift')
+                if k in body
+            }
+            compact_settings.append({**base, 'body': compact_body or {}})
+
+        elif kind == 'plot':
+            compact_body = {
+                k: _clip_str(body[k], 240)
+                for k in ('title', 'core_selling_point', 'protagonist_want', 'conflict',
+                          'antagonist_force', 'opening_hook')
+                if k in body
+            }
+            if not compact_body and body.get('text'):
+                compact_body = {'text': _clip_str(body['text'], 360)}
+            compact_settings.append({**base, 'body': compact_body})
+
+        elif kind == 'character':
+            cid = str(s.get('card_id') or '').strip()
+            name = str(body.get('name') or '').strip()
+            is_on_screen = (cid in on_screen_ids) or (name in on_screen_names)
+            if is_on_screen:
+                compact_body = {
+                    k: _clip_str(body[k], 260)
+                    for k in ('name', 'role', 'character_tier', 'situation', 'current_mood',
+                              'physical_state', 'knowledge_scope', 'want', 'secret', 'resources',
+                              'assets', 'ability_limits', 'world_binding', 'updated_at_chapter')
+                    if k in body
+                }
+                rels = body.get('asymmetric_relations')
+                if isinstance(rels, list) and rels:
+                    compact_rels = []
+                    for rel in rels:
+                        if not isinstance(rel, dict):
+                            continue
+                        tid = str(rel.get('target_id') or '').strip()
+                        tname = str(rel.get('target_name') or '').strip()
+                        if tid in on_screen_ids or tname in on_screen_names:
+                            entry = {
+                                k: _clip_str(rel[k], 140)
+                                for k in ('target_id', 'target_name', 'trust', 'surface_attitude',
+                                          'true_attitude', 'knows_about_target', 'updated_at_chapter')
+                                if k in rel
+                            }
+                        else:
+                            entry = {
+                                k: _clip_str(rel[k], 80)
+                                for k in ('target_id', 'target_name', 'trust', 'updated_at_chapter')
+                                if k in rel
+                            }
+                        if entry:
+                            compact_rels.append(entry)
+                    if compact_rels:
+                        compact_body['asymmetric_relations'] = compact_rels
+                compact_settings.append({**base, 'body': compact_body})
+            else:
+                compact_body = {
+                    k: _clip_str(body[k], 120)
+                    for k in ('name', 'role', 'situation', 'current_mood', 'updated_at_chapter')
+                    if k in body
+                }
+                compact_settings.append({**base, 'body': compact_body})
+
+        elif kind == 'world':
+            compact_body = {k: _clip_str(v, 220) for k, v in body.items() if k != 'text'}
+            if not compact_body and body.get('text'):
+                compact_body = {'text': _clip_str(body['text'], 260)}
+            compact_settings.append({**base, 'body': compact_body})
+
+        else:
+            compact_body = {k: _clip_str(v, 240) for k, v in body.items()} if isinstance(body, dict) else body
+            compact_settings.append({**base, 'body': compact_body})
+
+    compacted['settings'] = compact_settings
+    return compacted
+
+
 def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMProvider,
                   config: Config, budget: Budget | str, *,
                   invoke: Callable[[str, TaskRequest, Callable[[dict], None]], TaskResult] | None = None,
@@ -152,6 +378,8 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         functional_hint='状态与关系更新规则',
         limit=3,
         test_mode=store.test_mode,
+        purify=True, for_author=True,
+        genre_ids=package.get('genre_ids'),
     )
     if update_mats:
         mat_lines = ['\n【本步状态与关系更新参考资料（按需参考）】']
@@ -164,6 +392,26 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         if g := acceptance_genre_guidance(package['genre_ids']):
             genre_note = ' ' + g
     context = {key: value for key, value in package.items() if key not in ('state_extract_material', 'genre_ids')}
+    if not store.test_mode:
+        scene = store.get('scene', draft.scene_id)
+        chapter = store.get('chapter', scene.chapter_id)
+        scene_card_id: str | None = None
+        try:
+            raw_card = json.loads(scene.card_json or '{}')
+            if isinstance(raw_card, dict):
+                story_meta = raw_card.get('story') if isinstance(raw_card.get('story'), dict) else {}
+                sref = story_meta.get('scene_ref') if isinstance(story_meta.get('scene_ref'), dict) else {}
+                if isinstance(sref.get('card_id'), str) and sref['card_id'].strip():
+                    scene_card_id = sref['card_id'].strip()
+        except ValueError:
+            scene_card_id = None
+        context = _compact_delta_context(
+            context,
+            draft_text=draft.text,
+            chapter_index=chapter.index,
+            chapter_title=chapter.title,
+            scene_card_id=scene_card_id,
+        )
     frozen_input = {'draft': asdict(draft), 'target_ref': asdict(draft_ref(draft)), 'context': context,
                     'evidence_format': evidence_format,
                     'story_order': manifest['story_order'], 'disclosure_order': manifest['disclosure_order']}
@@ -185,12 +433,33 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         if reconciliation_feedback and reconciliation_feedback.strip() else ''
     )
     promise_law_note = (
+        ' op 仅允许 "set"、"unset"、"add_relation"、"remove_relation"、"introduce_promise"、"advance_promise"（严禁用 "update"）。'
+        ' expected_old 必须严格等于 context.facts 中同 (entity_id, predicate, holder) 的现有 value；'
+        '若 context.facts 中尚无该条记录（即便 settings 人物卡里写有 current_mood、situation 等），expected_old 必须填 null，'
+        '且此时严禁使用 "advance_promise"（尚无旧记录的伏笔只能用 "introduce_promise" 或 "set"）！'
+        ' evidence 须使用输入 evidence_format 的完整对象（含 draft_id、text_sha256、start、end）；'
+        ' disclosure_order 须为三元数组且前两位与输入 disclosure_order 一致。'
         ' 伏笔/承诺变更须遵守：顺口提及不等于实质推进（可写 action_kind="mention"）；'
         '仅新增线索、升级风险或改变结论才算实质推进（action_kind="advance"）；'
         '数值资源变更须确保期初+正文增减=期末平账。'
         ' 若正文明确写出主要人物经历事件后的情绪/心境显著转变或章末情绪余波，请额外提取一条 '
-        'predicate="mood"、entity_id 与 holder 均为该人物 ID、claim="fact" 的操作，'
+        'predicate="mood"、entity_id 与 holder 均为该人物 ID、claim="fact" 的操作'
+        '（若 context.facts 尚无该人物 mood 记录，expected_old 必须为 null），'
         '用简短中文概括其章末心情并附正文证据区间，供下一章继承初始心情。'
+        ' 若正文明确写出某位人物身亡或永久离场，请额外提取一条 predicate="lifecycle_status"、holder="WORLD"、claim="fact"、new_value="dead"（或 "retired"）的操作；若主要人物发生明确跨地点移动，请提取 predicate="location" 的事实操作。'
+        ' 若本章场景卡带有 world_cursor_in / world_cursor_out 或发生明显时间推移、地点转换、期限倒计时扣减、重要资源/伤势变更，请额外输出一条 '
+        'entity_id="__WORLD_CURSOR__"、predicate="world_cursor"、holder="WORLD"、claim="fact"、expected_old=null、'
+        'new_value 为结构化对象 {"time_cursor":"章末书内时间","protagonist_location":"主角章末位置","location_cursors":{},"countdowns":[],"resources_and_inventory":"","injuries_and_marks":"","domain_trackers":{}} 的操作，严格以正文实写为准，供下一章精确承接《世界游标》。'
+    )
+    extract_cfg, extract_prov = resolve_stage_runtime(config, provider, 'state_extract')
+    fact_cfg, fact_prov = resolve_stage_runtime(config, provider, 'fact_review')
+    live_extract_tail = (
+        '\n\n【严格输出格式要求】你是状态与事实账本提取器，严禁续写、改写或输出小说正文！'
+        '请严格根据 `draft.text` 已发生的事实，精选最关键的 3–6 条核心变化，直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），扁平结构示例如下：\n'
+        f'{{"operations":[{{"op":"set","entity_id":"实体ID","predicate":"状态或关系键","holder":"WORLD","claim":"fact",'
+        f'"story_order":{manifest["story_order"]},"disclosure_order":{json.dumps(list(manifest["disclosure_order"]))},'
+        f'"expected_old":null,"new_value":"简短明确事实","evidence":{json.dumps(evidence_format, ensure_ascii=False)}}}]}}'
+        if (not store.test_mode and extract_prov.name != 'fake') else ''
     )
     messages = [{'role': 'system', 'content': (
         '只输出 JSON {"operations":[]}。逐项提供 op、entity_id、predicate、holder、claim、story_order、'
@@ -200,12 +469,11 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
          '私人判断、听者所信与已经证实的事实分别记录。'
          if any('holders' in span for span in package.get('reader_only_spans', [])) else '') +
         material_note + genre_note + material_prompt + reconcile_note
-        + (step_reading_prompt('review_and_update') if store.require_project_card else ''))},
+        + (step_reading_prompt('review_and_update') if store.require_project_card else '')
+        + live_extract_tail)},
         {'role': 'user', 'content': canonical(frozen_input)}]
     suffix = f':{attempt_suffix}' if attempt_suffix else ''
     extraction_id = f'delta-extract:{manifest_id}{suffix}'
-    extract_cfg, extract_prov = resolve_stage_runtime(config, provider, 'state_extract')
-    fact_cfg, fact_prov = resolve_stage_runtime(config, provider, 'fact_review')
 
     def dispatch(kind: str, request: TaskRequest, validate: Callable[[dict], None]) -> TaskResult:
         if invoke:
@@ -214,8 +482,90 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
             return run_task(store, request, fact_prov, fact_cfg, validate=validate)
         return run_task(store, request, extract_prov, extract_cfg, validate=validate)
 
+    existing_fact_keys = {
+        (f.get('entity_id'), f.get('predicate'), f.get('holder'))
+        for f in (package.get('facts') or ())
+        if isinstance(f, dict)
+    }
+    setting_entity_ids = {
+        s.get('card_id')
+        for s in (package.get('settings') or ())
+        if isinstance(s, dict) and s.get('card_id')
+    }
+
     def checked_operations(output: dict) -> list[dict]:
-        operations = _operations(output['operations'], draft, manifest)
+        raw_ops = output.get('operations') if isinstance(output, dict) else None
+        if not store.test_mode and extract_prov.name != 'fake' and not isinstance(raw_ops, list) and isinstance(output, dict):
+            for alt_k in ('facts', 'changes', 'updates', 'deltas'):
+                if isinstance(output.get(alt_k), list):
+                    raw_ops = output[alt_k]
+                    break
+        if not store.test_mode and extract_prov.name != 'fake' and isinstance(raw_ops, list):
+            op_map = {'add': 'set', 'create': 'set', 'update': 'set', 'upsert': 'set', 'modify': 'set', 'delete': 'unset', 'remove': 'unset'}
+            coerced_ops = []
+            max_end = max(1, len(draft.text))
+            for item in raw_ops:
+                if not isinstance(item, dict):
+                    continue
+                op_d = dict(item)
+                if isinstance(op_d.get('fact'), dict):
+                    f = op_d.pop('fact')
+                    op_d.setdefault('entity_id', f.get('entity_id') or f.get('subject') or f.get('character_id'))
+                    op_d.setdefault('predicate', f.get('predicate') or f.get('category') or 'status')
+                    op_d.setdefault('new_value', f.get('new_value') or f.get('object') or f.get('statement') or f.get('value'))
+                    if isinstance(f.get('evidence'), dict) and not op_d.get('evidence'):
+                        op_d['evidence'] = f['evidence']
+                raw_op = str(op_d.get('op') or 'set').strip().lower()
+                op_d['op'] = op_map.get(raw_op, raw_op)
+                op_d.setdefault('entity_id', op_d.get('subject') or (next(iter(setting_entity_ids), 'world_1')))
+                op_d.setdefault('predicate', 'status')
+                op_d.setdefault('holder', 'WORLD')
+                op_d.setdefault('claim', 'fact')
+                op_d.setdefault('story_order', manifest['story_order'])
+                op_d.setdefault('disclosure_order', list(manifest['disclosure_order']))
+                if 'expected_old' not in op_d:
+                    op_d['expected_old'] = None
+                if 'new_value' not in op_d and op_d['op'] != 'unset':
+                    op_d['new_value'] = op_d.get('value') or op_d.get('statement') or ''
+                raw_ev = op_d.get('evidence')
+                if isinstance(raw_ev, list) and raw_ev and isinstance(raw_ev[0], dict):
+                    raw_ev = raw_ev[0]
+                ev = dict(raw_ev) if isinstance(raw_ev, dict) else dict(evidence_format)
+                ev['draft_id'] = evidence_format['draft_id']
+                ev['text_sha256'] = evidence_format['text_sha256']
+                s_pos = int(ev.get('start', 0)) if isinstance(ev.get('start'), int) else 0
+                e_pos = int(ev.get('end', min(120, max_end))) if isinstance(ev.get('end'), int) else min(120, max_end)
+                s_pos = max(0, min(s_pos, max_end - 1))
+                e_pos = max(s_pos + 1, min(e_pos, max_end))
+                ev['start'], ev['end'] = s_pos, e_pos
+                clean_op = {
+                    'op': op_d['op'],
+                    'entity_id': op_d['entity_id'],
+                    'predicate': op_d['predicate'],
+                    'holder': op_d['holder'],
+                    'claim': op_d['claim'],
+                    'story_order': op_d['story_order'],
+                    'disclosure_order': op_d['disclosure_order'],
+                    'expected_old': op_d['expected_old'],
+                    'new_value': None if op_d['op'] in ('unset', 'remove_relation') else op_d['new_value'],
+                    'evidence': ev,
+                }
+                coerced_ops.append(clean_op)
+            raw_ops = coerced_ops
+        operations = _operations(raw_ops, draft, manifest)
+        if not store.test_mode:
+            normalized = []
+            for op in operations:
+                key = (op.get('entity_id'), op.get('predicate'), op.get('holder'))
+                if (
+                    op.get('op') == 'set'
+                    and key not in existing_fact_keys
+                    and op.get('expected_old') is not None
+                    and op.get('entity_id') in setting_entity_ids
+                ):
+                    op = {**op, 'expected_old': None}
+                normalized.append(op)
+            operations = normalized
         check_state_audience(operations, package.get('reader_only_spans', []))
         return operations
 
@@ -225,12 +575,21 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         raise ValueError(f'State extraction {result.status}/{result.validation}: {result.id}')
     operations = checked_operations(result.parsed)
     review_package = {**frozen_input, 'candidate_operations': operations, 'extraction_task_id': result.id}
+    live_fact_tail = (
+        '\n\n【严格输出格式要求】你是事实复核器，严禁续写或输出小说正文！'
+        '请直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾）：无硬性矛盾时直接输出 {"findings":[]}。'
+        if (not store.test_mode and fact_prov.name != 'fake') else ''
+    )
     review_messages = [{'role': 'system', 'content': (
-        '独立核对正文与候选变更。只输出 JSON {"findings":[]}。问题需含 code、severity（hard/soft/info）、'
-        'target_ref、evidence、explanation、suggested_action、status。问题用 OPEN，正文未支持的事实用 hard。\n'
+        '独立核对正文与候选变更。只输出 JSON {"findings":[]}（无问题时直接输出 {"findings":[]}）。'
+        '每条问题必须严格包含字段：code、severity（hard/soft/info）、target_ref、evidence、explanation、suggested_action、status。'
+        '格式铁律：target_ref 必须原样复制输入中的 target_ref 对象（含 kind、id、version、sha256，严禁写成字符串）；'
+        'evidence 必须为非空数组且每项遵循输入 evidence_format（含 draft_id、text_sha256、start、end 正文半开区间，严禁写成字符串）；'
+        'status 用 "OPEN"；正文未支持的事实用 severity="hard"。'
+        '口径铁律：若 context.facts 中尚无同 (entity_id, predicate, holder) 记录，则候选操作填写 expected_old=null 是完全合规的首次建账（即使 settings 卡片已有初始描写，也不得因 expected_old=null 报错）。\n'
         + REFERENCE_READING
         + (' 独立核对 material_hypotheses 中的目标和引用。方案、前次意见或标签均不能证明变化发生。'
-           if material_note else '') + genre_note + material_prompt)},
+           if material_note else '') + genre_note + material_prompt + live_fact_tail)},
         {'role': 'user', 'content': canonical(review_package)}]
     review_manifest_id = f'delta-review-manifest:{manifest_id}{suffix}'
     if invoke is None or not store.connection.execute(

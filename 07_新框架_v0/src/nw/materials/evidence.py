@@ -270,15 +270,43 @@ def review_result(run: Run, contract: dict | None, draft: Draft, comparison: Dra
     fields = {'recommendation', 'notes', 'core_changes'}
     if contract:
         fields.add('material_checks')
-    optional_fields = {'repair_scope', 'target_paragraphs'}
+    optional_fields = {'repair_scope', 'target_paragraphs', 'verdict', 'issues', 'reading_responses'}
     if (not isinstance(raw, dict) or not fields <= set(raw) or not set(raw) <= (fields | optional_fields)
             or raw['recommendation'] not in ('pass', 'revise')
             or not isinstance(raw['notes'], str) or not isinstance(raw['core_changes'], list)
             or not all(_text(line) for line in raw['core_changes'])):
         message = 'review requires recommendation, notes and core changes'
         raise ValueError(f'MATERIAL_EVIDENCE: {message} and all required checks' if contract else message)
-    if 'repair_scope' in raw and raw['repair_scope'] not in ('local', 'structural'):
-        raise ValueError('review repair_scope must be local or structural')
+    if 'repair_scope' in raw and raw['repair_scope'] not in ('local', 'structural', 'chapter_card'):
+        raise ValueError('review repair_scope must be local, structural or chapter_card')
+    if 'verdict' in raw and raw['verdict'] not in ('PASS_UNTOUCHED', 'NEEDS_SURGICAL_FIX'):
+        raise ValueError('review verdict must be PASS_UNTOUCHED or NEEDS_SURGICAL_FIX')
+    if 'issues' in raw:
+        iss_list = raw['issues']
+        if not isinstance(iss_list, list) or not all(isinstance(it, dict) for it in iss_list):
+            raise ValueError('review issues must be a list of objects')
+        for issue in iss_list:
+            if issue.get('flaw_type') != 'reader_restatement':
+                continue
+            anchor, other = issue.get('excerpt_anchor'), issue.get('reader_evidence')
+            if not all(isinstance(s, str) and s.strip() for s in (anchor, other)) or anchor not in draft.text:
+                raise ValueError('reader_restatement requires the target passage and another prose excerpt')
+            from nw.prose_reading import separate_excerpt
+            package = json.loads(getattr(run, 'context_package_json', '') or '{}')
+            previous = [it for it in package.get('items', []) if isinstance(it, dict) and str(it.get('source', '')).startswith('previous:')]
+            if not separate_excerpt(anchor, other, draft.text, previous):
+                confirmed = next((row for row in (package.get('literary_reading') or {}).get('issues', [])
+                                  if row.get('excerpt_anchor') == anchor and row.get('flaw_type') == 'reader_restatement'
+                                  and separate_excerpt(anchor, row.get('reader_evidence'), draft.text, previous)), None)
+                if not confirmed:
+                    raise ValueError('reader_restatement comparison must quote a separate place in the novel')
+                issue.update(reader_evidence=confirmed['reader_evidence'], diagnosis=confirmed['diagnosis'],
+                             evidence_source='independent_reading')
+    if 'reading_responses' in raw and not isinstance(raw['reading_responses'], list):
+        raise ValueError('reading_responses must be a list')
+    from nw.prose_reading import reconcile_reading
+    package = json.loads(getattr(run, 'context_package_json', '') or '{}')
+    reconcile_reading(raw, package.get('literary_reading', {}).get('issues', []), draft.text)
     if 'target_paragraphs' in raw:
         tp = raw['target_paragraphs']
         if not isinstance(tp, list) or not all(type(i) is int and i >= 0 for i in tp):
@@ -289,6 +317,11 @@ def review_result(run: Run, contract: dict | None, draft: Draft, comparison: Dra
                 result['status'] in ('failed','unverified') for result in check.get('source_checks', []))
                for check in checks):
             raw['recommendation'] = 'revise'
+    # A proposed core change gets a separate author decision in scene_delta.
+    if raw.get('verdict') == 'NEEDS_SURGICAL_FIX' or raw.get('issues') or raw.get('target_paragraphs'):
+        raw['recommendation'] = 'revise'
+    if raw['recommendation'] == 'revise' and raw.get('verdict') == 'PASS_UNTOUCHED':
+        raw['verdict'] = 'NEEDS_SURGICAL_FIX'
     return raw
 
 

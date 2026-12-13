@@ -70,9 +70,9 @@ def test_cognition_driven_perceived_tier_isolation_and_full_pipeline_integration
     3. When observer `qiao` witnesses protagonist's strength in Ch1, ONLY `qiao`'s perceived_tier & surface_attitude
        update — uninformed observer `lin` preserves old cognition & old disdain!
     """
-    assert 'perceived_tier' in PRE_WRITE_CRAFT_GUIDE
-    assert '通过贴合本场情境的具体行为细节' in PRE_WRITE_CRAFT_GUIDE
-    assert '不知情者不越界提前敬畏主角' in REVIEW_PROMPT
+    assert '身份、地位与日常生活' in PRE_WRITE_CRAFT_GUIDE
+    assert '拉扯博弈' in PRE_WRITE_CRAFT_GUIDE
+    assert 'POV 知情边界' in REVIEW_PROMPT
 
     # 1. POV-safe filtering of non-POV asymmetric_relations
     filtered = _filter_settings_for_pov(

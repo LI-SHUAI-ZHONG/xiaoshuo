@@ -230,10 +230,12 @@
           "filename": "人物非对称关系与势力.jsonl",
           "title": "人物非对称关系与势力",
           "when_to_read": "第3顺位：把人物间的单向信任、信息差、权力差与旧账写进各自人物卡。",
-          "description": "双向不对称信任/认知、权力差、情感债务与势力张力。",
+          "description": "双向不对称信任/认知、权力差、情感债务、社会阶层与势力张力（含资料库关系/势力板块与静态关系）。",
           "profiles": [
             "static_relation",
-            "static_binding"
+            "static_binding",
+            "character",
+            "world"
           ],
           "keywords": [
             "关系",
@@ -243,7 +245,9 @@
             "债务",
             "立场",
             "势力",
-            "对立"
+            "对立",
+            "阶层",
+            "博弈"
           ]
         }
       ],
@@ -309,7 +313,7 @@
         ]
       },
       "timing_and_scope_gates": [
-        "严格白名单：世界规则文件仅收 world；人物动机文件仅收 character/character_editor；人物关系文件仅收人物/势力/信任类 static_relation 与 static_binding。",
+        "严格白名单：世界规则文件仅收 world；人物动机文件仅收 character/character_editor；人物关系文件收人物/势力/信任类 static_relation、static_binding，以及资料库中人物关系/势力/权力/对立/博弈板块（板块5/22/33/86/121.11/147/150/153）。",
         "严禁 黄金三章(123.4_)、终章(112.5~112.10)、type_combination 与纯结构完读率 static_relation 进入本步。",
         "支持最多 2 轮模型自主 kb_query 按需补查。"
       ]
@@ -340,7 +344,7 @@
       "usage_policy": "targeted_reference",
       "usage_rules": [
         "承接书纲、相关世界卡与人物卡，交代本卷如何开局、怎样因关键选择而转折，以及卷末局面。",
-        "本卷需要时安排张弛、关系进展、伏笔窗口和阶段收获。具体动作和对白由正文写手组织。",
+        "每章用经过说明主角在哪里、做了什么、局面怎样变化。对话记所谈的事和结果。台词与临场动作留给正文写手。",
         "书纲已覆盖单卷且模型标记可以沿用时，客户端直接沿用。"
       ],
       "functional_files": [
@@ -437,10 +441,10 @@
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
-        "读本卷计划及前章定稿，安排本章能承接的具体事件、人物选择和结果。前文实际发生的事实需要延续。",
+        "读本卷计划和前章定稿，按已定详略写主角在哪里、做了什么、局面发生了怎样的变化。",
         "根据视角写清人物能知道什么、从谁那里获得新信息、什么时候该让读者知道。已有伏笔在实际需要时承接。",
         "出场人物、章末悬念和人物变化按本章剧情需要决定。只有明确的时空或视角转场才分场。",
-        "章节卡交付剧情推进和必要边界，具体动作、对白、句式和情绪写法由正文写手选择。"
+        "人物交谈时写所谈的事与实际结果，分清听说、答应与已经办到。台词和临场表演由正文写手决定。"
       ],
       "functional_files": [
         {
@@ -610,11 +614,13 @@
           "filename": "动作与肢体描写.jsonl",
           "title": "动作与肢体描写",
           "when_to_read": "写到具体动作、对抗、手部停顿或物件交互时按需查阅（category=action）。",
-          "description": "具体动作、肢体停顿、神态细节与物件交互写法（按需取用）。",
+          "description": "具体动作、肢体停顿、神态细节、物件交互与设计转动作规则（127.8/127.10/127.15，按需取用）。",
           "profiles": [
             "anchor",
             "expression",
-            "scene"
+            "scene",
+            "character",
+            "material_conversion"
           ],
           "keywords": [
             "动作",
@@ -624,7 +630,8 @@
             "停顿",
             "交互",
             "博弈",
-            "行为"
+            "行为",
+            "身体反应"
           ]
         },
         {
@@ -632,10 +639,11 @@
           "filename": "对白与潜台词.jsonl",
           "title": "对白与潜台词",
           "when_to_read": "写到人物交锋、试探、话留一半或不同人说话差别时按需查阅（category=dialogue）。",
-          "description": "人物对白、话语留白、语气差别与潜台词写法（按需取用）。",
+          "description": "人物对白、话语留白、嗓音口吻、语气差别、潜台词与设计转对话规则（127.9，按需取用）。",
           "profiles": [
             "expression",
-            "character"
+            "character",
+            "material_conversion"
           ],
           "keywords": [
             "对白",
@@ -644,7 +652,8 @@
             "潜台词",
             "语气",
             "口吻",
-            "言语"
+            "言语",
+            "嗓音"
           ]
         },
         {
@@ -656,7 +665,8 @@
           "profiles": [
             "anchor",
             "expression",
-            "character"
+            "character",
+            "scene"
           ],
           "keywords": [
             "情绪",
@@ -672,13 +682,15 @@
           "retrieval_order": 4,
           "filename": "句式节奏与叙述距离.jsonl",
           "title": "句式节奏与叙述距离",
-          "when_to_read": "调整段落快慢、长短句呼吸、叙述距离或去 AI 味时按需查阅（category=pacing）。",
-          "description": "句式长短、段落呼吸、叙述距离变化与文风控制（按需取用）。",
+          "when_to_read": "调整段落快慢、长短句呼吸、叙述距离、信息释放层级或去 AI 味时按需查阅（category=pacing）。",
+          "description": "句式长短、精准动词、禁用词、段落呼吸、叙述距离与设计转篇幅/信息层级/节奏规则（127.12~127.17，按需取用）。",
           "profiles": [
             "expression",
             "type_expression",
             "prose_review",
-            "preflight"
+            "preflight",
+            "scene",
+            "material_conversion"
           ],
           "keywords": [
             "句式",
@@ -687,19 +699,22 @@
             "文风",
             "语体",
             "快慢",
-            "留白"
+            "留白",
+            "篇幅",
+            "层级"
           ]
         },
         {
           "retrieval_order": 5,
           "filename": "感官与环境细节.jsonl",
           "title": "感官与环境细节",
-          "when_to_read": "营造现场氛围、空间感与五感细节时按需查阅（category=description）。",
-          "description": "五感描写、空间氛围与环境映射写法（按需取用）。",
+          "when_to_read": "营造现场氛围、空间感、镜头构图与五感细节时按需查阅（category=description）。",
+          "description": "五感描写、镜头语言、空间氛围、环境映射与设计转环境规则（127.11，按需取用）。",
           "profiles": [
             "anchor",
             "expression",
-            "scene"
+            "scene",
+            "material_conversion"
           ],
           "keywords": [
             "感官",
@@ -710,7 +725,8 @@
             "氛围",
             "环境",
             "空间",
-            "细节"
+            "细节",
+            "镜头"
           ]
         }
       ],
@@ -892,7 +908,18 @@
       "legacy",
       "example"
     ],
-    "handling": "旧版流程调用规则、系统评分元数据与内部评审条目严禁进入 1~6 步功能文件或写作/设计召回，自动归入 _通用与跨步资料.jsonl 保持底库零丢失。"
+    "writing_conversion_allowlist": [
+      "127.8_",
+      "127.9_",
+      "127.10_",
+      "127.11_",
+      "127.12_",
+      "127.13_",
+      "127.14_",
+      "127.15_",
+      "127.17_"
+    ],
+    "handling": "旧版流程调用规则、系统评分元数据与内部评审条目严禁进入 1~6 步功能文件或写作/设计召回，自动归入 _通用与跨步资料.jsonl 保持底库零丢失；仅板块127中直接指导正文转译的 9 条实操法则（writing_conversion_allowlist）精准放行至第5步对应功能文件。"
   },
   "overrides": {
     "by_id": {},

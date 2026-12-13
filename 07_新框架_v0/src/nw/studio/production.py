@@ -335,12 +335,17 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         budget = self.budget({**novel['wizard'].get('call_budget', {}), **overrides})
         direction_review = mode == 'design' and scope == 'book' and wizard.get('direction_review', False)
         direction_input = self._direction_content(store) if direction_review else None
+        governance = self._design_inputs(
+            wizard, direction_input=direction_input, store=store, scope=str(scope)) if mode == 'design' else {}
+        if 'author_volume_stage_revision' in body:
+            if mode != 'design' or scope != 'volume':
+                raise ValueError('作者改卷需在卷级设计任务中提交')
+            governance['author_volume_stage_revision'] = body['author_volume_stage_revision']
         req = JobRequest(str(mode), branch_id=branch,
                          design_scope=str(scope) if mode == 'design' else 'chapter',
                          parent_id=route['parent_id'],
                          scene_ids=selected, budget=budget,
-                         governance_inputs=self._design_inputs(
-                             wizard, direction_input=direction_input, store=store, scope=str(scope)) if mode == 'design' else {},
+                         governance_inputs=governance,
                          production_method_policy={},
                          direction_review=direction_review,
                          direction_retry_of=self._rejected_direction_job(store, novel) if direction_review else None,
@@ -353,6 +358,8 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         return job.id
 
     def run(self, ident: str, body: dict, *, retry: bool = False, decision: dict | None = None) -> dict:
+        if 'author_volume_stage_revision' in body:
+            body = {'mode': 'design', 'scope': 'volume', **body}
         worker = self._workers.get(ident)
         if worker and worker.is_alive():
             novel = self.db.get(ident)

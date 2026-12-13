@@ -13,6 +13,7 @@ Ensures that style/craft excerpts fed to Step 15 writers are:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from typing import Any
 from uuid import uuid4
@@ -268,6 +269,13 @@ def _row_to_excerpt(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _excerpt_dedup_sig(text: str) -> str:
+    """Canonical dedup signature collapsing anonymization pronoun swaps (`青年`/`来客`/`少年`)."""
+    norm = re.sub(r'\s+', '', str(text or ''))
+    norm = re.sub(r'(?:青年|来客|少年|男子|中年人|老者|女子|少女)', 'X', norm)
+    return norm[:80]
+
+
 def list_verified_excerpts(
     conn: sqlite3.Connection,
     *,
@@ -288,47 +296,96 @@ def list_verified_excerpts(
         if strict_combo:
             return []
         ensure_verified_excerpt_table(conn)
+    clauses = ['status = ?']
+    params: list[Any] = [status]
+    ordering: list[str] = []
     if strict_combo:
-        cols = {c[1] for c in conn.execute('PRAGMA table_info(verified_corpus_excerpts)').fetchall()}
+        cols = {c[1] for c in conn.execute('PRAGMA table_info(verified_corpus_excerpts)')}
         if 'combo_id' not in cols:
             return []
-        rows = conn.execute(
-            'SELECT * FROM verified_corpus_excerpts WHERE status=? AND combo_id=? ORDER BY created_at DESC LIMIT 200',
-            (status, strict_combo),
-        ).fetchall()
-        if not rows:
-            return []
-        target_fn = str(scene_function or '').strip()
-        scored_strict = [
-            (2 if (target_fn and row['scene_function'] == target_fn) else 0, row['created_at'], _row_to_excerpt(row))
-            for row in rows
-        ]
-        scored_strict.sort(key=lambda r: (r[0], r[1]), reverse=True)
-        return [r[2] for r in scored_strict[:max(1, int(limit))]]
+        clauses.append('combo_id = ?')
+        params.append(strict_combo)
+    else:
+        tags = "COALESCE(NULLIF(type_tags_json, ''), '[]')"
+        tag_count = f'json_array_length({tags})'
+        norm_types = canonical_types(list(type_tags)) if type_tags else []
+        if norm_types:
+            slots = ','.join('?' for _ in norm_types)
+            clauses.append(
+                f'({tag_count} = 0 OR EXISTS '
+                f'(SELECT 1 FROM json_each({tags}) WHERE value IN ({slots})))'
+            )
+            params.extend(norm_types)
+            ordering.append(f'({tag_count} > 0) DESC')
+        else:
+            ordering.append(f'({tag_count} = 0) DESC')
 
+    ordering.extend(['(scene_function = ?) DESC', 'created_at DESC', 'id'])
+    params.append(str(scene_function or '').strip())
     rows = conn.execute(
-        'SELECT * FROM verified_corpus_excerpts WHERE status=? ORDER BY created_at DESC LIMIT 200',
-        (status,),
-    ).fetchall()
-    norm_types = set(canonical_types(list(type_tags))) if type_tags else set()
-    target_fn = str(scene_function or '').strip()
-
-    scored: list[tuple[int, int, str, dict[str, Any]]] = []
+        f"SELECT * FROM verified_corpus_excerpts WHERE {' AND '.join(clauses)} "
+        f"ORDER BY {', '.join(ordering)}",
+        params,
+    )
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for row in rows:
-        item = _row_to_excerpt(row)
-        item_types = set(item['type_tags'])
-        genre_score = 2 if (norm_types and (norm_types & item_types)) else (1 if not item_types else 0)
-        fn_score = 2 if (target_fn and item['scene_function'] == target_fn) else 0
-        # If caller explicitly filters by genres and item belongs to an unrelated genre, rank lower
-        if norm_types and item_types and not (norm_types & item_types):
-            genre_score = -1
-        scored.append((genre_score, fn_score, item['created_at'], item))
+        sig = _excerpt_dedup_sig(row['anonymized_text'])
+        if sig and sig in seen:
+            continue
+        seen.add(sig)
+        results.append(_row_to_excerpt(row))
+        if len(results) >= max(1, int(limit)):
+            break
+    return results
 
-    scored.sort(key=lambda r: (r[0], r[1], r[2]), reverse=True)
-    # Filter out negative genre mismatch unless nothing matches at all
-    positive = [r[3] for r in scored if r[0] >= 0]
-    pool = positive if positive else [r[3] for r in scored]
-    return pool[:max(1, int(limit))]
+
+_CHAPTER_HEAD_LINE_RE = re.compile(r'^\s*(?:第[一二三四五六七八九十百千万零两\d]+[卷部篇]\s*[^\n]*\s*)?第[一二三四五六七八九十百千万零两\d]+[章回节][^\n]*\n+', re.MULTILINE)
+_HEAVY_BATTLE_EXCERPT_RE = re.compile(r'傀儡大军|魔兽虚影|一斩两截|青色剑光|青色光柱|赤红巨手|剑气纵横|法宝轰鸣|鲜血四溅|尸横遍野')
+_OCR_GARBLE_EXCERPT_RE = re.compile(r'激吖射|\ufffd')
+_SPOKEN_LINE_RE = re.compile(r'(?:(?:^|[\n。！？：:，,])\s*[“「"][^”」“"\n]{6,}[”」“"])')
+# Runtime KB Quality Water-Valve (v8.0): reject broken anonymization garbles & mislabeled monster-horror
+# passages at retrieval time WITHOUT modifying read-only library.db!
+_BROKEN_ANON_EXCERPT_RE = re.compile(
+    r'(?:青年[^。\n]{0,10}，中年人问道|中年人[^。\n]{0,10}，青年问道|老大那人|对手所创建|雷火馆|陆檬檬|陆惊雷)'
+)
+_HORROR_MONSTER_DAILY_RE = re.compile(
+    r'(?:青皮恶鬼|死尸|怪胎|尸气|腐尸|血盆大口|恶鬼扑|鬼爪|白骨森森|如死人般的青灰|诡异的面庞)'
+)
+# Reject un-anonymized external IP technique names, empty narrator-exposition snippets & depressing-slop excerpts
+_LOW_QUALITY_OR_IP_EXCERPT_RE = re.compile(
+    r'(?:佛怒火莲|佛怒之下|这是一道神秘的神通|流淌着无数玄奥不可辨认|好像名为\.\.\.|气氛依旧沉寂而压抑)'
+)
+
+
+def _clean_excerpt_for_writer(text: str) -> str:
+    cleaned = _CHAPTER_HEAD_LINE_RE.sub('', str(text or '').replace('\r\n', '\n')).strip()
+    return cleaned[:360]
+
+
+def _excerpt_matches_slot(item: dict[str, Any], target_slot: str) -> bool:
+    """Reject corrupted OCR/broken-anonymization/IP-leak snippets or mislabeled horror passages."""
+    raw = str(item.get('anonymized_text') or '')
+    cleaned = _CHAPTER_HEAD_LINE_RE.sub('', raw.replace('\r\n', '\n')).strip()
+    if (
+        len(cleaned) < 16
+        or _OCR_GARBLE_EXCERPT_RE.search(cleaned)
+        or _BROKEN_ANON_EXCERPT_RE.search(cleaned)
+        or _LOW_QUALITY_OR_IP_EXCERPT_RE.search(cleaned)
+    ):
+        return False
+    slot = str(target_slot or item.get('scene_function') or '').strip()
+    item_fn = str(item.get('scene_function') or '').strip()
+    if _HORROR_MONSTER_DAILY_RE.search(cleaned) and (
+        slot in ('dialogue_daily', 'opening_hook', 'daily_light', 'emotional_shock', 'confrontation')
+        or item_fn in ('dialogue_daily', 'opening_hook', 'daily_light')
+    ):
+        return False
+    if slot in ('confrontation', 'dialogue_daily'):
+        # Require at least one real spoken dialogue utterance (>=6 chars), not inline 3-char nicknames like “青牛城”!
+        if not _SPOKEN_LINE_RE.search(cleaned):
+            return False
+    return True
 
 
 def build_writer_verified_excerpts_packet(
@@ -338,6 +395,8 @@ def build_writer_verified_excerpts_packet(
     combo_id: str | None = None,
     scene_function: str = 'confrontation',
     limit: int = 2,
+    allow_heavy_battle: bool = False,
+    forbidden_terms: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any] | None:
     """Compile a compact 1–2 excerpt packet safe for Step 15 writer injection (even under tight budgets)."""
     if conn is None:
@@ -347,19 +406,53 @@ def build_writer_verified_excerpts_packet(
         type_tags=None if combo_id else type_tags,
         combo_id=combo_id,
         scene_function=scene_function,
-        limit=limit,
+        limit=max(6, limit * 4),
     )
     if not picked:
         return None
+    clean_forb = [str(t).strip() for t in (forbidden_terms or ()) if len(str(t or '').strip()) >= 2]
+    if clean_forb:
+        picked = [
+            item for item in picked
+            if not any(ft in str(item.get('anonymized_text') or '') for ft in clean_forb)
+        ]
+        if not picked:
+            return None
+    if not allow_heavy_battle and str(scene_function or '') not in ('combat', 'battle', 'action'):
+        calm = [item for item in picked if not _HEAVY_BATTLE_EXCERPT_RE.search(str(item.get('anonymized_text') or ''))]
+        if calm:
+            picked = calm
+    slot_clean = [item for item in picked if _excerpt_matches_slot(item, scene_function)]
+    if slot_clean:
+        picked = slot_clean
+    else:
+        # Prefer spoken-dialogue excerpts for confrontation/dialogue_daily, but if spoiler filtering
+        # removed all dialogue snippets, gracefully fall back to clean non-OCR-garbled same-genre prose
+        # rather than starving Step 5 of real-novel voice anchors.
+        clean_base = [
+            item for item in picked
+            if not _OCR_GARBLE_EXCERPT_RE.search(str(item.get('anonymized_text') or ''))
+            and not _BROKEN_ANON_EXCERPT_RE.search(str(item.get('anonymized_text') or ''))
+            and not _HORROR_MONSTER_DAILY_RE.search(str(item.get('anonymized_text') or ''))
+            and not _LOW_QUALITY_OR_IP_EXCERPT_RE.search(str(item.get('anonymized_text') or ''))
+        ]
+        if str(scene_function or '') in ('confrontation', 'dialogue_daily'):
+            spoken_only = [item for item in clean_base if _SPOKEN_LINE_RE.search(str(item.get('anonymized_text') or ''))]
+            clean_any = spoken_only if spoken_only else clean_base
+        else:
+            clean_any = clean_base
+        if not clean_any:
+            return None
+        picked = clean_any
     return {
-        'usage_rule': '以下为机检三检零预警的真人实文匿名节选，仅学习行文呼吸、对白质地与推进节奏，严禁照搬其中桥段与句式。',
+        'usage_rule': '以下为机检三检零预警的真人实文匿名节选，仅参考其行文呼吸、对白质地与推进节奏，情节与句式完全按本作自然展开。',
         'excerpts': [
             {
                 'id': item['id'],
                 'scene_function': item['scene_function_label'],
                 'learn_what': item['learn_what'],
                 'do_not_copy': item['do_not_copy'],
-                'text': item['anonymized_text'][:360],
+                'text': _clean_excerpt_for_writer(item['anonymized_text']),
             }
             for item in picked[:limit]
         ],

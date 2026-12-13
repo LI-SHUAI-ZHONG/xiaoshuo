@@ -7,6 +7,7 @@ import sqlite3
 from typing import Iterator
 
 from nw.production_methods.matching import TYPE_PRIORITY, type_match
+from nw.selection import _keywords
 from nw.studio import corpus_catalog
 from nw.studio.corpus_store import CorpusMixin
 from nw.studio.method_store import MethodMixin
@@ -155,6 +156,7 @@ def step_method_references(
     if not reader.db_path.is_file():
         return []
     from nw.materials.phase_routes import ORDER
+    from nw.step_materials_reader import _is_purified_noise
     from nw.studio.method_catalog import FIELDS, method_scope_stages, output_artifacts
 
     strict_combo = str(combo_id or '').strip()
@@ -202,9 +204,12 @@ def step_method_references(
                 excerpt += f' 验收要点：{checks}。'
             if quote:
                 excerpt += f' 原作示例（只看写法）：{quote}'
-            result.append({'key': body['title'], 'profile': 'corpus_method', 'excerpt': excerpt,
-                           'source_file': '已核验的小说拆解方法', 'method_id': row['id'], 'version': row['version'],
-                           'scope': 'combo_exact' if strict_combo else ('universal' if is_univ else 'genre_specific')})
+            item = {'key': body['title'], 'profile': 'corpus_method', 'excerpt': excerpt,
+                    'source_file': '已核验的小说拆解方法', 'method_id': row['id'], 'version': row['version'],
+                    'scope': 'combo_exact' if strict_combo else ('universal' if is_univ else 'genre_specific')}
+            if _is_purified_noise(item, genre_ids=types):
+                continue
+            result.append(item)
             if len(result) >= limit:
                 break
     except (OSError, sqlite3.Error, ValueError):
@@ -245,6 +250,7 @@ def step_deconstruct_references(
     strict_combo = str(combo_id or '').strip()
     out: list[dict] = []
     # Reserve room for diverse 4D technique cards so emotion/Xingyue modules never crowd them out!
+    chapter_terms = _keywords([query_text]) if stage == 'chapter_card' and query_text.strip() else set()
     module_cap = min(2, max(1, limit // 3)) if limit >= 3 else limit
     try:
         with reader.connect() as conn:
@@ -354,6 +360,7 @@ def step_deconstruct_references(
     # Surface diverse, dual-tier (genre-specific + cross-genre universal) craft technique cards matching (genre_ids x step_id)
     if len(out) < limit:
         try:
+            from nw.step_materials_reader import _is_purified_noise
             from nw.studio.corpus_audit import list_craft_technique_cards
             eff_slots = tuple(prefer_slots) if prefer_slots else _STEP_PREFER_SLOTS.get(stage, ())
             with reader.connect() as conn:
@@ -369,22 +376,65 @@ def step_deconstruct_references(
                     prefer_slots=eff_slots,
                     query_text=query_text,
                 )
+                # Structural promotion: plot_turn_design / opening_hook / transition_craft / payoff_chain
+                # are often tagged `draft_chapter` in corpus imports, yet Step 4B (`chapter_card`) and Step 3
+                # (`volume_outline`) are where plot turns, hooks, and transitions are actually architected!
+                if stage in ('chapter_card', 'volume_outline') and len(techs) < limit:
+                    promoted_dims = (
+                        ('plot_turn_design', 'opening_hook', 'transition_craft', 'payoff_chain')
+                        if stage == 'chapter_card'
+                        else ('plot_turn_design', 'payoff_chain', 'expectation_emotion', 'faction_foreshadow', 'arc_dungeon', 'map_switch_macro')
+                    )
+                    seen_tids = {t['id'] for t in techs}
+                    for pdim in promoted_dims:
+                        extra = list_craft_technique_cards(
+                            conn,
+                            genre_ids=None if strict_combo else (types or None),
+                            combo_id=strict_combo or None,
+                            step_id=None,
+                            craft_dimension=pdim,
+                            status='approved',
+                            limit=3,
+                            include_universal=not strict_combo,
+                            diverse=False,
+                            prefer_slots=eff_slots,
+                            query_text=query_text,
+                        )
+                        for ec in extra:
+                            if ec['id'] not in seen_tids and ec.get('usage_mode') != 'verified_excerpt':
+                                techs.append(ec)
+                                seen_tids.add(ec['id'])
+                                break
+                        if len(techs) >= limit + 2:
+                            break
+            seen_card_titles: set[str] = set()
             for card in techs:
                 if card.get('usage_mode') == 'verified_excerpt':
                     continue
+                ctitle = str(card.get('title') or '').strip()
+                ptxt = str(card.get('pattern_text') or '').strip()
+                # Skip duplicate/generic placeholder shell cards (e.g., repeated "三检实文范例·高压对峙交锋")
+                if not ptxt or len(ptxt) < 22 or ctitle.startswith('三检实文范例') or ctitle in seen_card_titles:
+                    continue
+                if chapter_terms and not chapter_terms.intersection(_keywords([ptxt])):
+                    continue
+                seen_card_titles.add(ctitle)
                 scope_label = '精准组合专属' if strict_combo else ('跨题材通用' if card.get('scope') == 'universal' else '同题材')
                 prefix = f"[{scope_label}·{card['craft_dimension_name']}·{card['scene_slot_name']}] "
-                body_txt = prefix + str(card.get('pattern_text') or '').strip()
+                body_txt = prefix + ptxt
                 if card.get('boundary_text'):
                     body_txt += f"（边界：{card['boundary_text'][:100]}）"
-                out.append({
-                    'key': f"拆解技法·{card['title']}",
+                tech_item = {
+                    'key': f"拆解技法·{ctitle}",
                     'profile': 'craft_technique',
                     'scope': card.get('scope', 'genre_specific'),
                     'craft_dimension': card.get('craft_dimension', ''),
                     'excerpt': body_txt[:400],
                     'source_file': '多维精准技法库',
-                })
+                }
+                if _is_purified_noise(tech_item, genre_ids=types):
+                    continue
+                out.append(tech_item)
                 if len(out) >= limit:
                     break
         except (OSError, sqlite3.Error, ValueError):

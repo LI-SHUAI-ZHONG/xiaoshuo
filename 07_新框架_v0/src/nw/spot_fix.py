@@ -12,7 +12,9 @@ Solves full-scene rewrite churn during Step 16 revision:
 from __future__ import annotations
 
 from hashlib import sha256
+from difflib import SequenceMatcher
 import json
+from pathlib import Path
 import re
 from typing import Any
 
@@ -200,6 +202,26 @@ def select_spot_fix_ranges(
     }
 
 
+def _extract_paragraph_indices_from_review_issues(issues: Any, text: str) -> list[int]:
+    """Resolve Channel 3 `issues[].excerpt_anchor` substrings onto 0-based paragraph indices."""
+    if not isinstance(issues, list) or not issues or not text:
+        return []
+    paras = segment_prose(text)
+    if not paras:
+        return []
+    found: set[int] = set()
+    for iss in issues:
+        if not isinstance(iss, dict):
+            continue
+        anchor = str(iss.get('excerpt_anchor') or iss.get('quote') or '').strip()
+        if not anchor:
+            continue
+        matches = [p['index'] for p in paras if anchor in p['text']]
+        if len(matches) == 1:
+            found.add(matches[0])
+    return sorted(found)
+
+
 def route_repair_scope(
     review: dict[str, Any] | None,
     *,
@@ -211,6 +233,10 @@ def route_repair_scope(
 ) -> dict[str, Any]:
     """Deterministically route revision to `local` (Spot-Fix) or `structural` (full rewrite)."""
     rev = review or {}
+    if (str(rev.get('verdict') or '').strip().upper() == 'PASS_UNTOUCHED'
+            and rev.get('recommendation') != 'revise' and not rev.get('issues')
+            and not rev.get('core_changes') and not rev.get('target_paragraphs') and not length_feedback):
+        return {'scope': 'pass_untouched', 'reason': '审稿判定健康放行（PASS_UNTOUCHED），保持原稿一字不动', 'plan': None}
     if rev.get('core_changes'):
         return {'scope': 'structural', 'reason': '存在核心设定变更，需整场结构性修订', 'plan': None}
     if length_feedback:
@@ -232,21 +258,24 @@ def route_repair_scope(
     if explicit_scope != 'local' and any(tok in notes for tok in _STRUCTURAL_REVIEW_MARKERS):
         return {'scope': 'structural', 'reason': '审稿意见涉及时间线/POV/结构级改动', 'plan': None}
 
-    # Gather target paragraphs from explicit review field or pre_review_gate report
+    # Gather target paragraphs from explicit review field, structured `issues[].excerpt_anchor`, or pre_review_gate report
     target_paras: list[int] = []
     raw_targets = rev.get('target_paragraphs')
     if isinstance(raw_targets, list):
         target_paras.extend(int(i) for i in raw_targets if isinstance(i, int))
+    if isinstance(rev.get('issues'), list):
+        target_paras.extend(_extract_paragraph_indices_from_review_issues(rev.get('issues'), draft_text))
     if not target_paras and pre_report:
         target_paras.extend(extract_paragraph_indices_from_pre_report(pre_report, draft_text))
 
     if not target_paras:
         return {'scope': 'structural', 'reason': '无明确局部段落定位，默认整场修订', 'plan': None}
 
+    eff_max_ranges = max(max_ranges, 4) if (explicit_scope == 'local' or isinstance(rev.get('issues'), list)) else max_ranges
     plan = select_spot_fix_ranges(
         draft_text,
         target_paras,
-        max_ranges=max_ranges,
+        max_ranges=eff_max_ranges,
         max_affected_ratio=max_affected_ratio,
     )
     if not plan['eligible']:
@@ -269,6 +298,159 @@ def _protected_digest(text: str, ranges: list[dict[str, Any]]) -> str:
     return sha256('\x00'.join(chunks).encode('utf-8')).hexdigest()
 
 
+def prescribe_spot_fix_remedies(
+    lib_db_path: Path | None,
+    workspace_dir: Path | None,
+    *,
+    instruction: str = '',
+    pre_report: dict[str, Any] | None = None,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    combo_id: str | None = None,
+    max_cards: int = 2,
+) -> tuple[str, list[str]]:
+    """Channel 3 (Step 6): Dynamically fetch 1-2 targeted remedy cards for diagnosed flaws ONLY.
+
+    Read-only on `library.db` and `materials_by_step/05_写正文/` (zero deletion, zero hardcoding).
+    Returns `(formatted_remedy_block, trace_list)`.
+    """
+    issues = list((pre_report or {}).get('issues') or ())
+    categories = {str(i.get('category') or '').strip() for i in issues if isinstance(i, dict)}
+    codes = {str(i.get('code') or '').strip() for i in issues if isinstance(i, dict)}
+    diag_blob = ' '.join([
+        str(instruction or ''),
+        ' '.join(str(i.get('message') or '') for i in issues[:4] if isinstance(i, dict)),
+    ]).strip()
+    if not diag_blob:
+        return '', []
+
+    want_genres = [str(g).strip() for g in (genre_ids or ()) if str(g).strip()]
+    cards_out: list[str] = []
+    trace: list[str] = []
+
+    needs_attitude = bool(
+        any(k in diag_blob for k in ('态度', '阶层', '顺从', '客服', '对白', '反派', '尊卑', '语气', '认知', '旧事', '说教', '阴阳怪气', '配角抢戏', '礼貌', '委婉', '尊重', '称呼', '建议', '陌生', '一家人', '渴望', '不屑', '惜才', '上位者欣赏', '神秘感', '不思进取', '普通价值'))
+    )
+    needs_expression = bool(
+        'voice_cliche' in categories
+        or 'platform_safety' in categories
+        or any(c in codes for c in (
+            'PRE_ANACHRONISM_SLANG', 'PRE_INTRA_SENTENCE_REPEAT', 'PRE_PLATFORM_GORE_GUARD',
+            'PRE_TONE_SMILE_TELEMETRY', 'PRE_NARRATOR_MOTIVE_RESUME_EXPLAIN', 'PRE_RARE_AWKWARD_OR_DEPRESSING_DICTION',
+            'PRE_MUNDANE_CHORE_OR_SKIP_PROCESS', 'PRE_DIALOGUE_PARADE_OR_FORMULA_CLICHE',
+            'PRE_PUPPET_CLICHE_AND_EXIT_BLOAT', 'PRE_PAST_TENSE_RETRO_SUMMARY', 'PRE_LONG_BLOATED_SENTENCES',
+        ))
+        or any(k in diag_blob for k in ('套话', '陈词', '生硬', '平淡', '反应', '描写', '重复', '出戏', '解说', '解释', '简历', '播报', '微笑', '礼貌', '委婉', '共鸣', '眼光', '权衡', '说书', '独处', '高价值', '铺垫', '过程', '生命力', '反差', '琐事', '排班对话', '空洞', '受阻', '反转', '倒叙', '均句'))
+    )
+    if any(k in diag_blob for k in ('无用动作', '微动作', '动作', '打斗', '搏杀', '猎奇', '招式')):
+        kb_cat = 'action'
+    elif any(k in diag_blob for k in ('节奏', '字数', '压缩', '超长', '慢段', '注水', '等待', '拖泥带水', '配角交流')):
+        kb_cat = 'pacing'
+    elif any(k in diag_blob for k in ('对白', '对话', '台词', '语气', '发问', '扯皮', '礼貌', '委婉', '称呼', '建议')):
+        kb_cat = 'dialogue'
+    elif any(k in diag_blob for k in ('情绪', '反应', '心境', '心理')):
+        kb_cat = 'emotion'
+    else:
+        kb_cat = 'description'
+
+    if lib_db_path is not None and Path(lib_db_path).is_file():
+        import sqlite3
+        conn = None
+        try:
+            conn = sqlite3.connect(f'file:{Path(lib_db_path)}?mode=ro', uri=True, timeout=5)
+            conn.row_factory = sqlite3.Row
+            if needs_attitude and len(cards_out) < max_cards:
+                from nw.studio.character_atlas import select_attitudes_for_scene
+                atts = select_attitudes_for_scene(
+                    conn,
+                    genre_ids=want_genres or None,
+                    combo_id=combo_id or None,
+                    scene_body={'conflict': diag_blob[:180], 'title': diag_blob[:60]},
+                    limit_base=1,
+                    limit_shift=1,
+                )
+                for a in atts[:1]:
+                    nm = str(a.get('name') or '').strip()
+                    if not nm:
+                        continue
+                    cards_out.append(
+                        f'- 【态度参考卡｜{nm}】语言：{str(a.get("dialogue_channel") or "")[:100]}；'
+                        f'动作：{str(a.get("action_channel") or "")[:100]}'
+                    )
+                    trace.append(f'attitude:{nm}')
+            if needs_expression and len(cards_out) < max_cards:
+                from nw.studio.expression_craft import select_expression_craft_for_scene
+                exps = select_expression_craft_for_scene(
+                    conn,
+                    genre_ids=want_genres or None,
+                    combo_id=combo_id or None,
+                    scene_body={'conflict': diag_blob[:180], 'summary': diag_blob[:180]},
+                    limit=1,
+                )
+                for e in exps[:1]:
+                    ttl = str(e.get('title') or '').strip()
+                    if not ttl:
+                        continue
+                    cards_out.append(
+                        f'- 【表达示范卡｜{ttl}】\n'
+                        f'  平淡写法：{str(e.get("before_ai") or "")[:110]}\n'
+                        f'  灵动写法：{str(e.get("after_craft") or "")[:150]}'
+                    )
+                    trace.append(f'expression:{ttl}')
+        except Exception:
+            pass
+        finally:
+            if conn is not None:
+                conn.close()
+
+    if workspace_dir is not None and Path(workspace_dir).is_dir() and len(cards_out) < max_cards:
+        try:
+            from nw.step_materials_reader import _is_purified_noise
+            from nw.writer_kb import retrieve_writing_references
+            refs = retrieve_writing_references(
+                Path(workspace_dir),
+                diag_blob[:160],
+                category=kb_cat,
+                limit=3,
+                max_chars=220,
+                genre_ids=want_genres or None,
+            )
+            if not refs:
+                fallback_q = {
+                    'action': '动作 关键 推进',
+                    'pacing': '节奏 压缩 推进',
+                    'dialogue': '对白 潜台词 冲突',
+                    'emotion': '情绪 反应 心理',
+                    'description': '环境 细节 描写',
+                }.get(kb_cat, '推进')
+                refs = retrieve_writing_references(
+                    Path(workspace_dir),
+                    fallback_q,
+                    category=kb_cat,
+                    limit=2,
+                    max_chars=220,
+                    genre_ids=want_genres or None,
+                )
+            for r in refs:
+                ex = str(r.get('excerpt') or '').strip()
+                if len(ex) < 24 or _is_purified_noise(r, genre_ids=want_genres or None):
+                    continue
+                k = str(r.get('key') or kb_cat).strip()
+                cards_out.append(f'- 【05_写正文/{kb_cat}｜{k}】{ex[:200]}')
+                trace.append(f'05_写正文/{kb_cat}:{k}')
+                if len(cards_out) >= max_cards:
+                    break
+        except Exception:
+            pass
+
+    if not cards_out:
+        return '', []
+    block = (
+        '## 对症参考卡（仅用于修透上述确诊病症，严禁生搬卡片原词或改动保护段落）\n'
+        + '\n'.join(cards_out[:max_cards])
+    )
+    return block, trace
+
+
 def build_spot_fix_messages(
     draft_text: str,
     plan: dict[str, Any],
@@ -278,6 +460,7 @@ def build_spot_fix_messages(
     target_total_chars: int | None = None,
     voice_guidance: str = '',
     context_anchors: int = 2,
+    remedy_cards_text: str = '',
 ) -> list[dict[str, str]]:
     """Build a host-bounded Spot-Fix prompt containing ONLY edit ranges and +-2 anchor paragraphs."""
     paras = plan['paragraphs']
@@ -307,18 +490,24 @@ def build_spot_fix_messages(
     freeze_clause = (
         '【绝对冻结令（语义润色/去 AI 味模式）】严禁改变任何剧情事实、人物出场、物品归属、时间顺序、因果链与 POV 知情边界；只允许替换空洞情绪标签、套话与生硬句式。'
         if mode in ('polish', 'deslop')
-        else '【宿主锁界契约】区间外的所有正文段落已由宿主字节级锁定，你只需重写指定的 EDIT_TARGET 区间，使之与前后保护段落无缝衔接。'
+        else '【宿主锁界契约】只调整 EDIT_TARGET 内确需修正的文字，与保护段落衔接。原句有独立叙事作用且符合已批事实，可以保留该区间原文；仅重复释义时，即使结局不变也可以删并。'
     )
     sys_prompt = (
         '你是精准局部修订编辑。'
         + freeze_clause
         + ' 只输出严格 JSON：{"edits":[{"range_id":"R1","replacement":"替换后的纯正文"}]}。'
-        '每个 range_id 必须恰好出现一次，replacement 中不得包含 P编号、标签、解释或保护段落内容。'
+        '每个 range_id 必须恰好出现一次，replacement 中不得包含 P编号、标签、解释或保护段落内容；'
+        '保持小说语流与说话人的分段。如果整段只复述了保护段落已交代的事，可以返回 operation:"delete" 和空 replacement。'
+        '若其中有新感受或动作，保留有用的部分即可。'
         + (f'\n\n【语感与防漂移参照】\n{voice_guidance.strip()}' if voice_guidance.strip() else '')
     )
+    if mode == 'spot-fix':
+        from nw.context.stage_briefings import EDITOR_FACT_RELEVANCE
+        sys_prompt += '\n' + EDITOR_FACT_RELEVANCE
     user_prompt = (
         f'## 本次修订指令\n{instruction.strip()}\n\n'
-        f'## 宿主预算约束\n'
+        + (f'{remedy_cards_text.strip()}\n\n' if remedy_cards_text.strip() else '')
+        + f'## 宿主预算约束\n'
         f'- 保护正文长度：{protected_chars} 字（宿主锁定，严禁改动）\n'
         f'- 所有待修区间合计建议替换上限：约 {replacement_budget} 字\n\n'
         + '\n\n'.join(blocks)
@@ -352,8 +541,10 @@ def _parse_edits_json(raw_output: str) -> list[dict[str, str]]:
         if not isinstance(item, dict) or not isinstance(item.get('range_id'), str) or not isinstance(item.get('replacement'), str):
             raise ValueError('Spot-Fix edit 条目格式错误')
         rep = item['replacement'].strip()
-        if not rep:
+        if not rep and item.get('operation') != 'delete':
             raise ValueError(f'Spot-Fix 区间 {item["range_id"]} 替换文本为空')
+        if rep and item.get('operation') == 'delete':
+            raise ValueError('Spot-Fix 指定删除时 replacement 必须为空')
         normalized.append({'range_id': item['range_id'].strip(), 'replacement': rep})
     return normalized
 
@@ -370,8 +561,19 @@ def apply_spot_fix_edits(
     edits = _parse_edits_json(raw_output)
     by_id = {e['range_id']: e['replacement'] for e in edits}
     expected_ids = [r['range_id'] for r in ranges]
-    if set(by_id) != set(expected_ids):
+    if len(edits) != len(by_id) or set(by_id) != set(expected_ids):
         raise ValueError(f'Spot-Fix 返回区间集合不匹配：期望 {expected_ids}，实际 {sorted(by_id)}')
+
+    # Whole-paragraph deletion includes a single separator. Surrounding prose stays byte-identical.
+    paragraphs = segment_prose(original_text)
+    ranges = [dict(r) for r in ranges]
+    for r in ranges:
+        if not by_id[r['range_id']]:
+            after = r['end_paragraph'] + 1
+            if after < len(paragraphs):
+                r['char_end'] = paragraphs[after]['start']
+            elif r['start_paragraph']:
+                r['char_start'] = paragraphs[r['start_paragraph'] - 1]['end']
 
     before_protected_sha = _protected_digest(original_text, ranges)
 
@@ -407,6 +609,8 @@ def apply_spot_fix_edits(
     tail = original_text[cursor:]
     rebuilt_parts.append(tail)
     spliced = ''.join(rebuilt_parts)
+    if not spliced.strip():
+        raise ValueError('Spot-Fix 不可删除整份正文')
     after_protected_sha = _protected_digest(spliced, new_ranges_for_hash)
     if before_protected_sha != after_protected_sha:
         raise RuntimeError('Spot-Fix 保护区校验失败：未授权段落字节发生变动')
@@ -436,34 +640,44 @@ def compute_revision_diff(
     unchanged_count = 0
     scope_drift: list[int] = []
 
-    max_len = max(len(base_paras), len(curr_paras))
-    for i in range(max_len):
-        b = base_paras[i]['text'] if i < len(base_paras) else None
-        c = curr_paras[i]['text'] if i < len(curr_paras) else None
-        if b == c:
-            unchanged_count += 1
+    old = [p['text'] for p in base_paras]
+    new = [p['text'] for p in curr_paras]
+    for tag, left, right, start, end in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag == 'equal':
+            unchanged_count += right - left
             continue
-        changed.append({
-            'paragraph': i,
-            'kind': 'added' if b is None else ('removed' if c is None else 'modified'),
-            'before': (b or '')[:140],
-            'after': (c or '')[:140],
-        })
-        if auth_set is not None and i not in auth_set:
-            scope_drift.append(i)
+        for offset in range(max(right - left, end - start)):
+            i, j = left + offset, start + offset
+            b = old[i] if i < right else None
+            c = new[j] if j < end else None
+            anchor = i if b is not None else right
+            changed.append({
+                'paragraph': anchor, 'kind': 'added' if b is None else ('removed' if c is None else 'modified'),
+                'before': (b or '')[:140], 'after': (c or '')[:140],
+            })
+            if auth_set is not None and anchor not in auth_set and not (b is None and anchor - 1 in auth_set):
+                scope_drift.append(anchor)
 
+    mode_label = (
+        f'局部定点修补（授权段落：{sorted(auth_set)[:16]}）'
+        if auth_set is not None
+        else '常规修订（全篇允许顺带微调，无需质疑未逐段列出的授权范围）'
+    )
     lines = [
-        f'【版本差异对照（对比本轮基线初稿）】总字数变化 {len(current_text) - len(baseline_text):+d} 字，'
+        f'【版本差异对照（对比本轮基线初稿｜{mode_label}）】总字数变化 {len(current_text) - len(baseline_text):+d} 字，'
         f'未改段落 {unchanged_count} 段，改动段落 {len(changed)} 段。',
     ]
     if scope_drift:
         lines.append(
-            f'⚠ 检测到越界改动：段落 {scope_drift[:6]} 不在授权局部修改范围内，请核查是否意外破坏了未授权段落！'
+            f'⚠ 检测到越界改动：段落 {scope_drift[:8]} 不在授权局部修改范围内，请核查是否意外破坏了未授权段落！'
         )
-    for item in changed[:4]:
+    max_show = 12
+    for item in changed[:max_show]:
         lines.append(
-            f'- P{item["paragraph"]}（{item["kind"]}）：原「{item["before"][:48]}」→ 现「{item["after"][:48]}」'
+            f'- P{item["paragraph"]}（{item["kind"]}）：原「{item["before"][:64]}」→ 现「{item["after"][:64]}」'
         )
+    if len(changed) > max_show:
+        lines.append(f'（另有 {len(changed) - max_show} 个位置未在摘要展示，请以本轮完整正文核验。）')
     return {
         'baseline_paragraphs': len(base_paras),
         'current_paragraphs': len(curr_paras),

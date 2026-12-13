@@ -339,7 +339,8 @@ def test_voice_spec_flows_through_http_creation_15_write_and_16_review(tmp_path)
         vs_item = next(it for it in ctx_data['items'] if it['key'] == 'voice-spec')
         vs_pkt = json.loads(vs_item['content'])
         assert vs_pkt['voice_name'] == '古典清雅机锋流'
-        assert len(vs_pkt['micro_contrasts']) == 2
+        # This opening has no matching opening example in the chosen voice.
+        assert vs_pkt['micro_contrasts'] == []
         assert vs_pkt['author_voice_notes'] == '严守古典留白与茶烟意象。'
 
         # 4. Step 16 review & revise automatically pick up Book Voice Spec drift redlines from the frozen package!

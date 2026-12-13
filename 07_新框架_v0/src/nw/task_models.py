@@ -146,6 +146,86 @@ def _evidence(ref: dict) -> bool:
             and _range(ref.get('start'), ref.get('end'), 0) and ref['start'] < ref['end'])
 
 
+def _sanitize_relaxed_json(text: str) -> str:
+    """Repair harmless LLM JSON glitches (raw newlines inside strings & trailing commas) without altering semantics."""
+    out: list[str] = []
+    in_str = False
+    escaped = False
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == '\\':
+                out.append(ch)
+                escaped = True
+            elif ch == '"':
+                out.append(ch)
+                in_str = False
+            elif ch == '\n':
+                out.append('\\n')
+            elif ch == '\r':
+                out.append('\\r')
+            elif ch == '\t':
+                out.append('\\t')
+            elif ord(ch) < 0x20:
+                out.append(' ')
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                out.append(ch)
+                in_str = True
+            elif ch == ',':
+                j = i + 1
+                while j < n and text[j] in ' \t\r\n':
+                    j += 1
+                if j < n and text[j] in '}]':
+                    i += 1
+                    continue
+                out.append(ch)
+            else:
+                out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def _parse_task_json(text: str) -> Any:
+    try:
+        return json.loads(text, object_pairs_hook=_object)
+    except json.JSONDecodeError:
+        stripped = text.strip()
+        if stripped.startswith('```'):
+            lines = stripped.splitlines()
+            if len(lines) >= 2 and lines[-1].strip() == '```':
+                stripped = '\n'.join(lines[1:-1]).strip()
+                try:
+                    return json.loads(stripped, object_pairs_hook=_object)
+                except json.JSONDecodeError:
+                    pass
+        sanitized = _sanitize_relaxed_json(stripped)
+        if sanitized != stripped:
+            try:
+                return json.loads(sanitized, object_pairs_hook=_object)
+            except json.JSONDecodeError:
+                pass
+        for candidate in (stripped, sanitized):
+            if candidate.startswith('{'):
+                try:
+                    decoder = json.JSONDecoder(object_pairs_hook=_object)
+                    obj, end = decoder.raw_decode(candidate)
+                    trailing = candidate[end:].strip()
+                    # Tolerate tiny upstream proxy framing glitches (e.g. stray `"}` after complete JSON).
+                    if not trailing or (len(trailing) <= 4 and all(ch in '"\'}' for ch in trailing)):
+                        return obj
+                except json.JSONDecodeError:
+                    pass
+        raise
+
+
 def validate_task_output(kind: str, text: str, *, prompt_version: str | None = None) -> dict:
     """Check the transport envelope. Source and story checks belong to its consumers."""
     if kind == 'book_directions' and prompt_version == BOOK_DIRECTION_TEXT_VERSION:
@@ -158,7 +238,7 @@ def validate_task_output(kind: str, text: str, *, prompt_version: str | None = N
               'material_work': {'status','tasks','requests','understanding','work_plan'}}
     if kind not in fields:
         raise ValueError('Unknown task kind')
-    data = json.loads(text, object_pairs_hook=_object)
+    data = _parse_task_json(text)
     # Reject nonfinite values, overflowing exponents and unpaired surrogates.
     canonical(data).encode('utf-8')
     if kind == 'material_work' and isinstance(data, dict) and not (fields['material_work'] & data.keys()) and 'stage' not in data and set(data) not in ({'judgments'}, {'cast_demands'}):
@@ -174,6 +254,22 @@ def validate_task_output(kind: str, text: str, *, prompt_version: str | None = N
                 or data['stage']=='plot_design' and set(data)=={'stage','cast_gap'} and isinstance(data['cast_gap'],dict))):
             raise ValueError('Invalid method stage envelope')
         return data
+    if (
+        kind == 'state_extract'
+        and isinstance(data, dict)
+        and 'operations' not in data
+        and isinstance(data.get('facts'), list)
+        and data['facts']
+        and all(isinstance(it, dict) and it.get('entity_id') and it.get('predicate') and it.get('evidence') for it in data['facts'])
+    ):
+        coerced = []
+        op_alias = {'add': 'set', 'create': 'set', 'update': 'set', 'upsert': 'set', 'delete': 'unset', 'remove': 'unset'}
+        for it in data['facts']:
+            item = dict(it)
+            raw_op = str(item.get('op') or 'set').strip().lower()
+            item['op'] = op_alias.get(raw_op, raw_op)
+            coerced.append(item)
+        data = {'operations': coerced}
     if not isinstance(data, dict) or set(data) != fields[kind]:
         raise ValueError(f'Unexpected fields for {kind}')
     if kind == 'plan':

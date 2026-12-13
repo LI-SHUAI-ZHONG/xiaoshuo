@@ -269,7 +269,9 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
     # Compile 4-Pillar Book Craft Specs (world / cast / plot_pacing / voice) when provided or in creative_workflow.
     raw_craft = raw.get('craft_profiles')
     auto_craft = wizard.pop('_auto_craft_profiles', None)
-    raw_voice = raw.get('voice_profile') or wizard.pop('_auto_voice_profile', None)
+    explicit_voice = raw.get('voice_profile')
+    auto_voice = wizard.pop('_auto_voice_profile', None)
+    raw_voice = explicit_voice or auto_voice
     if raw_craft is not None and not isinstance(raw_craft, dict):
         raise ValueError('四维基座配置 craft_profiles 必须是对象')
     if raw_voice is not None and not isinstance(raw_voice, dict):
@@ -279,6 +281,11 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         from nw.craft_specs_base import CRAFT_DOMAINS
 
         merged_profiles: dict[str, dict[str, Any]] = {}
+        if isinstance(wizard.get('combo_profile'), dict):
+            from nw.studio.combo_playbooks import combo_pillar_overrides
+            for dom, ov in combo_pillar_overrides(wizard['combo_profile']).items():
+                if dom in CRAFT_DOMAINS and isinstance(ov, dict):
+                    merged_profiles[dom] = dict(ov)
         if locked_playbook_mold:
             for dom, prof in locked_playbook_mold.items():
                 if dom in CRAFT_DOMAINS and isinstance(prof, dict):
@@ -286,7 +293,14 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         if isinstance(auto_craft, dict):
             for dom, prof in auto_craft.items():
                 if dom in CRAFT_DOMAINS and isinstance(prof, dict):
-                    merged_profiles[dom] = dict(prof)
+                    # Preserve trope-specific combo base_id/knobs when auto_craft only picked coarse legacy genre defaults
+                    if dom in merged_profiles and wizard.get('combo_profile') and not locked_playbook_mold:
+                        existing = dict(merged_profiles[dom])
+                        if prof.get('fingerprint_ids') and not existing.get('fingerprint_ids'):
+                            existing['fingerprint_ids'] = list(prof['fingerprint_ids'])
+                        merged_profiles[dom] = existing
+                    else:
+                        merged_profiles[dom] = dict(prof)
         if isinstance(raw_craft, dict):
             unknown_doms = set(raw_craft) - set(CRAFT_DOMAINS)
             if unknown_doms:
@@ -295,8 +309,10 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
                 if not isinstance(prof, dict):
                     raise ValueError(f'基座配置 {dom} 必须是对象')
                 merged_profiles[dom] = dict(prof)
-        if isinstance(raw_voice, dict) and 'voice' not in (raw_craft or {}):
-            merged_profiles['voice'] = dict(raw_voice)
+        if isinstance(explicit_voice, dict) and 'voice' not in (raw_craft or {}):
+            merged_profiles['voice'] = dict(explicit_voice)
+        elif isinstance(auto_voice, dict) and 'voice' not in merged_profiles:
+            merged_profiles['voice'] = dict(auto_voice)
 
         compiled_specs: dict[str, dict[str, Any]] = {}
         for dom in CRAFT_DOMAINS:

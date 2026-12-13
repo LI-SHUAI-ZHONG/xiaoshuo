@@ -236,9 +236,9 @@ def test_step5_and_step6_receive_verified_excerpts_emotion_modules_and_genre_gui
     step5_user = model.calls[5][-1]['content']
     step6_sys = model.calls[6][0]['content']
 
-    # 1. Six-step genre writing guidance & upgraded dramatic engagement guide reach Step 5
+    # 1. Six-step genre writing guidance & upgraded soft craft guide reach Step 5
     assert '15正文写作·仙侠约束' in step5_sys
-    assert '写活戏味与追读张力' in step5_sys
+    assert '活在人物里面去经历' in step5_sys
     # 2. Decomposed verified excerpt (via auto library_conn) reaches Step 5 Prose-Last section!
     assert '三检实文匿名范例' in step5_user
     assert '这三百灵石的亏空' in step5_user
@@ -259,8 +259,8 @@ def test_chapter_payoff_initial_mood_and_cross_chapter_mood_inheritance(tmp_path
     from six_step_fixture import CHAPTER, FINAL_GATE, desktop_config, draft_operations
 
     assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
-    assert '入场初始心情' in PRE_WRITE_CRAFT_GUIDE
-    assert '情绪波动与活人内心戏' in PRE_WRITE_CRAFT_GUIDE
+    assert '活在人物里面去经历' in PRE_WRITE_CRAFT_GUIDE
+    assert '人话内心戏' in PRE_WRITE_CRAFT_GUIDE
 
     ch1_card = {
         **CHAPTER,
@@ -385,13 +385,14 @@ def test_character_memory_anchor_ooc_redline_and_non_pov_preservation(tmp_path: 
     """Verify natural memory_anchor + ooc_redline + non-POV public trait preservation without catchphrase gimmicks."""
     from copy import deepcopy
     from nw.context.story import _filter_settings_for_pov
+    from nw.scene_messages import REVIEW_PROMPT
     from nw.studio.production import ProductionService
     from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE, build_situation_card
     from six_step_fixture import STORY_CARDS, desktop_config
 
-    assert '严禁硬造口头禅' in PRE_WRITE_CRAFT_GUIDE
-    assert '删掉名字也能分清谁在说话' in PRE_WRITE_CRAFT_GUIDE
-    assert 'OOC 红线' in PRE_WRITE_CRAFT_GUIDE
+    assert '身份、地位与日常生活' in PRE_WRITE_CRAFT_GUIDE
+    assert '拉扯博弈' in PRE_WRITE_CRAFT_GUIDE
+    assert 'OOC 红线' in REVIEW_PROMPT
 
     # 1. Verify _filter_settings_for_pov preserves observable memory_anchor/ooc_redline/current_mood
     #    for non-POV characters while still stripping private text/want/knowledge_scope.
@@ -488,7 +489,7 @@ def test_character_memory_anchor_ooc_redline_and_non_pov_preservation(tmp_path: 
     assert '总先留一条退路' in step5_user
     assert '心虚试探、随时准备推责' in step5_user
     assert 'ooc_redline' in step6_sys
-    assert '刻意复读廉价口头禅' in step6_sys
+    assert '生活前置' in step6_sys
     assert '总先留一条退路' in step6_user
 
 
@@ -504,14 +505,14 @@ def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp
     from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE
     from six_step_fixture import CHAPTER, FINAL_GATE, STORY_CARDS, desktop_config
 
-    # 1. Prompts & craft rules cover protagonist agency, self-earned payoff, and visible growth
+    # 1. Prompts & craft rules cover protagonist agency, grounded scene experience, and visible growth
     assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
-    assert '守住主角认同感、主体爽感与看得见的成长' in PRE_WRITE_CRAFT_GUIDE
-    assert '旧我 vs 新我' in PRE_WRITE_CRAFT_GUIDE
+    assert '主线紧跟主角' in PRE_WRITE_CRAFT_GUIDE
+    assert '活在人物里面去经历' in PRE_WRITE_CRAFT_GUIDE
     assert 'arc_milestones' in STORY_CARDS_PROMPT
     assert 'arc_beat' in CHAPTER_CARD_PROMPT
-    assert '主角主体性' in REVIEW_PROMPT
-    assert '旧我对照' in REVIEW_PROMPT
+    assert '主角推进线' in REVIEW_PROMPT
+    assert '亲身经历感' in REVIEW_PROMPT
 
     # 2. Seed protagonist with 3 growth arc stages; Chapter 1 arc_beat intentionally omits character name/id
     cards = deepcopy(STORY_CARDS)
@@ -579,12 +580,11 @@ def test_camera_imagery_rules_and_multi_scene_transition_anchoring(tmp_path: Pat
     from six_step_fixture import CHAPTER, desktop_config
 
     assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
-    assert '空间坐标' in PRE_WRITE_CRAFT_GUIDE
-    assert '真空白板对白' in PRE_WRITE_CRAFT_GUIDE
-    assert '起势前兆 → 实拍特写' in PRE_WRITE_CRAFT_GUIDE
-    assert '新场前两句内必自然点明时间跨度、新地点与迎面而来的处境' in PRE_WRITE_CRAFT_GUIDE
-    assert '真空白板对白' in REVIEW_PROMPT
-    assert '新场前两句是否落稳新时空与处境' in REVIEW_PROMPT
+    assert '两三笔点活' in PRE_WRITE_CRAFT_GUIDE
+    assert '木偶微动作' in PRE_WRITE_CRAFT_GUIDE
+    assert '拉远看全局' in PRE_WRITE_CRAFT_GUIDE
+    assert '空间瞬移' in REVIEW_PROMPT
+    assert '镜头主次' in REVIEW_PROMPT
 
     ch_multi = {
         **CHAPTER,

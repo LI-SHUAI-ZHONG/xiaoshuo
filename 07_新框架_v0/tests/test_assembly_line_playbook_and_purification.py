@@ -42,11 +42,11 @@ def test_universal_rules_are_purified_of_male_slapface_bias() -> None:
         assert banned not in REVIEW_PROMPT
         assert banned not in CHAPTER_CARD_PROMPT
 
-    # Pure universal narrative craft stays intact
-    for kept in ('perceived_tier', '入场初始心情', '情绪波动与活人内心戏', '删掉名字也能分清谁在说话', 'OOC 红线', '旧我 vs 新我'):
+    # Pure universal narrative craft stays intact (soft, non-rigid, multi-genre)
+    for kept in ('活在人物里面去经历', '真实画面感与生活前置', '拉远看全局', '废片裁剪尺', '自然呼吸'):
         assert kept in PRE_WRITE_CRAFT_GUIDE
     assert 'chapter_payoff' in CHAPTER_CARD_PROMPT
-    assert '专属模板质检标尺' in REVIEW_PROMPT
+    assert '本书专属模板' in REVIEW_PROMPT
 
 
 def test_six_step_reader_purifies_legacy_networks_and_filters_supernatural_by_domain() -> None:

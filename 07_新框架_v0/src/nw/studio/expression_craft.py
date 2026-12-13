@@ -58,6 +58,11 @@ EXPRESSION_CATEGORIES: tuple[dict[str, str], ...] = (
         'description': '用带力度、目的与物件物理反馈的精准动词立画面，淘汰“微微一笑/缓缓走来”。',
     },
     {
+        'id': 'action_pacing',
+        'name': '动作节奏与受阻反转',
+        'description': '写实硬阻力、负伤或资源代价以及临场变招破局，拒绝顺遂小发明与排班对话秀。',
+    },
+    {
         'id': 'twist_surprise',
         'name': '意外产生与突发转折',
         'description': '用日常秩序里的微小异常、半拍错位或动作被打断炸出意外，淘汰“突然/就在这时”。',
@@ -104,7 +109,9 @@ CREATE INDEX IF NOT EXISTS expr_craft_cat_status ON expression_craft_cards(categ
 '''
 
 _MODERN_GENRES = ['GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_XUANYI', 'GENRE_SAIBO', 'GENRE_KEHUAN', 'GENRE_XIANDAI_YANQING']
-_ANCIENT_GENRES = ['GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_WUXIA', 'GENRE_LISHI', 'GENRE_GUDAI_YANQING', 'GENRE_GONGTING', 'GENRE_QIHUAN']
+_CULTIVATION_WUXIA_GENRES = ['GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_WUXIA', 'GENRE_QIHUAN']
+_HISTORICAL_COURT_GENRES = ['GENRE_LISHI', 'GENRE_GUDAI_YANQING', 'GENRE_GONGTING']
+_ANCIENT_GENRES = [*_CULTIVATION_WUXIA_GENRES, *_HISTORICAL_COURT_GENRES]
 
 # High-craft, 100% original starter cards covering all 7 categories x genders/statuses/registers.
 BUILTIN_EXPRESSION_CARDS: tuple[dict[str, Any], ...] = (
@@ -148,7 +155,33 @@ BUILTIN_EXPRESSION_CARDS: tuple[dict[str, Any], ...] = (
         'why_better': '市井活人讲理不喊抽象的“公平”，而是直接报具体苦劳与实在账目，再加一句带刺反问，瞬间立住人物阶层与脾气。',
         'priority': 60,
     },
-    # 2. scene_rendering
+    # 2. scene_rendering (including 7-method paragraphing & standalone location anchor cuts)
+    {
+        'id': 'exp-builtin-paragraph-cut-ancient',
+        'category': 'scene_rendering',
+        'title': '换场地点独立成段＋视线转焦分段＋独句重音',
+        'persona_tags': ['通用'],
+        'genre_tags': _ANCIENT_GENRES,
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['opening', 'transition', 'confrontation', 'payoff'],
+        'before_ai': '他收好玉牌赶到了外门演武坪，坪上已经排了很多人，东边高台上坐着一位白衣师姐，北边主案的周执事正抬头向高台行礼，轮到他按掌时石碑一下裂开了。',
+        'after_craft': '他收好玉牌，便向外门演武坪赶去。 / 演武大坪，青石案前早已排起长队。 / 排入队尾，他目光扫向东侧高台——栏边立着一道素白身影，腰悬内门青玉牌。 / 视线收回正北主案，坐堂的周执事正停下算珠，向高台那边欠了欠身。 / 轮到他按掌吐气，石碑当场自顶至底裂开一道深缝。',
+        'why_better': '方向矢量过门、新地点短段定场、两处视线转焦与独句硬结果各立自然段（“/”处换空行），空间切镜清晰且极具呼吸感。',
+        'priority': 66,
+    },
+    {
+        'id': 'exp-builtin-paragraph-cut-modern',
+        'category': 'scene_rendering',
+        'title': '现代切场地点独立成段＋主体动作分离＋独句定音',
+        'persona_tags': ['通用'],
+        'genre_tags': _MODERN_GENRES,
+        'excluded_genres': _ANCIENT_GENRES,
+        'scene_slots': ['opening', 'transition', 'confrontation', 'payoff'],
+        'before_ai': '陈默合上电脑赶到十七楼投决会议室，里面已经坐满了各部门主管，长桌尽头的顾总正翻着损耗表，财务副总冲他使了个眼色，他把冷链原单拍在桌上全场都没声音了。',
+        'after_craft': '合上笔记本电脑，陈默便向十七楼投决室赶去。 / 远航大厦十七楼，第一会议室。 / 长桌两侧已坐满各事业部主管。陈默推门入座，目光落向主位——顾清澜正低头翻看三季度冷链损耗表。 / 对面财务副总端起茶杯，朝他这边轻轻摇了摇头。 / 陈默将那叠加盖红章的原始磅单平推到桌心。',
+        'why_better': '过门桥段、地点定场短段、主位焦点、他人动作反应与关键动作独句分层切开（“/”处换空行），竖屏阅读一目了然。',
+        'priority': 66,
+    },
     {
         'id': 'exp-builtin-scene-atmosphere',
         'category': 'scene_rendering',
@@ -165,15 +198,67 @@ BUILTIN_EXPRESSION_CARDS: tuple[dict[str, Any], ...] = (
     {
         'id': 'exp-builtin-scene-ancient',
         'category': 'scene_rendering',
-        'title': '古风/仙侠空间落笔：借器物光影与礼制座次显张力',
+        'title': '朝堂/高门空间落笔：借器物温差与礼制座次显威压（限历史/古言/宫廷）',
         'persona_tags': ['通用'],
-        'genre_tags': _ANCIENT_GENRES,
-        'excluded_genres': _MODERN_GENRES,
+        'genre_tags': _HISTORICAL_COURT_GENRES,
+        'excluded_genres': ['GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_WUXIA', 'GENRE_DUSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_XUANYI'],
         'scene_slots': ['opening', 'confrontation', 'payoff'],
-        'before_ai': '大殿里金碧辉煌，气氛庄严肃穆，众位长老坐在高位上，目光凌厉地注视着下方的弟子，给人巨大的压迫感。',
+        'before_ai': '大殿里金碧辉煌，气氛庄严肃穆，众位大臣坐在高位上，目光凌厉地注视着下方的官员，给人巨大的压迫感。',
         'after_craft': '堂上炭盆烧得正旺，暖气却只拢在三阶青玉座周围；阶下青砖泛着湿冷，茶烟飘到半空便被穿堂风撕散。上首没人叫起，连廊外檐滴落水的声音都显得格外刺耳。',
-        'why_better': '用“上首暖炭 vs 阶下湿冷”的物理温差和“没人叫起”的礼制留白，比直接写“庄严肃穆/压迫感”高级且有画面。',
+        'why_better': '历史朝堂与高门戏用“上首暖炭 vs 阶下湿冷”的礼制空间留白，不跨界套用到仙侠山野场景。',
         'priority': 58,
+    },
+    {
+        'id': 'exp-builtin-xianxia-dao-atmosphere',
+        'category': 'scene_rendering',
+        'title': '仙侠/玄幻山门与灵机气口：写天地气机、丹火剑鸣与风物，禁公堂奏折与验尸腔',
+        'persona_tags': ['通用'],
+        'genre_tags': _CULTIVATION_WUXIA_GENRES,
+        'excluded_genres': ['GENRE_LISHI', 'GENRE_GONGTING', 'GENRE_GUDAI_YANQING', 'GENRE_DUSHI', 'GENRE_XUANYI', 'GENRE_KEHUAN', 'GENRE_SAIBO'],
+        'scene_slots': ['opening', 'transition', 'solo_research', 'confrontation'],
+        'before_ai': '“弟子不敢。”他应得干脆，伸手揭开盒盖，当着案前众人捏起一粒灰丸奉至案心，“按宗门定例，只是丹皮沾了炭霜，怕误了执事过目。”',
+        'after_craft': '山风卷过丹坪，炉口余火还在青石缝里明明灭灭。他打开木盒，随手拿出一粒灰丹递过去：“撤火早了半刻，外头落了层松烟灰，里头药力没散。”指尖一捻，灰壳裂开道细缝，一缕清苦药香顺风散开。',
+        'why_better': '用顺口大白话动词（打开、拿出、递过去）配山风炉火与药香灵机，彻底扔掉“弟子不敢/怕误了过目/奉至案心”这类衙门公堂验尸腔。',
+        'priority': 75,
+    },
+    {
+        'id': 'exp-builtin-plain-spoken-storyteller',
+        'category': 'action_precision',
+        'title': '大白话利落白描与说书呼吸：日常动作放心用“拿/看/说/走”，禁拆解慢动作炫词',
+        'persona_tags': ['通用'],
+        'genre_tags': [],
+        'excluded_genres': [],
+        'scene_slots': ['opening', 'dialogue', 'transition', 'daily_light', 'confrontation'],
+        'before_ai': '他颔首应允，旋即伸出右手缓缓揭开木匣顶盖，自其中拈取一枚玉牌奉至桌面正中，沉吟片刻方才开口道：“此事尚需从长计议。”',
+        'after_craft': '他点点头，打开木匣拿出那块玉牌放在桌上：“这事急不得，等天亮再看。”',
+        'why_better': '真人说书最忌为了避开“拿、放、说”而硬拆成“伸手揭盖→拈取→奉至桌心→沉吟开口”四拍造作慢动作；寻常动作越朴素干净，文章越像活人写的。',
+        'priority': 74,
+    },
+    {
+        'id': 'exp-builtin-zero-action-ping-pong',
+        'category': 'dialogue_craft',
+        'title': '纯对白零微动作快拍（Ping-Pong）：快节奏交锋或拌嘴连续只写话，禁塞茶杯衣袖体操',
+        'persona_tags': ['通用'],
+        'genre_tags': [],
+        'excluded_genres': [],
+        'scene_slots': ['dialogue', 'confrontation', 'daily_light', 'twist'],
+        'before_ai': '“你真要去后山？”她端起茶盏抿了一口，目光微闪。“不去等死不成？”他掸了掸袖口灰尘，淡淡道。“那把我也算上。”她放下茶盏，手指轻叩桌面。',
+        'after_craft': '“真去后山？” / “不去等死？” / “夜里风大，多带两张火符。” / “早备好了，走不走？” / “走。”',
+        'why_better': '话赶话的时候连续三五句零微动作、零“淡淡道/抿茶叩桌”，每句单起一行（“/”处换行），节奏瞬间清爽弹手，彻底治好拖泥带水。',
+        'priority': 75,
+    },
+    {
+        'id': 'exp-builtin-non-transactional-human-banter',
+        'category': 'dialogue_craft',
+        'title': '非交易型活人对话：熟人互损、长辈数落与直脾气人情，拒绝全员讨价还价',
+        'persona_tags': ['通用', '年轻锋芒', '女性角色', '男性角色'],
+        'genre_tags': [],
+        'excluded_genres': [],
+        'scene_slots': ['daily_light', 'dialogue', 'opening', 'transition'],
+        'before_ai': '师兄看着他道：“我把避瘴丹借给你，你能给我什么筹码？下月份额分我三成，我们才好合作。”他也冷静算账道：“最多两成，但你要替我保密。”',
+        'after_craft': '师兄往墙根一蹲，把半葫芦烧刀子丢过来：“行啊，偷摸去寒潭也不叫我，真当我稀罕你那两株破草？” / 他接住葫芦拔开塞子：“寒潭水冷得扎骨头，怕师兄老寒腿犯了。” / “滚蛋，明早我在山口等你，迟了可不替你收尸。”',
+        'why_better': '活人关系不是菜市场每句话都在算筹码谈分成；写点嘴硬心暖的笑骂、随口打趣或干脆人情，人物一下就有了血肉体温。',
+        'priority': 74,
     },
     # 3. dialogue_craft
     {
@@ -244,6 +329,204 @@ BUILTIN_EXPRESSION_CARDS: tuple[dict[str, Any], ...] = (
         'after_craft': '后背早被冷汗浸透了，心里一瞬间闪过三条撤离路线——要是对方下一句问起印鉴来历，今天这扇门怕是走不出去。可他手上却稳稳把茶壶提起来，给对方满上八分，顺口笑道：“这点小事也劳动您亲自跑一趟，倒显得我办事不力了。”',
         'why_better': '先把内心真实的算计与生死估量摊给读者，再紧贴着写面上稳如泰山的动作与客套话，反差越大、代入感与爽感越强。',
         'priority': 64,
+    },
+    {
+        'id': 'exp-builtin-immersed-experience',
+        'category': 'scene_rendering',
+        'title': '活在人物里亲身经历 + 直白落地，告别旁观解说与微距虚晃',
+        'persona_tags': ['通用'],
+        'genre_tags': [],
+        'excluded_genres': [],
+        'scene_slots': ['opening', 'confrontation', 'action_reveal', 'twist', 'transition'],
+        'before_ai': '正门尚开着。他认准回去的几处落脚点，打算先试清这点异样，有一处不对就退。交手后对方倒在路口，手指在石面划了一下，便再没动静。',
+        'after_craft': '回头望了一眼，出口那道门还敞着，透进一抹暮色。他扫过脚下几块干石落脚处——趁外头还没彻底落黑，先摸清古怪底细，真不对劲扭头便走。片刻后双方交手，他顺势一记重击砸在对方肩背，那人重重摔倒在地，再也没爬起来。',
+        'why_better': '从角色自己的眼睛和当下念头走进现场，动作与结果干净直白落地，不站在角色旁边做解说，也不用手指划地这类虚晃微动作装深沉。',
+        'priority': 70,
+    },
+    # 8. Multi-genre respectful interactive rounds, villain self-interested advice & zero-explain cards (v6.9)
+    {
+        'id': 'exp-builtin-respectful-ask-advise-xianxia',
+        'category': 'dialogue_craft',
+        'title': '仙侠/江湖同门自然交谈：带着修行体感随口提醒，不搞刑侦查账与公文客套',
+        'persona_tags': ['女性角色', '世家/体面人', '上位掌权者'],
+        'genre_tags': _CULTIVATION_WUXIA_GENRES,
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['dialogue', 'daily_light', 'opening', 'transition'],
+        'before_ai': '她放下茶盏，神色温雅地审视着瓶底编号：“按外事堂定例，这批灵药损耗不对，你打算何时去核对账册？”',
+        'after_craft': '她看了一眼他袖口还没散尽的炉火燥气：“林师弟，刚出丹房就急着下山？” / “去南涧采几株寒星草，顺便压压火气。” / “昨晚岭上刚落过雷，涧底雾重，”她顺手抛过一枚避瘴香囊，“早去早回，别往深潭边凑。”',
+        'why_better': '仙侠同门说话紧扣炉火、山岭、雷雾等修真风物，顺口自然不端公堂架子，彻底杜绝查批次、对账册的刑侦审计串味。',
+        'priority': 70,
+    },
+    {
+        'id': 'exp-builtin-villain-polite-trap-ancient',
+        'category': 'dialogue_craft',
+        'title': '反派/利益者体面套话：礼貌问打算探底细，“为你好”的建议暗扣私利',
+        'persona_tags': ['老成老江湖', '上位掌权者', '世家/体面人'],
+        'genre_tags': _ANCIENT_GENRES,
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['dialogue', 'confrontation', 'twist'],
+        'before_ai': '管事笑面如狐，心里盘算着把调包灵髓塞给陈安糊弄过去，阴阳怪气道：“杂役出身别不知好歹，赶紧收下滚蛋。”',
+        'after_craft': '魏照壁拱手拦在道口：“陈师弟头回领头等灵髓，今夜便要闭门炼化，还是先去剑峰听剑？”“弟子根基浅，先留着稳一稳。”“这批货封得久，开了泥封搁一宿药性要散三成，”魏照壁抬手指了指外事院方向，“今夜先服半瓶试试火候，若嫌燥热，明早拿空瓶来找我换新的。”',
+        'why_better': '绝不把反派动机写成旁白解说，也不堆砌「笑吟吟/温声笑道/省得白白糟蹋」等套词；反派体面发问探底、话里暗藏收空瓶毁证私心，读者一眼看穿。',
+        'priority': 66,
+    },
+    {
+        'id': 'exp-builtin-respectful-ask-advise-urban',
+        'category': 'dialogue_craft',
+        'title': '都市/职场体面互动：尊重边界先问方案，依对方虚实回应给务实建议',
+        'persona_tags': ['职场/专业人士', '女性角色', '男性角色'],
+        'genre_tags': _MODERN_GENRES,
+        'excluded_genres': _ANCIENT_GENRES,
+        'scene_slots': ['dialogue', 'confrontation', 'daily_light'],
+        'before_ai': '林总语气平静却带着几分欣赏地说：“你这份合同有漏洞，听我的，今晚把补充条款签了。”',
+        'after_craft': '“陈工，垫资协议的回款节点押在第三方验收后。”林晚把文件夹推回桌边，“你原本打算怎么跟他们谈？”陈安合上笔帽：“先走法务把尾款压回三成。”“三成他们多半会拿工期卡你，”林晚点到即止，“把验收标准拆成两笔节点单签，主动权好拿些。”',
+        'why_better': '不播报语气表情、不堆客套废话；带职场称呼尊重发问，听完方案直接给硬核落地建议即收口，利落有成年人边界。',
+        'priority': 66,
+    },
+    {
+        'id': 'exp-builtin-pragmatic-respect-apocalypse',
+        'category': 'dialogue_craft',
+        'title': '末世/科幻/军事务实分寸：不端古风长礼，带称呼问打算再给实战建议',
+        'persona_tags': ['男性角色', '女性角色', '老成老江湖'],
+        'genre_tags': ['GENRE_MOSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_JUNSHI', 'GENRE_YOUXI', 'GENRE_DIANJING'],
+        'excluded_genres': _ANCIENT_GENRES,
+        'scene_slots': ['dialogue', 'confrontation', 'action_reveal'],
+        'before_ai': '周队长冷冷命令道：“别废话，拿上枪跟我走西门，这是命令。”',
+        'after_craft': '“老陈，西闸口巡逻车十分钟后换班，电网上挂着两只蚀铁兽。”周明推过半盒弹药，“硬穿还是绕排水管？”陈安扫了眼油表：“油只够绕半圈，趁换班三分钟撞西门。”周明点点头：“把车灯拆了贴墙滑行，后备箱留我半桶柴油，右翼缺口我来卡。”',
+        'why_better': '末世硬核题材不端古礼不水废话，靠谱同伴带称呼直问方案、顺手补一条实战筹码建议，短促有硬货。',
+        'priority': 66,
+    },
+    {
+        'id': 'exp-builtin-zero-explain-zero-telemetry',
+        'category': 'inner_vs_outer',
+        'title': '去旁白替人解释与去语气微笑播报：眼前动静说完即止，把趣味留给读者',
+        'persona_tags': ['通用'],
+        'genre_tags': [],
+        'excluded_genres': [],
+        'scene_slots': ['dialogue', 'confrontation', 'twist', 'emotional_shock', 'opening'],
+        'before_ai': '他从小在山里长大，深知这种野兽非常记仇，因此神色凝重地提醒同伴千万不能掉以轻心，心里已经做好了撤退的准备。',
+        'after_craft': '草叶上的血珠还没干透，顺着风飘来一股腥臊气。他蹲下摸了摸泥里的爪印：“刚走不到半刻钟，往东边林子去了。把火折子灭了，跟紧我。”',
+        'why_better': '砍掉旁白报履历、神色播报和心理总结，用顺口短句直接演现场眼见与一句人话叮嘱，干净又有画面。',
+        'priority': 69,
+    },
+    {
+        'id': 'exp-builtin-protagonist-resonance-small-detail',
+        'category': 'emotion_evocation',
+        'title': '微小生活实感与自主取舍生共鸣：让读者自己“如果是我也会这样”',
+        'persona_tags': ['通用', '底层/市井', '年轻锋芒'],
+        'genre_tags': [],
+        'excluded_genres': [],
+        'scene_slots': ['opening', 'daily_light', 'emotional_shock', 'transition'],
+        'before_ai': '陈安看着灵石心里非常踏实欢喜，觉得自己熬了一年终于有了资本，暗暗发誓一定要好好修炼出人头地。',
+        'after_craft': '陈安把刚领的几块碎灵石倒在桌上，挑出成色最亮的两块收好——下月换寒泉丹就指望它们了。剩下的拢进掌心，吹灭油灯盘膝坐好。',
+        'why_better': '不写心理结论词，只写贴合日常处境的随手取舍，读者自然代入主角的实在生活感。',
+        'priority': 67,
+    },
+    # 9. Protagonist solo practice, uncontrived value mirror, natural elder recognition & cast vitality
+    {
+        'id': 'exp-builtin-solo-high-value-research',
+        'category': 'scene_rendering',
+        'title': '主角独处摸索修炼/技艺：省去洗漱琐事，用白描短句写活试错与灵机变化',
+        'persona_tags': ['通用', '底层/市井', '年轻锋芒'],
+        'genre_tags': _CULTIVATION_WUXIA_GENRES,
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['solo_research', 'opening', 'transition'],
+        'before_ai': '回到院子后，他扫完地、烧水洗漱、清点完月例，盘腿修炼了一夜，感觉修为精进了不少。',
+        'after_craft': '夜风从窗缝灌进来，吹得灯苗直晃。陈安并指按在剑脊上，试着把丹田那缕热气往剑尖送——刚过三寸，真气噗地散了，震得虎口发麻。他甩了甩手，改照白天看来的法子先沉肩放慢呼吸，再送一缕过去。剑锋嗡地轻响了一声，映出一线淡青微光。',
+        'why_better': '省去起居流水账，也不用查账修水渠式的工程写法；紧贴修真练剑本身的发力、失败与灵机亮起，白话短句鲜活好看。',
+        'priority': 68,
+    },
+    {
+        'id': 'exp-builtin-solo-research-general',
+        'category': 'scene_rendering',
+        'title': '主角独处琢磨破局（通用）：贴着手头活计试错定主意，不背账本说明书',
+        'persona_tags': ['通用', '底层/市井', '年轻锋芒'],
+        'genre_tags': [],
+        'excluded_genres': ['GENRE_XIANXIA'],
+        'scene_slots': ['solo_research', 'opening', 'transition'],
+        'before_ai': '回到屋里后他整理完东西，心里清楚外面竞争激烈、时间只剩三天，决定明天更加努力找出办法。',
+        'after_craft': '屋里只亮着一盏台灯。他把白天拍回来的三张路口照片摊开，拿红笔连出两条拐弯线——前两次送货都是在西巷口慢了半拍。他在地图背面圈出老渡口那条近道，拎起外套出了门。',
+        'why_better': '顺着手头具体事物想清楚卡点、当场拿定主意出门，像活人做事一样干脆，零旁白说教。',
+        'priority': 69,
+    },
+    {
+        'id': 'exp-builtin-uncontrived-value-mirror',
+        'category': 'inner_vs_outer',
+        'title': '各人各有活法与奔头：顺口招呼各走各路，不端架子不嘲讽同辈',
+        'persona_tags': ['通用', '年轻锋芒', '底层/市井'],
+        'genre_tags': _CULTIVATION_WUXIA_GENRES,
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['daily_light', 'solo_research', 'transition'],
+        'before_ai': '同门整天只知道喝酒吹牛，陈安冷笑一声心想这群庸才不思进取，自己早晚把他们远远甩在身后。',
+        'after_craft': '廊下几个师兄正围着火盆烤山雀，周朗举着木签招呼他：“刚猎的肥雀，过来吃两口暖暖身子？” / 陈安笑着摆摆手：“你们先吃，我趁风停去崖边把那套步法走顺。”拎着竹剑便上了后坡。',
+        'why_better': '同门有烟火人情，主角有自己的心气，两句家常招呼清清爽爽，完全不靠贬低旁人或摆冷脸装深沉。',
+        'priority': 67,
+    },
+    {
+        'id': 'exp-builtin-pragmatic-earn-superior-favor',
+        'category': 'dialogue_craft',
+        'title': '真手艺赢得前辈另眼相看：凭一眼内行门道说话，不搞工程审计汇报',
+        'persona_tags': ['上位掌权者', '年轻锋芒', '世家/体面人'],
+        'genre_tags': _CULTIVATION_WUXIA_GENRES,
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['dialogue', 'confrontation', 'payoff'],
+        'before_ai': '陈安递上损耗核对表，汇报道：“长老，按定例斜开排水沟可省两成精铁、折算两成功勋，请长老画押核准。”',
+        'after_craft': '炉盖一揭，满屋焦苦气。几个弟子面面相觑，谁也不敢吭声。 / “不是火大了，”陈安看了一眼炉底青灰，“是赤阳草投早了半息，吸干了寒泉水气。” / 老丹师停下蒲扇，抬头打量他两眼，随手丢过一只药篓：“明早辰时来东炉，替我看火。”',
+        'why_better': '彻底戒掉“按定例折算两成功勋画押”的现代审计汇报腔；用一句内行真话接前辈随手丢药篓的洒脱反应，仙门师长气度立现。',
+        'priority': 68,
+    },
+    {
+        'id': 'exp-builtin-stratified-desires-cast',
+        'category': 'emotion_evocation',
+        'title': '群像各有当下追求与算盘：用一两笔动作与视线带出立场落差',
+        'persona_tags': ['通用', '世家/体面人', '年轻锋芒'],
+        'genre_tags': ['GENRE_XIANXIA', 'GENRE_WUXIA'],
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['confrontation', 'twist'],
+        'before_ai': '围观的人见陈安赢了，有的立刻崇拜地夸他厉害，有的嫉妒得眼睛发红、大骂陈安走了狗屎运。',
+        'after_craft': '石阶下周朗盯着那枚进山牌，手里的茶盘歪了半寸。廊柱边沈青璃收回搭在剑柄上的视线——刚才那场硬拼，陈安明明左肩受了暗伤却稳稳藏住三成暗劲没掀桌，倒是比满院爱显摆家底的人难看透得多。',
+        'why_better': '只用一两笔动作与视线带出各人当下算盘与眼界落差，不拉长篇心理讲评，也不让配角排队上来发表感想。',
+        'priority': 66,
+    },
+    # 10. Strong plot obstacle, setback-to-reversal & present-tense action cards (v7.1 anti-hollow-plot anchors)
+    {
+        'id': 'exp-builtin-live-obstacle-and-reversal',
+        'category': 'action_pacing',
+        'title': '真实受阻与临场变招破局：拒绝一帆风顺小发明与排班对话秀',
+        'persona_tags': ['通用', '年轻锋芒'],
+        'genre_tags': ['GENRE_XIANXIA', 'GENRE_WUXIA'],
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['action_reveal', 'confrontation', 'twist', 'payoff'],
+        'before_ai': '陈安轻松拿出早已备好的机关图纸，大家纷纷称赞，对手无话可说，长老立刻奖了他一块甲等令牌。',
+        'after_craft': '秦锐一剑压下来，剑背重重磕在陈安右腕。半条臂膀瞬间麻透，竹剑差点脱手。围观弟子哄地叫起好来，魏照壁在台下已经伸手去合账册。陈安没硬顶，借麻劲矮身贴进秦锐中门，左肘抵死对方剑格，顺势一脚踹开其下盘虚步。秦锐收势不及，整个人撞翻石栏摔下演武台。',
+        'why_better': '先让主角实打实受阻吃亏、对手占上风、局势逼近绝境，再借临场观察破绽变招翻盘——比顺水推舟拿奖抓人十倍。',
+        'priority': 71,
+    },
+    {
+        'id': 'exp-builtin-live-obstacle-general',
+        'category': 'action_pacing',
+        'title': '真实受阻与结果直落（通用/玄幻/高武）：硬扛吃亏后顺势变招落结果',
+        'persona_tags': ['通用', '年轻锋芒'],
+        'genre_tags': [],
+        'excluded_genres': ['GENRE_XIANXIA'],
+        'scene_slots': ['action_reveal', 'confrontation', 'twist', 'payoff'],
+        'before_ai': '对手气势汹汹地扑过来，嘴里大喊着要废掉主角。主角冷笑一声运转力量，瞬间震飞对手，飞出去两丈远重重摔在地上。',
+        'after_craft': '短刃斜削过来，他架起铁柄硬挡，刃口擦着左袖拉出一道血口。对手压腕再进，他不退反矮身顶进中门，左掌扣死腕骨、右肘顺劲撞在对方肋下。那人闷哼一声岔了气，踉跄撞在石壁上，短刃当场脱手。',
+        'why_better': '零战吼零旁白解释，动作直落吃亏与反制结果，不把一件事拆三句铺排形容。',
+        'priority': 71,
+    },
+    {
+        'id': 'exp-builtin-present-tense-action-no-flashback',
+        'category': 'scene_rendering',
+        'title': '现在发生时短句直推现场：拒绝中途过去时倒叙总结与神色播报',
+        'persona_tags': ['通用'],
+        'genre_tags': ['GENRE_XIANXIA', 'GENRE_WUXIA'],
+        'excluded_genres': _MODERN_GENRES,
+        'scene_slots': ['opening', 'action_reveal', 'confrontation', 'transition'],
+        'before_ai': '他站定在碑前。半月前他在废桩坪劈过六截断桩，发现底座积潮，因此今天神色平和地一掌拍出。',
+        'after_craft': '寒潭水漫过膝盖，冰得骨缝发紧。陈安沉肩运起沉劲诀，右掌刚压向水面，一股阴寒气猛地顺经脉反冲上来。喉头涌上一股铁锈味，他呛出半口冷水，硬生生退上青石。寻常低阶聚气丹压不住寒煞——林外忽然惊起一阵鸦鸣，两道黑影正追着一只血狐掠过断崖。',
+        'why_better': '用清亮短句直接演活此刻正在发生的修炼受挫与突发险情，绝不中途停下来倒叙半月前干过什么，更不播报神色平和。',
+        'priority': 71,
     },
 )
 
@@ -512,18 +795,34 @@ def _detect_scene_persona_and_slots(scene_body: dict[str, Any], char_cards: list
     if any(k in cast_blob for k in ('律师', '医生', '总监', '经理', '警官', '职场', '顾问')):
         personas.add('职场/专业人士')
 
+    beats_txt = ' '.join(str(b) for b in (scene_body.get('plot_beats') or ()) if b) if isinstance(scene_body.get('plot_beats'), list) else ''
     scene_blob = ' '.join(
         str(scene_body.get(k) or '')
-        for k in ('title', 'goal', 'conflict', 'choice', 'planned_result', 'chapter_payoff', 'chapter_hook', 'emotional_arc', 'entering_state', 'function')
-    )
+        for k in (
+            'title', 'chapter_synopsis', 'chapter_causal_spine', 'obstacle_and_reversal',
+            'goal', 'conflict', 'choice', 'planned_result', 'chapter_payoff', 'chapter_hook',
+            'emotional_arc', 'entering_state', 'function',
+        )
+    ) + ' ' + beats_txt
     slots: set[str] = set()
     if any(k in scene_blob for k in ('对峙', '对质', '试探', '交锋', '施压', '谈判', '质问')):
         slots.add('confrontation')
         slots.add('dialogue')
     if any(k in scene_blob for k in ('爽', '反杀', '打脸', '翻盘', '筹码', '落袋', '逼宫')):
         slots.add('payoff')
-    if any(k in scene_blob for k in ('斗法', '出剑', '交手', '打斗', '爆发', '动作', '破境')):
+    if any(k in scene_blob for k in (
+        '斗法', '出剑', '交手', '打斗', '拼杀', '爆发', '破境', '一拳', '剑气', '试力', '裂碑',
+        '暗算', '伏击', '追捕', '突围', '险境', '受阻', '截胡', '搏杀', '对决', '危机',
+        '重剑', '逼斗', '栽赃', '暗箭', '反噬', '铁索', '脱险', '冲关', '爆胎', '截停', '反锁',
+    )):
         slots.add('action_reveal')
+    if any(k in scene_blob for k in ('独处', '钻研', '试错', '推演', '拆解', '剖桩', '实测', '高价值', '闭关', '修炼')):
+        slots.add('solo_research')
+    if any(k in scene_blob for k in ('礼貌', '问打算', '问策', '谈判', '劝说', '委婉', '套话', '建议', '商议', '商量', '交谈', '询问', '开口', '招呼')):
+        slots.add('dialogue')
+    if any(k in scene_blob for k in ('闲聊', '打趣', '日常', '家常', '师兄', '师姐', '师父', '同门', '喝酒', '吃饭', '夜话', '嘱咐', '告别')):
+        slots.add('daily_light')
+        slots.add('dialogue')
     if any(k in scene_blob for k in ('意外', '反转', '突变', '惊变', '破局', '揭晓')):
         slots.add('twist')
     if any(k in scene_blob for k in ('情绪', '崩溃', '动摇', '心痛', '暗怒', '拉扯', '戒备', '失态')):
@@ -531,7 +830,7 @@ def _detect_scene_persona_and_slots(scene_body: dict[str, Any], char_cards: list
     if any(k in scene_blob for k in ('转场', '承接', '次日', '入夜', '开篇', '首场')):
         slots.add('transition')
     if not slots:
-        slots.update(('confrontation', 'dialogue', 'emotional_shock'))
+        slots.update(('action_reveal', 'confrontation', 'scene_rendering'))
     return personas, slots
 
 
@@ -546,71 +845,101 @@ def select_expression_craft_for_scene(
 ) -> list[dict[str, Any]]:
     """Select the top 2–3 most relevant, category-diverse contrastive expression craft cards for Step 5.
 
-    STRICT EXACT-MATCH ISOLATION: when `combo_id` is non-empty, queries ONLY cards bound to that exact
-    `combo_id` and NEVER falls back to builtin curated cards (returns `[]` when 0 exact rows exist).
+    Layered retrieval with strict cross-combo & cross-genre firewall:
+      - Layer 1: exact `combo_id` cards (+24 priority bonus)
+      - Layer 2: same-genre & universal curated base cards (`combo_id == ''`, respecting `excluded_genres`,
+        NEVER borrowing from another `combo_id`) to guarantee high-quality contrastive craft anchors.
     """
     strict_combo = str(combo_id or '').strip()
-    want_genres = set(canonical_types(list(genre_ids))) if (genre_ids and not strict_combo) else set()
+    want_genres = set(canonical_types(list(genre_ids))) if genre_ids else set()
+    candidates: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     if conn is not None:
         try:
-            candidates = list_expression_craft_cards(
-                conn,
-                genre_ids=None if strict_combo else (list(want_genres) or None),
-                combo_id=strict_combo or None,
-                status='approved',
-                limit=120,
-            )
+            if strict_combo:
+                for c in list_expression_craft_cards(conn, combo_id=strict_combo, status='approved', limit=80):
+                    seen_ids.add(c['id'])
+                    candidates.append({**c, '_layer': 'combo_exact'})
+            for c in list_expression_craft_cards(conn, genre_ids=list(want_genres) or None, combo_id=None, status='approved', limit=120):
+                if c['id'] in seen_ids:
+                    continue
+                if strict_combo and str(c.get('combo_id') or '').strip():
+                    continue
+                seen_ids.add(c['id'])
+                candidates.append({**c, '_layer': 'genre_base'})
         except sqlite3.Error:
             candidates = []
-    else:
-        candidates = []
 
-    if strict_combo:
-        if not candidates:
-            return []
-    elif not candidates:
-        # Legacy fallback to in-memory curated cards ONLY when combo_id is not set
-        candidates = []
-        for c in BUILTIN_EXPRESSION_CARDS:
-            gtags = set(canonical_types(list(c.get('genre_tags') or ()))) if c.get('genre_tags') else set()
-            excl = set(canonical_types(list(c.get('excluded_genres') or ()))) if c.get('excluded_genres') else set()
-            if want_genres:
-                if excl & want_genres:
-                    continue
-                if gtags and not (gtags & want_genres):
-                    continue
-            candidates.append({
-                **c,
-                'category_name': (EXPRESSION_CATEGORY_MAP.get(c['category']) or {}).get('name', c['category']),
-                'source_kind': 'curated',
-            })
+    # Always merge unseen genre-appropriate curated builtins in-memory so read-only DBs
+    # immediately gain newly added multi-genre respectful-dialogue & anti-explain craft cards.
+    for c in BUILTIN_EXPRESSION_CARDS:
+        if c['id'] in seen_ids:
+            continue
+        gtags = set(canonical_types(list(c.get('genre_tags') or ()))) if c.get('genre_tags') else set()
+        excl = set(canonical_types(list(c.get('excluded_genres') or ()))) if c.get('excluded_genres') else set()
+        if want_genres:
+            if excl & want_genres:
+                continue
+            if gtags and not (gtags & want_genres):
+                continue
+        elif gtags:
+            # Without explicit genre_ids, never inject genre-locked (e.g. apocalypse/sci-fi) cards into unknown scenes
+            continue
+        seen_ids.add(c['id'])
+        candidates.append({
+            **c,
+            'category_name': (EXPRESSION_CATEGORY_MAP.get(c['category']) or {}).get('name', c['category']),
+            'source_kind': 'curated',
+            '_layer': 'genre_base',
+        })
 
+    has_scene_context = bool(scene_body)
     personas, slots = _detect_scene_persona_and_slots(scene_body or {}, char_cards or [])
+    is_action_scene = 'action_reveal' in slots
+    is_solo_scene = 'solo_research' in slots
+    is_dialogue_focus = 'dialogue' in slots
+    combat_tokens = ('震退', '拳头', '一拳', '剑气', '打飞', '劈碎', '斗法', '打斗', '交手', '一掌', '杀招', '护卫')
 
     scored: list[tuple[int, dict[str, Any]]] = []
     for card in candidates:
+        card_slots = set(card.get('scene_slots') or ())
+        card_cat = str(card.get('category') or '')
+        if has_scene_context and not is_action_scene:
+            card_blob = ' '.join(str(card.get(k) or '') for k in ('title', 'before_ai', 'after_craft', 'why_better'))
+            if card_slots == {'action_reveal'} or any(tok in card_blob for tok in combat_tokens):
+                continue
         score = int(card.get('priority') or 50)
-        # Prefer user-promoted / reverse-probe cards over generic curated defaults
-        if card.get('source_kind') in ('reverse_probe', 'manual'):
+        if card.get('_layer') == 'combo_exact':
+            score += 24
+        elif card.get('source_kind') in ('reverse_probe', 'manual'):
             score += 22
         card_genres = set(card.get('genre_tags') or ())
         if want_genres and (card_genres & want_genres):
-            score += 18
+            # Prevent genre-tagged dialogue cards from hijacking pure action/solo scenes!
+            score += 18 if (card_cat != 'dialogue_craft' or is_dialogue_focus) else 6
         card_personas = set(card.get('persona_tags') or ())
         persona_hits = len(card_personas & personas)
         if persona_hits:
             score += 14 * min(2, persona_hits)
         elif '通用' in card_personas:
             score += 4
-        card_slots = set(card.get('scene_slots') or ())
         slot_hits = len(card_slots & slots)
         if slot_hits:
-            score += 10 * min(2, slot_hits)
+            score += 12 * min(2, slot_hits)
+        # Slot-primary gravity: action/conflict scenes prioritize action_pacing & scene_rendering;
+        # solo_research scenes prioritize solo/scene_rendering; dialogue cards only lead on explicit dialogue beats!
+        if is_action_scene and card_cat in ('action_pacing', 'scene_rendering') and ('action_reveal' in card_slots or 'twist' in card_slots):
+            score += 26
+        elif is_solo_scene and not is_dialogue_focus and 'solo_research' in card_slots:
+            score += 24
+        elif is_dialogue_focus and card_cat == 'dialogue_craft':
+            score += 14
+        if card.get('_layer') == 'combo_exact' and has_scene_context and card_slots and slot_hits == 0 and persona_hits == 0:
+            continue
         scored.append((score, card))
 
     scored.sort(key=lambda kv: (-kv[0], kv[1].get('id', '')))
 
-    # Enforce category diversity: pick at most 1 card per category in the top 2–3 selection
     picked: list[dict[str, Any]] = []
     used_cats: set[str] = set()
     for _sc, card in scored:
@@ -618,7 +947,7 @@ def select_expression_craft_for_scene(
         if cat in used_cats:
             continue
         used_cats.add(cat)
-        picked.append(card)
+        picked.append({k: v for k, v in card.items() if k != '_layer'})
         if len(picked) >= max(1, min(4, int(limit))):
             break
     return picked

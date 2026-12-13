@@ -150,8 +150,8 @@ def test_situation_card_is_pov_safe_and_enables_pre_write_craft_guide(tmp_path):
             store, scene1, StoryScope('main', 0, 1, {'card_id': 'scene1-card', 'version': 1}), 24000,
         )
         assert PRE_WRITE_CRAFT_GUIDE in work.prompt
-        assert '叙事生命力原则' in work.prompt
-        assert '后台状态机负责记账，正文绝不报账' in work.prompt
+        assert '小说叙事软性心法' in work.prompt
+        assert '活在人物里面去经历' in work.prompt
 
         sit_items = [it for it in work.package['items'] if it['source'] == 'situation:scene1-card']
         assert len(sit_items) == 1
@@ -252,14 +252,14 @@ def test_review_and_revise_messages_include_anti_ai_and_protect_humanity(tmp_pat
         review_msgs, review_ver = draft_messages(work.package, 'review', draft, None, None, '', ())
         assert review_ver == 'novel-review-v1'
         assert ANTI_AI_REVIEW_GUIDE in review_msgs[0]['content']
-        assert '不要动保护清单' in review_msgs[0]['content']
+        assert '主编保护红线' in review_msgs[0]['content']
 
         revise_msgs, revise_ver = draft_messages(
             work.package, 'revise', draft, {'recommendation': 'revise', 'notes': '补足情绪反应'}, None, '', (),
         )
         assert revise_ver == 'novel-revise-v1'
         assert ANTI_AI_REVISE_GUIDE in revise_msgs[0]['content']
-        assert '不要动保护清单' in revise_msgs[0]['content']
+        assert '保留原稿顺畅的文气' in revise_msgs[0]['content']
 
         # Bare legacy package without craft items/contract/genre_ids stays untouched for tight capacity tests.
         bare_pkg = {'items': [{'source': 'brief', 'text': 'x', 'reason': 'r'}]}

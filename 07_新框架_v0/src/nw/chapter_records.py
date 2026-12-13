@@ -1,6 +1,7 @@
 """Author chapter summaries and periodic reviews tied to accepted versions."""
 from dataclasses import asdict
 import json
+import re
 from uuid import uuid4
 
 from nw.cards import card_input_ref, read_card
@@ -12,6 +13,17 @@ from nw.story_delta import story_write_manifest
 from nw.story_models import CardRef, StateHead
 from nw.story_state import approved_scene_positions, baseline_for, revision_state, selected_operations
 from nw.task_models import canonical, content_sha256
+
+
+def resolve_chapter_title(stored: str | None, chapter_index: int, outline_title: str | None = '') -> str:
+    """Give numbered placeholders the approved title while retaining a split scene's suffix."""
+    stored = stored.strip() if isinstance(stored, str) else ''
+    placeholder = f'第{chapter_index}章'
+    match = re.fullmatch(re.escape(placeholder) + r'(\s*·\s*场\d+)?', stored)
+    if stored and not match:
+        return stored
+    title = outline_title.strip() if isinstance(outline_title, str) and outline_title.strip() else placeholder
+    return title + ((match.group(1) or '') if match else '')
 
 
 def _chapters(store: Store, snapshot: dict, approved: dict[str, tuple[int, int]]) -> dict[int, Chapter]:

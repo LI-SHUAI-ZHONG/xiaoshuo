@@ -45,6 +45,13 @@ export function approvedParent(parent) {
 function scopeArtifact(member) {
   const {kind, body} = member;
   const {title, name, text, ...other} = body;
+  if (kind === 'volume' && Array.isArray(other.detailed_chapters)) {
+    other.detailed_chapters = other.detailed_chapters.map(chapter => {
+      if (typeof chapter?.event_progression !== 'string') return chapter;
+      const paragraphs = chapter.event_progression.split(/\n\s*\n|(?<=[。！？])；/u);
+      return paragraphs.length > 1 ? {...chapter, event_progression: paragraphs} : chapter;
+    });
+  }
   for (const key of Object.keys(fields[kind])) delete other[key];
   return `<section class="design-card">
     <p class="muted">${scopeName(kind)}</p><h3>${esc(title || name || member.key || scopeName(kind))}</h3>

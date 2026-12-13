@@ -62,6 +62,24 @@ def _is_knowledge_op(predicate: str, claim: str) -> bool:
     return any(k in low for k in _KNOWLEDGE_KEYS)
 
 
+_DEATH_HINT_RE = re.compile(r'(?:身死|死亡|毙命|气绝|殒落|伏诛|斩杀|格杀|被杀|断气|丧命|dead|killed)', re.IGNORECASE)
+_RETIRED_HINT_RE = re.compile(r'(?:离去|远遁|隐退|退场|离开本域|调离|流放|retired|departed)', re.IGNORECASE)
+_LOCATION_PRED_RE = re.compile(r'(?:location|地点|位置|身处|前往|抵达|落脚)', re.IGNORECASE)
+
+
+def _infer_lifecycle_update(predicate: str, new_val: str) -> str | None:
+    low_p = (predicate or '').casefold()
+    blob = f'{predicate} {new_val}'
+    if any(k in low_p for k in ('lifecycle', 'life_status', 'death', '生死', '存活')):
+        if _DEATH_HINT_RE.search(blob):
+            return 'dead'
+        if _RETIRED_HINT_RE.search(blob):
+            return 'retired'
+    if _DEATH_HINT_RE.search(new_val) and any(k in low_p for k in ('physical', 'status', 'state', 'fate', '结局', '状态')):
+        return 'dead'
+    return None
+
+
 def _is_mood_op(predicate: str) -> bool:
     low = predicate.casefold()
     return any(k in low for k in _MOOD_KEYS)
@@ -106,7 +124,7 @@ def card_context_at(store: Store, cards: list[dict], snapshot: dict,
                 field = 'physical_state' if _is_physical_op(predicate) else 'current_state'
             restricted.setdefault(entity, {'state_history'}).add(field)
         if entity_card.get('kind') == 'world':
-            restricted.setdefault(entity, {'state_history'})
+            restricted.setdefault(entity, {'state_history'}).add('current_state')
 
     # These fields contain cumulative free text. The separate POV facts supply
     # the permitted state when a summary includes a change from a later scene.
@@ -177,9 +195,56 @@ def apply_post_acceptance_card_updates(
                 summary_parts.append('章末实写：' + tail_excerpt.replace('\n', ' '))
             ch_body = get_mut_body(ch_cid, ch_idx)
             ch_body['actual_summary'] = '｜'.join(summary_parts)[:900]
-            # 0c. Advance core character arc_milestones if this accepted chapter executed an arc_beat.
+            # 0c. Advance core character arc_milestones ONLY when this chapter genuinely hits that milestone's
+            #     stage/trigger (preventing full-book milestones from all being marked done by Chapter 4!).
             arc_beat_txt = str(ch_body.get('arc_beat') or '').strip()
             if arc_beat_txt:
+                _arc_stop = frozenset({
+                    '主角', '开始', '完成', '阶段', '变化', '成长', '选择', '决定', '通过', '进入', '获得',
+                    '成为', '面对', '解决', '发现', '必须', '能够', '自己', '他人', '对手', '局面', '处境',
+                    '之后', '以后', '随后', '彻底', '最终', '逐步', '真正', '重新',
+                })
+                # Match strictly against chapter arc_beat + actual completed outcomes (exclude speculative chapter_payoff).
+                evidence_blob = ' '.join(
+                    x for x in (
+                        arc_beat_txt,
+                        str(ch_body.get('protagonist_arc_shift') or ''),
+                        str(ch_body.get('consequence') or ''),
+                        ' '.join(op_notes),
+                    ) if x
+                )
+
+                def _milestone_reached(ms: dict[str, Any]) -> bool:
+                    ms_txt = f"{ms.get('stage', '')} {ms.get('trigger', '')}".strip()
+                    if not ms_txt or not evidence_blob:
+                        return False
+                    raw_words = re.findall(r'[\u4e00-\u9fff]{2,6}', ms_txt)
+                    bigrams: set[str] = set()
+                    for w in raw_words:
+                        if w in _arc_stop:
+                            continue
+                        if len(w) <= 3:
+                            bigrams.add(w)
+                        else:
+                            for bi in range(len(w) - 1):
+                                tok = w[bi:bi + 2]
+                                if tok not in _arc_stop:
+                                    bigrams.add(tok)
+                    if not bigrams:
+                        return False
+                    hits = sum(1 for tok in bigrams if tok in evidence_blob)
+                    # Require at least 3 distinct domain tokens (or 2 for ultra-short milestones)
+                    need = min(3, max(2, (len(bigrams) + 2) // 3))
+                    if hits < need:
+                        return False
+                    # If the milestone names a concrete major completion verb (e.g. 夺得/反杀/筑基/败亡),
+                    # require that verb (or an explicit completion synonym) to actually occur in the chapter outcome!
+                    major_done_verbs = ('夺得', '反杀', '败亡', '筑基', '突破', '夺回', '夺魁', '复核', '清算', '撤旗', '破阵')
+                    req_verbs = [v for v in major_done_verbs if v in ms_txt]
+                    if req_verbs and not any(v in evidence_blob for v in req_verbs):
+                        return False
+                    return True
+
                 matched_arc_cids: list[str] = []
                 for cid in char_ids:
                     c_orig = active_by_id[cid]['body']
@@ -204,20 +269,26 @@ def apply_post_acceptance_card_updates(
                     active_pos = next((i for i, a in enumerate(arcs) if a.get('status') == 'active'), None)
                     if active_pos is None:
                         active_pos = next((i for i, a in enumerate(arcs) if a.get('status') != 'done'), None)
-                    if active_pos is not None:
+                    hist = list(c_body.get('state_history') or [])
+                    if active_pos is not None and _milestone_reached(arcs[active_pos]):
                         arcs[active_pos]['status'] = 'done'
                         arcs[active_pos]['chapter'] = ch_idx
                         arcs[active_pos]['note'] = arc_beat_txt[:180]
                         if active_pos + 1 < len(arcs) and arcs[active_pos + 1].get('status') != 'done':
                             arcs[active_pos + 1]['status'] = 'active'
                         c_body['arc_milestones'] = arcs
-                        hist = list(c_body.get('state_history') or [])
                         hist.append({
                             'chapter': ch_idx,
-                            'summary': f"第{ch_idx}章弧光推进「{arcs[active_pos].get('stage', '')}」：{arc_beat_txt[:140]}",
+                            'summary': f"第{ch_idx}章达成弧光里程碑「{arcs[active_pos].get('stage', '')}」：{arc_beat_txt[:140]}",
                             'change': f"arc_milestone={arcs[active_pos].get('stage', '')}",
                         })
-                        c_body['state_history'] = hist[-30:]
+                    else:
+                        hist.append({
+                            'chapter': ch_idx,
+                            'summary': f"第{ch_idx}章弧光进展：{arc_beat_txt[:140]}",
+                            'change': 'arc_progress',
+                        })
+                    c_body['state_history'] = hist[-30:]
             # Auto-record accepted chapter timeline anchor into fact_ledger inside the same transaction.
             time_span = str(ch_body.get('time_and_span') or '').strip()
             if time_span:
@@ -289,6 +360,23 @@ def apply_post_acceptance_card_updates(
             if not predicate or not new_val:
                 continue
 
+            # 0. World Cursor persistence when Step 6 emits a structured world_cursor update
+            if entity_id == '__WORLD_CURSOR__' or predicate.casefold() == 'world_cursor':
+                try:
+                    from nw.fact_ledger import save_world_cursor
+                    raw_c = op.get('new_value')
+                    if isinstance(raw_c, str) and raw_c.strip().startswith('{'):
+                        raw_c = json.loads(raw_c)
+                    if isinstance(raw_c, dict):
+                        save_world_cursor(
+                            store, raw_c, chapter_index=ch_idx,
+                            branch_id=str(snapshot.get('branch_id') or 'main'),
+                            source_scene_id=scene_id,
+                        )
+                except Exception:
+                    pass
+                continue
+
             # 1. Holder-scoped knowledge or asymmetric relationship change on a character card.
             if holder in char_ids:
                 body = get_mut_body(holder, ch_idx)
@@ -352,6 +440,36 @@ def apply_post_acceptance_card_updates(
                     hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
 
+            # 4b. Auto-sync durable continuity anchors (marks, realms, traits, artifacts, deaths, promotions) to fact_ledger
+            _ledger_pred_re = re.compile(
+                r'(?:mark|印记|烙印|纹路|伤势|realm|境界|气血|特质|外貌|体貌|特征|weapon|artifact|'
+                r'法宝|宝物|物品|身份|职位|possession|life_status|sect_status|legal_status|'
+                r'physical_condition|death|rank|生死|持有|战利品|道具|令牌|功法)',
+                re.IGNORECASE,
+            )
+            if predicate and new_val and _ledger_pred_re.search(predicate):
+                try:
+                    from nw.fact_ledger import upsert_fact_entry
+                    ent_label = char_names.get(entity_id) or str(entity_id or '').strip()
+                    entry_name = f'{ent_label}·{predicate}'[:48] if ent_label else str(predicate)[:48]
+                    cat = (
+                        'number'
+                        if any(k in predicate.lower() for k in ('气血', '数值', '煞晶', '寿元', 'count', 'level'))
+                        else 'term'
+                    )
+                    upsert_fact_entry(
+                        store,
+                        name=entry_name,
+                        category=cat,
+                        first_chapter=ch_idx,
+                        reader_known=f'第{ch_idx}章锁定状态：{new_val}'[:260],
+                        full_truth=f'{ent_label}（{predicate}）：{new_val}'[:360],
+                        branch_id=str(snapshot.get('branch_id') or 'main'),
+                        source_scene_id=scene_id,
+                    )
+                except Exception:
+                    pass
+
             # 2. Objective / entity-level state change on a character card (ONLY when holder == WORLD or unspecified).
             if entity_id in char_ids and (holder == 'WORLD' or not holder):
                 body = get_mut_body(entity_id, ch_idx)
@@ -364,15 +482,23 @@ def apply_post_acceptance_card_updates(
                     body['physical_state'] = _append_note(body.get('physical_state'), note)
                 else:
                     body['current_state'] = _append_note(body.get('current_state'), note)
+                if _LOCATION_PRED_RE.search(predicate):
+                    body['last_known_location'] = new_val[:160]
+                lc = _infer_lifecycle_update(predicate, new_val)
+                if lc:
+                    body['lifecycle_status'] = lc
+                elif body.get('lifecycle_status') == 'unintroduced':
+                    body['lifecycle_status'] = 'active'
                 hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
 
-            # 3. World card update when entity_id matches an active world card.
+            # 3. World card update when entity_id matches an active world card (update live current_state too!).
             if entity_id in world_ids:
                 body = get_mut_body(entity_id, ch_idx)
                 body['updated_at_chapter'] = ch_idx
                 hist = list(body.get('state_history') or [])
                 note = f'第{ch_idx}章（{predicate}）：{new_val}'
+                body['current_state'] = _append_note(body.get('current_state'), note, max_len=500)
                 hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
 

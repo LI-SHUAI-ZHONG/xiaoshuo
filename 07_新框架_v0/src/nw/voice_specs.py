@@ -52,9 +52,9 @@ VOICE_KNOBS: dict[str, dict[str, Any]] = {
         'options': [
             {'id': 'modern_plain', 'label': '现代大白话', 'directive': '用干净利落的现代白话叙述，绝不夹杂半吊子古文或翻译腔，专业词只在必要处自然带出。'},
             {'id': 'colloquial_street', 'label': '市井烟火口语', 'directive': '贴近真实生活口语与行业行话，带点烟火气与粗粝感，人物说话有各自阶层的顺口用词。'},
-            {'id': 'semi_classical', 'label': '半文半白雅致', 'directive': '半文半白但不晦涩，自然运用“便/却/倒也/只见/沉吟”等网文古风连接词，禁用现代网络热梗。'},
+            {'id': 'semi_classical', 'label': '古风松弛白描', 'directive': '用清朗顺口的白话白描讲古风故事，日常动作放心用“走、看、说、拿、放”等自然实词，禁用现代网络热梗，也严禁端着衙门奏折公文腔或生造晦涩文言。'},
             {'id': 'hard_documentary', 'label': '冷峻行业实录', 'directive': '用精确、克制、重物证与实操细节的写实语体，像亲历者贴近现场观察，拒绝浮夸修辞。'},
-            {'id': 'atmospheric_poetic', 'label': '意象氛围渲染', 'directive': '以精选环境光影、气候与异域质感营造沉浸氛围，每段只抓 1–2 个高辨识意象，绝不空泛抒情。'},
+            {'id': 'atmospheric_poetic', 'label': '实景意境白描', 'directive': '借人物视线顺手带出 1–2 个高辨识实景光影或声响立住空间感，清亮克制，绝不堆砌形容词或空泛抒情。'},
         ],
     },
     'cadence': {
@@ -63,7 +63,7 @@ VOICE_KNOBS: dict[str, dict[str, Any]] = {
         'options': [
             {'id': 'smooth_flow', 'label': '顺畅连贯（一路说完）', 'directive': '普通场景按意思一路把句子说完整，长短句自然交替，不刻意切碎成电报体；高潮处再骤收短句。'},
             {'id': 'kinetic_sharp', 'label': '凌厉快切（短句动词）', 'directive': '冲突、交手与反杀段落优先短句与精准动词推进，动作起手—碰撞—结果干脆利落，少静态长定语。'},
-            {'id': 'measured_layered', 'label': '绵密缓拍（细节蓄势）', 'directive': '允许在关键试探与压迫戏中放慢节奏，用停顿、物件与环境余波层层蓄压，再给决定性落点。'},
+            {'id': 'measured_layered', 'label': '绵密缓拍（稳进蓄势）', 'directive': '在关键试探与压迫戏中稳住节奏、以动作与对话留出半拍蓄压，再给决定性落点，切忌靠堆砌环境与物件形容词拖慢推进。'},
         ],
     },
     'dialogue_mind': {
@@ -80,10 +80,10 @@ VOICE_KNOBS: dict[str, dict[str, Any]] = {
         'multi': True,
         'options': [
             {'id': 'no_modern_slang', 'label': '禁现代网梗', 'directive': '严禁在古风/正剧语境出现现代网络流行语、段子梗或出戏流行词。'},
-            {'id': 'no_idiom_stacking', 'label': '禁四字成语堆砌', 'directive': '严禁连续堆砌四字成语或排比形容词，动作与神态一律用具体动词和可见细节写出。'},
+            {'id': 'no_idiom_stacking', 'label': '禁四字成语堆砌', 'directive': '少用成串的四字成语和排比形容词。'},
             {'id': 'no_translationese', 'label': '禁翻译腔', 'directive': '严禁“他发出一声冷笑”“一股寒意顺着脊背爬上”“令人窒息的沉默”等译制腔套句。'},
             {'id': 'no_narrator_preaching', 'label': '禁旁白说教', 'directive': '严禁叙述者跳出来总结人生道理、替读者点破悬念，或用旁白把刚演完的情绪再解释一遍。'},
-            {'id': 'no_inventory_ledger', 'label': '禁正文清点账目', 'directive': '用完的物品去向、钱数进出、能力限制由后台状态机记账，读者不关心时绝不在正文逐项清点防挑刺。'},
+            {'id': 'no_inventory_ledger', 'label': '禁机械报账流水账', 'directive': '出门摸兜确认日常杂物没少等无聊防挑刺报账由后台记账，不在正文啰嗦；但主角刚赢得新居、宝物或稀缺修炼资源时，亲手开箱验看、清点收获与闭门消化修炼的获得感属于核心生活爽点，必须写活。'},
             {'id': 'no_telegraph_chop', 'label': '禁电报体碎短句', 'directive': '严禁连续用无主语的三五字碎短句摆排造势（如“灯暗了。人走了。心冷了。”），保持自然人话语流。'},
         ],
     },
@@ -165,12 +165,12 @@ VOICE_BASES: tuple[dict[str, Any], ...] = (
             'anti_drift_bans': ['no_modern_slang', 'no_idiom_stacking', 'no_translationese', 'no_narrator_preaching'],
         },
         'dimensions': {
-            'register': '半文半白、清雅利落而不晦涩；自然使用“便/却/只见/沉吟/倒也/冷笑道”，严禁现代网络梗与生造文言。',
-            'cadence': '静处舒缓有古意，动处骤收显骨力；长句铺陈环境与心境，关键出手或点破机锋用干脆短句立住。',
-            'psychic_distance': '贴近人物却保持几分克制，心念写成符合古人/修士常识的算计与忌惮（如寿元、因果、辈分、门规）。',
-            'dialogue_texture': '话分辈分与身份，表面讲礼数体面、内里藏利害杀机；少把潜台词替读者说破，让对方接话露怯。',
-            'imagery_budget': '善用灯火、茶烟、剑锈、山雾、钟声等古典实景物象承载氛围，一笔点出即可，不堆砌四字骈句。',
-            'pacing_payoff': '斗法写清虚实算计、真气/异象与代价落点，静修与转场留足余韵；不用“申时/卯时”等需换算冷词，改用傍晚/天明。',
+            'register': '清朗松弛的古风白话白描，像真人说书一样顺口好读；寻常动作放心用“走、看、说、拿、放”，避开生僻冷字、现代网络梗、奏折公文腔（如“奉至案心/怕误了过目”）与脸谱化“冷笑道”。',
+            'cadence': '行文有说书人的轻重缓急：无关过门一句滑过，日常相处松弛自然，冲突爆发与破局处短句干脆落定。',
+            'psychic_distance': '贴近人物亲身经历，自然写出符合古人/修士处境的念头、喜怒与直觉，不站旁边抽离解说。',
+            'dialogue_texture': '按人物性情与亲疏说话：熟人师友间有家常、打趣或直白快语，话赶话时走零动作纯对白快拍；仅在利害交锋时留三分机锋，绝不全员讨价还价。',
+            'imagery_budget': '写活眼前空间的风物、灵机火候或人间烟火气，避免空洞四字骈句堆砌和每句台词配茶杯衣袖微动作。',
+            'pacing_payoff': '斗法看全局、写清受阻与干脆结果，日常与静修留足活人呼吸；不用“申时/卯时”等生僻时辰词，改用傍晚/天明。',
         },
         'drift_redlines': [
             '严禁堆砌“风起云涌、气吞山河、剑气纵横、宛若神魔”等空洞四字成语排比。',
@@ -255,7 +255,7 @@ VOICE_BASES: tuple[dict[str, Any], ...] = (
     {
         'id': 'VOICE_HIGH_KINETIC',
         'name': '高燃爽文快节拍流',
-        'tagline': '蓄力→破局→当场爽感反馈三拍到位，交手短句凌厉有劲',
+        'tagline': '行文紧凑，交手时短句凌厉有劲',
         'recommended_genres': ('GENRE_XUANHUAN', 'GENRE_YOUXI', 'GENRE_DIANJING', 'GENRE_GAOWU', 'GENRE_TIYU'),
         'incompatible_genres': ('GENRE_XIANSHI', 'GENRE_YANQING'),
         'aligned_tones': ('TONE_EPIC', 'TONE_SERIOUS', 'TONE_LIGHT', 'TONE_COLD'),
@@ -267,17 +267,17 @@ VOICE_BASES: tuple[dict[str, Any], ...] = (
             'anti_drift_bans': ['no_idiom_stacking', 'no_translationese', 'no_inventory_ledger', 'no_narrator_preaching'],
         },
         'dimensions': {
-            'register': '直接、有冲劲的商业网文白话；关键出手与反转敢用有力度的动词、贴切比喻和爽朗措辞，不端着写温吞水。',
+            'register': '直接、有冲劲的商业网文白话；关键出手与反转用精确有力的实词动词直推结果，少堆多余形容词与修饰，不端着写温吞水。',
             'cadence': '铺垫与日常句式顺畅紧凑，进入对抗、破境、反杀瞬间骤切短句+精确动词（劈/碾/掠/攥/贯），拳拳到肉。',
-            'psychic_distance': '主角目标明确、行动力强，面对压迫的憋闷与破局后的痛快都要写足，让读者实实在在跟着出一口气。',
+            'psychic_distance': '贴着人物眼前最关心的事来写。',
             'dialogue_texture': '对手嚣张有其利害底气而非纯傻瓜，主角反击靠实打实手段和干净台词压场，不靠长篇嘴炮讲道理。',
-            'imagery_budget': '重点场面给足「蓄力前兆 → 爆发撞击 → 物理结果与旁人实感反馈」三拍，绝不三行草草带过。',
-            'pacing_payoff': '金手指/新能力首次亮相必须给足一整场戏；赢下来的成果实实在在改变后续处境，不被下一段坏消息立刻清零。',
+            'imagery_budget': '写交手时，读者能感到这一击落在何处。',
+            'pacing_payoff': '局面变得越突然，句子越利落。',
         },
         'drift_redlines': [
             '严禁全靠旁观者反复喊“不可能！他怎么会这么强！”的廉价换皮震惊体充当爽感。',
             '严禁跳过阻力回合直接一招秒杀，或用“爆发恐怖力量”等抽象空话代替真实招式因果。',
-            '严禁把全场最值得看的突破/亮相挤在两三行里一句“没工夫细想”带过。',
+            '严禁把高燃实战与人物交锋拖成公堂查账式讨价还价，或给每句对白硬塞端茶掸袖等木偶微动作。',
         ],
         'micro_contrasts': [
             {
@@ -565,12 +565,20 @@ VOICE_BASES: tuple[dict[str, Any], ...] = (
 
 VOICE_BASE_MAP: dict[str, dict[str, Any]] = {v['id']: v for v in VOICE_BASES}
 
+# Saved books freeze their preset text. Upgrade only the verbatim old defaults.
+_KINETIC_LEGACY_DIMENSIONS = {
+    'psychic_distance': ('主角目标明确、行动力强，面对压迫的憋闷与破局后的痛快都要写足，让读者实实在在跟着出一口气。',),
+    'imagery_budget': ('重点场面直落「出手支点 → 硬物理结果与全场实感反馈」，一件小事绝不拆成三句反复铺排飞多远，高危脱险过程则演实不跳断。', '重点场面给足「蓄力前兆 → 爆发撞击 → 物理结果与旁人实感反馈」三拍，绝不三行草草带过。',),
+    'pacing_payoff': ('金手指/新能力首次亮相必须给足一整场戏；赢下来的成果实实在在改变后续处境，不被下一段坏消息立刻清零。',),
+}
+_KINETIC_LEGACY_PACING_REDLINE = '严禁把全场最值得看的突破/亮相挤在两三行里一句“没工夫细想”带过。'
+
 # Executable micro-directives upgrading legacy TONE_* / STYLE_* IDs from vague adjectives to concrete craft.
 TONE_EXECUTION_HINTS: dict[str, str] = {
     'TONE_SERIOUS': '正剧分量：重要利害和抉择不轻佻化，人物面对真实代价时的反应写足分量。',
     'TONE_LIGHT': '轻快透气：日常与推进段保持明快呼吸，不无故沉重苦大仇深，允许处境带出的自然轻松感。',
     'TONE_HUMOROUS': '处境幽默：笑点从人物性格反差、误会与小算盘长出来，不靠旁白硬吐槽或危险时刻忘本职。',
-    'TONE_DARK': '压迫暗调：通过规则冷酷、退路收窄与艰难取舍体现压抑，不靠血腥形容词硬堆。',
+    'TONE_DARK': '冷硬危机调：通过规则冷酷、退路收窄与艰难取舍体现险局与紧迫感，不靠血腥形容词和“压抑/绝望”标签硬堆。',
     'TONE_WARM': '温情底色：人与人之间的照应藏在递东西、留余地、默默兜底等具体小动作里，不喊温暖口号。',
     'TONE_COLD': '冷峻克制：情绪不外泄泛滥，用短停顿、偏离视线、克制措辞呈现暗涌，但冷峻≠无情绪面瘫。',
     'TONE_SATIRICAL': '锋利反讽：把表面冠冕堂皇的说辞与背后赤裸利害并排摆出，让读者自己笑出凉意，旁白不点破。',
@@ -781,6 +789,19 @@ def compile_book_voice_spec(
 def infer_scene_function(scene_body: dict[str, Any] | None, *, chapter_index: int | None = None, scene_index: int | None = None) -> str:
     """Deterministically infer the dominant dramatic function of a scene for micro-contrast matching."""
     body = scene_body or {}
+    explicit = body.get('scene_function')
+    if isinstance(explicit, str) and explicit in SCENE_FUNCTION_LABELS:
+        return explicit
+    scenes = [sc for sc in (body.get('chapter_script') or ()) if isinstance(sc, dict)]
+    if scenes:
+        # One script entry can itself span days and locations. A directed
+        # chapter only gets a scene-specific example when the card identifies it.
+        functions = [sc.get('scene_function') for sc in scenes]
+        first = functions[0]
+        if isinstance(first, str) and first in SCENE_FUNCTION_LABELS and all(fn == first for fn in functions):
+            return first
+        if len(scenes) > 1 or scenes[0].get('action_and_natural_turn'):
+            return ''
     if chapter_index == 1 and (scene_index in (None, 1)):
         return 'opening_hook'
     blob = ' '.join(str(body.get(k) or '') for k in ('title', 'goal', 'conflict', 'function', 'entering_state', 'planned_result'))
@@ -803,9 +824,8 @@ def build_writer_voice_packet(spec: dict[str, Any] | None, *, scene_function: st
     learned_matched = [c for c in learned if c.get('scene_function') == scene_function]
     contrasts = list(spec.get('micro_contrasts') or ())
     matched = [c for c in contrasts if c.get('scene_function') == scene_function]
-    others = [c for c in contrasts if c.get('scene_function') != scene_function]
-    # Author's own confirmed edit contrasts take top priority over generic template contrasts!
-    picked_contrasts = (learned_matched + matched + learned + others)[:2]
+    general = [c for c in [*learned, *contrasts] if not c.get('scene_function')]
+    picked_contrasts = (learned_matched + matched + general)[:2] if scene_function else general[:2]
 
     fp_techniques: list[dict[str, Any]] = []
     for fp in (spec.get('fingerprints') or ())[:2]:
@@ -817,11 +837,23 @@ def build_writer_voice_packet(spec: dict[str, Any] | None, *, scene_function: st
             entry['techniques'] = [str(t)[:160] for t in fp['techniques'][:3]]
         fp_techniques.append(entry)
 
+    dimensions = dict(spec.get('dimensions') or {})
+    redlines = list(spec.get('drift_redlines') or ())
+    old_idiom_note = '严禁连续堆砌四字成语或排比形容词，动作与神态一律用具体动词和可见细节写出。'
+    redlines = [_KNOB_OPTION_MAP['anti_drift_bans']['no_idiom_stacking']['directive']
+                if line == old_idiom_note else line for line in redlines]
+    if spec.get('base_voice_id') == 'VOICE_HIGH_KINETIC':
+        base = VOICE_BASE_MAP['VOICE_HIGH_KINETIC']['dimensions']
+        for key, old_defaults in _KINETIC_LEGACY_DIMENSIONS.items():
+            if dimensions.get(key) in old_defaults:
+                dimensions[key] = base[key]
+        redlines = [line for line in redlines if line != _KINETIC_LEGACY_PACING_REDLINE]
+
     packet: dict[str, Any] = {
         'voice_name': spec.get('base_voice_name') or spec.get('base_voice_id', ''),
         'scene_function': SCENE_FUNCTION_LABELS.get(scene_function, scene_function),
-        'six_dimensions': spec.get('dimensions') or {},
-        'drift_redlines': list(spec.get('drift_redlines') or ())[:8],
+        'six_dimensions': dimensions,
+        'drift_redlines': redlines[:8],
         'micro_contrasts': [
             {
                 'label': c.get('label', ''),

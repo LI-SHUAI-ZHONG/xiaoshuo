@@ -317,7 +317,7 @@ def test_fusion_i_empirical_calibration_three_tiers_and_prose_balance(tmp_path: 
     # Override clears review_required in 3-second Author Review View
     ovr_store = _setup_managed_book_with_chapters(tmp_path, {1: '占位。'}, name='ovr_book')
     try:
-        for code in ('PRE_NOT_IS_CLUSTER', 'PRE_VOICE_CONTRAST', 'PRE_NEGATION_PARADE', 'PRE_TRAILER_ENDING', 'PRE_SLOW_MICRO_ACTION_TIC'):
+        for code in ('PRE_NOT_IS_CLUSTER', 'PRE_VOICE_CONTRAST', 'PRE_NEGATION_PARADE', 'PRE_TRAILER_ENDING', 'PRE_SLOW_MICRO_ACTION_TIC', 'BLIND_RARE_OBSCURE_CHARS'):
             record_override(
                 ovr_store, branch_id='main', constraint_kind='voice_soft',
                 constraint_code=code, reason_tag='EDITORIAL_INTENT', reason_text='作者刻意保留节奏排比。',

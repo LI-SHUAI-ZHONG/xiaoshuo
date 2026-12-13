@@ -139,45 +139,45 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'recommended_genres': ('GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_WUXIA', 'GENRE_MOSHI'),
         'incompatible_genres': ('GENRE_QINGCHUN', 'GENRE_YANQING'),
         'default_knobs': {
-            'cast_density': 'tight_core',
+            'cast_density': 'layered_standard',
             'antagonist_style': 'tiered_factions',
-            'side_cast_autonomy': 'mainline_anchored',
+            'side_cast_autonomy': 'active_subplots',
             'cast_bans': ['no_dumb_villain', 'no_tool_sidekick', 'no_quota_filler', 'no_secret_leak', 'no_cheap_turn'],
         },
         'dimensions': {
-            'protagonist_drive': '主角核心欲望具体切身（保命/查账/登顶/脱枷锁），同时自带可验证的行为盲点或信任缺口，靠代价修正判断。',
-            'antagonist_logic': '每个阶层的强敌与执事都维护自身资源盘和规矩体面，出手狠辣且讲成本收益，绝不降智给主角当经验包。',
-            'supporting_roster': '不强塞常驻话痨跟班；同行者、情报贩子、同门师兄妹各有自己的保命算盘，利益一致时合作、冲突时随时反水。',
-            'relation_asymmetry': '突出强弱权力差、资源债与信息不对称：主角初期处弱势但握有对手在意的筹码或把柄。',
-            'independent_side_ties': '宗门派系之间、对手与上级之间保持至少 2 条不经主角的利益摩擦线，为主角提供借势缝隙。',
-            'arc_conversion': '主角从被动求生到主动控局的弧光必须落在一次次狠心取舍与真实伤疤上，不靠口号宣言。',
+            'protagonist_drive': '主角核心欲望具体切身（活命/挣脱底层命运/争稀缺晋升机缘/护住牵挂），同时自带可验证的行为盲点或信任缺口，靠代价修正判断。',
+            'antagonist_logic': '每个阶层的强敌与上位者都维护自身资源盘、寿元出路与暗中私利，出手狠辣且讲成本收益，绝不降智给主角当经验包。',
+            'supporting_roster': '按 121.1/121.4/121.13 形成鲜活生态：除主要对手外，早期必须有同辈镜像/消息灵通的同行者或情感生计锚点，各有独立求生算盘，既是世界信息源也能自主触发变数，绝不写成清一色办手续的行政小吏！',
+            'relation_asymmetry': '突出强弱权力差、人情债与信息不对称：主角初期处弱势但能借旁人见闻、派系缝隙与手中硬筹码撬动局势。',
+            'independent_side_ties': '宗门/江湖派系之间、同辈之间与对手上下级之间保持至少 2 条不经主角的利益摩擦线，为主角提供真实借势缝隙与情报来源。',
+            'arc_conversion': '主角从被动求生到主动控局的弧光必须落在一次次狠心取舍、真刀真枪的破局与真实伤疤上，不靠口号宣言。',
         },
         'anti_drift_redlines': [
-            '严禁主角孤狼化写成毫无情绪波动的面瘫杀神，或让所有配角一见主角就纳头便拜。',
+            '严禁主角孤狼化写成毫无情绪波动的面瘫杀神，或把全书配角清一色写成“管事/书吏/执事/签验吏”行政审批查账流水线。',
             '严禁反派每次都因轻敌、话多或无脑挑衅输给主角。',
             '严禁人物卡公开字段提前泄露暗身份或未触发的背叛结局。',
         ],
         'micro_contrasts': [
             {
                 'target_function': 'protagonist_arc',
-                'label': '有盲点与代价的主角卡',
+                'label': '有生计根基与盲点的主角卡',
                 'bad_ai': '主角：冷静睿智、杀伐果断、重情重义、隐藏绝世天赋，目标成为天下第一。',
-                'target_craft': '主角：外门记账杂役，核心诉求是先保住性命再查清师父失踪真账；盲点是习惯独自兜底不肯分润信任，直到一次孤注一掷险些害死唯一证人，才被迫学会拿利益结盟。',
-                'why': '具体处境+真实盲点+改变条件，人物立刻活起来而不是标签堆砌。',
+                'target_craft': '主角：贫寒农家出身的底层杂役，执念是闯进内门拿月俸灵药改写凡人寿元并接济家人；盲点是起初只敢靠隐忍守规矩求活，直到被推入绝境险些丢命，才彻底醒悟必须抢占先机、把生路攥在自己手里。',
+                'why': '具体出身生计+真实晋升渴望+认知盲点，人物立刻活起来而不是标签或办案工具人。',
             },
             {
                 'target_function': 'antagonist_logic',
                 'label': '不降智的理性反派卡',
                 'bad_ai': '反派：恶毒长老，嫉妒主角天赋，天天派手下去送死并扬言要废掉主角。',
-                'target_craft': '反派：外堂账房执事，私挪三年丹药灵石补自家突破缺口，本无意招惹主角，只因主角经手的旧账可能暴露亏空；行事重体面灭口，绝不亲自下场留把柄。',
-                'why': '反派动机从自身硬利益长出，既狠又合理，读者才真替主角捏把汗。',
+                'target_craft': '反派：卡在瓶颈多年的外门管事，为给自家亲侄腾出大比名额并私吞珍稀灵药续命，顺手拿无背景的底层杂役顶罪灭口；行事老辣护短、重隐蔽善后，绝不无脑当众炫耀留把柄。',
+                'why': '反派动机从真实修仙利益与私心长出，既狠又合理，读者才真替主角捏把汗。',
             },
             {
                 'target_function': 'supporting_relation',
-                'label': '独立互动防工具人关系网',
-                'bad_ai': '配角A是主角忠犬跟班，配角B是主角美女红颜，两人只围着主角转。',
-                'target_craft': '药童与黑市牙人私下存在欠债与假药换真丹的隐秘交易（不经主角），两人互相提防却又怕事情败露连累彼此，正好给主角制造撬动局势的第三条线。',
-                'why': '配角彼此有独立生活与利害，整个世界立刻立体。',
+                'label': '活人同辈信息源与独立关系网',
+                'bad_ai': '配角A是主角忠犬跟班，配角B是只负责盖章的书吏，整本书没有正常人情往来。',
+                'target_craft': '同屋老实杂役因贪图速成偷练伤身功法与主角形成命运镜像，而混迹坊市的圆滑师兄暗中替丹房倒卖残次药渣（不经主角），两人各自带出宗门内幕、黑市行情与意料之外的局势变数。',
+                'why': '同辈镜像+消息活人+独立利益线，像《凡人修仙传》一样让世界立刻饱满有信息量。',
             },
         ],
     },
@@ -519,8 +519,16 @@ def compile_cast_spec(
 ) -> dict[str, Any]:
     """Compile a single unified Book Cast & Character Dynamics Spec (`cast_spec.json`)."""
     norm_genres = canonical_types(list(genre_ids)) if genre_ids else []
+    raw_tokens = {str(x or '').strip() for x in (*(genre_ids or ()), *(character_mechanism_ids or ()))}
     bid = base_id if (base_id and base_id in CAST_BASE_MAP) else default_cast_base_id(norm_genres)
-    base = CAST_BASE_MAP[bid]
+    base = dict(CAST_BASE_MAP[bid])
+    is_clan_or_group = any(
+        tok in raw_tokens or any(k in tok for k in ('TR_JIAZU', 'TR_QUNXIANG', '家族', '宗族', '群像'))
+        for tok in raw_tokens
+    )
+    if bid == 'CAST_LONE_BREAKER' and is_clan_or_group:
+        base['name'] = '宗族破局与强敌环伺型'
+        base['tagline'] = '主角独立扛压且护住至亲根基，宗族内外与敌对势力以真实利益聚散绝不盲从'
     norm_knobs = normalize_spec_knobs(CAST_KNOBS, knobs, base['default_knobs'])
 
     dims = dict(base['dimensions'])

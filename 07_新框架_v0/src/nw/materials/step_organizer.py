@@ -35,17 +35,51 @@ DEFAULT_BLOCKED_PROFILES = frozenset({
     'material_selection', 'material_conversion', 'usage_process',
     'metadata', 'upgrade_review', 'legacy', 'example',
 })
+DEFAULT_WRITING_CONVERSION_ALLOWLIST = (
+    '127.8_', '127.9_', '127.10_', '127.11_',
+    '127.12_', '127.13_', '127.14_', '127.15_', '127.17_',
+)
+_WRITING_CONVERSION_FILE_ROUTING: dict[str, tuple[str, ...]] = {
+    '动作与肢体描写.jsonl': ('127.8_', '127.10_', '127.15_'),
+    '对白与潜台词.jsonl': ('127.9_',),
+    '感官与环境细节.jsonl': ('127.11_',),
+    '句式节奏与叙述距离.jsonl': ('127.12_', '127.13_', '127.14_', '127.15_', '127.17_'),
+}
 _STORY_CARDS_BLOCKED_KEYS = ('黄金三章', '123.4_', '终章', '112.5_', '112.7_', '112.8_', '112.9_', '112.10_')
 _CHAR_RELATION_HINTS = (
     '人物', '主角', '配角', '反派', '角色', '关系', '信任', '不对称', '权力',
     '势力', '阵营', '情感', '债务', '立场', '师徒', '亲情', '爱情', '友情',
     '宿敌', '背叛', '盟友', '对手', '家族', '人际', '社交',
 )
+_RELATION_FACTION_KEY_PREFIXES = (
+    '5.', '板块5 ', '22.', '板块22 ', '33.', '板块33 ', '86.', '板块86 ',
+    '121.11_', '147_', '板块147 ', '150_', '板块150 ', '153_', '板块153 ',
+)
+_RELATION_FACTION_PHRASE_HINTS = (
+    '非对称', '势力互动', '势力间张力', '权力结构', '阶层划分', '情感债务',
+    '对立关系', '人性博弈', '距离-亲密', '立场与关系', '社会关系', '亲缘关系',
+)
 _META_STRUCTURE_RELATION_EXCLUDES = (
     '完读率', '黄金三章', '收尾设计', '终章', '三幕结构', '开篇吸引力', '合上书体验', '闭环结构',
 )
-_CHAPTER_CHAR_DIST_HINTS = ('配角', '出场', '角色分布', '登场', '121.', '144')
+_CHAPTER_CHAR_DIST_KEYS = (
+    '121.4_配角的登场时机', '121.5_配角的退场方式', '121.10_配角支线与主线交汇',
+    '121.15_配角的工具化风险', '121.25_配角死亡', '144', '板块144',
+)
+_CHAPTER_CHAR_DIST_HINTS = ('出场时机', '退场方式', '角色分布', '登场时机')
 _STRUCTURE_TYPE_EXPR_PREFIXES = ('STRUCTURE_', 'NARRATIVE_STRUCTURE_')
+_DIALOGUE_CHAR_KEY_PREFIXES = ('2.2_', '7.2_', '121.8_配角对话', '121.12_配角与配角的对话', '121.23_', '146_', '板块146 ')
+_DIALOGUE_CHAR_EXCLUDES = ('1.4_', '121.11_', '121.8_配角对主角', '121.9_', '121.12_配角的情感', '121.25_')
+_DIALOGUE_CHAR_HINTS = ('对话', '对白', '嗓音', '说话', '口吻', '语气', '言语', '潜台词', '语言特征')
+_DIALOGUE_EXPR_KEY_PREFIXES = ('板块56', '板块57', '156.1_')
+_ACTION_CHAR_KEY_PREFIXES = ('2.3_', '7.4_', '121.23_', '板块83', '板块84', '板块85', '板块86', '146_', '板块146 ', '152_', '板块152 ')
+_ACTION_CHAR_HINTS = ('动作', '肢体', '身体反应', '行为特征', '手部', '姿态', '交互')
+_ACTION_EXCLUDED_KEYS = ('板块88 ', '115.', '119.7_', '板块54 ', '板块57 ', '板块150 ')
+_EMOTION_EXCLUDED_KEYS = ('121.', '110.', '5.3_', '5.5_', '5.8_', '156.3_', '板块56 ', '板块153 ')
+_PACING_EXPR_KEY_PREFIXES = ('板块49', '板块50', '板块51', '板块53', '板块54', '板块55', '板块100')
+_PACING_EXCLUDED_KEYS = ('114.', '124.', '板块57 ', '板块91 ', '板块95 ')
+_SENSORY_EXPR_KEY_PREFIXES = ('板块52', '板块60', '110.', '板块110', '115.', '板块115', '148_', '板块148', '156.4_')
+_SENSORY_EXCLUDED_KEYS = ('119.7_', '板块53 ', '板块59 ')
 
 
 def blocked_profiles_from_rules(rules: dict[str, Any]) -> frozenset[str]:
@@ -53,6 +87,27 @@ def blocked_profiles_from_rules(rules: dict[str, Any]) -> frozenset[str]:
     if isinstance(cfg, list) and cfg:
         return frozenset(str(p).strip() for p in cfg if str(p).strip())
     return DEFAULT_BLOCKED_PROFILES
+
+
+def writing_conversion_allowlist_from_rules(rules: dict[str, Any]) -> tuple[str, ...]:
+    cfg = (rules.get('legacy_process_profiles') or {}).get('writing_conversion_allowlist')
+    if isinstance(cfg, list) and cfg:
+        return tuple(str(p).strip() for p in cfg if str(p).strip())
+    return DEFAULT_WRITING_CONVERSION_ALLOWLIST
+
+
+def is_allowed_writing_conversion(
+    step_id: str,
+    profile: str,
+    key: str,
+    allowlist: tuple[str, ...] = DEFAULT_WRITING_CONVERSION_ALLOWLIST,
+) -> bool:
+    return (
+        step_id == 'draft_chapter'
+        and profile == 'material_conversion'
+        and bool(key)
+        and any(key.startswith(pfx) for pfx in allowlist)
+    )
 
 
 def load_rules(rules_path: Path | None = None) -> dict[str, Any]:
@@ -132,7 +187,12 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
         return [(str(pair[0]), str(pair[1]), 'manual_override') for pair in manual], 'assigned'
 
     blocked = blocked_profiles_from_rules(rules)
-    if profile in blocked:
+    conv_allow = writing_conversion_allowlist_from_rules(rules)
+    is_promoted_conv = (
+        profile == 'material_conversion'
+        and any(key.startswith(pfx) for pfx in conv_allow)
+    )
+    if profile in blocked and not is_promoted_conv:
         return [], 'general_pool'
 
     assignments: list[tuple[str, str, str]] = []
@@ -149,6 +209,15 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
             allowed_profiles = set(fspec.get('profiles') or ())
             if profile not in allowed_profiles:
                 continue
+            if profile in blocked:
+                if not is_allowed_writing_conversion(step_id, profile, key, conv_allow):
+                    continue
+                routed_prefixes = _WRITING_CONVERSION_FILE_ROUTING.get(fname, ())
+                if not routed_prefixes or not any(key.startswith(pfx) for pfx in routed_prefixes):
+                    continue
+                assignments.append((dir_name, fname, 'profile:material_conversion+writing_allowlist'))
+                seen_targets.add(target)
+                continue
             kw_hits = [kw for kw in (fspec.get('keywords') or ()) if kw.casefold() in searchable]
 
             # Scoped precision rules within allowed profiles:
@@ -161,25 +230,85 @@ def classify_item(row: dict[str, Any], rules: dict[str, Any]) -> tuple[list[tupl
                 and not any(key.startswith(pfx) for pfx in _STRUCTURE_TYPE_EXPR_PREFIXES)
             ):
                 continue
+            if step_id == 'story_cards' and fname == '人物非对称关系与势力.jsonl':
+                if profile == 'static_relation':
+                    if any(ex in key for ex in _META_STRUCTURE_RELATION_EXCLUDES):
+                        continue
+                    if not any(h in searchable for h in _CHAR_RELATION_HINTS):
+                        continue
+                elif profile in ('character', 'world'):
+                    if not (
+                        any(key.startswith(pfx) for pfx in _RELATION_FACTION_KEY_PREFIXES)
+                        or any(h in searchable for h in _RELATION_FACTION_PHRASE_HINTS)
+                    ):
+                        continue
             if (
-                step_id == 'story_cards'
-                and fname == '人物非对称关系与势力.jsonl'
-                and profile == 'static_relation'
+                step_id == 'chapter_card'
+                and fname == '伏笔埋设与回收.jsonl'
+                and key.startswith(('123.4_', '123.2_', '123.8_', '123.17_'))
             ):
-                if any(ex in key for ex in _META_STRUCTURE_RELATION_EXCLUDES):
-                    continue
-                if not any(h in searchable for h in _CHAR_RELATION_HINTS):
-                    continue
+                continue
             if (
                 step_id == 'chapter_card'
                 and fname == '章节推进与转折.jsonl'
                 and profile == 'character'
-                and not any(h in searchable for h in _CHAPTER_CHAR_DIST_HINTS)
+                and not (
+                    any(key.startswith(pfx) for pfx in _CHAPTER_CHAR_DIST_KEYS)
+                    or any(h in searchable for h in _CHAPTER_CHAR_DIST_HINTS)
+                )
             ):
                 continue
+            if step_id == 'draft_chapter':
+                if fname == '对白与潜台词.jsonl':
+                    if any(key.startswith(ex) for ex in _DIALOGUE_CHAR_EXCLUDES):
+                        continue
+                    if profile == 'character' and not (
+                        any(key.startswith(pfx) for pfx in _DIALOGUE_CHAR_KEY_PREFIXES)
+                        or any(h in searchable for h in _DIALOGUE_CHAR_HINTS)
+                    ):
+                        continue
+                    if profile == 'expression' and not (
+                        kw_hits or any(key.startswith(pfx) for pfx in _DIALOGUE_EXPR_KEY_PREFIXES)
+                    ):
+                        continue
+                elif fname == '动作与肢体描写.jsonl':
+                    if any(key.startswith(ex) for ex in _ACTION_EXCLUDED_KEYS):
+                        continue
+                    if profile == 'character' and not (
+                        any(key.startswith(pfx) for pfx in _ACTION_CHAR_KEY_PREFIXES)
+                        or any(h in searchable for h in _ACTION_CHAR_HINTS)
+                    ):
+                        continue
+                elif fname == '情绪与心理表现.jsonl':
+                    if any(key.startswith(ex) for ex in _EMOTION_EXCLUDED_KEYS):
+                        continue
+                    if profile == 'scene':
+                        if not key.startswith('119.5_'):
+                            continue
+                        kw_hits = kw_hits or ['共情']
+                elif fname == '句式节奏与叙述距离.jsonl':
+                    if any(key.startswith(ex) for ex in _PACING_EXCLUDED_KEYS):
+                        continue
+                    if profile == 'scene':
+                        if not key.startswith('119.7_'):
+                            continue
+                        kw_hits = kw_hits or ['叙述距离']
+                    if profile == 'expression' and any(key.startswith(pfx) for pfx in _PACING_EXPR_KEY_PREFIXES):
+                        kw_hits = kw_hits or ['句式节奏']
+                elif fname == '感官与环境细节.jsonl':
+                    if any(key.startswith(ex) for ex in _SENSORY_EXCLUDED_KEYS):
+                        continue
+                    if profile == 'expression' and any(key.startswith(pfx) for pfx in _SENSORY_EXPR_KEY_PREFIXES):
+                        kw_hits = kw_hits or ['感官镜头']
 
             # Strict whitelist match: profile MUST be declared for this functional file.
-            if kw_hits or len(allowed_profiles) <= 2 or (step_id == 'book_outline' and profile == 'type_expression'):
+            # Note: Step 5 dialogue/action/relation buckets already enforce scoped precision above.
+            scoped_exact = (
+                (step_id == 'story_cards' and fname == '人物非对称关系与势力.jsonl' and profile in ('character', 'world'))
+                or (step_id == 'draft_chapter' and fname == '对白与潜台词.jsonl')
+                or (step_id == 'draft_chapter' and fname == '动作与肢体描写.jsonl' and profile == 'character')
+            )
+            if kw_hits or scoped_exact or len(allowed_profiles) <= 2 or (step_id == 'book_outline' and profile == 'type_expression'):
                 basis = f'profile:{profile}' + (f'+kw:{",".join(kw_hits[:2])}' if kw_hits else '')
                 assignments.append((dir_name, fname, basis))
                 seen_targets.add(target)
@@ -382,6 +511,7 @@ def audit_step_materials(out_root: Path, rules: dict[str, Any] | None = None) ->
     """Verify every step file against its declared profile whitelist and phase boundaries."""
     cfg = rules or load_rules()
     blocked = blocked_profiles_from_rules(cfg)
+    conv_allow = writing_conversion_allowlist_from_rules(cfg)
     stray_profile_count = 0
     legacy_meta_leak_count = 0
     phase_leak_count = 0
@@ -402,7 +532,7 @@ def audit_step_materials(out_root: Path, rules: dict[str, Any] | None = None) ->
                 d = json.loads(line)
                 pr = str(d.get('profile') or '')
                 key = str(d.get('key') or '')
-                if pr in blocked:
+                if pr in blocked and not is_allowed_writing_conversion(sid, pr, key, conv_allow):
                     legacy_meta_leak_count += 1
                     if len(issues) < 10:
                         issues.append(f'legacy_meta_leak:{sid}/{fname}:{pr}:{key[:32]}')

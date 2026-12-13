@@ -69,35 +69,136 @@ def retrieve_writing_references(
         limit=limit,
         max_chars=max_chars,
         test_mode=test_mode,
-        purify=True,
+        purify=True, for_author=True,
         genre_ids=genre_ids,
         combo_profile=combo_profile,
     )
+
+
+def _infer_scene_rhythm_mode(scene_body: dict[str, Any]) -> str:
+    """Classify the current chapter/scene into `'high'` (重章/高张力爆发), `'low'` (轻/空章慢拍), or `'mid'`."""
+    rhythm = (
+        str(scene_body.get('chapter_rhythm_type') or '') + ' '
+        + str(scene_body.get('tension_level') or '') + ' '
+        + str(scene_body.get('beat_role') or '')
+    )
+    if any(tok in rhythm for tok in ('重章', '高潮', '极高', '高', '重拍', '爆发')):
+        return 'high'
+    if any(tok in rhythm for tok in ('轻章', '空章', '极慢', '低', '轻拍', '缓冲', '消化', '静默')):
+        return 'low'
+    blob = ' '.join(
+        str(scene_body.get(k) or '')
+        for k in ('title', 'conflict', 'emotional_arc', 'chapter_synopsis', 'goal', 'rhythm_gear_plan')
+    )
+    if any(tok in blob for tok in ('决战', '生死', '反杀', '爆发', '窒息', '倒计时', '反锁', '伏击', '摊牌', '破防', '危机', '追杀')):
+        return 'high'
+    if any(tok in blob for tok in ('余波', '消化', '日常', '重逢', '独处', '暖灯', '静默', '休整', '回忆')):
+        return 'low'
+    return 'mid'
 
 
 def pre_draft_reference_pack(
     workspace: Path,
     scene_body: dict[str, Any],
     *,
-    limit: int = 2,
+    limit: int = 5,
     test_mode: bool = False,
     genre_ids: list[str] | tuple[str, ...] | None = None,
     combo_profile: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
-    """Build a lean, purified universal craft reference pack from `资料库.txt`."""
+    """Build a DYNAMIC, scene-adaptive multi-dimension craft pack from `05_写正文/`.
+
+    Switches lenses, language cadence (`板块54 快/中/慢`), narrative distance (`板块53`),
+    atmosphere gradient (`110.3`/`110.5`), subtext clash (`板块57`), and protagonist weighing/arc
+    (`板块149`/`7.6`/`7.8`) dynamically based on the chapter's rhythm mode & dramatic conflict!
+    """
+    selected: list[dict[str, str]] = []
+    seen_keys: set[str] = set()
+    mode = _infer_scene_rhythm_mode(scene_body if isinstance(scene_body, dict) else {})
+
+    def _pick_one(
+        query_text: str,
+        *,
+        category: str = '',
+        prefer_non_127: bool = True,
+        want: int = 1,
+    ) -> None:
+        if len(selected) >= limit:
+            return
+        hits = retrieve_writing_references(
+            workspace,
+            query_text,
+            category=category,
+            limit=want + 5,
+            test_mode=test_mode,
+            genre_ids=genre_ids,
+            combo_profile=combo_profile,
+        )
+        ordered = (
+            [it for it in hits if not str(it.get('key') or '').startswith('127.')]
+            + [it for it in hits if str(it.get('key') or '').startswith('127.')]
+        ) if prefer_non_127 else hits
+        added = 0
+        for it in ordered:
+            k = str(it.get('key') or '').strip()
+            if not k or k in seen_keys:
+                continue
+            seen_keys.add(k)
+            selected.append(it)
+            added += 1
+            if added >= want or len(selected) >= limit:
+                break
+
+    # 1. Concise Scene Grounding & Crisp Transitions (avoid 115.1 heavy 3D room-coordinate bloat!)
+    if mode == 'high':
+        _pick_one('115.4 空间转换规则 156.2 描述审美 场景切换 氛围点染', category='description', want=1)
+    elif mode == 'low':
+        _pick_one('110.1 场景氛围元素 156.2 描述审美 115.4 空间转换规则', category='description', want=1)
+    else:
+        _pick_one('115.4 空间转换规则 110.1 场景氛围元素 156.2 描述审美', category='description', want=1)
+
+    # 2. Global vs Close Narrative Distance & Direct Action Causality (`119.7` 战斗拉远看全局 / `156.5` 动作审美 / `板块46`)
+    if mode == 'high':
+        _pick_one('119.7 读者与角色的距离控制 156.5 动作审美 板块46 场景内部因果链', category='pacing', want=1)
+    elif mode == 'low':
+        _pick_one('板块53 近距离叙述 板块54 慢节奏场景语言 119.7 读者与角色的距离控制', category='pacing', want=1)
+    else:
+        _pick_one('119.7 读者与角色的距离控制 板块54 中节奏场景语言 127.14 设计转化中的节奏控制', category='pacing', prefer_non_127=False, want=1)
+
+    # 3. Grounded Character Push-Pull Dialogue (`板块57` / `121.12`)
+    if mode == 'high':
+        _pick_one('板块57 潜台词设计 对话关系信息 121.12 配角与配角的对话功能 127.9 设计转化为对话', category='dialogue', want=1)
+    elif mode == 'low':
+        _pick_one('板块57 未说之言设计 对话停顿标记 非直接回答 对话关系信息', category='dialogue', want=1)
+    else:
+        _pick_one('121.12 配角与配角的对话功能 板块57 潜台词设计 对话关系信息', category='dialogue', want=1)
+
+    # 4. Dynamic Protagonist Weighing / Emotional Arc / Irreversible Release (板块149 / 7.6 / 7.8)
+    if mode == 'high':
+        _pick_one('7.6 情感释放 板块149 权衡 判断 立场 7.3 情感在冲突中的使用', category='emotion', want=1)
+    else:
+        _pick_one('板块149 权衡 判断 立场 7.8 情感弧光追踪 认知失调 角色情绪管控', category='emotion', want=1)
+
+    # 5. Scene-matched craft item from actual chapter beats/conflict/arc_beat, with action/emotion craft fallback
+    beats_txt = (
+        ' '.join(str(b).strip()[:80] for b in (scene_body.get('plot_beats') or ()) if str(b).strip())
+        if isinstance(scene_body.get('plot_beats'), list) else ''
+    )
     terms = ' '.join(
-        str(scene_body.get(k) or '').strip()
-        for k in ('title', 'goal', 'conflict', 'choice', 'core_event')
+        str(scene_body.get(k) or '').strip()[:140]
+        for k in ('title', 'chapter_synopsis', 'goal', 'conflict', 'choice', 'core_event', 'emotional_arc', 'protagonist_arc_shift', 'arc_beat')
         if scene_body.get(k)
     )
-    return retrieve_writing_references(
-        workspace,
-        terms,
-        limit=limit,
-        test_mode=test_mode,
-        genre_ids=genre_ids,
-        combo_profile=combo_profile,
-    )
+    if beats_txt:
+        terms = f'{terms} {beats_txt}'.strip()
+    if terms and len(selected) < limit:
+        _pick_one(terms, category='', want=limit - len(selected))
+    if len(selected) < limit:
+        _pick_one(f'{terms} 动作 反应 肢体 冲突 压迫'.strip(), category='action', want=limit - len(selected))
+    if len(selected) < limit:
+        _pick_one(f'{terms} 情绪 心理 反应 压抑 爆发'.strip(), category='emotion', want=limit - len(selected))
+
+    return selected[:limit]
 
 
 def parse_kb_query(model_text: str) -> dict[str, str] | None:

@@ -62,7 +62,11 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
     if wizard.get('combo_id'):
         card['combo_id'] = str(wizard['combo_id']).strip()
     if isinstance(wizard.get('combo_profile'), dict) and wizard['combo_profile']:
-        card['combo_profile'] = wizard['combo_profile']
+        # Strip heavy UI asset listings (`assets` can exceed 15KB+) so downstream Steps 1-5 never
+        # starve `attitude_matrix`, `expression_craft`, `voice_spec`, or `verified_excerpts`.
+        compact_cp = {k: v for k, v in wizard['combo_profile'].items() if k != 'assets'}
+        if compact_cp:
+            card['combo_profile'] = compact_cp
     if isinstance(wizard.get('combo_playbook'), dict) and wizard['combo_playbook']:
         card['combo_playbook'] = wizard['combo_playbook']
     path = project_card_path(store)
