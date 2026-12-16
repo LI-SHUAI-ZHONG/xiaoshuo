@@ -1,0 +1,14 @@
+{
+  "skill_id": "high_stakes_confrontation",
+  "step": "addon",
+  "name": "专项技能包·高压交锋与干脆落定（按需挂载）",
+  "version": "2.0.0",
+  "kind": "addon",
+  "required": false,
+  "mount_condition": "仅当本章核心是强对峙、谈判博弈、考核试炼、正面斗法或亮底牌翻桌大戏时加载。",
+  "bound_materials": [
+    "05_写正文/对白与潜台词.jsonl",
+    "05_写正文/动作与肢体描写.jsonl"
+  ],
+  "output_contract": "连贯直给交锋、干脆落硬结果与现场真实反应，不强塞拖节奏的独处抒情"
+}

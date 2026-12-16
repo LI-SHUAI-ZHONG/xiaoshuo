@@ -625,6 +625,24 @@ def apply_spot_fix_edits(
     }
 
 
+def _diff_snippet_pair(old_text: str, new_text: str, *, width: int = 64) -> tuple[str, str]:
+    """Center diff excerpts around the first actual difference so edits past char 64 stay visible."""
+    a = str(old_text or '')
+    b = str(new_text or '')
+    if not a or not b or (len(a) <= width and len(b) <= width):
+        return a[:width], b[:width]
+    limit = min(len(a), len(b))
+    first_diff = 0
+    while first_diff < limit and a[first_diff] == b[first_diff]:
+        first_diff += 1
+    if first_diff < max(16, width - 20):
+        return a[:width], b[:width]
+    start = max(0, first_diff - 16)
+    a_win = ('…' if start > 0 else '') + a[start:start + width]
+    b_win = ('…' if start > 0 else '') + b[start:start + width]
+    return a_win, b_win
+
+
 def compute_revision_diff(
     baseline_text: str,
     current_text: str,
@@ -651,9 +669,12 @@ def compute_revision_diff(
             b = old[i] if i < right else None
             c = new[j] if j < end else None
             anchor = i if b is not None else right
+            before_snip, after_snip = _diff_snippet_pair(b or '', c or '', width=140)
             changed.append({
                 'paragraph': anchor, 'kind': 'added' if b is None else ('removed' if c is None else 'modified'),
-                'before': (b or '')[:140], 'after': (c or '')[:140],
+                'before': before_snip, 'after': after_snip,
+                'summary_before': _diff_snippet_pair(b or '', c or '', width=64)[0],
+                'summary_after': _diff_snippet_pair(b or '', c or '', width=64)[1],
             })
             if auth_set is not None and anchor not in auth_set and not (b is None and anchor - 1 in auth_set):
                 scope_drift.append(anchor)
@@ -673,8 +694,10 @@ def compute_revision_diff(
         )
     max_show = 12
     for item in changed[:max_show]:
+        sb = item.get('summary_before', item['before'][:64])
+        sa = item.get('summary_after', item['after'][:64])
         lines.append(
-            f'- P{item["paragraph"]}（{item["kind"]}）：原「{item["before"][:64]}」→ 现「{item["after"][:64]}」'
+            f'- P{item["paragraph"]}（{item["kind"]}）：原「{sb}」→ 现「{sa}」'
         )
     if len(changed) > max_show:
         lines.append(f'（另有 {len(changed) - max_show} 个位置未在摘要展示，请以本轮完整正文核验。）')

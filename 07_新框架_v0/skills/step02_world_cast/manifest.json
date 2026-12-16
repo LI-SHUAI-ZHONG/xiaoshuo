@@ -1,0 +1,15 @@
+{
+  "skill_id": "step02_world_cast",
+  "step": "step2",
+  "name": "第2步参考技能包·建世界卡与人物卡（星月式自选）",
+  "version": "3.0.0",
+  "kind": "core_step",
+  "genre_agnostic": true,
+  "required": true,
+  "bound_materials": [
+    "02_建世界卡和人物卡/世界规则与资源权限.jsonl",
+    "02_建世界卡和人物卡/人物动机能力与习惯.jsonl",
+    "02_建世界卡和人物卡/人物非对称关系与势力.jsonl"
+  ],
+  "output_contract": "行动导向世界规则卡 + 精炼活人档案（诉求/底牌/旧经验边界/弧光阶段）+ 真实非对称关系网"
+}

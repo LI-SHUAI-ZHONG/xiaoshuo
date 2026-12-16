@@ -1,0 +1,14 @@
+{
+  "skill_id": "solo_mind_and_aftermath",
+  "step": "addon",
+  "name": "专项技能包·主角独处心流与情绪余波（按需挂载）",
+  "version": "2.0.0",
+  "kind": "addon",
+  "required": false,
+  "mount_condition": "仅当本章包含离别、独处、夜宿、风波散场、受挫反刍或关键抉择前沉淀时加载；高压快节奏对打/谈判章不强挂。",
+  "bound_materials": [
+    "05_写正文/情绪与心理表现.jsonl",
+    "04_写章节卡/伏笔埋设与回收.jsonl"
+  ],
+  "output_contract": "人散后沉淀主角真实心潮、私心权衡与暗自打算，托住人物弧光与后文伏笔"
+}

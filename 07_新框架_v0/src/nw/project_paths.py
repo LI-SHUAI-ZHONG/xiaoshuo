@@ -36,3 +36,21 @@ def project_directory(root: Path, name: str) -> Path:
     if directory.parent != root or directory.name.casefold() != name.casefold():
         raise ValueError('Project directory must stay inside workspace')
     return directory
+
+
+def resolve_library_db_path(store_or_dir: object) -> Path | None:
+    """Locate library/library.db for a Store or project directory, handling separated books roots."""
+    if hasattr(store_or_dir, 'directory'):
+        base_dir = Path(getattr(store_or_dir, 'directory'))
+        is_test = bool(getattr(store_or_dir, 'test_mode', False))
+    else:
+        base_dir = Path(str(store_or_dir))
+        is_test = False
+    cand = base_dir.parent / 'library' / 'library.db'
+    if cand.is_file():
+        return cand
+    if not is_test:
+        formal = FORMAL_WORKSPACE / 'library' / 'library.db'
+        if formal.is_file():
+            return formal
+    return None

@@ -246,6 +246,20 @@ TROPES: tuple[dict[str, Any], ...] = (
     },
     # --- 2. 机制与玩法流派 ---
     {
+        'id': 'TR_TIANFU', 'name': '天赋觉醒', 'group': '机制与玩法',
+        'desc': '主角觉醒稀有/隐藏/异变级天赋、异能或职业词条，借天赋开发与多阶蜕变破局升级',
+        'channels': ('male', 'female'), 'eras': ('fantasy', 'scifi', 'modern'),
+        'exclude_types': ('AT_NIANDAI', 'AT_XIAOYUAN', 'AT_ZHICHANG', 'AT_LISHI', 'AT_GUDAI', 'AT_JIAKONG', 'AT_GONGTING', 'AT_TIYU'),
+        'cues': ('天赋觉醒', '觉醒', 'S级天赋', 'SSS级', '异能觉醒', '词条', '隐藏职业', '第二天赋', '基因觉醒'),
+    },
+    {
+        'id': 'TR_XUEMAI', 'name': '血脉流', 'group': '机制与玩法',
+        'desc': '主角体内潜藏太古/神兽/皇族或变异血脉，随返祖提纯与机缘解锁阶段性血脉神通与身世秘密',
+        'channels': ('male', 'female'),
+        'require_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_YISHI', 'AT_DONGFANG_XH', 'AT_GAOWU', 'AT_KEHUAN', 'AT_XINGJI'),
+        'cues': ('血脉', '血脉觉醒', '返祖', '神兽血脉', '皇族血脉', '血脉压制', '提纯血脉', '祖血'),
+    },
+    {
         'id': 'TR_XITONG', 'name': '系统流', 'group': '机制与玩法',
         'desc': '主角绑定数据化任务/属性面板系统，完成任务获得奖励直接变强',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'modern', 'ancient', 'scifi'),
@@ -489,6 +503,8 @@ CURATED_TROPE_COMBOS: tuple[dict[str, Any], ...] = (
     {'id': 'P_M_XH_06', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI'), 'tropes': ('TR_YUSHOU', 'TR_SHENGJI'), 'desc': '契约培育战宠进化树，与主人协同升级'},
     {'id': 'P_M_XH_07', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU'), 'tropes': ('TR_XUEYUAN', 'TR_NIXI'), 'desc': '学院考核、排位大比与派系竞争中强势逆袭'},
     {'id': 'P_M_XH_08', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI'), 'tropes': ('TR_MONI', 'TR_SHENGJI'), 'desc': '借助人生模拟器反复推演避坑，稳健突破升级'},
+    {'id': 'P_M_XH_09', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU', 'AT_MOSHI', 'AT_YOUXI'), 'tropes': ('TR_SHENGJI', 'TR_TIANFU'), 'desc': '觉醒独特/隐藏天赋词条，围绕天赋花式开发与境界升级双线暴涨'},
+    {'id': 'P_M_XH_10', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_YISHI', 'AT_DONGFANG_XH'), 'tropes': ('TR_XUEMAI', 'TR_NIXI'), 'desc': '微末出身激活潜藏血脉返祖蜕变，凭血脉神通与身世暗线一路逆袭'},
     # --- 男频 · 仙侠 ---
     {'id': 'P_M_XX_01', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_FANREN', 'TR_NIXI', 'TR_SHENGJI'), 'desc': '伪灵根微末出身，步步为营智斗求存、逆袭破境飞升'},
     {'id': 'P_M_XX_02', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_FANREN', 'TR_GOUDAO'), 'desc': '底牌深藏、稳健苟道长生、绝不轻易涉险'},
@@ -680,7 +696,12 @@ def filter_tropes_and_combos(
     }
 
 
-def combo_to_legacy_type_ids(main_type: str, sub_types: list[str] | tuple[str, ...] = ()) -> list[str]:
+def combo_to_legacy_type_ids(
+    main_type: str,
+    sub_types: list[str] | tuple[str, ...] = (),
+    *,
+    channel: str = 'male',
+) -> list[str]:
     """Map atomic types to closest legacy `GENRE_*` IDs purely for legacy structural/voice validators (NEVER material borrowing)."""
     out: list[str] = []
     for tid in [main_type, *sub_types]:
@@ -689,7 +710,7 @@ def combo_to_legacy_type_ids(main_type: str, sub_types: list[str] | tuple[str, .
         if leg and leg not in out:
             out.append(leg)
     if not out:
-        out.append('GENRE_XUANHUAN')
+        out.append('GENRE_YANQING' if str(channel or '').strip().lower() == 'female' else 'GENRE_XUANHUAN')
     return out[:4]
 
 
@@ -764,7 +785,7 @@ def normalize_combo_spec(spec: dict[str, Any]) -> dict[str, Any]:
         'tropes': canon_tropes,
         'trope_names': [TROPE_MAP[t]['name'] for t in canon_tropes],
         'label': label,
-        'legacy_type_ids': combo_to_legacy_type_ids(main_type, canon_subs),
+        'legacy_type_ids': combo_to_legacy_type_ids(main_type, canon_subs, channel=channel),
     }
 
 

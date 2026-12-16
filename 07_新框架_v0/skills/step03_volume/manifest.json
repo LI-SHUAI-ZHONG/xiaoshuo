@@ -1,0 +1,13 @@
+{
+  "skill_id": "step03_volume",
+  "step": "step3",
+  "name": "第3步参考技能包·写卷纲（星月式自选）",
+  "version": "3.0.0",
+  "kind": "core_step",
+  "genre_agnostic": true,
+  "required": true,
+  "bound_materials": [
+    "03_写卷纲/分卷推进与节奏规划.jsonl"
+  ],
+  "output_contract": "本卷阶段因果详纲（开篇亮卖点/金手指 + 胜出带出更大危机 + 主角弧光实变）"
+}

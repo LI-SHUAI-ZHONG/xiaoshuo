@@ -32,12 +32,12 @@ from nw.studio.catalog import canonical_types
 from nw.studio.library_util import encode, timestamp
 
 ROLE_FUNCTIONS: tuple[dict[str, str], ...] = (
-    {'id': 'protagonist', 'name': '主角核心位', 'description': '读者代入锚点：对上守礼藏锋、对平重诺算账、对下护短不欺，凭眼界与代价步步破局。'},
-    {'id': 'low_tier_antagonist', 'name': '低阶反派/前期阻力', 'description': '欺下媚上、借靠山踩人立威（如势利外门女弟子/刁难小管事），前期冲突与爽点兑现口。'},
-    {'id': 'core_antagonist', 'name': '核心宿敌/高阶反派', 'description': '理性掌局、尊重对手手腕但不手软，靠筹码与规则碾压而非降智羞辱。'},
-    {'id': 'key_ally', 'name': '核心盟友/可转化对手', 'description': '自带独立底线，初期警惕或敌视，被主角真本事折服后以具体动作外化态度转变。'},
-    {'id': 'power_broker', 'name': '利益中间人/情报枢纽', 'description': '对上中下皆客气留三分、背地按筹码定价，天然驱动信息传递与多方博弈。'},
-    {'id': 'authority_figure', 'name': '高位掌权者/规则裁判', 'description': '惜字如金、不讲道理只定条件与期限，充当阶层压迫源与主角跃迁标尺。'},
+    {'id': 'protagonist', 'name': '主角核心位', 'description': '读者代入与故事感受中心：带着自己的处境、眼界与执念面对世事，在一次次真实取舍中成长破局。'},
+    {'id': 'low_tier_antagonist', 'name': '前期阻力/对照角色', 'description': '贴合本书题材生态的现实障碍或观念对立面，推动主角迈出第一步而非千篇一律的脸谱刁难。'},
+    {'id': 'core_antagonist', 'name': '核心宿敌/高阶对手', 'description': '立场坚定、手腕在线、有自身合理目标与底气，与主角形成理念、资源或命运级的正面碰撞。'},
+    {'id': 'key_ally', 'name': '核心盟友/可转化对手', 'description': '自带独立生活与底线，随共同经历或见识主角真本事后自然转变态度，绝非随叫随到的工具人。'},
+    {'id': 'power_broker', 'name': '关键中间人/局势枢纽', 'description': '身处多方交汇处、各有分寸与考量，因自身立场或旧交情自然串联消息与局势变化。'},
+    {'id': 'authority_figure', 'name': '高位掌权者/规则标尺', 'description': '惜字如金、按自身格局定规则与界限，充当现实压迫源或主角长远跃迁的参照标尺。'},
 )
 ROLE_FUNCTION_MAP: dict[str, dict[str, str]] = {r['id']: r for r in ROLE_FUNCTIONS}
 
@@ -225,19 +225,19 @@ BUILTIN_ATTITUDE_CARDS: tuple[dict[str, Any], ...] = (
         'perceived_tier_scope': '下位承压蓄势（主角前期高频）',
         'keywords': ['隐忍', '憋屈', '克制', '强压怒火', '忍耐', '低头', '咬牙'],
         'dialogue_channel': '声音压得平且短，只答应底线内不得不应的事，绝不卑微讨饶。',
-        'action_channel': '垂眼藏住锋芒，袖中指节攥得发白或牙关微紧，停顿半拍才吐出平稳答复。',
-        'behavior_channel': '顺势接下眼前的亏，暗地却盯紧对方的破绽、人证或账目留作反杀凭证。',
-        'inner_channel': '把今日的耻辱和账目一笔笔刻进心里，冷静计算还需要几天或哪块筹码才能掀桌。',
+        'action_channel': '神色平静、不争一时口舌，停顿半拍便给出克制而稳当的答复。',
+        'behavior_channel': '顺势扛下眼前的亏，暗地记清关键人和事的变化，稳步攒自己的底气与后手。',
+        'inner_channel': '把今日受的压迫和看清的现实记在心里，冷静盘算接下来该怎么走出死局。',
     },
     {
         'id': 'att-guilt-evasion', 'lineage': 'deference_pressure', 'attitude_key': 'guilt_evasion', 'name': '心虚与推责闪躲',
-        'trigger_cognition': '自己手里有见不得光的旧账或破绽，察觉对方可能正在逼近真相',
-        'perceived_tier_scope': '被戳中软肋的掌事者/暗鬼',
+        'trigger_cognition': '自己手里有见不得光的旧事或破绽，察觉对方可能正在逼近真相',
+        'perceived_tier_scope': '被戳中软肋的当事人/隐瞒者',
         'keywords': ['心虚', '闪躲', '推责', '敷衍', '搪塞', '掩饰', '理亏'],
-        'dialogue_channel': '答非所问、拿“旧规矩/上头定下的”当挡箭牌，急着把话题往别处引或提早送客。',
-        'action_channel': '借端茶、掸袖、翻无关账页避开眼神直视，动作比平时略快半拍显出不自然。',
-        'behavior_channel': '口头承诺“改日核查”拖延时间，暗地急着派人灭口或补窟窿。',
-        'inner_channel': '拼命猜测对方究竟掌握了几分实证，是在诈自己还是真握着死穴。',
+        'dialogue_channel': '答非所问、拿“旧规矩/旁人交代的”当挡箭牌，急着把话题往别处引或提早结束交谈。',
+        'action_channel': '刻意避开正面回应，语速或动作比平时急了半拍，显出不自然的防备。',
+        'behavior_channel': '口头敷衍拖延时间，暗地急着补漏洞或通知背后的人。',
+        'inner_channel': '暗自猜测对方究竟知道了多少真相，是在试探自己还是已经摸到了要害。',
     },
     # 4. Affinity & Tension Lineage (6)
     {

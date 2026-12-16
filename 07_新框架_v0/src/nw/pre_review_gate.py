@@ -151,7 +151,7 @@ _NON_REALM_JING_WORDS = frozenset({
     '绝境', '死境', '险境', '困境', '秘境', '梦境', '意境', '心境', '处境', '环境',
     '边境', '国境', '境内', '境外', '北境', '南境', '东境', '西境', '关境', '塞境',
     '州境', '郡境', '县境', '府境', '省境', '城境', '镇境', '乡境', '山境', '海境',
-    '幻境', '佳境', '胜境', '仙境', '化境', '极境', '老境', '晚境', '家境', '尘境',
+    '幻境', '佳境', '胜境', '仙境', '圣境', '化境', '极境', '老境', '晚境', '家境', '尘境',
     '逆境', '顺境', '人境', '凡境', '奇境', '窘境', '止境', '无境', '实境', '旧境',
     '新境', '此境', '同境', '高境', '低境', '本境', '外境', '内境', '异境', '灵境',
     '古境', '荒境', '暗境', '幽境', '冥境', '凶境', '生境', '魔境', '鬼境', '佛境',
@@ -440,8 +440,12 @@ def _snippet(text: str, start: int, end: int, pad: int = 22) -> str:
 
 
 def _paragraph_index_at(text: str, pos: int) -> str:
-    idx = text[:max(0, pos)].count('\n') + 1
-    return f'第{idx}段'
+    prefix = text[:max(0, pos)]
+    if not prefix.strip():
+        return '第1段'
+    lines = prefix.split('\n')
+    non_empty_before = sum(1 for ln in lines[:-1] if ln.strip())
+    return f'第{non_empty_before + 1}段'
 
 
 def _extract_cjk_terms(val: Any) -> set[str]:
@@ -515,20 +519,45 @@ def _derive_pov_secret_terms(
         visible_terms.update(_extract_cjk_terms(fact.value))
 
     secret_terms: set[str] = set()
+    # Collect any explicitly authorized secondary POV character IDs (ONLY allowed under non-first-person POV!)
+    authorized_pov_ids: set[str] = {pov}
+    if isinstance(scene_card_body, dict) and str(scene_card_body.get('narrative_person') or '').strip().lower() != 'first':
+        for beat in (scene_card_body.get('secondary_pov_beats') or ()):
+            if isinstance(beat, dict):
+                spov = str(beat.get('pov') or beat.get('pov_id') or '').strip()
+                if spov:
+                    authorized_pov_ids.add(spov)
+            elif isinstance(beat, str) and beat.strip():
+                authorized_pov_ids.add(beat.strip())
+        for sc_row in (scene_card_body.get('chapter_script') or ()):
+            if isinstance(sc_row, dict) and str(sc_row.get('scene_pov_mode') or '').strip().lower() == 'secondary_pov_cut':
+                spov = str(sc_row.get('scene_pov') or '').strip()
+                if spov:
+                    authorized_pov_ids.add(spov)
     for ref in snapshot.get('settings', ()):
         cid = ref['card_id']
-        if cid in visible_card_ids:
-            continue
         try:
-            hidden = read_card(store, CardRef(cid, ref['version']))
+            card_obj = read_card(store, CardRef(cid, ref['version']))
         except Exception:
             continue
-        body = hidden.get('body') or {}
-        if hidden.get('kind') == 'character':
+        body = card_obj.get('body') or {}
+        card_name = str(body.get('name') or '').strip()
+        is_authorized_pov = (cid in authorized_pov_ids) or bool(card_name and card_name in authorized_pov_ids)
+        if cid in visible_card_ids:
+            # Even on public non-POV character cards, explicit secret-identity fields remain hidden from POV.
+            if card_obj.get('kind') == 'character' and not is_authorized_pov:
+                casting = body.get('casting') if isinstance(body.get('casting'), dict) else {}
+                for sk in ('secret_identity', 'hidden_identity', 'true_identity'):
+                    secret_terms.update(_extract_cjk_terms(body.get(sk)))
+                    secret_terms.update(_extract_cjk_terms(casting.get(sk)))
+            continue
+        if card_obj.get('kind') == 'character' and not is_authorized_pov:
             secret_terms.update(_extract_cjk_terms(body.get('name')))
             secret_terms.update(_extract_cjk_terms(body.get('aliases')))
             casting = body.get('casting') if isinstance(body.get('casting'), dict) else {}
             secret_terms.update(_extract_cjk_terms(casting.get('secret_identity')))
+            for sk in ('secret_identity', 'hidden_identity', 'true_identity'):
+                secret_terms.update(_extract_cjk_terms(body.get(sk)))
     pov_fact_sigs = {(f.entity_id, f.predicate, json.dumps(f.value, ensure_ascii=False, sort_keys=True))
                      for f in pov_view.facts}
     for fact in author_view.facts:
@@ -750,6 +779,7 @@ def _scan_empirical_ai_patterns(
     voice_spec: dict[str, Any] | None = None,
     genre_ids: list[str] | tuple[str, ...] | None = None,
     is_opening_chapter: bool = False,
+    canonical_names: set[str] | list[str] | tuple[str, ...] | None = None,
 ) -> None:
     """150k-chapter empirically calibrated AI-rhetoric and micro-action checks (Fusion I)."""
     if not raw_text:
@@ -1175,7 +1205,12 @@ def _scan_empirical_ai_patterns(
         # Detect single-spot prolonged trivial counter-procedure stall (higher quote threshold so dramatic confrontation scenes aren't falsely flagged)
         all_quotes = _DIALOGUE_QUOTE_RE.findall(raw_text)
         if stats['chars'] >= 1500 and scene_breaks == 0 and len(all_quotes) >= 26:
-            _shift_re = re.compile(r'(?:入夜|天擦黑|夜深|次日|天亮|天明|半个时辰后|一炷香后|走出.{0,8}(?:后|不久)|离开.{0,8}(?:后|不久)|回到.{1,8}|转进.{1,8}|来到.{1,8}(?:外|前|口|里))')
+            _shift_re = re.compile(
+                r'(?:入夜|天擦黑|夜深|傍晚|暮色|日头西斜|次日|天亮|天明|半个时辰后|一炷香后|'
+                r'走出.{0,8}(?:后|不久)|离开.{0,8}(?:后|不久)|回到.{1,8}|折返.{1,8}|折回.{1,8}|'
+                r'赶去.{1,8}|转进.{1,8}|转往.{1,8}|拐进.{1,8}|路过.{1,8}|行至.{1,8}|'
+                r'径直朝.{1,8}|快步往.{1,8}|来到.{1,8}(?:外|前|口|里))'
+            )
             mid_paras = paras[max(2, len(paras) // 5): max(3, len(paras) * 4 // 5)]
             has_mid_shift = any(_shift_re.search(p[:42]) for p in mid_paras)
             if not has_mid_shift:
@@ -1299,13 +1334,49 @@ def _scan_empirical_ai_patterns(
                             max_run = cur_run
                     else:
                         cur_run = 0
-                if (top_cnt >= 10 and top_ratio >= 0.25) or max_run >= 4:
+                fired_name_rep = False
+                # 1. Combined multi-character paragraph-leading name repetition guard (checked FIRST):
+                # catches alternating `林砚… / 周长顺… / 林老栓…` paragraphs that bypass single-name counts!
+                if len(narr_paras) >= 12:
+                    _known_names = {
+                        str(nm).strip()
+                        for nm in (canonical_names or ())
+                        if isinstance(nm, str) and 2 <= len(str(nm).strip()) <= 4 and re.fullmatch(r'[\u4e00-\u9fff]{2,4}', str(nm).strip())
+                    }
+                    if _known_names:
+                        _matched_by_name: dict[str, int] = {}
+                        _any_name_paras = 0
+                        _any_max_run = 0
+                        _any_cur_run = 0
+                        for np_p in narr_paras:
+                            _hit_nm = next((nm for nm in sorted(_known_names, key=len, reverse=True) if np_p.startswith(nm)), None)
+                            if _hit_nm:
+                                _any_name_paras += 1
+                                _matched_by_name[_hit_nm] = _matched_by_name.get(_hit_nm, 0) + 1
+                                _any_cur_run += 1
+                                if _any_cur_run > _any_max_run:
+                                    _any_max_run = _any_cur_run
+                            else:
+                                _any_cur_run = 0
+                        _any_ratio = _any_name_paras / max(1, len(narr_paras))
+                        if (_any_name_paras >= 8 and _any_ratio >= 0.50) or _any_max_run >= 4:
+                            fired_name_rep = True
+                            _breakdown = '、'.join(f'{k}({v})' for k, v in sorted(_matched_by_name.items(), key=lambda kv: -kv[1])[:4])
+                            issues.append(_issue(
+                                'PRE_PROTAGONIST_NAME_REPETITION', 'voice_balance', 'review_required',
+                                f'叙述段落高频机械以角色名字开头（全员合计 {_any_name_paras}/{len(narr_paras)} 段，占 {_any_ratio*100:.1f}%，最长连续 {_any_max_run} 段：{_breakdown}），读感偏流水账报幕。',
+                                fix_hint='换人焦点或主角出手时大方用人名起段，只需把连续多段机械报幕揉顺（交替用代词、对话或实景/结果起段），切忌为了躲人名改出“步子迈过去/声音凉下来”式无主语断头怪句。',
+                                overridable=True,
+                                tier='review_required',
+                            ))
+                # 2. Fallback single-name subject repetition guard (works even when canonical_names is omitted)
+                if not fired_name_rep and ((top_cnt >= 10 and top_ratio >= 0.25) or max_run >= 4):
                     issues.append(_issue(
-                        'PRE_PROTAGONIST_NAME_REPETITION', 'voice_balance', 'warning',
+                        'PRE_PROTAGONIST_NAME_REPETITION', 'voice_balance', 'review_required',
                         f'非对话叙述中「{top_tok}…」作句首主语高频复读（共 {top_cnt}/{len(narr_sents)} 句，占 {top_ratio*100:.1f}%，最长连续 {max_run} 段以此开头），读感偏机械记录。',
                         fix_hint='单视角连续叙事里主语已清晰时，自然交替使用“他/她”、承前省主语、或以环境动静/物品变化/对手反应起句，让句子有活人的呼吸和流畅节奏。',
                         overridable=True,
-                        tier='advisory',
+                        tier='review_required',
                     ))
 
 
@@ -1536,6 +1607,7 @@ def run_pre_review_gate(
         _scan_empirical_ai_patterns(
             stripped, scan_text, narration_text, stats, issues,
             voice_spec=voice_spec, genre_ids=genre_ids, is_opening_chapter=_is_open_ch,
+            canonical_names=canonical_names,
         )
 
         if 'no_modern_slang' in active_bans:
@@ -1673,6 +1745,13 @@ def run_pre_review_gate(
     _br_pov_name = ''
     if store is not None:
         try:
+            if scene_card_body is None and scene_id:
+                _raw_sc_row = store.get('scene', scene_id)
+                _raw_sc_obj = json.loads(_raw_sc_row.card_json) if _raw_sc_row and _raw_sc_row.card_json else None
+                if isinstance(_raw_sc_obj, dict) and (_raw_sc_obj.get('pov') or _raw_sc_obj.get('narrative_person') or _raw_sc_obj.get('chapter_script')):
+                    scene_card_body = _raw_sc_obj
+                    if not pov_id and _raw_sc_obj.get('pov'):
+                        pov_id = str(_raw_sc_obj['pov']).strip()
             if not _br_genres:
                 from nw.project_card import project_card_reference, reference_genre_ids
                 _pref = project_card_reference(store)
@@ -1689,8 +1768,19 @@ def run_pre_review_gate(
             pass
     try:
         from nw.blind_reader_critic import run_blind_reader_regression_checks
+        _br_np = str(scene_card_body.get('narrative_person') or '').strip().lower() if isinstance(scene_card_body, dict) else ''
+        _br_scene_modes = tuple(
+            str(r.get('scene_pov_mode') or '').strip().lower()
+            for r in ((scene_card_body.get('chapter_script') or ()) if isinstance(scene_card_body, dict) else ())
+            if isinstance(r, dict) and r.get('scene_pov_mode')
+        )
         blind_reader_report = run_blind_reader_regression_checks(
-            stripped, genre_ids=_br_genres or None, pov_name=_br_pov_name, source_names=tuple(canonical_names),
+            stripped,
+            genre_ids=_br_genres or None,
+            pov_name=_br_pov_name,
+            source_names=tuple(canonical_names),
+            narrative_person=_br_np,
+            scene_pov_modes=_br_scene_modes,
         )
     except Exception:
         pass
@@ -1772,7 +1862,8 @@ def run_pre_review_gate(
         'review_required_items': review_required_items,
         'blind_reader_regressions': blind_reader_report,
         'pov_id': pov_id,
-        'pov_secret_terms_checked': len(secret_terms),
+        'pov_secret_terms_checked': len(secret_terms | set(locked_spoiler_terms)),
+        'locked_spoiler_terms_checked': len(locked_spoiler_terms),
         'canonical_names_checked': len(canonical_names),
         'style_whitelist_applied': len(eff_whitelist),
         'outline_copy': outline_copy_report,
@@ -1844,6 +1935,59 @@ _INTRA_SENT_IGNORE_PHRASES = frozenset({
 })
 
 
+_REALM_NON_PREFIX_CHARS = frozenset(
+    '入出于在到进破跌跨踏临离处落陷置身全之的此这那为成有无已方才仍尚'
+    '现显见铸练修打达至越高低上下大小前后内外新旧一二三四五六七八九十百千万半每各众诸'
+)
+_REALM_TIER_LIST_RE = re.compile(
+    r'(?:境界|修炼|修为|武道|实力|阶位|等级|品阶)[^。！？\n"”]{0,18}'
+    r'(?:分(?:为|作)?|依次为|共分|包括|有|：|:)\s*([^。！？\n"”]{4,140})'
+)
+_REALM_TIER_CHAIN_RE = re.compile(
+    r'([\u4e00-\u9fff]{2}(?:（[^）]{1,10}）|\([^)]{1,10}\))?'
+    r'(?:[、→\-－>到至][\u4e00-\u9fff]{2}(?:（[^）]{1,10}）|\([^)]{1,10}\))?){2,})'
+    r'(?:[一二三四五六七八九十\d]?大?境|阶|重|层|体系)?'
+)
+_REALM_TIER_STOPWORDS = frozenset({
+    '境界', '修为', '修炼', '实力', '等级', '阶位', '品阶', '大境', '小境', '六大', '七大', '八大', '九大',
+    '五大', '四大', '三大', '初期', '中期', '后期', '巅峰', '圆满', '以上', '以下', '体系', '层次',
+})
+
+
+def _extract_declared_realms(blob: str) -> set[str]:
+    """Extract declared realm tier names from world/outline cards (both bare lists and `*境` forms)."""
+    out: set[str] = set()
+    if not blob:
+        return out
+    # 1. Explicit enumerated tier chains (e.g. '修炼分凝气（九层）、开脉（九重）、筑基、金丹、元婴、化神六大境')
+    list_segments: list[str] = [m.group(1) for m in _REALM_TIER_LIST_RE.finditer(blob)]
+    for seg in list_segments:
+        cleaned = re.sub(r'[（(][^）)]{1,12}[）)]', '', seg)
+        # Keep only the enumeration part before any narrative clause separator
+        cleaned = re.split(r'[；;]', cleaned, maxsplit=1)[0]
+        parts = [p.strip() for p in re.split(r'[、,，→\-－>/｜|与和及]', cleaned) if p.strip()]
+        if len(parts) < 2:
+            continue
+        tier_candidates: list[str] = []
+        for raw_p in parts:
+            p = re.sub(r'(?:等)?[一二三四五六七八九十\d]{0,2}大?(?:境(?:界)?|阶|重|层|体系).*$', '', raw_p).strip()
+            if re.fullmatch(r'[\u4e00-\u9fff]{2}', p) and p not in _REALM_TIER_STOPWORDS:
+                if f'{p}境' not in _NON_REALM_JING_WORDS and p[0] not in _REALM_NON_PREFIX_CHARS:
+                    tier_candidates.append(f'{p}境')
+        if len(tier_candidates) >= 2:
+            out.update(tier_candidates)
+    # 2. Explicit `*境` tokens with stricter non-realm prefix & compound-verb boundary guards
+    for m in _REALM_TOKEN_RE.finditer(blob):
+        tok = m.group(1)
+        if tok in _NON_REALM_JING_WORDS or tok[-2:] in _NON_REALM_JING_WORDS or tok[0] in _REALM_NON_PREFIX_CHARS:
+            continue
+        prev_ch = blob[m.start() - 1] if m.start() > 0 else ''
+        if prev_ch and f'{prev_ch}{tok[0]}' in ('兑现', '实现', '展现', '呈现', '显现', '发现', '出现', '铸脉', '炼脉', '通脉'):
+            continue
+        out.add(tok)
+    return out
+
+
 def _derive_store_stage_a_context(
     store: Store | None,
     *,
@@ -1875,11 +2019,7 @@ def _derive_store_stage_a_context(
             ckind = card.get('kind')
             if ckind in ('plot', 'world', 'book_outline'):
                 blob = json.dumps(body, ensure_ascii=False)
-                _nr_pfx = frozenset('入出于在到进破跌跨踏临离处落陷置身全之的此这那为成有无已方才仍尚')
-                for m in _REALM_TOKEN_RE.finditer(blob):
-                    tok = m.group(1)
-                    if tok not in _NON_REALM_JING_WORDS and tok[-2:] not in _NON_REALM_JING_WORDS and tok[0] not in _nr_pfx:
-                        declared_realms.add(tok)
+                declared_realms.update(_extract_declared_realms(blob))
             elif ckind == 'character':
                 cname = str(body.get('name') or '').strip()
                 if not cname:
@@ -1900,8 +2040,13 @@ def _derive_store_stage_a_context(
     return derived_genres, declared_realms, exclusive_owners
 
 
+_QUANTITY_NOUN_REPEAT_RE = re.compile(
+    r'^[一二两三四五六七八九十几半每各][枚块株粒颗瓶滴张柄口根条道座处件层重阶斤两钱文贯]'
+)
+
+
 def _find_intra_sentence_repeat(sentence: str) -> str | None:
-    """Return a >=4 Han-char repeated phrase inside a single sentence, or None."""
+    """Return a >=4 Han-char clumsy repeated phrase in nearby clauses of a single sentence, or None."""
     if len(sentence) < 10:
         return None
     for length in (6, 5, 4):
@@ -1910,13 +2055,15 @@ def _find_intra_sentence_repeat(sentence: str) -> str | None:
             sub = sentence[i : i + length]
             if not re.fullmatch(r'[\u4e00-\u9fff]+', sub):
                 continue
-            if len(set(sub)) <= 2 or sub in _INTRA_SENT_IGNORE_PHRASES:
+            if (len(set(sub)) <= 2 or sub in _INTRA_SENT_IGNORE_PHRASES
+                    or _QUANTITY_NOUN_REPEAT_RE.match(sub)
+                    or (i > 0 and _QUANTITY_NOUN_REPEAT_RE.match(sentence[i - 1 : i + 2]))
+                    or (i >= 2 and _QUANTITY_NOUN_REPEAT_RE.match(sentence[i - 2 : i]))):
                 continue
             prev = seen.get(sub)
-            if prev is not None and i >= prev + length:
+            if prev is not None and i >= prev + length and (i - prev) <= 28:
                 return sub
-            if prev is None:
-                seen[sub] = i
+            seen[sub] = i
     return None
 
 

@@ -271,3 +271,269 @@ def filter_cast_stakes_for_actor(
         if bits_c:
             lines.append(f"- {nm_c}{('（' + tier_c + '）') if tier_c else ''}：{'；'.join(bits_c)}")
     return lines
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# DYNAMIC POV & NARRATIVE-PERSON PLANNER (4A Auto-Plan -> 4B Per-Scene -> 5A -> 6A)
+# ══════════════════════════════════════════════════════════════════════════════
+
+SCENE_POV_MODES: frozenset[str] = frozenset({
+    'third_omniscient',
+    'third_limited',
+    'secondary_pov_cut',
+    'first_insert',
+    'second_insert',
+})
+
+_NARRATOR_FIRST_RE = re.compile(
+    r'(?:^|[，。！？；\s])我(?:们)?(?:看着|望|盯|听见|听到|听得|心头|心里|心中|心底|不由|不禁|深吸|抬头|低头|转身|推开|走|冲|咬|握|伸手|抬手|开口|问道|冷笑|苦笑|叹|想|觉得|知道|明白|没|正|刚|才|猛地|缓缓|轻轻)'
+)
+_NARRATOR_THIRD_MIND_RE = re.compile(
+    r'(?:^|[，。！？；\s])[他她](?:心里|心中|心底|心头|暗想|暗道|明白|知道|觉得|看着|抬头|低头|转身|推开|走|伸手|抬手|冷笑|叹)'
+)
+_DIALOGUE_STRIP_RE = re.compile(r'“[^”\n]*”|「[^」\n]*」|"[^"\n]*"|『[^』\n]*』')
+
+
+def normalize_scene_pov_mode(raw: Any) -> str:
+    """Normalize per-scene POV mode aliases into canonical tokens (or preserve custom Chinese directive)."""
+    txt = str(raw or '').strip()
+    if not txt:
+        return ''
+    low = txt.lower()
+    if low in SCENE_POV_MODES:
+        return low
+    if any(k in txt for k in ('第一人称', '切我视角', '我视角独白', 'first_insert')):
+        return 'first_insert'
+    if any(k in txt for k in ('第二人称', '你视角', 'second_insert')):
+        return 'second_insert'
+    if any(k in txt for k in ('副视角', '切反派', '切配角', '独立短切', 'secondary_pov')):
+        return 'secondary_pov_cut'
+    if any(k in txt for k in ('全知', '上帝视角', '弹性', '群像多方', 'third_omniscient')):
+        return 'third_omniscient'
+    if any(k in txt for k in ('限知', '单视角', '贴身第三人称', 'third_limited')):
+        return 'third_limited'
+    return txt
+
+
+def build_person_step5_label(narrative_person: str, pov_name: str) -> str:
+    """Xingyue-style concise Step 5A person & POV cue (positive, natural, never induces mind-dump lectures)."""
+    np = str(narrative_person or '').strip().lower()
+    if np == 'first':
+        return (
+            '第一人称「我」亲历（全程以「我」的感官、念头与情绪直接推进；'
+            '未知之事借「我」的探索、听闻与物证自然拉出悬念，不切入他人内心）'
+        )
+    if np == 'second':
+        return (
+            '第二人称「你」沉浸视角（直接以「你」自然唤起共鸣，保持人称连贯克制）'
+        )
+    if np == 'third_omniscient':
+        return (
+            f'第三人称全知 / 弹性视角（以「{pov_name}」为主轴，自然交替「他/她」与省主语；'
+            '对手与配角的算盘优先借话锋、停顿与实事动作透出，仅在确需制造局势反差时极简点破一两句，不逐人播报心理）'
+        )
+    if np == 'third_limited':
+        return (
+            f'第三人称限知视角（紧跟「{pov_name}」的眼耳与所知，自然交替「他/她」与省主语；'
+            '他人心思凭可见言行揣摩，仅在明确标出的独立 *** 分场切换视角）'
+        )
+    return f'贴身亲历（以「{pov_name}」为主视角，自然推进剧情）'
+
+
+def infer_chapter_pov_plan(
+    detail: dict[str, Any] | None,
+    *,
+    combo_profile: dict[str, Any] | None = None,
+    genre_ids: list[str] | tuple[str, ...] | None = None,
+    book_narrative_person: str = '',
+    chapter_index: int = 1,
+    paradigm_id: str = '',
+) -> dict[str, Any]:
+    """Zero-token Stage 4A POV & narrative-person auto-planner driven by book person + genre + chapter plot signals."""
+    d = detail if isinstance(detail, dict) else {}
+    cp = combo_profile if isinstance(combo_profile, dict) else {}
+    book_np = str(book_narrative_person or '').strip().lower()
+    pid = str(paradigm_id or '').strip().upper()
+    se = str(d.get('stage_engine') or '').strip().upper()
+    ev = ' '.join(
+        str(d.get(k) or '')
+        for k in ('title', 'event_progression', 'obstacle_and_info_gap', 'offscreen_clock_tick', 'chapter_hook', 'character_dynamics')
+    )
+    atoms = {str(cp.get('main_type') or '').strip(), *(str(x).strip() for x in (cp.get('sub_types') or ()))}
+    tropes = {str(x).strip() for x in (cp.get('tropes') or ())}
+    gset = {str(g).strip() for g in (genre_ids or ())}
+
+    has_offscreen = bool(str(d.get('offscreen_clock_tick') or '').strip()) or any(
+        k in ev for k in ('暗中', '幕后', '另一边', '与此同时', '暗线', '密令', '盯上', '提审')
+    )
+    is_mystery_or_stealth = (
+        se == 'SE_MYSTERY_CASE'
+        or pid == 'P5'
+        or bool({'AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU'}.intersection(atoms))
+        or bool({'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_LINGYI', 'GENRE_KONGBU'}.intersection(gset))
+        or bool({'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN'}.intersection(tropes))
+        or any(k in ev for k in ('潜行', '追杀', '密室', '勘验', '查案', '搜证', '推理', '怪谈', '凶手', '死里逃生', '暗哨', '下井', '验尸', '见尸'))
+    )
+    is_grand_crowd_or_ensemble = (
+        se in ('SE_ANTAGONIST_DUEL', 'SE_FACTION_CHESS')
+        or any(k in ev for k in ('大比', '族会', '朝堂', '议事', '评标', '拍卖', '群像', '各方势力', '大堂', '正厅', '测力', '武考', '战局'))
+        or bool({'TR_QUNXIANG', 'TR_ZHENGBA', 'TR_QUANMOU', 'TR_GONGDOU'}.intersection(tropes))
+    )
+    is_emotional_pull = (
+        se == 'SE_RELATIONSHIP_PULL'
+        or pid in ('P7', 'P8')
+        or any(k in ev for k in ('虐恋', '独白', '决裂', '重逢', '表白', '心碎', '执念'))
+        or bool({'TR_NUEZHA', 'TR_HUOZANG', 'TR_POJING'}.intersection(tropes))
+    )
+
+    guardrails = (
+        '视角或人称切换放在换章、换场或 `***` 明确分隔节点，不在同一段落内混切；'
+        '切到新视角后尽快交代谁、在哪、正遇上什么，全书主线仍以主角视角为主。'
+    )
+
+    # Case 1: Book locked to first-person (`first`)
+    if book_np == 'first':
+        return {
+            'recommended_person': 'first',
+            'mode_label': '全书第一人称「我」限知锁死',
+            'rationale': '本书锁定第一人称：全程紧贴「我」的感官与情绪冲击，靠「我」的未知探索造悬念。',
+            'scene_switching_hint': '严禁正文内硬切反派/配角内心；信息差通过「我」亲眼撞见的反常细节、他人露馅对白或物证自然释放。',
+            'allow_secondary_pov': False,
+            'allow_explicit_person_mix': False,
+            'guardrails': guardrails,
+        }
+
+    # Case 2: Book locked to second-person (`second`)
+    if book_np == 'second':
+        return {
+            'recommended_person': 'second',
+            'mode_label': '第二人称「你」沉浸视角',
+            'rationale': '本书采用第二人称：直接以「你」唤起沉浸共鸣，适合短篇情绪张力。',
+            'scene_switching_hint': '保持连贯克制，避免同段滑回「我/他」。',
+            'allow_secondary_pov': False,
+            'allow_explicit_person_mix': False,
+            'guardrails': guardrails,
+        }
+
+    # Case 3: Third-person dynamic planning (respecting book preference while allowing per-scene switching!)
+    if book_np == 'third_limited':
+        rec_person = 'third_limited'
+        mode_lbl = '第三人称限知为主（节点可授权切换）'
+        rationale = '本书定调第三人称限知：主戏紧跟主角视野与成长代入感。'
+    elif book_np == 'third_omniscient':
+        rec_person = 'third_omniscient'
+        mode_lbl = '第三人称全知 / 弹性视角为主'
+        rationale = '本书定调第三人称弹性视角：以主角为主轴铺开多方交锋，对手算盘借话锋与实事透出，仅关键反差处极简点破。'
+    elif is_mystery_or_stealth:
+        rec_person = 'third_limited'
+        mode_lbl = '第三人称限知（悬疑查案 / 潜行紧迫感）'
+        rationale = '本章涉查案、潜行或强悬念探索，主戏紧跟主角限知，靠未知与逐步取证拉悬念。'
+    elif is_grand_crowd_or_ensemble:
+        rec_person = 'third_omniscient'
+        mode_lbl = '第三人称全知 / 弹性视角（群像大场面 / 多方博弈）'
+        rationale = '本章含大场面或多方利益交锋，以主角为主轴铺开并行局面，他人算盘借对话与动作自然呈现，不逐人播报内心。'
+    else:
+        rec_person = 'third_limited'
+        mode_lbl = '第三人称限知（成长代入 / 单线聚焦）'
+        rationale = '本章以主角单线行动与成长推进为主，用第三人称限知兼顾代入感与叙事空间。'
+
+    switch_bits: list[str] = []
+    if is_mystery_or_stealth and rec_person == 'third_omniscient':
+        switch_bits.append('本章查案/潜行/贴身搏杀场可在 4B 标 `scene_pov_mode:"third_limited"` 收束回主角单视角')
+    elif is_grand_crowd_or_ensemble and rec_person == 'third_limited':
+        switch_bits.append('若本章有公开群像/正厅多方博弈主戏，可按需标 `scene_pov_mode:"third_omniscient"` 兼顾多方局势（仍以话锋与动作演出来）')
+    if has_offscreen and chapter_index >= 1:
+        switch_bits.append('本章含幕后暗线/强信息差，可在独立 `***` 短场用 `secondary_pov_beats` + `scene_pov_mode:"secondary_pov_cut"` 切核心配角/他方')
+    if chapter_index >= 1:
+        switch_bits.append('若主角完成核心交锋或离场后，在场关键人物的交流商议、改判、新去向（如拍板定论、上报、转赴某地、追踪布控等）或随之触发的外部动向能立人设、展世界广度或埋后续铺垫，可在章尾主动授权 1 拍独立 `***` 离场余波副视角短场')
+    if is_emotional_pull:
+        switch_bits.append('仅当本章确有极强情绪爆发/回忆独白独立节点时，可在独立 `***` 分场显式标 `scene_pov_mode:"first_insert"` 切第一人称')
+    if not switch_bits:
+        switch_bits.append('无特殊暗线、信息差或离场余波铺垫需求时，保持单一主视角顺畅演透即可，不为切而切。')
+
+    return {
+        'recommended_person': rec_person,
+        'mode_label': mode_lbl,
+        'rationale': rationale,
+        'scene_switching_hint': '；'.join(switch_bits),
+        'allow_secondary_pov': True,
+        'allow_explicit_person_mix': is_emotional_pull,
+        'guardrails': guardrails,
+    }
+
+
+def format_4a_pov_plan_block(plan: dict[str, Any] | None) -> str:
+    """Compact (~160-240 chars) Step 4A director POV recommendation block."""
+    if not isinstance(plan, dict) or not plan.get('recommended_person'):
+        return ''
+    return (
+        f"## 本章人称与视角自动预判（4A 导演决策参考）\n"
+        f"- 建议本章主视角模式：`{plan['recommended_person']}`（{plan.get('mode_label', '')}）——{plan.get('rationale', '')}\n"
+        f"- 逐场/节点切换建议：{plan.get('scene_switching_hint', '')}\n"
+        f"- 视角切换边界：{plan.get('guardrails', '')}"
+    )
+
+
+def format_scene_pov_directive(
+    scene_pov_mode: Any,
+    *,
+    scene_pov: str = '',
+    main_pov_name: str = '',
+) -> str:
+    """Compile a single scene's `scene_pov_mode` + `scene_pov` into one crystal-clear Step 5A line."""
+    mode = normalize_scene_pov_mode(scene_pov_mode)
+    target = str(scene_pov or '').strip() or main_pov_name or '主角'
+    if not mode:
+        return ''
+    if mode == 'third_omniscient':
+        return f'第三人称全知 / 弹性视角（以「{target}」为主轴，他人心思优先借话锋与实事透出，仅关键反差处极简点一两句，不逐人播报心理）'
+    if mode == 'third_limited':
+        return f'第三人称限知视角（紧跟「{target}」眼耳与所知，他人心思凭言行揣摩）'
+    if mode == 'secondary_pov_cut':
+        return f'独立副视角短切【{target}】（以 `***` 另起短场，前 3 句定清「{target}」在哪、正做什么，只写其所知，不复述主视角已演内容）'
+    if mode == 'first_insert':
+        return f'显式人称混用·独立第一人称「我」强情绪节点【{target}】（以 `***` 独立分场，本场全程用「我」直接推进，不与第三人称同段混写）'
+    if mode == 'second_insert':
+        return '显式人称混用·独立第二人称「你」短沉浸节点（以 `***` 独立分场，本场用「你」推进，写完即回主线）'
+    return f'{mode}（视角：{target}）' if scene_pov else mode
+
+
+def check_same_paragraph_person_drift(
+    text: str,
+    *,
+    narrative_person: str = '',
+    pov_name: str = '',
+) -> list[dict[str, Any]]:
+    """Zero-token deterministic detector for unmarked same-paragraph person drift (`我` vs `他/她` outside quotes).
+
+    Legal cross-person switches across explicit `***` / blank-line scene breaks (`first_insert` / `second_insert`)
+    are NEVER flagged; ONLY mixing narrator `我` and third-person protagonist inside the SAME paragraph is flagged!
+    """
+    issues: list[dict[str, Any]] = []
+    np = str(narrative_person or '').strip().lower()
+    paras = [p.strip() for p in re.split(r'\n\s*\n', str(text or '').strip()) if p.strip()]
+    for idx, p in enumerate(paras, 1):
+        if p in ('***', '---', '———') or len(p) < 12:
+            continue
+        narr = _DIALOGUE_STRIP_RE.sub('', p)
+        if len(narr.strip()) < 10:
+            continue
+        has_first = bool(_NARRATOR_FIRST_RE.search(narr))
+        has_third_self = bool(pov_name and pov_name in narr and _NARRATOR_THIRD_MIND_RE.search(narr))
+        if has_first and has_third_self:
+            issues.append({
+                'code': 'BLIND_SAME_PARAGRAPH_PERSON_DRIFT',
+                'severity': 'review',
+                'paragraph_index': idx,
+                'excerpt': narr[:60],
+                'diagnosis': '同一自然段的叙述语中同时混用了第一人称「我」与第三人称主角视角；人称切换须放在明确分场或 `***` 节点，严禁同段混漂。',
+            })
+        elif np == 'first' and has_third_self and not has_first:
+            issues.append({
+                'code': 'BLIND_SAME_PARAGRAPH_PERSON_DRIFT',
+                'severity': 'review',
+                'paragraph_index': idx,
+                'excerpt': narr[:60],
+                'diagnosis': f'全书锁定第一人称「我」，本段叙述却漂移为第三人称写「{pov_name}」，请统一回第一人称「我」。',
+            })
+    return issues

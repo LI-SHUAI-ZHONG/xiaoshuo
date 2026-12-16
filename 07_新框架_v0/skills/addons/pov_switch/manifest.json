@@ -1,0 +1,14 @@
+{
+  "skill_id": "pov_switch",
+  "step": "addon",
+  "name": "专项技能包·视角与人称切换（按需挂载）",
+  "version": "2.0.0",
+  "kind": "addon",
+  "required": false,
+  "mount_condition": "仅当本章规划了多视角副场、全知局势或明确人称切换时加载；常规单视角章节默认不加载。",
+  "bound_materials": [
+    "04_写章节卡/视角与知情边界.jsonl",
+    "06_审稿与更新/视角与知情边界核查.jsonl"
+  ],
+  "output_contract": "独立分场自然切视角/人称，严守各场知情边界"
+}

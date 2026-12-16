@@ -31,7 +31,7 @@ CRAFT_MODULES: dict[str, dict[str, Any]] = {
         'db_dimensions': ('transition_craft', 'diction_cadence'),
         'summary': (
             '【五档叙事速度自由组合】省略（跳切跨日/月/年）、概要（1–2段概括赶路/积累）、实时场景（关键见面/交锋等时演）、'
-            '减速延展（决胜或冲击瞬间放大感官）、心理停顿（活人利弊盘算与情绪流）。严禁整章同速慢放！'
+            '减速延展（决胜或冲击瞬间放大感官）、心理停顿（活人利弊盘算与情绪流）。避开整章同速慢放！'
         ),
         'techniques': (
             '① 拿手上的活跨过时距：前段尾交代下一时段的小活与牵挂之人→直接跳过过程→下段第一拍亮出成果，第二拍让新来的人或消息改写轨道；',
@@ -47,7 +47,7 @@ CRAFT_MODULES: dict[str, dict[str, Any]] = {
         'material_keys': ('115.1_', '115.4_', '122.26_', '120.15_', '120.18_'),
         'db_dimensions': ('transition_craft', 'spatial_camera'),
         'summary': (
-            '【势能不断线的无痕切场】绝不一步步写开关门、踩泥路或排队废片；前场尾声势能自然承接到后场第一拍。'
+            '【势能不断线的无痕切场】不一步步写开关门、踩泥路或排队废片；前场尾声势能自然承接到后场第一拍。'
         ),
         'techniques': (
             '① 借本地小人物视角一眼定场：进入新城镇/新势力时，可短暂借门丁、掌柜或旁观者之眼三五句立住新地界风貌与格局，直接省掉漫长赶路；',
@@ -63,7 +63,7 @@ CRAFT_MODULES: dict[str, dict[str, Any]] = {
         'material_keys': ('122.12_', '122.13_', '122.14_', '122.15_', '122.16_'),
         'db_dimensions': ('plot_turn_design', 'opening_hook'),
         'summary': (
-            '【拒绝“突然破窗黑衣人”的机械懒转折】转折必须从人物当下的生活小目标、情绪落差、凭证规则或信息错位里自然长出来。'
+            '【拒绝“突然破窗黑衣人”的机械懒转折】转折需要从人物当下的生活小目标、情绪落差、凭证规则或信息错位里自然长出来。'
         ),
         'techniques': (
             '① 情绪落差撞出意外触发：轻快前行→被外界刺激勾出眼馋/委屈/分心→走神间撞上关键物件或变故；',
@@ -80,11 +80,11 @@ CRAFT_MODULES: dict[str, dict[str, Any]] = {
         'material_keys': ('120.13_', '121.11_', '121.12_', '127.13_'),
         'db_dimensions': ('spatial_camera', 'verbal_duel'),
         'summary': (
-            '【制度到生效时再讲清（段落25法#8）】绝不单开段落当说书人背门派历史或世界观百科；世界秩序只在当场卡住人物、改写代价或交易时通过现场显出来。'
+            '【制度到生效时再讲清（段落25法#8）】不单开段落当说书人背门派历史或世界观百科；世界秩序只在当场卡住人物、改写代价或交易时通过现场显出来。'
         ),
         'techniques': (
             '① 规则/交易/考核门槛当场撞出秩序：把银钱、验牌、名额、礼法与势力压迫融进具体办事摩擦与经办人举动里；',
-            '② 人物带着各自利益与顾虑的对话透出潜规则：只说当下有关的一两句实在话，绝不借角色口长篇科普；',
+            '② 人物带着各自利益与顾虑的对话透出潜规则：只说当下有关的一两句实在话，不借角色口长篇科普；',
             '③ 现场可见物件/陈设/人流反差自带说明：用门前排场、旧伤、印牌、封条直接让读者看懂世道，不靠旁白总结；',
             '④ 碎片物证与多方口述互证（悬疑/权谋专用）：保留各方偏差与盲点，让读者在现场同步撞上矛盾。',
         ),
@@ -109,12 +109,12 @@ CRAFT_MODULES: dict[str, dict[str, Any]] = {
         'material_keys': ('1.1_', '1.2_', '121.3_', '121.13_', '5.6_', '板块150'),
         'db_dimensions': ('living_cast', 'verbal_duel'),
         'summary': (
-            '【按年纪阅历写活人、按阶层利益写群像】主角老辣是在经历里长出来的，绝不默认开局满级面瘫特工。'
+            '【按年纪阅历写活人、按阶层利益写群像】主角老辣是在经历里长出来的，不默认开局满级面瘫特工。'
         ),
         'techniques': (
             '① 集体场景分层群像：车厢/酒楼/外门/朝堂按出身排场自然分出 2–3 层代表人物，一眼立出社会生态；',
             '② 严守年龄与阅历认知上限：少年就该有少年的腼腆、似懂非懂与试探，老江湖才显世故克制；',
-            '③ 配角自有对角戏与私心账本：配角间彼此有议论、忌惮与利益往来，对手有体面顾忌与止损红线。',
+            '③ 配角自有对角戏与私心账本：配角间彼此有议论、忌惮与利益往来，对手有体面顾忌与止损边界。',
         ),
     },
     'M7': {
@@ -140,7 +140,7 @@ CRAFT_MODULES: dict[str, dict[str, Any]] = {
         ),
         'techniques': (
             '① 开篇方向与三类自然章尾钩：轻章落生活盼头或命运远望，过渡/查案章落信息半掩钩，重章落抉择或危机硬钩；',
-            '② 秘密解锁台账只锁未到章号的底层谜底词，绝不捂死本该在开篇建立的类型承诺、世界常识与眼前反常感。',
+            '② 秘密解锁台账只锁未到章号的底层谜底词，不捂死本该在开篇建立的类型承诺、世界常识与眼前反常感。',
         ),
     },
     'M9': {
@@ -149,13 +149,13 @@ CRAFT_MODULES: dict[str, dict[str, Any]] = {
         'material_keys': ('板块60', '板块50', '119.7_', '113.2_'),
         'db_dimensions': ('spatial_camera', 'living_cast', 'diction_cadence'),
         'summary': (
-            '【动静镜头与角色权限分流：绝不给空洞名词，写清何时触发、拍哪级角色、怎么一句话落纸、何时切走】'
-            '按角色重要度分 4 级镜头权限，按静物/动人分机位，按流派与戏型换配方，避免千书千章一面。'
+            '【人物分量与视角感知分流：写清何时展开、展开谁、怎么一笔落纸、何时转走】'
+            '按人物分量决定内心笔墨的多少，按静物与活人决定写结果还是写过程，按流派与戏型换配方，避免千书千章一面。'
         ),
         'techniques': (
             '① 主角视角宏观扫描（情报驱动出场描写）：前文已有铺垫且主角需获取当场关键局势信息或辨识关键人物时触发——顺着主动扫视或感知，一两笔带出对方抓眼风姿特征与场内反差站位（不写静态外貌简历），再顺视线转向他方反应拿走局势情报；',
-            '② 角色 4 级镜头权限与三类交手戏视角边界：L1 主角（全镜头）；L2 核心重要人物（与主角有前后因果的爱人/宿敌/关键师长，弹性第三人称下仅在非交手关键节点由第4步点名授权 1 拍短贴身镜头写心念或内外立场反差）；L3 功能配角（仅中景公开言行，点名起身即接言行）；L4 群像路人（仅全景动静）。交手戏严守三类拍法：① 主角亲自对阵全程锁主角视点，不中途切入对手内心；② 主角暗中旁观他人或异兽交手跟主角观察位与外显招式，凭自身眼力识破门道；③ 主角不在场的远方关键交手锁单一主导视角或客观动态机位，不过招中途双脑横跳；',
-            '③ 多镜头自由组合与静物动态分镜：一章或一场内按剧情需要自然组合多种镜头（不限单一机位）——大场景与多人场面用全景立活气，人物移步用移镜头跟随扫视，关键物件与异常细节拉近写实，爆发结果干净落定后切回周围人物反应；',
+            '② 人物内心笔墨分层与交手戏视角边界：主角的所见所想可以完整展开；与主角有前因后果的核心人物（爱人、宿敌、关键师长）只在非交手的关键处偶尔透出一点心念或表里反差；功能配角凭当面言行立住，被点到名起身就接上言行；群像路人只作为场上的动静与声浪。交手戏的视角跟着“谁在场、谁在看”走：主角亲自对阵时始终从主角这一侧感知，不中途钻进对手心里；主角暗中旁观他人交手时，跟着主角的观察位置与对方外显的招式，凭主角自己的眼力识破门道；主角不在场的远方交手，守住单一主导视角或客观动态，不在过招中途两边心思来回跳；',
+            '③ 场面远近与静物动态的自然组合：一章或一场内按剧情需要自由组合远近——大场面与多人场面先立整体活气，人物移步时视线跟着走，关键物件与异常细节拉近写实，爆发结果干净落定后转回周围人物的反应；',
             '④ 公开群像详略变速与现在发生时：多人竞争或公开场面按需详略变速（无关旁人简要带过，关键节点放缓写实转折，结果落定后留出众人反应空间）；实时事件用现在发生时、准确动词与常用汉字，不插无关背景科普。',
         ),
     },
@@ -176,8 +176,8 @@ STAGE_ENGINES: dict[str, dict[str, Any]] = {
         'step4b_directive': (
             '【当前阶段引擎：SE_LIFE_ENTRY（凡俗生活与命运入局）】\n'
             '- 重心在把主角真实处境、贴身盼头、新旧世界碰撞与命运转折演成“正在发生的活现场”（不强塞黑衣人破窗或首章神宝）。\n'
-            '- 严禁把关键人物商议、盘问或交锋压成“说书人旁白总结”（如“原来…只是照某人说…”）；严禁单开段落科普门派百年历史或硬塞与主线无关的过场路人、吃喝闲话。\n'
-            '- 所有世道规矩与反常缺口都通过眼前具体人、具体物件与当场对话/动作显出来；离别或独处时的心境必须贴着当下所见所触自然流露，不站在旁边解说。'
+            '- 避开把关键人物商议、盘问或交锋压成“说书人旁白总结”（如“原来…只是照某人说…”）；避开单开段落科普门派百年历史或硬塞与主线无关的过场路人、吃喝闲话。\n'
+            '- 所有世道规矩与反常缺口都通过眼前具体人、具体物件与当场对话/动作显出来；离别或独处时的心境需要贴着当下所见所触自然流露，不站在旁边解说。'
         ),
         'gate_criteria': (
             '1. 关键戏份是否真正落成“正在发生的活现场”（有动作、有带潜台词的对白、有具体阻力和反应），而非说书人式的旁白概括与背景百科直述？',
@@ -195,7 +195,7 @@ STAGE_ENGINES: dict[str, dict[str, Any]] = {
         'step4b_directive': (
             '【当前阶段引擎：SE_GROWTH_EXPLORE（潜修摸索与历练积累）】\n'
             '- 本阶段不强塞核心反派打架，重点写主角在真实环境中的学艺、试错、偶得奇物/摸索规律、长途风霜、人情往来与暗中积累。\n'
-            '- 善用「同类复演跳切法」「跨月/跨年锚点省略」「情绪落差撞出自然触发」「日常微型推进器」，做到详略得当、绝不水字数也不赶场。'
+            '- 善用「同类复演跳切法」「跨月/跨年锚点省略」「情绪落差撞出自然触发」「日常微型推进器」，做到详略得当、不水字数也不赶场。'
         ),
         'gate_criteria': (
             '1. 本章是否在五档叙事速度上有清晰详略（重复劳作/赶路是否果断省略或概要带过，把笔墨留给真正有变化的试错/发现/人情碰撞）？',
@@ -212,7 +212,7 @@ STAGE_ENGINES: dict[str, dict[str, Any]] = {
         'craft_modules': ('M3', 'M5', 'M6', 'M2', 'M8', 'M9'),
         'step4b_directive': (
             '【当前阶段引擎：SE_ANTAGONIST_DUEL（核心对手暗战与摊牌）】\n'
-            '- 本阶段进入明确对手博弈或蓄力已久的摊牌！须承接对手的独立私欲、真本事与体面顾忌，绝不降智送人头。\n'
+            '- 本阶段进入明确对手博弈或蓄力已久的摊牌！须承接对手的独立私欲、真本事与体面顾忌，不降智送人头。\n'
             '- 善用「风险前置与波浪蓄放」「凭证/筹码反制」「三类交手镜头与结果直落」，打完后由主角眼耳确认现场、利落结算战果与代价（零风险善后家务不演）。'
         ),
         'gate_criteria': (
@@ -231,7 +231,7 @@ STAGE_ENGINES: dict[str, dict[str, Any]] = {
         'step4b_directive': (
             '【当前阶段引擎：SE_MYSTERY_CASE（抽丝剥茧与查案解谜）】\n'
             '- 本阶段以公平推理与信息梯度为核心：时间按具体刻度紧凑推进，转场靠物证、异常线索或证人牵引。\n'
-            '- 善用「碎片物证与多方口述偏差互证」「先兑现结果再延迟一个答案」，严禁角色提前说破锁死底牌。'
+            '- 善用「碎片物证与多方口述偏差互证」「先兑现结果再延迟一个答案」，避开角色提前说破锁死底牌。'
         ),
         'gate_criteria': (
             '1. 线索投放是否公平可推理，是否通过具体物证与口述偏差推进而非主角拍脑袋猜中？',
@@ -249,7 +249,7 @@ STAGE_ENGINES: dict[str, dict[str, Any]] = {
         'step4b_directive': (
             '【当前阶段引擎：SE_RELATIONSHIP_PULL（关系试探与情感拉扯）】\n'
             '- 本阶段核心驱动力是双方关系条件、信任光谱、称呼分寸与真实代价选择。\n'
-            '- 善用「低代价试探→加价复测」「礼数疏密与言外之意」「情绪余韵停顿」，双方皆须保持独立主体性与防线，绝不油腻降智。'
+            '- 善用「低代价试探→加价复测」「礼数疏密与言外之意」「情绪余韵停顿」，双方皆须保持独立主体性与防线，不油腻降智。'
         ),
         'gate_criteria': (
             '1. 双方是否各有独立目标、防线与可拒绝事项，互动有来有往不工具化？',
@@ -267,7 +267,7 @@ STAGE_ENGINES: dict[str, dict[str, Any]] = {
         'step4b_directive': (
             '【当前阶段引擎：SE_FACTION_CHESS（多方博弈与大比群戏）】\n'
             '- 本阶段涉及多方势力掣肘、宗族/宗门大比、秘境副本或朝堂群戏，打开开阔舞台格局，用全景立起百人热闹活气。\n'
-            '- 善用「他人快过+配角先行表现立标尺→主角出场放缓成转折一鸣惊人」「移镜头跟拍」「一句宏观视角立人」，绝不写成两三个人干站排队。'
+            '- 善用「他人快过+配角先行表现立标尺→主角出场放缓成转折一鸣惊人」「移镜头跟拍」「一句宏观视角立人」，不写成两三个人干站排队。'
         ),
         'gate_criteria': (
             '1. 多方势力是否形成真实利益掣肘与群像立体感，而非轮流送人头？',
@@ -291,21 +291,21 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'pacing_speed': 'layered_build',
         'payoff_ratio_default': 'balanced_arc',
         'default_stage_engine_ch1': 'SE_LIFE_ENTRY',
-        'opening_engine': '生活锚点渐进型（从凡俗出身、朴素奔头与真实乡土/门派起笔，奇物与大冲突按篇幅在第 5–15 章自然撞见）',
+        'opening_engine': '生活锚点入局型（从凡俗出身、朴素奔头与眼下实在处境起笔，奇物与核心冲突按本书篇幅与所选平台节奏顺势撞见）',
         'time_compression_style': '高频使用拿手上的活跨时距、习惯压缩、同类复演跳切与跨月/跨年省略，敢于让一次拜师/远行/苦修从容跨多章乃至数年',
-        'exposition_style': '制度与世道只在当场生效、卡住人或产生利益摩擦时，通过现场物件、经办人举动与对话自然显露（绝不单开段落当说书人背百科）',
+        'exposition_style': '制度与世道只在当场生效、卡住人或产生利益摩擦时，通过现场物件、经办人举动与对话自然显露（不单开段落当说书人背百科）',
         'protagonist_maturity_start': '从带着真实年纪局限、会眼馋难过和似懂非懂的普通人起步，稳重老辣在经历与吃亏里一步步长成',
-        'dialogue_ratio_hint': '随戏型自然呼吸（有人商议、试探或办正事时直接演活现场对话，独处静思时自然收低；绝不把活人商议压成说书人转述，也不水无用客套寒暄）',
+        'dialogue_ratio_hint': '随戏型自然呼吸（有人商议、试探或办正事时直接演活现场对话，独处静思时自然收低；不把活人商议压成说书人转述，也不水无用客套寒暄）',
         'core_craft_modules': ('M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M8'),
         'ledger_slots': ['修为境界与肉身/伤势状态', '功法武技与核心奇物余量', '随身稀缺资源/银钱/丹药', '当前地域位置、同行关系与时间节点'],
         'step1_slot': (
             '【流派范式 P1 · 古典凡人 / 编年历练流】\n'
             '- 从主角真实的凡俗处境、贴身盼头与命运转折切入，在开篇 1–3 章通过具体事件与异常缺口让读者看清故事走向（仅锁死中后期机密谜底）。\n'
-            '- 核心奇物/机缘按全书总字数自然安排在入派安顿或历练途中（如百万字长篇在第 5–15 章顺理成章撞见），不靠首章强闯黑衣人或神宝发光。\n'
+            '- 核心奇物与机缘按本书总字数与所选平台节奏顺理成章撞见，立在人物眼下的实在处境之上。\n'
             '- 主角从带着真实年纪与旧经验局限的普通人起步，沉稳与狠绝在风霜里一步步长成；分卷按“凡俗江湖→地方门派/散修坊市→大宗深水→广域历练”从容递进。'
         ),
         'step2_slot': (
-            '【P1 建卡导向】世界卡写实门派门槛、规矩代价、银钱物价与势力摩擦（供设计层在规则当场生效时调用，绝不塞进正文背百科）；'
+            '【P1 建卡导向】世界卡写实门派门槛、规矩代价、银钱物价与势力摩擦（供设计层在规则当场生效时调用，不塞进正文背百科）；'
             '人物卡写实年纪、生活营生与「旧世界经验边界（至今见过什么/没见过什么）」，让后续见识大派与人心冷暖自然产生真切落差。'
         ),
         'step3_slot': (
@@ -365,7 +365,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'default_stage_engine_ch1': 'SE_ANTAGONIST_DUEL',
         'opening_engine': '现实痛点 + 杠杆速验型（第 1–2 章快速立住现实困局/轻视压力并完成首笔规则验证与实利结算）',
         'time_compression_style': '节奏紧凑明快，低价值琐事与重复流程一笔带过，高频切换职场/商宴/鉴宝/赛场实景',
-        'exposition_style': '只在开篇/换大地图起手一两句定格局坐标，实时事件中靠行业行话、金钱/规则结算清单与当场对比显出世道（绝不插嘴解释）',
+        'exposition_style': '只在开篇/换大地图起手一两句定格局坐标，实时事件中靠行业行话、金钱/规则结算清单与当场对比显出世道（不插嘴解释）',
         'protagonist_maturity_start': '接地气、反应快、懂现实人情世故，拿到杠杆后迅速转化为实利与阶层跃升',
         'dialogue_ratio_hint': '随戏型自然呼吸（现代白话明快锋利，有生活味与行业分寸；商谈对赌放开交锋，独处复盘自然收紧）',
         'core_craft_modules': ('M1', 'M3', 'M5', 'M8'),
@@ -383,7 +383,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         ),
         'step5_voice_slot': (
             '【P3 正文叙事声音 · 利落接地气现代白话流】\n'
-            '- 现代口语干净痛快、有真实都市烟火与行业细节，对话带节奏带锋芒；直奔冲突与实利结算，严禁水字数、忌悬浮说教与木偶微动作。'
+            '- 现代口语干净痛快、有真实都市烟火与行业细节，对话带节奏带锋芒；直奔冲突与实利结算，避开水字数、忌悬浮说教与木偶微动作。'
         ),
         'step6_review_slot': (
             '【P3 同源审稿尺】核验杠杆规则与资金/积分平账是否严密、现实痛点与打脸反转是否贴地气不悬浮、节奏是否紧实无拖沓琐事。'
@@ -405,7 +405,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'ledger_slots': ['官职爵位与实权范围', '钱粮/兵马/后勤实数', '各方派系立场与暗桩动向', '朝局/战局期限死线'],
         'step1_slot': (
             '【流派范式 P4 · 历史权谋 / 争霸群像流】\n'
-            '- 以真实时代矛盾（财政、兵制、党争、门阀、科举、外患）为骨架，主角靠实务筹码、制度借力与多方合纵连横步步破局，严禁把古人写成蠢货。\n'
+            '- 以真实时代矛盾（财政、兵制、党争、门阀、科举、外患）为骨架，主角靠实务筹码、制度借力与多方合纵连横步步破局，避开把古人写成蠢货。\n'
             '- 提前规划跨卷疆域与官阶/势力版图阶梯，留足多线并行与配角群像空间。'
         ),
         'step2_slot': (
@@ -416,7 +416,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         ),
         'step5_voice_slot': (
             '【P4 正文叙事声音 · 清健沉稳史传古风流】\n'
-            '- 用词清雅顺口、合乎时代礼制分寸，严禁现代网络梗、生僻冷字与翻译腔；仅在开篇或跨大地图起手一两句定朝局地理坐标，实时对阵靠奏报、称谓微调与礼数疏密显高低，不在事件中途插嘴解释。'
+            '- 用词清雅顺口、合乎时代礼制分寸，避开现代网络梗、生僻冷字与翻译腔；仅在开篇或跨大地图起手一两句定朝局地理坐标，实时对阵靠奏报、称谓微调与礼数疏密显高低，不在事件中途插嘴解释。'
         ),
         'step6_review_slot': (
             '【P4 同源审稿尺】核验官职/钱粮/兵马/行军时日严密自洽、古人立场与身份认知不降智、时代语体清雅顺口，保护开篇或换地图的精简定锚，查杀实时事件中途旁白科普。'
@@ -431,7 +431,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'default_stage_engine_ch1': 'SE_MYSTERY_CASE',
         'opening_engine': '异常缺口悬疑型（开篇即抛一个具体违背常识的异常/死亡/规则怪谈，紧锁第一条实证线索）',
         'time_compression_style': '时间刻度紧密（以时辰/小时/日切分），转场由物证、勘验或问询对象直接咬合',
-        'exposition_style': '碎片物证 + 多方口述偏差互证，严格按解锁梯度释放，绝不提前泄底',
+        'exposition_style': '碎片物证 + 多方口述偏差互证，严格按解锁梯度释放，不提前泄底',
         'protagonist_maturity_start': '冷静敏锐但严格受限于眼前可见线索，靠实证推理、试错与代价逼近真相',
         'dialogue_ratio_hint': '随戏型自然呼吸（问询推拉精准克制，每句皆有信息或误导；勘验现场与独处推理则留足感官观察空间）',
         'core_craft_modules': ('M1', 'M2', 'M3', 'M4', 'M8'),
@@ -439,7 +439,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'step1_slot': (
             '【流派范式 P5 · 悬疑探案 / 诡秘规则流】\n'
             '- 开篇立即抛出一枚具体可感的异常缺口或诡异规则事件；书纲须严格分层设计“表层谜面 → 中层误导 → 底层真相”三层结构。\n'
-            '- 所有核心反转必须在前面埋下公平可回溯的物理线索，严禁天降凶手或强行机械降神破案。'
+            '- 所有核心反转需要在前面埋下公平可回溯的物理线索，避开天降凶手或强行机械降神破案。'
         ),
         'step2_slot': (
             '【P5 建卡导向】世界卡锁死诡异规则的触发/边界/代价与空间封锁结构；人物卡重点写清每个人的隐情、撒谎动机、知情盲区与不在场证明漏洞。'
@@ -449,7 +449,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         ),
         'step5_voice_slot': (
             '【P5 正文叙事声音 · 冷冽克制现场观测流】\n'
-            '- 用准确冷静的光影、气味、空间细节与口供细微偏差制造毛骨悚然的张力；严禁替读者大喊“他感到毛骨悚然”，严禁提前剧透锁死真相，也严禁无意义廉价惊吓。'
+            '- 用准确冷静的光影、气味、空间细节与口供细微偏差制造毛骨悚然的张力；避开替读者大喊“他感到毛骨悚然”，避开提前剧透锁死真相，也避开无意义廉价惊吓。'
         ),
         'step6_review_slot': (
             '【P5 同源审稿尺】严查物理时间线、不在场证明、视角知情边界与 `secret_unlock_ledger` 禁词零泄底，确保每一步推理皆有前文硬证据支撑。'
@@ -471,7 +471,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'ledger_slots': ['田产/工坊/铺面与资金结余', '已改良配方/作物/技术树', '客源口碑与邻里伙伴关系', '节气农时与外部盘剥风险'],
         'step1_slot': (
             '【流派范式 P6 · 种田经营 / 生活建造流】\n'
-            '- 核心乐趣是“从无到有的生活建设与踏实积累”，严禁硬塞血海深仇或每三章必打反派的套路！\n'
+            '- 核心乐趣是“从无到有的生活建设与踏实积累”，避开硬塞血海深仇或每三章必打反派的套路！\n'
             '- 规划清晰的“温饱脱困 → 首项特色手艺/作物立稳 → 扩产建坊成规模 → 抵御天灾/盘剥升级格局”经营阶梯。'
         ),
         'step2_slot': (
@@ -505,7 +505,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'step1_slot': (
             '【流派范式 P7 · 女频·古言宅斗 / 宫斗权谋大女主】\n'
             '- 以女主独立主体性与真实阶层/制度博弈为主轴：开篇立清现实困局与切身退路，规划“站稳脚跟 → 掌实权/握实证 → 破除门第/派系倾轧 → 掌握自身命运”的长线跃升。\n'
-            '- 若含感情线，须建立在双向独立目标、共同承担代价与克制偏爱之上，严禁沦为等男主救场的附庸。'
+            '- 若含感情线，须建立在双向独立目标、共同承担代价与克制偏爱之上，避开沦为等男主救场的附庸。'
         ),
         'step2_slot': (
             '【P7 建卡导向】世界卡写清宗法礼制、嫁妆继承、后宅/宫廷职权边界；人物卡写透每位长辈、主母、庶妹、政敌的体面顾忌与算盘，杜绝廉价雌竞降智。'
@@ -515,10 +515,10 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         ),
         'step5_voice_slot': (
             '【P7 正文叙事声音 · 雅致克制古言机锋流】\n'
-            '- 语调温润有骨、柔中带刃，善借称呼微调、礼数疏密、座位次序与留白停顿写透暗流与偏爱；严禁现代网络梗、油腻霸总说教及每句台词前堆砌木偶微动作。'
+            '- 语调温润有骨、柔中带刃，善借称呼微调、礼数疏密、座位次序与留白停顿写透暗流与偏爱；避开现代网络梗、油腻霸总说教及每句台词前堆砌木偶微动作。'
         ),
         'step6_review_slot': (
-            '【P7 同源审稿尺】核验女主独立主体性、礼制与账目逻辑、对手智商与体面感，以及情感/权谋拉扯的克制余韵，严禁套用男频粗暴打脸尺子审女频稿。'
+            '【P7 同源审稿尺】核验女主独立主体性、礼制与账目逻辑、对手智商与体面感，以及情感/权谋拉扯的克制余韵，避开套用男频粗暴打脸尺子审女频稿。'
         ),
     },
     'P8': {
@@ -538,7 +538,7 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         'step1_slot': (
             '【流派范式 P8 · 女频·情感拉扯 / 甜宠都市奇幻流】\n'
             '- 核心驱动是高辨识度人设化学反应与层层递进的关系条件变化（防备/契约 → 试探护短 → 戳心转折/诚意代价 → 双向奔赴）。\n'
-            '- 必须保证弱势一方在关键节点做出自主且有代价的选择，强势一方的保护亦受边界与责任约束，绝不写油腻控制狂或恋爱脑花瓶。'
+            '- 需要保证弱势一方在关键节点做出自主且有代价的选择，强势一方的保护亦受边界与责任约束，不写油腻控制狂或恋爱脑花瓶。'
         ),
         'step2_slot': (
             '【P8 建卡导向】人物卡写透双方的性格反差、情感防线、可拒绝事项与真实日常圈子；关系网写清称呼变化阶梯与核心心结/契约条款。'
@@ -548,10 +548,10 @@ PARADIGMS: dict[str, dict[str, Any]] = {
         ),
         'step5_voice_slot': (
             '【P8 正文叙事声音 · 灵动细腻情感呼吸流】\n'
-            '- 对白鲜活自然、有分寸有笑意有暗涌，注重视线错开、称呼变化与温暖私密空间氛围；严禁油腻霸总套词、机械微动作打卡与悬浮工业糖精。'
+            '- 对白鲜活自然、有分寸有笑意有暗涌，注重视线错开、称呼变化与温暖私密空间氛围；避开油腻霸总套词、机械微动作打卡与悬浮工业糖精。'
         ),
         'step6_review_slot': (
-            '【P8 同源审稿尺】核验双向主体性、人设化学反应、情感推拉是否通过具体动作与选择自然落地，严禁生搬男频数值或反派打脸模板苛责情感戏。'
+            '【P8 同源审稿尺】核验双向主体性、人设化学反应、情感推拉是否通过具体动作与选择自然落地，避开生搬男频数值或反派打脸模板苛责情感戏。'
         ),
     },
 }
@@ -567,7 +567,7 @@ OVERLAY_PLUGINS: dict[str, dict[str, str]] = {
         'name': '系统/可兑换收益闭环插件',
         'directive': (
             '【叠加插件·系统杠杆闭环】写清有效触发行为、可累计凭证、互斥兑换方向与稀缺制约；'
-            '首次使用前先点出主角最想换什么，随后实结一笔并制造取舍，严禁刷无限面板数值流水账。'
+            '首次使用前先点出主角最想换什么，随后实结一笔并制造取舍，避开刷无限面板数值流水账。'
         ),
     },
     'PLUGIN_CLAN': {
@@ -581,7 +581,7 @@ OVERLAY_PLUGINS: dict[str, dict[str, str]] = {
         'id': 'PLUGIN_INFO_GAP',
         'name': '穿越/重生先知信息差与蝴蝶效应插件',
         'directive': (
-            '【叠加插件·先知与偏移】主角的前世记忆/跨界常识必须转化为具体可验证的先手筹码，'
+            '【叠加插件·先知与偏移】主角的前世记忆/跨界常识需要转化为具体可验证的先手筹码，'
             '同时随主角干预自然触发历史/剧情偏移（蝴蝶效应），防一切照搬原轨迹毫无悬念。'
         ),
     },
@@ -602,7 +602,6 @@ OVERLAY_PLUGINS: dict[str, dict[str, str]] = {
 
 STEP_EXPLICIT_MATERIAL_SPECS: dict[str, tuple[tuple[str, str], ...]] = {
     '1A': (
-        ('板块132', '锚定本流派读者核心预期与创作承诺'),
         ('112.4_', '对齐本范式的开篇读者承诺，不强塞错位短剧开局'),
         ('24.2_资源价值层级', '资源差异会改变人物追求时，说明什么对谁难得、为什么值得。'),
         ('101.3_生命力', '让世界在主角之外仍在运转、角色各有真实呼吸与本该如此的因果生命力'),
@@ -640,35 +639,41 @@ STEP_EXPLICIT_MATERIAL_SPECS: dict[str, tuple[tuple[str, str], ...]] = {
         ('153_对立关系设计', '立场真的相冲时，明确是什么事让双方无法同时如愿。'),
     ),
     '3A': (
-        ('124.2_按篇幅划分', '依据本书篇幅与本卷承担的变化，安排卷内跨度。'),
-        ('122.8_推进与冲突的绑定', '已有阻力左右事件时，标出它怎样改变人物的计划或结果。'),
-        ('122.9_推进与代价的绑定', '推进涉及实际取舍时，交代所得与所失，以及哪一项影响后续。'),
-        ('43.1_资源争夺', '同一资源已有多个需要者时，说明谁采取了什么行动。'),
-        ('102.2_演变必须有过程', '重大变化已有前因时，让前因与本卷发生的转变接得上。'),
-        ('118.1_系统化记录每个行动累积的代价', '付出的代价仍会影响后续决定时，保留它造成的处境。'),
-        ('119.6_成长轨迹认同', '人物有成长时，让读者从前后不同的选择看见变化。'),
-        ('113.2_叙事速度', '略写相同的过程，把篇幅留给真正改变局势或感受的时刻。'),
+        ('124.2_按篇幅划分', '依据本书篇幅与本卷总章数安排大事件密度，长卷由多个各有起承转合的递进单元构成，避免把三两章小事硬抻成十几章。'),
+        ('41.6_多线并行结构', '主线推进、人物成长或关系支线与场外对手暗线同时运转，在不同单元自然交汇。'),
+        ('43.10_冲突类型轮换', '各单元在生存危机、悬疑探秘、资源争夺、人情博弈与规则破局间轮换，避免连续重复同一种摩擦。'),
+        ('43.1_资源争夺', '同一稀缺资源有多个需要者时，明确各方采取的行动与利益流向。'),
+        ('123.16_连载节奏设计', '按连载波浪排布入局、试探遇阻、意外升级、阶段兑现与新局开启，让每段跨度都有扎实事件撑住。'),
+        ('板块155 情节缓冲与节奏过渡', '紧戏之后安排带明确剧情任务的缓冲段（验证情报、盘点收获、关系松动或牵出新线），让节奏有张有弛。'),
+        ('122.8_推进与冲突的绑定', '已有阻力真实左右事件走向时，标出它怎样改写人物计划或结果。'),
+        ('122.9_推进与代价的绑定', '推进涉及实际取舍时，交代所得与所失，并让代价持续影响后续单元。'),
+        ('102.2_', '重大局势或人物转变已有前因时，让前因与本卷发生的转变接得上。'),
+        ('118.1_系统化记录每个行动累积的代价', '前期付出的代价仍会影响后续决定时，持续保留它造成的现实处境。'),
+        ('119.6_成长轨迹认同', '人物跨单元的成长通过前后不同的抉择与手段显出来。'),
+        ('113.2_叙事速度', '略写重复过程，把篇幅留给真正改变局势、认知或关系的时刻。'),
     ),
     '3B': (
-        ('板块61', '按各章承担的事件和情绪决定哪里展开，哪里带过。'),
-        ('板块47 场景冲突', '章内已有阻力时，明确它改变了谁的行动。'),
-        ('43.8_预期反转', '已有事件推翻人物预期时，交代转折的来由和后果。'),
-        ('102.2_演变必须有过程', '重大变化依赖早先的事时，接清前因即可。'),
-        ('121.21_配角的密度控制', '出场者由本章实际事件决定，人物的去留应有来由。'),
-        ('122.12_日常场景中的微型推进器', '日常片段若改变认识、处境或关系，留下这点变化；经过可以略写。'),
+        ('122.8_推进单位：章节推进量', '单章承载饱满的推进量，依据事件分量自然搭配重章（高潮冲突）、中章（稳步交锋）与轻章（带任务缓冲与生活气息）。'),
+        ('板块62 节奏控制#呼吸曲线', '连续数章按蓄势、抬压、小兑现、回落换气再抬高的波浪排布，既不一路拉满，也不连续平铺。'),
+        ('板块62 节奏控制#章节节奏轮换', '承接前章余波切换下一章快慢档位，避免连续数章停在同一紧张度。'),
+        ('122.3_推进速度控制', '寻常赶路、重复筹备与已知流程可简笔带过，把章节篇幅留给改变局势或关系的节点。'),
+        ('板块62 节奏控制#情绪承接', '事件推进与人物切身感受同步起伏，重要选择前留出情绪蓄力，承接上章情绪余波。'),
+        ('44.3_爽点-代价同步', '阶段破局或收获落袋时同步交代牵动的新风险或付出的筹码。'),
+        ('43.8_预期反转', '已有事件推翻人物预期时，接清前因伏笔与当下局面变化。'),
+        ('102.2_', '本章重大变化依赖前文铺垫时，自然接清来由。'),
+        ('121.21_配角的密度控制', '出场人数由本章实际事件决定，人物去留各有由来，避免无故堆人抢戏。'),
+        ('122.12_日常场景中的微型推进器', '轻章日常仍带明确生活气息与微推进（新线索、关系松动或能力验证），不写原地打转的空章。'),
     ),
     '4A': (
-        ('板块47 场景冲突', '本章有人或事阻碍角色时，辨明阻力来自哪里'),
         ('116.6_信息释放时机控制', '知情先后影响选择时，确认谁在何时得知'),
         ('116.5_永远不会揭示的信息', '识别本章可以保留的未知'),
-        ('102.2_演变必须有过程', '核对本章重大变化已有的前因'),
+        ('102.2_', '核对本章重大变化已有的前因'),
         ('120.12_多视角盲点设计', '涉及不同观察者时，区分亲见与推测'),
         ('122.25_推进与伏笔的关系', '核对本章确实用到或留下的线索'),
     ),
     '4B': (
         ('122.8_推进与冲突的绑定', '已有分歧改变事件走向时，辨明它如何影响下一步'),
         ('122.9_推进与代价的绑定', '取舍依赖代价时，核对人物实际付出了什么'),
-        ('板块67', '认知改变下一步行动时，确认角色从何处获知'),
         ('145_五节点链条', '事件前后脱节时，检查哪项选择改变了结果'),
         ('148_观察·细节·做法', '事实或物证影响判断时，保留起作用的线索'),
         ('149_权衡·判断·立场', '确有两难时，理解人物为什么这样选择'),
@@ -676,7 +681,16 @@ STEP_EXPLICIT_MATERIAL_SPECS: dict[str, tuple[tuple[str, str], ...]] = {
         ('127.9_设计转化为对话的操作规则', '谈话改变决定或关系时，明确谈前与谈后的差别'),
     ),
     '5B': (
-        ('119.7_', '贴近人物时可以直叙其感受；需要留给读者观察时，用最能说明处境的事实白描。'),
+        ('119.7_', '按事件分量自然调远近距离：全局态势与入场短笔立画面，对峙与办事走连贯行动因果，关键异变与抉择贴近人物边做边想，不在无关道具上停留。'),
+        ('板块46 场景结构#场景内部因果链', '每个动作由眼前刺激或当下念头直接触发，动作砸出的新结果立刻推着人物做下一步，不站旁边解说。'),
+        ('板块52 感官描写', '感官只在主角拿东西动手办事、遇阻或出异变那一瞬撞上来并逼出下一步动作，不停下来静态闻看、端详不重要道具。'),
+        ('板块84 资源交互', '普通道具或材料收下就直接指挥主角拿去办事、利用或应对，写“拿去干什么、出了什么变故”，不写静物展览。'),
+        ('159.2_行动中思想描写', '边做边想——主角的判断与变招紧贴手上正在办的事和迎面阻力，让行动推着时间走。'),
+        ('113.4_叙事时间与故事时间的关系', '承载试错、蓄压或危机的实事过程保持等时实时推进，既不用“次日清晨”阉割，也不拿无关道具磨叽。'),
+        ('116.6_信息释放时机控制', '过往经历与伏笔轻巧融进当下行动或对话一两句，不在一章里反复暂停现场插播回忆段。'),
+        ('板块53 叙述距离#远距离叙述', '大场景/全景镜头用略阔的节奏几笔勾出地形、气候、人流与局势压迫，不抠碎动作。'),
+        ('板块53 叙述距离#中距离叙述', '中场景互动走“出手/开口→对方反应→顺势应对”的连贯画面，人物持续在动、话赶话往前推。'),
+        ('板块53 叙述距离#近距离叙述', '小场景关键一拍短暂贴近主角念头、精准细微动作与瞬间判断，钉住转折后立刻顺势推进。'),
         ('119.5_脆弱时刻认同', '人物确实感到力不从心时，按当时的处境决定怎样让读者体会。'),
         ('7.5_情感铺垫', '情绪发生明显变化时，承接此前让人物在意的事。'),
         ('121.8_配角对话风格区分', '口气、措辞或沉默可见出谁在说话，以及他和对方的关系。'),
@@ -741,7 +755,7 @@ def resolve_narrative_paradigm(
         channel = raw_channel
     elif (
         'AT_YANQING' in atoms
-        or 'GENRE_YANQING' in gset
+        or bool(gset & {'GENRE_YANQING', 'GENRE_GUDAI_YANQING', 'GENRE_XIANDAI_YANQING', 'GENRE_NVXING'})
         or bool(trope_set & {'TR_TIANCHONG', 'TR_XIANHUN', 'TR_HUOZANG', 'TR_POJING', 'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_DANVZHU', 'TR_TUANCHONG', 'TR_QIANJIN', 'TR_MENGBAO'})
         or any(_has_positive_kw(text, k) for k in ('女频', '言情', '甜宠', '宅斗', '宫斗', '大女主', '先婚后爱', '追妻'))
     ):
@@ -754,25 +768,63 @@ def resolve_narrative_paradigm(
     is_mystery = (
         bool(trope_set & {'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN'})
         or bool(atoms & {'AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU'})
-        or bool(gset & {'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_LINGYI', 'GENRE_KONGBU'})
+        or bool(gset & {'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_LINGYI', 'GENRE_KONGBU', 'GENRE_SHEHUI'})
+        or (
+            ('AT_MOSHI' in atoms or 'GENRE_MOSHI' in gset)
+            and not (trope_set & {'TR_TUNHUO', 'TR_JIJIAN', 'TR_ZHONGTIAN', 'TR_JINGYING'})
+        )
         or any(_has_positive_kw(text, k) for k in ('悬疑', '探案', '推理', '怪谈', '诡秘', '无限流', '灵异'))
     )
     is_slice = (
-        bool(trope_set & {'TR_ZHONGTIAN', 'TR_JIJIAN', 'TR_JINGSHANG', 'TR_JINGYING', 'TR_TUNHUO', 'TR_NAIBA'})
-        or any(_has_positive_kw(text, k) for k in ('种田', '基建', '经商', '经营', '囤货', '年代'))
+        (
+            bool(trope_set & {'TR_ZHONGTIAN', 'TR_JIJIAN', 'TR_JINGSHANG', 'TR_JINGYING', 'TR_TUNHUO', 'TR_NAIBA'})
+            or bool(gset & {'GENRE_XIANSHI', 'GENRE_JIATING', 'GENRE_ERTONG', 'GENRE_TONGHUA'})
+            or (
+                ('GENRE_QINGCHUN' in gset or 'AT_XIAOYUAN' in atoms)
+                and channel == 'male'
+                and not (atoms & {'AT_XUANHUAN', 'AT_QIHUAN', 'AT_ERCIYUAN', 'AT_KEHUAN'})
+            )
+            or any(_has_positive_kw(text, k) for k in ('种田', '基建', '经商', '经营', '囤货', '年代'))
+        )
+        and not (trope_set & {'TR_ZHENGBA'})
+        and not (atoms & {'AT_ZHANZHENG', 'AT_JUNSHI'})
     )
 
-    if is_mystery:
+    _mystery_atoms = {'AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU', 'AT_MOSHI'}
+    _non_mystery_main = bool(main_type and main_type not in _mystery_atoms)
+    _mystery_primary = (
+        (main_type in _mystery_atoms)
+        or bool(trope_set & {'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN'})
+        or (not _non_mystery_main and is_mystery)
+    )
+    if _mystery_primary and is_mystery:
         pid = 'P5'
-    elif is_slice and not (atoms & {'AT_XIANXIA', 'AT_XUANHUAN'}) and not (trope_set & {'TR_FANREN', 'TR_SHENGJI', 'TR_QUANMOU', 'TR_ZHAIDOU', 'TR_GONGDOU'}):
+    elif is_slice and not (atoms & {'AT_XIANXIA', 'AT_XUANHUAN'}) and not (gset & {'GENRE_XIANXIA', 'GENRE_XUANHUAN'}) and not (trope_set & {'TR_FANREN', 'TR_SHENGJI', 'TR_QUANMOU', 'TR_ZHAIDOU', 'TR_GONGDOU'}):
         pid = 'P6'
     elif channel == 'female':
-        is_court_or_strong = (
-            bool(trope_set & {'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_QUANMOU', 'TR_DANVZHU', 'TR_NUEZHA', 'TR_QIANJIN', 'TR_MAJIA'})
-            or bool(atoms & {'AT_GUDAI', 'AT_GONGTING', 'AT_JIAKONG', 'AT_LISHI'})
-            or any(_has_positive_kw(text, k) for k in ('宅斗', '宫斗', '权谋', '大女主', '古言', '嫡女', '重生复仇'))
+        is_modern_female = bool(
+            atoms & {'AT_DUSHI', 'AT_HAOMEN', 'AT_YULEQUAN', 'AT_ZHICHANG', 'AT_XIAOYUAN', 'AT_NIANDAI', 'AT_KEHUAN', 'AT_SAIBO'}
+            or gset & {'GENRE_DUSHI', 'GENRE_XIANDAI_YANQING', 'GENRE_ZHIYE', 'GENRE_QINGCHUN', 'GENRE_XIANSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO'}
         )
-        pid = 'P7' if is_court_or_strong else 'P8'
+        is_fantasy_female = bool(
+            atoms & {'AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_GUDIAN_XX', 'AT_DONGFANG_XH', 'AT_YISHI', 'AT_GAOWU'}
+            or gset & {'GENRE_XUANHUAN', 'GENRE_XIANXIA', 'GENRE_QIHUAN'}
+        )
+        is_ancient_court = (
+            bool(trope_set & {'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_QUANMOU'})
+            or bool(atoms & {'AT_GUDAI', 'AT_GONGTING', 'AT_JIAKONG', 'AT_LISHI'})
+            or bool(gset & {'GENRE_GUDAI_YANQING', 'GENRE_LISHI', 'GENRE_GONGTING'})
+            or (
+                any(_has_positive_kw(text, k) for k in ('宅斗', '宫斗', '权谋', '古言', '嫡女', '侯府', '朝堂'))
+                and not is_modern_female
+            )
+        )
+        if is_ancient_court:
+            pid = 'P7'
+        elif is_fantasy_female and bool(trope_set & {'TR_SHENGJI', 'TR_NIXI', 'TR_FEICHAI', 'TR_WUDI', 'TR_YUSHOU'}) and not (trope_set & {'TR_TIANCHONG', 'TR_XIANHUN', 'TR_TUANCHONG', 'TR_HUOZANG', 'TR_POJING'}):
+            pid = 'P2'
+        else:
+            pid = 'P8'
     else:
         # Male channel strict routing
         is_fanren = (
@@ -781,23 +833,34 @@ def resolve_narrative_paradigm(
                 and (any(_has_positive_kw(text, k) for k in ('凡人流', '凡人', '苟道', '古典修仙', '慢热', '历练')) or not (trope_set & {'TR_WUDI', 'TR_XITONG', 'TR_QIANDAO'})))
             or ('AT_WUXIA' in atoms or 'GENRE_WUXIA' in gset)
         )
+        is_scifi_modern_tech = bool(
+            atoms & {'AT_KEHUAN', 'AT_SAIBO', 'AT_XINGJI', 'AT_DUSHI', 'AT_ZHICHANG', 'AT_HAOMEN', 'AT_YULEQUAN'}
+            or gset & {'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_DUSHI', 'GENRE_ZHIYE', 'GENRE_JISHI'}
+        )
         is_history = (
-            bool(atoms & {'AT_LISHI', 'AT_GUDAI', 'AT_JIAKONG', 'AT_ZHANZHENG', 'AT_JUNSHI'})
-            or bool(gset & {'GENRE_LISHI', 'GENRE_JUNSHI'})
-            or bool(trope_set & {'TR_QUANMOU', 'TR_ZHENGBA', 'TR_KEJU', 'TR_SHANGZHAN'})
-            or any(_has_positive_kw(text, k) for k in ('历史', '权谋', '争霸', '科举', '朝堂'))
+            bool(atoms & {'AT_LISHI', 'AT_GUDAI', 'AT_JIAKONG', 'AT_GONGTING'})
+            or bool(gset & {'GENRE_LISHI', 'GENRE_GONGTING'})
+            or (('AT_ZHANZHENG' in atoms or 'AT_JUNSHI' in atoms or 'GENRE_JUNSHI' in gset) and bool(atoms & {'AT_LISHI', 'AT_GUDAI', 'AT_JIAKONG'} or gset & {'GENRE_LISHI'} or trope_set & {'TR_ZHENGBA', 'TR_QUANMOU'}))
+            or (bool(trope_set & {'TR_QUANMOU', 'TR_ZHENGBA', 'TR_KEJU'}) and not is_scifi_modern_tech)
+            or (any(_has_positive_kw(text, k) for k in ('历史', '权谋', '争霸', '科举', '朝堂')) and not is_scifi_modern_tech)
         )
         is_urban_fast = (
-            bool(atoms & {'AT_DUSHI', 'AT_ZHICHANG', 'AT_YOUXI', 'AT_DIANJING', 'AT_TIYU'})
-            or bool(gset & {'GENRE_DUSHI', 'GENRE_ZHIYE', 'GENRE_YOUXI', 'GENRE_DIANJING', 'GENRE_TIYU'})
-            or bool(trope_set & {'TR_SHENHAO', 'TR_ZHUIXU', 'TR_SHENYI', 'TR_JIANBAO', 'TR_XITONG', 'TR_QIANDAO', 'TR_MONI'})
-            or any(_has_positive_kw(text, k) for k in ('都市', '神豪', '赘婿', '神医', '鉴宝', '电竞', '职场'))
+            bool(atoms & {'AT_DUSHI', 'AT_ZHICHANG', 'AT_HAOMEN', 'AT_YULEQUAN', 'AT_YOUXI', 'AT_DIANJING', 'AT_TIYU', 'AT_KEHUAN', 'AT_SAIBO', 'AT_XINGJI', 'AT_JUNSHI'})
+            or bool(gset & {'GENRE_DUSHI', 'GENRE_ZHIYE', 'GENRE_YOUXI', 'GENRE_DIANJING', 'GENRE_TIYU', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_JUNSHI', 'GENRE_JISHI'})
+            or bool(trope_set & {'TR_SHENHAO', 'TR_ZHUIXU', 'TR_SHENYI', 'TR_JIANBAO', 'TR_SHANGZHAN', 'TR_XITONG', 'TR_QIANDAO', 'TR_MONI'})
+            or any(_has_positive_kw(text, k) for k in ('都市', '商战', '神豪', '赘婿', '神医', '鉴宝', '电竞', '职场', '科幻', '赛博'))
+        )
+        _is_modern_gaowu = ('AT_GAOWU' in atoms) and bool(atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO'}) and not bool(atoms & {'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI'})
+        is_eastern_fantasy = bool(
+            (atoms & {'AT_XUANHUAN', 'AT_XIANXIA', 'AT_GUDIAN_XX', 'AT_DONGFANG_XH', 'AT_YISHI', 'AT_QIHUAN'})
+            or ('AT_GAOWU' in atoms and not _is_modern_gaowu)
+            or (gset & {'GENRE_XUANHUAN', 'GENRE_XIANXIA', 'GENRE_QIHUAN'} and not _is_modern_gaowu)
         )
         if is_fanren:
             pid = 'P1'
         elif is_history:
             pid = 'P4'
-        elif is_urban_fast and not (atoms & {'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI', 'AT_GAOWU'}):
+        elif is_urban_fast and not is_eastern_fantasy:
             pid = 'P3'
         else:
             pid = 'P2'
@@ -921,22 +984,46 @@ def format_paradigm_slot_for_step(
     parts: list[str] = []
 
     if st in ('step1', 'book_outline', '1a', '1b'):
-        parts.append(str(paradigm.get('step1_slot') or ''))
-        parts.append(
-            f"- 本范式开篇引擎：{paradigm.get('opening_engine', '')}\n"
-            f"- 本范式主角起步态：{paradigm.get('protagonist_maturity_start', '')}\n"
-            f"- 本范式时间与详略风格：{paradigm.get('time_compression_style', '')}"
-        )
+        if st == '1b':
+            parts.append(str(paradigm.get('step1_slot') or ''))
+        else:
+            parts.append(str(paradigm.get('step1_slot') or ''))
+            parts.append(
+                f"- 本范式开篇引擎：{paradigm.get('opening_engine', '')}\n"
+                f"- 本范式主角起步态：{paradigm.get('protagonist_maturity_start', '')}\n"
+                f"- 本范式时间与详略风格：{paradigm.get('time_compression_style', '')}"
+            )
     elif st in ('step2', 'story_cards', '2a', '2b', '2c'):
-        parts.append(str(paradigm.get('step2_slot') or ''))
-        parts.append(f"- 本范式世界信息显露方式（开篇可定坐标，实时事件禁解释词）：{paradigm.get('exposition_style', '')}")
+        if st == '2a':
+            # World rules only: do NOT inject character card / inner monologue rules here,
+            # and avoid repeating exposition_style already rendered by combo_playbooks 2A.
+            s2 = str(paradigm.get('step2_slot') or '')
+            if '；人物卡' in s2:
+                s2 = s2.split('；人物卡', 1)[0].rstrip('；。') + '。'
+            if s2:
+                parts.append(s2)
+        elif st == '2b':
+            # Character cards only: focus on character lived-experience baseline & maturity start.
+            if mat := paradigm.get('protagonist_maturity_start'):
+                parts.append(f'- 本范式主角起步态：{mat}')
+        elif st == '2c':
+            # Relations & active world clocks: handled cleanly by 2c runtime craft below.
+            pass
+        else:
+            parts.append(str(paradigm.get('step2_slot') or ''))
+            parts.append(f"- 本范式世界信息现场显露方式：{paradigm.get('exposition_style', '')}")
     elif st in ('step3', 'volume_outline', '3a', '3b', '3c'):
-        parts.append(str(paradigm.get('step3_slot') or ''))
-        if timing := paradigm.get('time_compression_style'):
-            parts.append(f'- 本题材可参考的时间与详略安排：{timing}')
-        m_blk = format_craft_modules_block(paradigm.get('core_craft_modules') or ('M1', 'M2', 'M3'), compact=True)
-        if m_blk:
-            parts.append('【本范式核心叙事工艺调取】\n' + m_blk)
+        # Keep Step 3 focused on volume/chapter structure; prose-level M1-M8 modules belong in Step 5, not volume outlining.
+        if st in ('step3', 'volume_outline', '3a'):
+            parts.append(str(paradigm.get('step3_slot') or ''))
+            if timing := paradigm.get('time_compression_style'):
+                parts.append(f'- 本题材可参考的时间与详略安排：{timing}')
+        elif st == '3b':
+            if timing := paradigm.get('time_compression_style'):
+                parts.append(f'- 分章详略与时间跨度参考：{timing}')
+        else:
+            # 3c rolling batch: ultra-lean consequence handoff via runtime craft below.
+            pass
     elif st in ('step4', 'chapter_card', '4a', '4b'):
         # Stage recipes and genre overlays inform the volume design. A chapter with
         # its own events does not need a second, inferred set of scenes to enact.
@@ -981,8 +1068,8 @@ def format_paradigm_slot_for_step(
         if rc_blk:
             parts.append(rc_blk)
 
-    # Append dual-routed camera & cast-tier recipe for Steps 1–4 & Step 6 (NEVER one-size-fits-all!)
-    if st in ('step1', 'book_outline', '1a', '1b', 'step2', 'story_cards', '2a', '2b', '2c', 'step4', 'chapter_card', '4a', '4b', 'step6', 'review_and_update', 'review'):
+    # Append dual-routed cast-tier / structural recipe for Steps 1, 4 & 6 (2b already gets inner-thought layering in rc_blk!)
+    if st in ('step1', 'book_outline', '1a', '1b', 'step2', 'story_cards', 'step4', 'chapter_card', '4a', '4b', 'step6', 'review_and_update', 'review'):
         cam_recipe = get_camera_recipe_for_stage(st, pid, se_id, narrative_person=narrative_person)
         if cam_recipe:
             parts.append(cam_recipe)
@@ -1026,6 +1113,40 @@ def build_stage_aware_gate_prompt(
     )
 
 
+def build_outline_stress_test_prompt(paradigm: dict[str, Any] | None = None) -> str:
+    """Step 1.5 optional editorial stress-test prompt for book_outline (1A+1B) before locking Step 1."""
+    p = paradigm or PARADIGMS['P1']
+    return (
+        f"你是挑剔的网文金牌主编，正在为【{p.get('id')}·{p.get('name')}】执行【第 1.5 步：全书卖点、两难死结与分卷大纲压力测试】。\n"
+        '用 5 条硬标准审核候选书纲（1–5 分），只抓真正会让读者弃书或后期写崩的结构硬伤，不吹毛求疵：\n'
+        '1. `high_concept_hook`：核心卖点是否具备高辨识度反差与具体赌注，而非“微末崛起/智慧逆袭”万金油空话？\n'
+        '2. `deadlock_solidity`：核心矛盾是否有真实防逃逸死结（不能随便逃跑、不能找外援一键解决、不能无脑平推）？\n'
+        '3. `first_30_payoff`：前 30 章三拍兑现阶梯是否具体可见（1–3 章小兑现/硬钩 → 8–12 章中局翻盘 → 20–30 章第一大高潮）？\n'
+        '4. `volume_causal_chain`：各卷是否用“上一卷的赢=下一卷的祸根或门票”紧咬，而非彼此孤立的换图复读机？\n'
+        '5. `drive_and_combo_fit`：主驱动轴（5选1）、结局基调、金手指边界与所选流派组合是否自洽不串味？\n'
+        '若 5 项均 ≥3 且无致命硬伤，判 `"pass"`；否则判 `"rework_outline"`，在 `weaknesses` 指出具体漏洞并在 `surgical_upgrade` 给出定向补强指令。\n'
+        '只输出一个合法 JSON 对象：{"verdict":"pass|rework_outline","scores":{"high_concept_hook":4,"deadlock_solidity":4,'
+        '"first_30_payoff":4,"volume_causal_chain":4,"drive_and_combo_fit":4},"weaknesses":[],"surgical_upgrade":""}。'
+    )
+
+
+def build_volume_blueprint_stress_test_prompt(paradigm: dict[str, Any] | None = None) -> str:
+    """Step 3.5 optional editorial stress-test prompt for volume_outline + first-batch chapter outlines (3A+3B)."""
+    p = paradigm or PARADIGMS['P1']
+    return (
+        f"你是挑剔的网文卷纲主编，正在为【{p.get('id')}·{p.get('name')}】执行【第 3.5 步：本卷五拍弧线与首批逐章详纲压力测试】。\n"
+        '用 5 条硬标准审核候选卷纲与前 8 章章纲（1–5 分）：\n'
+        '1. `five_beat_arc`：本卷阶段是否形成“入局→吃亏攒牌→中段小高潮→反扑压谷底→卷末爆发余震”的因果咬合，绝非“然后”拼盘？\n'
+        '2. `clock_and_foreshadow_hit`：2C 建好的反派阴谋链/NPC自主时钟与主伏笔三拍是否真撞进阶段与章节里？\n'
+        '3. `concrete_chapter_events`：每章 `event_progression` 是否写实具体物件/筹码/招式/谈话结果，零“展开激烈交锋/略占上风”空心总结？\n'
+        '4. `tension_breathing`：张弛章型是否合理轮换（紧戏后配缓冲收获，无连续 4+ 章单一强度疲劳）？\n'
+        '5. `golden_three_chapters`：第 1–3 章是否按本范式立住卖点、切身阻碍与真实追更钩子？\n'
+        '若 5 项均 ≥3 且无致命硬伤，判 `"pass"`；否则判 `"rework_volume"`，在 `weaknesses` 指明具体章号/阶段并在 `surgical_upgrade` 给定向改法。\n'
+        '只输出一个合法 JSON 对象：{"verdict":"pass|rework_volume","scores":{"five_beat_arc":4,"clock_and_foreshadow_hit":4,'
+        '"concrete_chapter_events":4,"tension_breathing":4,"golden_three_chapters":4},"weaknesses":[],"surgical_upgrade":""}。'
+    )
+
+
 def get_camera_recipe_for_stage(
     step_id: str,
     paradigm_id: str = 'P1',
@@ -1045,20 +1166,23 @@ def get_camera_recipe_for_stage(
 
     if st in ('step1', 'book_outline', '1a', '1b'):
         return (
-            '【书纲级镜头与矛盾底盘】主角须有清晰可见的自身主线、实力基线与底牌升级路径，让读者随时知道主角凭什么破局；'
-            '全书阻力与对手须从名额资源、世道规矩或真实前因里长出，绝不无缘无故硬造降智反派；各卷自然交替独处摸索、暗流交锋与大场面群像，不千篇一律。'
+            '【书纲级主线与矛盾底盘】主角须有清晰可见的自身主线、实力基线与底牌升级路径，让读者随时知道主角凭什么破局；'
+            '全书阻力与对手须从名额资源、世道规矩或真实前因里长出，不无缘无故硬造降智反派；各卷自然交替独处摸索、暗流交锋与大场面群像，不千篇一律。'
         )
-    if st in ('step2', 'story_cards', '2a', '2b', '2c'):
+    if st in ('step2', 'story_cards', '2b'):
         return (
-            '【建卡级角色镜头权限】按重要度把角色分为 L1 主角（全镜头）、L2 核心重要人物（`core`：爱人/挚友/宿敌/关键师长，须与主角有前后因果关系，弹性视角下有权获 1 拍短贴身镜头写心念或内外立场反差）、'
-            'L3 功能配角（`supporting`：公事经办/引路/竞争对手，仅公开中景言行）；为 L2/L3 留 1 句抓眼特征供主角视角自然定位，为主角卡写清当下实打实的实力与底牌进度。'
+            '【人物戏份与内心笔墨分层】按重要度区分人物承载的笔墨：L1 主角享有完整的行动与内心推演空间；'
+            'L2 核心重要人物（`core`：与主角有深层因果的挚友、宿敌、师长或伴侣）在合适节点可展现真实立场与表里反差；'
+            'L3 功能配角（`supporting`：经办、引路或局部竞争者）主要通过当下公开言行与利益反应立住。为主要角色留 1 处易辨识的特征，为主角写清当下实在的实力与底牌进度。'
         )
+    if st in ('2a', '2c'):
+        return ''
     if st in ('step3', 'volume_outline', '3a', '3b'):
         return (
-            '【卷纲级多镜头与章型分流】按各章实际戏型交替安排镜头基调，一章内可按剧情需要自然配合多种镜头，不把公开大场面套路硬塞进独处或查案章：'
-            '① 公开比试、竞标或多人博弈章结合全景活气、详略变速与众人反应；'
-            '② 主角独处钻研、生活起家或休整章结合贴身近景、具体实物操作与自然盘算；'
-            '③ 查案、密室或暗流试探章结合主角观察扫视、细节特写与多方视线联动。'
+            '【卷纲级戏型与详略分流】按各章实际戏型交替安排推进重心，不把同一种场面套路硬塞进所有章：'
+            '① 公开比试、博弈或多人交锋章侧重全局局势、详略变速与各方反应；'
+            '② 主角独处钻研、实验底牌或破境休整章侧重具体实事推演与内心变化；'
+            '③ 悬疑探查或暗流试探章侧重观察发现、线索错位与多方知情落差。'
         )
 
     if st in ('step6', 'review_and_update', 'review'):
@@ -1073,7 +1197,7 @@ def get_camera_recipe_for_stage(
         recipe = (
             f'【本场视角锁定 · 严格单视角限知（{np_lock}）】全场紧贴视角人物的眼耳感官观察与内心起伏：'
             '环境异动、对手破绽、撤退与物件发现均须由视角人物亲眼看到或亲耳听到自然呈出，'
-            '严禁上帝视角宣布视角外结果或切入对手/配角内心。'
+            '避开上帝视角宣布视角外结果或切入对手/配角内心。'
         )
         return recipe
 
@@ -1082,7 +1206,7 @@ def get_camera_recipe_for_stage(
         recipe = (
             '【本戏型镜头走法 · 悬疑查案/严格限知】优先用 `third_limited` 单视角；'
             '用“主角个人宏观扫描（主动扫视→一句关键人抓眼特征与反差站位→顺视线捕他方眼神情报）”代替静态外貌描写；'
-            '移动走位用移镜头跟拍，物证异变只落核心结果不慢放，绝不越界偷写他人内心。'
+            '移动走位用移镜头跟拍，物证异变只落核心结果不慢放，不越界偷写他人内心。'
         )
     elif se == 'SE_RELATIONSHIP_PULL' or pid in ('P7', 'P8'):
         recipe = (
@@ -1091,10 +1215,10 @@ def get_camera_recipe_for_stage(
         )
     elif se in ('SE_ANTAGONIST_DUEL', 'SE_FACTION_CHESS'):
         recipe = (
-            '【本戏型镜头走法 · 公开大场面/核心交锋】推荐 `third_omniscient` 弹性第三人称；'
-            '先全景立热闹人群与站位层次，加快路人进度并让 L3 功能配角先亮眼炒场立标尺；主角登台/移动切移镜头跟拍，轮到主角出手放缓推镜头成转折；'
-            '交手戏严守三类边界：主角亲自对打全程锁主角视角、严禁中途切入反派内心；主角暗中偷看配角或魔物交手跟主角观察位+双方动态招式；远方重大剧情人物交手锁单一主导机位不双脑横跳。'
-            '静物受击只写核心结果（如“承受不住裂了”）不拆多句慢放，立刻把空当让给周围人群沸腾议论，非交手关键节点可授权 1 拍 L2 核心人物短贴身镜头写心念或表里反差；点名起身的重要人物必须随即开口。'
+            '【本戏型视角走法 · 公开大场面/核心交锋】推荐 `third_omniscient` 弹性第三人称；'
+            '先立起热闹人群与站位层次，路人一笔带过，让功能配角先出彩炒热场子、立起标尺；主角登台或移动时视线跟着主角走，轮到主角出手时放慢写成转折；'
+            '交手戏的视角跟着“谁在场、谁在看”走：主角亲自对打时始终从主角这一侧感知，不中途钻进对手心里；主角暗中旁观他人交手时跟着主角的观察位置与双方外显招式；远方重大人物交手守住单一主导视角，不两边心思来回跳。'
+            '静物受击只写核心结果，不拆成多句慢放，立刻把空当让给周围人群的议论与反应；非交手的关键处，核心人物可以偶尔透出一点心念或表里反差；被点到名起身的重要人物随即开口。'
         )
     elif pid == 'P6':
         recipe = (
@@ -1146,15 +1270,21 @@ def select_5b_specs_for_scene(
     action_hits = sum(1 for k in ('打斗', '斗法', '交手', '反杀', '突围', '破碑', '裂碑', '大比', '试力', '高潮', '斩', '搏杀', '潜行', '追兵', '演武') if k in blob)
     dialogue_hits = sum(1 for k in ('议事', '族会', '交涉', '谈判', '试探', '询问', '拜访', '定约', '对峙', '问策', '宴', '堂上', '言语') if k in blob)
     solo_hits = sum(1 for k in ('独处', '潜修', '修炼', '钻研', '思索', '算账', '盘算', '铺垫', '验石', '夜探', '告别', '软肋') if k in blob)
+    wide_hits = sum(1 for k in ('大场景', '远景', '全景', '坊市', '山门', '人群', '集市', '街道', '广场', '战场') if k in blob)
+    close_hits = sum(1 for k in ('小场景', '近景', '特写', '暗裂', '石片', '异变', '屏息', '抉择') if k in blob)
 
     if action_hits >= dialogue_hits and action_hits >= solo_hits and action_hits >= 1:
-        picked_keys = ('板块54 语言质感轮换#快节奏场景语言', '156.5_动作审美', '板块50 词汇控制#通用动词限制使用')
+        picked_keys = ('板块46 场景结构#场景内部因果链', '板块52 感官描写', '156.5_动作审美', '板块54 语言质感轮换#快节奏场景语言')
+    elif wide_hits >= 1 and close_hits >= 1:
+        picked_keys = ('板块46 场景结构#场景内部因果链', '119.7_', '板块52 感官描写', '板块84 资源交互')
+    elif wide_hits >= 1:
+        picked_keys = ('板块46 场景结构#场景内部因果链', '板块53 叙述距离#远距离叙述', '119.7_', '121.8_配角对话风格区分')
     elif dialogue_hits >= solo_hits and dialogue_hits >= 1:
-        picked_keys = ('121.8_配角对话风格区分', '121.23_配角的标志性特征', '板块50 词汇控制#通用动词限制使用')
-    elif solo_hits >= 1:
-        picked_keys = ('119.7_', '156.1_用词审美', '7.5_情感铺垫')
+        picked_keys = ('板块46 场景结构#场景内部因果链', '板块53 叙述距离#中距离叙述', '121.8_配角对话风格区分', '116.6_信息释放时机控制')
+    elif solo_hits >= 1 or close_hits >= 1:
+        picked_keys = ('159.2_行动中思想描写', '板块84 资源交互', '板块52 感官描写', '113.4_叙事时间与故事时间的关系')
     else:
-        picked_keys = ('156.1_用词审美', '156.5_动作审美', '121.8_配角对话风格区分')
+        picked_keys = ('板块46 场景结构#场景内部因果链', '板块84 资源交互', '板块52 感官描写', '159.2_行动中思想描写')
 
     chosen = [full_map[k] for k in picked_keys if k in full_map]
-    return tuple(chosen[: max(1, int(limit or 3))])
+    return tuple(chosen[: max(1, int(limit or 4))])

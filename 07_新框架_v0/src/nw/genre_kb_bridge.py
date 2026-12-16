@@ -32,10 +32,15 @@ _ATOM_TO_GENRE: dict[str, str] = {
     'AT_WUXIA': 'GENRE_WUXIA',
     'AT_QIHUAN': 'GENRE_QIHUAN',
     'AT_DUSHI': 'GENRE_DUSHI',
+    'AT_HAOMEN': 'GENRE_DUSHI',
+    'AT_YULEQUAN': 'GENRE_DUSHI',
     'AT_XIANSHI': 'GENRE_XIANSHI',
+    'AT_NIANDAI': 'GENRE_XIANSHI',
     'AT_ZHIYE': 'GENRE_ZHIYE',
+    'AT_ZHICHANG': 'GENRE_ZHIYE',
     'AT_LISHI': 'GENRE_LISHI',
     'AT_GUDAI': 'GENRE_LISHI',
+    'AT_JIAKONG': 'GENRE_LISHI',
     'AT_GONGTING': 'GENRE_GONGTING',
     'AT_YANQING': 'GENRE_YANQING',
     'AT_GUDAI_YQ': 'GENRE_GUDAI_YANQING',
@@ -43,19 +48,23 @@ _ATOM_TO_GENRE: dict[str, str] = {
     'AT_NVXING': 'GENRE_NVXING',
     'AT_JIATING': 'GENRE_JIATING',
     'AT_QINGCHUN': 'GENRE_QINGCHUN',
+    'AT_XIAOYUAN': 'GENRE_QINGCHUN',
     'AT_XUANYI': 'GENRE_XUANYI',
     'AT_TUILI': 'GENRE_TUILI',
     'AT_LINGYI': 'GENRE_LINGYI',
     'AT_KONGBU': 'GENRE_KONGBU',
     'AT_MOSHI': 'GENRE_MOSHI',
     'AT_KEHUAN': 'GENRE_KEHUAN',
+    'AT_XINGJI': 'GENRE_KEHUAN',
     'AT_SAIBO': 'GENRE_SAIBO',
     'AT_WEILAI': 'GENRE_WEILAI',
     'AT_YOUXI': 'GENRE_YOUXI',
     'AT_DIANJING': 'GENRE_DIANJING',
     'AT_TIYU': 'GENRE_TIYU',
     'AT_JUNSHI': 'GENRE_JUNSHI',
+    'AT_ZHANZHENG': 'GENRE_JUNSHI',
     'AT_ZHUTIAN': 'GENRE_ZHUTIAN',
+    'AT_KUAICHUAN': 'GENRE_ZHUTIAN',
     'AT_ERCIYUAN': 'GENRE_ERCIYUAN',
     'AT_QINGXIAOSHUO': 'GENRE_QINGXIAOSHUO',
     'AT_TONGREN': 'GENRE_TONGREN',
@@ -68,6 +77,7 @@ _ATOM_TO_GENRE: dict[str, str] = {
 _BOILERPLATE_SUBSTRS = (
     '晋阶辅材', '受测者', '长期使用待验项', '副作用阈值', '改良型修行耗材',
     '分别设定总剂量', '限额防护器', '封存型传承资源', '分别建模',
+    '验收指标', '可追踪的损失',
 )
 
 # ── Universal & Genre-Stratified Chinese Readability / Diction Profiles ────────
@@ -91,6 +101,8 @@ UNIVERSAL_AWKWARD_PHRASES: tuple[str, ...] = (
 _COMMON_L2_ALLOWLIST: frozenset[str] = frozenset(
     '嗯咱啥俺嘛喽咯哟咚啪砰咔嚓嘶吼咧瞪愣晃嘟咕噜嘀嗒哗啦唰嘭砰攥抿岚'
     '匕铠刃靴笠袍衫袖襟榻屉匣钵坛祠堂匾槛'
+    '檐蜷瞟笃哒簌槌讷掂撬楔抹蹭渗溜撇拎拴苔淤锈篆'
+    '昊漪瑾瑜宸曦萱茗芸芷筠笙斐洵泓煜烨潇'
 )
 _GENRE_L2_ALLOWLIST: dict[str, frozenset[str]] = {
     'xuanhuan_fantasy': frozenset('弩戟戟诀丹鼎'),
@@ -144,7 +156,7 @@ def detect_rare_obscure_chars(
             rare_chars.append(ch)
 
     archaic_hours: list[str] = []
-    if fam_id != 'historical_court':
+    if fam_id not in ('historical_court', 'xianxia_xuanhuan', 'xuanhuan_fantasy'):
         archaic_hours = list(dict.fromkeys(_EARTHLY_BRANCH_HOUR_RE.findall(raw)))
 
     return {
@@ -183,9 +195,9 @@ _GENRE_DICTION_FAMILIES: dict[str, dict[str, Any]] = {
         ),
         'dialogue_artistry_cue': (
             '称呼随宗族辈分和亲疏自然变化；日常动作与叙述大胆用顺口大白话（走/看/说/拿/放），'
-            '熟人同族间可痛快直说或随口打趣，快节奏交锋连续走零微动作纯对白快拍，严禁写成公文汇报或人人算账讨价还价。'
+            '熟人同族间自然直说或随口打趣，快节奏交锋可连续对白推进，保持生活气息而非公文汇报腔。'
         ),
-        'cue': '用字清亮顺口、像真人说书般松弛利落，日常动作放心用朴素大白话，关键处配「清、朗、明、锋、定、稳、阔、透、破、气、脉、势」等实词；',
+        'cue': '用字清亮顺口、自然凝练，寻常动作顺口利落，关键处配「清、朗、明、锋、定、稳、阔、透、破、气、脉、势」等精准动词与实词；',
         'review_word_guidance': '避开「鸷/谲/踟蹰/嶙峋/窒/瘀/晦」等疑难生僻字、「蓦地/兀自/登时/旋即/奉至/过目」等拗口词与公堂验尸腔，以及「错愕/压抑/死寂/惨白/阴森/闷雷般」等标签词（用清晨/午后/傍晚代卯申亥）。',
     },
     'xianxia_xuanhuan': {
@@ -209,9 +221,9 @@ _GENRE_DICTION_FAMILIES: dict[str, dict[str, Any]] = {
         ),
         'dialogue_artistry_cue': (
             '仙门江湖重活人性情与天地灵机：同门师友间有松弛家常、打趣互损或直白叮嘱，话赶话时连续走零动作纯对白快拍；'
-            '严禁串味成刑侦验尸、仓库查账或衙门奏折腔（禁“怕误了过目/按定例核销/查批次”），绝不句句讨价还价。'
+            '保持本题材原有的语言质地与交流分寸，自然贴合当下处境，不串入无关行业公文腔。'
         ),
-        'cue': '用顺口松弛的大白话白描讲仙侠故事，寻常动作放心用「拿、看、说、走、放」，写景运气配「清、朗、青、松、云、风、灵、剑、炉」等清爽实词；',
+        'cue': '用字清亮顺口、画面利落：大景几笔立山门与气象，中景靠动作对白因果推着人物动起来，关键一拍干脆切近落准，寻常动作自然凝练，写景运气配「清、朗、青、松、云、风、灵、剑、炉」等清爽实词；',
         'review_word_guidance': '避开「鸷/谲/踟蹰/嶙峋/窒/瘀/晦」等生僻字、「蓦地/兀自/登时/旋即/奉至案心」等造作词与公堂刑侦串味词，以及「错愕/压抑/死寂/惨白/阴森/绝望」等闷重标签词（时辰用清晨/午后/傍晚代卯申亥）。',
     },
     'urban_modern': {
@@ -379,36 +391,76 @@ def get_genre_diction_profile(
     tropes = set(str(x).strip() for x in ((combo_profile or {}).get('tropes') or ()) if str(x).strip())
     blob = f"{(combo_profile or {}).get('label') or ''} {brief_text or ''}"
 
+    _has_scifi_or_modern = bool(
+        gset & {
+            'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_DIANJING', 'GENRE_TIYU', 'GENRE_YOUXI',
+            'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_XIANDAI_YANQING', 'GENRE_SHEHUI', 'GENRE_JISHI',
+        }
+    )
+    _has_fantasy = bool(gset & {'GENRE_XIANXIA', 'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_QIHUAN', 'GENRE_WUXIA'})
+    _is_ancient_court = bool(
+        gset & {'GENRE_GONGTING', 'GENRE_GUDAI_YANQING'}
+        or tropes & {'TR_QUANMOU', 'TR_GONGDOU', 'TR_ZHAIDOU'}
+        or ('GENRE_LISHI' in gset and not (tropes & {'TR_ZHONGTIAN', 'TR_MENGBAO'}) and not any(k in blob for k in ('种田', '轻喜')))
+        or (tropes & {'TR_ZHENGBA'} and not _has_scifi_or_modern and not _has_fantasy)
+        or (any(k in blob for k in ('权谋', '宫斗', '宅斗', '古言')) and not _has_scifi_or_modern)
+    )
+
+    _cp_main = str((combo_profile or {}).get('main_type') or '').strip()
+    _cp_atoms = ({_cp_main} if _cp_main else set()) | {
+        str(x).strip() for x in ((combo_profile or {}).get('sub_types') or ()) if str(x).strip()
+    }
+    _is_modern_gaowu = ('AT_GAOWU' in _cp_atoms) and bool(_cp_atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO'}) and not bool(_cp_atoms & {'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI'})
+    _mystery_atoms = {'AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU', 'AT_MOSHI', 'AT_XINGZHEN', 'AT_GUITAN'}
+    _main_is_mystery = _cp_main in _mystery_atoms
+    _main_is_non_mystery = bool(_cp_main) and not _main_is_mystery
     if (
-        gset & {'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_LINGYI', 'GENRE_KONGBU', 'GENRE_MOSHI'}
-        or tropes & {'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN', 'TR_MOSHI'}
-        or any(k in blob for k in ('悬疑', '推理', '怪谈', '灵异', '恐怖', '末世'))
+        _main_is_mystery
+        or (
+            not _main_is_non_mystery
+            and (
+                gset & {'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_LINGYI', 'GENRE_KONGBU', 'GENRE_MOSHI'}
+                or tropes & {'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN', 'TR_MOSHI'}
+                or any(k in blob for k in ('悬疑', '推理', '怪谈', '灵异', '恐怖', '末世'))
+            )
+            and not (_has_fantasy and not (tropes & {'TR_TANAN', 'TR_GUITAN'}))
+        )
     ):
         fam = _GENRE_DICTION_FAMILIES['mystery_thriller']
-    elif (
-        gset & {'GENRE_JIATING', 'GENRE_QINGCHUN', 'GENRE_TONGHUA', 'GENRE_ERTONG', 'GENRE_ERCIYUAN', 'GENRE_QINGXIAOSHUO'}
-        or tropes & {'TR_ZHONGTIAN', 'TR_TIANCHONG', 'TR_TUANCHONG', 'TR_MENGBAO', 'TR_XIANHUN', 'TR_QINGXI'}
-        or any(k in blob for k in ('种田', '甜宠', '轻喜', '日常', '团宠', '美食'))
-    ):
-        fam = _GENRE_DICTION_FAMILIES['warm_slice']
-    elif (
-        gset & {'GENRE_LISHI', 'GENRE_GONGTING', 'GENRE_GUDAI_YANQING', 'GENRE_JUNSHI'}
-        or tropes & {'TR_QUANMOU', 'TR_GONGDOU', 'TR_ZHAIDOU', 'TR_ZHENGBA'}
-        or any(k in blob for k in ('权谋', '宫斗', '宅斗', '古言', '历史'))
-    ):
+    elif _is_ancient_court:
         fam = _GENRE_DICTION_FAMILIES['historical_court']
     elif (
-        gset & {'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_DIANJING', 'GENRE_TIYU', 'GENRE_YOUXI',
-                'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_XIANDAI_YANQING', 'GENRE_SHEHUI', 'GENRE_JISHI'}
-        or any(k in blob for k in ('都市', '职场', '商战', '电竞', '科幻', '现代'))
-    ):
-        fam = _GENRE_DICTION_FAMILIES['urban_modern']
-    elif (
-        (gset & {'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_QIHUAN'} or any(k in blob for k in ('玄幻', '高武', '异世大陆', '斗气', '血脉', '家族流')))
+        not _is_modern_gaowu
+        and (gset & {'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_QIHUAN'} or any(k in blob for k in ('玄幻', '高武', '异世大陆', '斗气', '血脉', '家族流')))
         and 'GENRE_XIANXIA' not in gset
         and not any(k in blob for k in ('仙侠', '修仙', '修真', '凡人流'))
     ):
         fam = _GENRE_DICTION_FAMILIES['xuanhuan_fantasy']
+    elif gset & {'GENRE_XIANXIA', 'GENRE_WUXIA'} or any(k in blob for k in ('仙侠', '修仙', '修真', '武侠', '凡人流')):
+        fam = _GENRE_DICTION_FAMILIES['xianxia_xuanhuan']
+    elif (
+        (
+            gset & {'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_DIANJING', 'GENRE_TIYU', 'GENRE_YOUXI',
+                    'GENRE_ZHIYE', 'GENRE_SHEHUI', 'GENRE_JISHI', 'GENRE_JUNSHI'}
+            or (gset & {'GENRE_DUSHI', 'GENRE_XIANDAI_YANQING'} and (
+                bool(tropes & {'TR_SHANGZHAN', 'TR_MAJIA', 'TR_NUEZHA', 'TR_QIANJIN', 'TR_SHENHAO', 'TR_ZHUIXU', 'TR_SHENYI', 'TR_JIANBAO', 'TR_NIXI'})
+                or not (tropes & {'TR_TIANCHONG', 'TR_TUANCHONG', 'TR_MENGBAO', 'TR_ZHONGTIAN', 'TR_NAIBA', 'TR_QINGXI'})
+            ))
+            or ('GENRE_XIANSHI' in gset and not (tropes & {'TR_ZHONGTIAN', 'TR_TIANCHONG', 'TR_MENGBAO', 'TR_JINGSHANG'}))
+        )
+        and not (tropes & {'TR_ZHONGTIAN', 'TR_QINGXI'})
+    ):
+        fam = _GENRE_DICTION_FAMILIES['urban_modern']
+    elif (
+        gset & {'GENRE_JIATING', 'GENRE_QINGCHUN', 'GENRE_TONGHUA', 'GENRE_ERTONG', 'GENRE_ERCIYUAN', 'GENRE_QINGXIAOSHUO', 'GENRE_YANQING', 'GENRE_NVXING', 'GENRE_XIANSHI'}
+        or tropes & {'TR_ZHONGTIAN', 'TR_TIANCHONG', 'TR_TUANCHONG', 'TR_MENGBAO', 'TR_XIANHUN', 'TR_QINGXI', 'TR_NAIBA', 'TR_JINGSHANG', 'TR_JINGYING'}
+        or any(k in blob for k in ('种田', '甜宠', '轻喜', '日常', '团宠', '美食', '言情'))
+    ):
+        fam = _GENRE_DICTION_FAMILIES['warm_slice']
+    elif gset & {'GENRE_LISHI'} or any(k in blob for k in ('历史',)):
+        fam = _GENRE_DICTION_FAMILIES['historical_court']
+    elif any(k in blob for k in ('都市', '职场', '商战', '电竞', '科幻', '现代')):
+        fam = _GENRE_DICTION_FAMILIES['urban_modern']
     else:
         fam = _GENRE_DICTION_FAMILIES['xianxia_xuanhuan']
 
@@ -479,11 +531,11 @@ _GENRE_INTERACTION_FAMILIES: dict[str, dict[str, Any]] = {
         'label': '仙侠/玄幻/武侠/奇幻（宗门江湖礼数流）',
         'address_and_etiquette': (
             '称呼随辈分、门第与实力流动（师弟/师姐/道友/小友/前辈/阁下/执事），'
-            '正派与体面修士初见守礼留余地，以敬称和问询尊重对方自主权，绝不粗声发号施令。'
+            '体面角色初见重礼数、留余地，常用敬称与问询试探分寸，体现各自身份修养。'
         ),
         'respectful_round_pattern': (
             '正派/贵人/可敬同门遇事走双向回合：先带称呼礼貌点出关键事并询问主角准备怎么做，'
-            '听完主角真实或藏锋的表面回答后，顺着主角的选择委婉给出分寸建议或退路，绝不替主角拍板。'
+            '听完主角回应后，顺着主角的倾向给出带分寸的建议或留白，把最终抉择交回人物自己。'
         ),
         'villain_self_interest_pattern': (
             '反派与逐利掌事同样讲称呼与表面客套，但发问专探主角底牌、人脉或软肋，'
@@ -500,7 +552,7 @@ _GENRE_INTERACTION_FAMILIES: dict[str, dict[str, Any]] = {
         'step5_writer_cue': (
             '【仙侠江湖活人对白与气口防火墙】人物按各自性情、亲疏与当下心境自然开口：'
             '同门师兄、师姐、师弟间有家常闲聊、顺口打趣、嘴硬护短或痛快直说；急处或话赶话时连续三五句走零微动作纯对白快拍（禁每句话端茶摸袖）；'
-            '仅在面对陌生利害方或确有隐情时才点到即止留余地。严禁写成公堂查账、刑侦验物证或全员讨价还价，省去旁白解释与神态播报。'
+            '面对陌生利害方或确有隐情时点到即止留余地，交流贴合各自处境，省去旁白解释与神态播报。'
         ),
     },
     'history_court_ancient_romance': {
@@ -548,37 +600,37 @@ _GENRE_INTERACTION_FAMILIES: dict[str, dict[str, Any]] = {
         ),
         'step5_writer_cue': (
             '【现代都市活人对白与气口】用最自然顺口的现代口语说话：朋友间可吐槽打趣，谈事快刀斩乱麻，话赶话时走纯对白快拍零废动作；'
-            '严禁全员变成算账谈判机器，严禁半吊子古文词，省去旁白总结与表情播报。'
+            '对话贴近现代人的真实口吻与情绪分寸，不端架子也不做旁白总结。'
         ),
     },
     'mystery_crime_rules': {
         'id': 'mystery_crime_rules',
-        'label': '悬疑/推理/刑侦/规则灵异（克制实证查案流）',
+        'label': '悬疑/推理/规则异象（信息差与线索推演流）',
         'address_and_etiquette': (
-            '称呼干练自然（江队/老陈/陆先生），搭档间有默契短句甚至冷幽默，盘问外人时克制敏锐。'
+            '称呼贴合本书时代与身份；同行交流简练默契、直奔反常要点，试探外人时克制敏锐。'
         ),
         'respectful_round_pattern': (
-            '专业搭档碰头直报反常发现、短句快拍交换判断，不讲多余客套废话。'
+            '同伴碰头直报反常发现、短句快拍交换判断，省去多余客套废话。'
         ),
         'villain_self_interest_pattern': (
-            '心虚者或布局者或滴水不漏极度配合、或因恐惧慌乱漏出生活化破绽，反应因人而异不脸谱化。'
+            '心虚者或布局者或滴水不漏极度配合、或因恐惧慌乱露出细微破绽，反应因人而异不脸谱化。'
         ),
         'convergence_and_distance': (
-            '靠突发命案/怪事、物证错位、时间线矛盾与深夜走访自然推进，物证痕检写法严格留在本流派使用。'
+            '靠贴合本书世界观的反常异象、细节错位、时间线矛盾与各方知情落差自然推进，避免照搬脱离本书时代背景的套路。'
         ),
         'protagonist_agency_and_growth_pace': (
-            '主角靠眼耳实地勘查、生活常识与试探撕开假象，允许踩坑遇险临场脱身，留白让读者同步推理。'
+            '主角靠亲眼观察、本行经验与主动试探撕开假象，允许踩坑遇险临场脱身，留白让读者同步推演。'
         ),
         'step5_writer_cue': (
-            '【悬疑灵异活人对白与气口】搭档交流极简快拍，证人说话带各自阶层的生活口语（紧张结巴、啰嗦跑题或平静撒谎各有活人样）；'
-            '抛出反常物证即收口，省去旁白替主角总结案情与神态播报。'
+            '【悬疑推演活人对白与气口】同伴交流简练快拍，各方说话贴合自身身份与知情边界（紧张、敷衍或平静撒谎各有活人样）；'
+            '抛出反常细节即收口，省去旁白替主角总结与播报。'
         ),
     },
     'scifi_apocalypse_military_game': {
         'id': 'scifi_apocalypse_military_game',
         'label': '科幻/末世/废土/军事/游戏电竞（硬朗快拍实战流）',
         'address_and_etiquette': (
-            '高压战场与赛场说话极简硬朗（队长/老陈/兄弟），重生死默契与实战干脆劲，绝不端古风酸礼。'
+            '高压战场与赛场说话简短利落，重同伴默契与临场干脆劲，贴合现代实战节奏。'
         ),
         'respectful_round_pattern': (
             '过命队友之间三言两语直接分工或互损两句解压，零弯绕零客套。'
@@ -594,14 +646,14 @@ _GENRE_INTERACTION_FAMILIES: dict[str, dict[str, Any]] = {
         ),
         'step5_writer_cue': (
             '【硬核实战活人对白与气口】危机中说话惜字如金、连续纯对白快拍报点拍板，休整时可有队友间粗粝真实的玩笑烟火；'
-            '绝不站在险境里慢吞吞讨价还价，省去旁白解说与微动作累赘。'
+            '身处险境时行动与言语紧扣求生判断，干脆直接，省去多余解说。'
         ),
     },
     'xuanhuan_fantasy': {
         'id': 'xuanhuan_fantasy',
         'label': '玄幻/东方玄幻/高武/异世大陆（少年意气与开阔实战流）',
         'address_and_etiquette': (
-            '称呼随宗族师门与江湖豪气自然切换，有少年意气、同辈锐气与前辈风骨，绝不写成拘谨小吏。'
+            '称呼随宗族师门与江湖辈分自然切换，透出少年意气、同辈锐气与前辈风骨。'
         ),
         'respectful_round_pattern': (
             '亲友师长相处敞亮有温度，强者对话直指本心与实力，不套繁琐商谈模板。'
@@ -617,7 +669,7 @@ _GENRE_INTERACTION_FAMILIES: dict[str, dict[str, Any]] = {
         ),
         'step5_writer_cue': (
             '【玄幻高武活人对白与气口】用清爽顺口的大白话写出少年锐气、亲友烟火与强者风骨；'
-            '快节奏交锋连续纯对白不塞茶杯衣袖动作，严禁写成衙门查账或菜市场讨价还价，省去旁白解说。'
+            '快节奏交锋以利落对白与真实动作推进，省去多余旁白解说。'
         ),
     },
     'light_slice_youth': {
@@ -640,7 +692,7 @@ _GENRE_INTERACTION_FAMILIES: dict[str, dict[str, Any]] = {
         ),
         'step5_writer_cue': (
             '【日常轻快活人对白与气口】大白话松弛俏皮，多用无功利的家常闲聊、顺口吐槽与零动作快拍拌嘴；'
-            '严禁上纲上线算筹码谈交易，让文字像面对面聊天一样自然舒服。'
+            '重生活烟火与轻松人情味，让对白像熟人面对面聊天一样自然舒服。'
         ),
     },
 }
@@ -664,9 +716,12 @@ def get_genre_interaction_profile(
     ):
         fam = _GENRE_INTERACTION_FAMILIES['mystery_crime_rules']
     elif (
-        gset & {'GENRE_MOSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_JUNSHI', 'GENRE_YOUXI', 'GENRE_DIANJING', 'GENRE_ZHUTIAN'}
-        or tropes & {'TR_MOSHI', 'TR_WUXIAN'}
-        or any(k in blob for k in ('末世', '废土', '丧尸', '科幻', '赛博', '机甲', '电竞', '军事', '副本'))
+        (
+            gset & {'GENRE_MOSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI', 'GENRE_YOUXI', 'GENRE_DIANJING', 'GENRE_ZHUTIAN'}
+            or ('GENRE_JUNSHI' in gset and 'GENRE_LISHI' not in gset)
+            or tropes & {'TR_MOSHI', 'TR_WUXIAN'}
+            or (any(k in blob for k in ('末世', '废土', '丧尸', '科幻', '赛博', '机甲', '电竞', '军事', '副本')) and 'GENRE_LISHI' not in gset)
+        )
     ):
         fam = _GENRE_INTERACTION_FAMILIES['scifi_apocalypse_military_game']
     elif (
@@ -676,22 +731,24 @@ def get_genre_interaction_profile(
     ):
         fam = _GENRE_INTERACTION_FAMILIES['history_court_ancient_romance']
     elif (
-        gset & {'GENRE_QINGXIAOSHUO', 'GENRE_ERCIYUAN', 'GENRE_QINGCHUN', 'GENRE_TIYU', 'GENRE_TONGHUA', 'GENRE_ERTONG', 'GENRE_TONGREN'}
-        or tropes & {'TR_ZHONGTIAN', 'TR_TIANCHONG', 'TR_TUANCHONG', 'TR_QINGXI'}
-        or any(k in blob for k in ('种田', '轻小说', '二次元', '青春', '甜宠', '轻喜', '校园'))
-    ):
-        fam = _GENRE_INTERACTION_FAMILIES['light_slice_youth']
-    elif (
-        gset & {'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_XIANDAI_YANQING', 'GENRE_JIATING', 'GENRE_NVXING', 'GENRE_JISHI'}
-        or any(k in blob for k in ('都市', '职场', '商战', '现代', '家庭', '创业'))
-    ):
-        fam = _GENRE_INTERACTION_FAMILIES['urban_business_realism']
-    elif (
         (gset & {'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_QIHUAN'} or any(k in blob for k in ('玄幻', '高武', '异世大陆', '斗气', '血脉', '家族流')))
         and 'GENRE_XIANXIA' not in gset
         and not any(k in blob for k in ('仙侠', '修仙', '修真', '凡人流'))
     ):
         fam = _GENRE_INTERACTION_FAMILIES['xuanhuan_fantasy']
+    elif gset & {'GENRE_XIANXIA', 'GENRE_WUXIA'} or any(k in blob for k in ('仙侠', '修仙', '修真', '武侠', '凡人流')):
+        fam = _GENRE_INTERACTION_FAMILIES['xianxia_wuxia']
+    elif (
+        gset & {'GENRE_QINGXIAOSHUO', 'GENRE_ERCIYUAN', 'GENRE_QINGCHUN', 'GENRE_TIYU', 'GENRE_TONGHUA', 'GENRE_ERTONG', 'GENRE_TONGREN'}
+        or (tropes & {'TR_ZHONGTIAN', 'TR_TIANCHONG', 'TR_TUANCHONG', 'TR_QINGXI', 'TR_MENGBAO'} and not (gset & {'GENRE_DUSHI', 'GENRE_ZHIYE'} and tropes & {'TR_SHANGZHAN'}))
+        or any(k in blob for k in ('种田', '轻小说', '二次元', '青春', '甜宠', '轻喜', '校园'))
+    ):
+        fam = _GENRE_INTERACTION_FAMILIES['light_slice_youth']
+    elif (
+        gset & {'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_XIANDAI_YANQING', 'GENRE_YANQING', 'GENRE_JIATING', 'GENRE_NVXING', 'GENRE_JISHI'}
+        or any(k in blob for k in ('都市', '职场', '商战', '现代', '家庭', '创业', '言情'))
+    ):
+        fam = _GENRE_INTERACTION_FAMILIES['urban_business_realism']
     else:
         fam = _GENRE_INTERACTION_FAMILIES['xianxia_wuxia']
     return {**fam, 'resolved_genre_ids': resolved}
@@ -712,9 +769,8 @@ _HUMAN_NATURE_VALUE_FAMILIES: dict[str, dict[str, Any]] = {
             '安于眼前安稳或小利之人自有其现实算盘。人物之间的价值落差不必靠旁白点破或刻意贬损，只需从面对同一件事时的取舍与反应自然显出来。'
         ),
         'solo_depth_and_process': (
-            '无张力的机械日常（扫地、叠被、无增量闲混）一笔带过；'
-            '重点写实主角独处或分离后的眼耳观察、对照旧经验、试错推演与利弊权衡，'
-            '每一次破境、识破隐患或赢得赏识前，都把前置铺垫与代价过程做扎实。'
+            '无变化的零阻力日常一笔带过；主角独处只在面临真实风险、悬念或破境抉择时展开，'
+            '落到试错验证与下一步具体行动，不写成原地复盘说明书。'
         ),
         'mirror_contrast_and_resonance': (
             '让同辈各自的现实选择与主角独处钻研的沉稳韧劲自然并置呈现，不写旁白拔高或脸谱嘲讽，'
@@ -737,8 +793,7 @@ _HUMAN_NATURE_VALUE_FAMILIES: dict[str, dict[str, Any]] = {
             '图稳守成之辈自有其保身算盘。主角洞穿虚名与实权之别，务实用实绩换取信任与筹码，价值反差从各自取舍里自然显露。'
         ),
         'solo_depth_and_process': (
-            '省略无价值的请安问候与流水账起居；写深主角独处核账、复盘人脉、权衡筹码与暗中试探的思考过程，'
-            '每次升迁、翻案或博得刮目相看前都把铺垫与筹备过程做实。'
+            '略去无增量的请安起居；主角独处核账、权衡筹码或暗中试探，只在面临真实风险或抉择时展开并直接指向下一步动作。'
         ),
         'mirror_contrast_and_resonance': (
             '让同僚追逐虚礼宴饮与主角独灯筹谋实策自然同框，不刻意贬损他人，借主角稳重克制的抉择与扛事担当赢取读者共鸣与情感认可。'
@@ -760,8 +815,7 @@ _HUMAN_NATURE_VALUE_FAMILIES: dict[str, dict[str, Any]] = {
             '普通职场人各有求稳、升职或保全颜面的现实考量。人物间的眼界与价值反差从关键业务抉择中自然拉开，不靠嘴炮贬人。'
         ),
         'solo_depth_and_process': (
-            '省略通勤打卡、吃外卖闲聊等无价值日常；写透主角独处拆解商业漏洞、算账测试、推演方案与补齐底牌的思考过程，'
-            '每次谈成大单或获高层器重前留足前置调研与铺垫过程。'
+            '略去无增量的通勤吃喝；主角独处算账测试、拆解漏洞或备底牌，只在面临真实风险或博弈抉择时展开并落到具体行动。'
         ),
         'mirror_contrast_and_resonance': (
             '让旁人满足于小奖金闲聊与主角深夜钻研核心壁垒形成无声反差，不写嘴炮说教，凭主角解决现实难关的真本事与顽强劲头收获读者深度认同。'
@@ -772,25 +826,24 @@ _HUMAN_NATURE_VALUE_FAMILIES: dict[str, dict[str, Any]] = {
     },
     'mystery_crime_rules': {
         'id': 'mystery_crime_rules',
-        'label': '悬疑/推理/规则灵异（真相生存价值与人性动机分化）',
+        'label': '悬疑/推理/规则异象（真相求生价值与立场分化）',
         'value_ladder': (
-            '一条证词、一件物证或一个可靠的退路，价值在于它能让人物排除什么判断或避开什么危险。'
+            '一条说法、一处异状或一个可靠退路，价值在于它能让人物排除什么误判或避开什么危险。'
         ),
         'archetype_desire_matrix': (
-            '每个出场人物按各自职务、隐情与安全诉求分化立场：'
-            '负责人看重稳住大局与找到能破局的冷静干将；专业搭档或关键线人看重实证、独立判断与可控安全感，不轻信盲目自大者；'
-            '当事人与普通队员各有趋利避害、怕担责或急于脱身的本能。人物间的判断落差只靠面对异常物证时的反应自然显出。'
+            '每个出场人物按各自身份、隐情与安全诉求分化立场：'
+            '掌局者看重稳住局面与识别可托付之人；同行伙伴或知情人看重实据、独立判断与可控退路，不轻信盲目自大者；'
+            '涉事者与旁观者各有趋利避害、怕担责或急于脱身的本能。人物间的判断落差靠面对反常细节时的反应自然显出。'
         ),
         'solo_depth_and_process': (
-            '省略无关寒暄琐事；写透主角独处交叉核对时间线、怀疑细节、设计小实验验证猜想的完整推理过程，'
-            '所有真相反转与规则破局前必须留足物理线索与试错铺垫。'
+            '省去无关寒暄与原地复盘；主角独处核对疑点或设计试探，只在面临真实风险、悬念或抉择时展开，直接落到行动验证与下一步局势变化。'
         ),
         'mirror_contrast_and_resonance': (
-            '让旁人满足于表面结案与主角独处多盯一眼反常痕自然对照，不刻意凸显聪明，靠严密过程让读者同步代入拍案认同。'
+            '让旁人满足于表面结论与主角多留心一眼反常细处自然对照，不刻意凸显聪明，靠扎实过程赢得读者认同。'
         ),
         'step5_human_nature_cue': (
-            '【悬疑推理与现场气口】紧贴视角人物的眼耳物证观察与现场时间压迫感，写实实地查证、受阻脱险与试探破绽；'
-            '台词短密留白，嫌疑人与同伴的真实意图只从反常举动和物证细节里透出，不由旁白替凶手解释作案计划。'
+            '【悬疑推演与现场气口】紧贴视角人物的亲眼观察与时间压迫感，写实查证、受阻脱险与试探破绽；'
+            '台词简练留白，对手与同伴的真实意图只从反常举动和细节错位里透出，不由旁白代为解说。'
         ),
     },
     'scifi_apocalypse_military_game': {
@@ -805,8 +858,7 @@ _HUMAN_NATURE_VALUE_FAMILIES: dict[str, dict[str, Any]] = {
             '普通幸存者或队员在保命求稳与冒险突围之间各有挣扎。主角冷静核算风险与高价值回报，凭硬核实干自然拉开差距。'
         ),
         'solo_depth_and_process': (
-            '省略枯燥放哨与流水账吃喝；写足主角独处拆解怪物或副本规律、试验装备改良、权衡物资投入与退路的思考筹备过程，'
-            '每次硬仗反杀与进阶前做好充分铺垫与代价铺陈。'
+            '略去无变化的放哨吃喝；主角独处试验装备、拆解规律或核算补给，只在面临真实生存风险与抉择时展开并直接导向行动。'
         ),
         'mirror_contrast_and_resonance': (
             '让旁人满足于混配给度日与主角冒算好的风险抢高价值先机自然对照，不空喊口号，借硬核实干与顽强求生劲赢得读者强烈认可。'
@@ -828,8 +880,7 @@ _HUMAN_NATURE_VALUE_FAMILIES: dict[str, dict[str, Any]] = {
             '图稳求安的族人子弟自有其小算盘。人物之间的价值落差从面对同一件事的选择与行动里自然照出，不靠刻意贬损旁人。'
         ),
         'solo_depth_and_process': (
-            '无价值的起居琐事直接省略；重点写深主角独处或分离后的自主思考、实物观察、试错推演与破境筹备过程，'
-            '每一次破境、拆账或赢得重看前都留足铺垫与代价过程。'
+            '略去无增量的起居琐事；主角独处试错或破境筹备，只在面临真实压力、悬念或抉择时展开，直接落到实力或筹码变化。'
         ),
         'mirror_contrast_and_resonance': (
             '让同辈满足于寻常份例与主角冒实险抢高价值筹码自然并置，不用旁白拔高，'
@@ -852,8 +903,7 @@ _HUMAN_NATURE_VALUE_FAMILIES: dict[str, dict[str, Any]] = {
             '安于眼前小日子的邻里同伴各有烟火气的念头。主角凭钻研韧劲与真诚待人自然显出朝气，无需贬低旁人。'
         ),
         'solo_depth_and_process': (
-            '省略无趣的流水账起居；写活主角独处琢磨配方与手艺、反复试验改良、盘算长远账目的鲜活思考过程，'
-            '每回做出成绩和赢得认可前留足尝试与调整过程。'
+            '略去无增量的流水账起居；主角独处改良手艺或盘算账目，落到有悬念或有得失的具体尝试，直接牵出下一步变化。'
         ),
         'mirror_contrast_and_resonance': (
             '让旁人得过且过与主角暗暗较真琢磨形成暖亮不刻意的对比，让读者觉得真诚踏实、发自内心喜欢和认同主角。'
@@ -905,6 +955,47 @@ def get_human_nature_value_profile(
         'synergy_chains': dict(ARCHIVE_SYNERGY_CHAINS),
     }
 
+
+
+_SLAPFACE_CLICHE_TOKS = ('装逼打脸', '倒吸凉气', '停杯', '泼妇反派')
+
+
+def _conceptualize_kb_text(text: str) -> str:
+    """Convert read-only library.db wording into calm Xingyue-style underlying conceptual prose."""
+    s = str(text or '').strip()
+    if not s:
+        return ''
+    for old, new in (
+        ('跨界防串味红线', '流派风味边界'),
+        ('法律红线', '法律边界'),
+        ('红线', '边界'),
+        ('严禁', '避开'),
+        ('严防', '留意避开'),
+        ('切忌', '避开'),
+        ('绝不', '不'),
+        ('必须', '需要'),
+        ('禁止', '避开'),
+        ('装逼打脸', '立住反差与实绩'),
+        ('打脸爽点', '反差兑现感'),
+        ('打脸', '反超'),
+    ):
+        s = s.replace(old, new)
+    try:
+        from nw.operational_cards import _soften_xingyue_voice
+        s = _soften_xingyue_voice(s)
+    except Exception:
+        pass
+    for old, new in (
+        ('反转前奏（1–2场）与反转余响（1–2场）及 80%+ 回收率', '反转前奏、反转余响与高回收率'),
+        ('反转前奏（1-2场）与反转余响（1-2场）及80%+回收率', '反转前奏、反转余响与高回收率'),
+        ('（干湿鞋底、钟表快慢、熄灭烟灰）', '（贴合本书世界观的细微异状）'),
+        ('每章至少埋 1 处与众人证词轻微冲突的物证细节', '在合适节点埋下与众人说法或既有常识轻微错位的细节线索'),
+        ('每章至少埋1处与众人证词轻微冲突的物证细节', '在合适节点埋下与众人说法或既有常识轻微错位的细节线索'),
+    ):
+        s = s.replace(old, new)
+    s = re.sub(r'（\s*\d+\s*[–\-~～]\s*\d+\s*场\s*）', '', s)
+    s = re.sub(r'(?:及|与)?\s*\d+\s*%\s*\+?\s*(?:以上)?\s*的?回收率', '与高回收率', s)
+    return s
 
 def _strip_depressing_prime(text: str) -> str:
     """Neutralize legacy '拉满压抑期 / 确立压抑' phrasing inside static KB seeds without losing stakes."""
@@ -978,17 +1069,25 @@ def _load_db_genre_extras(
                     else:
                         exc = _strip_depressing_prime(str(exc_parsed))[:130]
                     if defn:
+                        _tid_raw = str(r['type_id'] or '')
+                        _tid_cn = _tid_raw
+                        try:
+                            from nw.studio.catalog import type_map
+                            _tid_cn = str((type_map().get(_tid_raw) or {}).get('name') or _tid_raw)
+                        except Exception:
+                            pass
                         kb_lines.append(
-                            f"【类型定义·{r['type_id']}】{defn}" + (f"｜红线：{exc}" if exc else '')
+                            f"【流派底层概念·{_tid_cn}】{_conceptualize_kb_text(defn)}"
                         )
 
             # 2) Same-genre / same-combo craft_technique_cards for THIS step (zero cross-genre pollution)
             t_rows = conn.execute(
-                "SELECT id, source_kind, title, genre_tags_json, excluded_genres_json, "
+                "SELECT id, source_kind, craft_dimension, title, genre_tags_json, excluded_genres_json, "
                 "target_steps_json, pattern_text, boundary_text, combo_id "
                 "FROM craft_technique_cards WHERE status='approved'"
             ).fetchall()
             scored: list[tuple[int, str, str]] = []
+            _voice_dims = frozenset({'voice_pacing', 'prose_voice', 'diction_rhythm', 'diction_cadence', 'dialogue_craft', 'voice', 'voice_style', 'word_density'})
             for r in t_rows:
                 try:
                     tsteps = json.loads(r['target_steps_json'] or '[]')
@@ -997,6 +1096,10 @@ def _load_db_genre_extras(
                 except (ValueError, TypeError):
                     continue
                 if target_step not in tsteps:
+                    continue
+                dim = str(r['craft_dimension'] or '').strip().lower()
+                title_raw = str(r['title'] or '').strip()
+                if step_id == '2A' and (dim in _voice_dims or '用词密度' in title_raw or '句式呼吸' in title_raw):
                     continue
                 if any(g in ex_g for g in gset):
                     continue
@@ -1011,7 +1114,7 @@ def _load_db_genre_extras(
                 if overlap == 0:
                     continue
                 pat = _strip_depressing_prime(r['pattern_text'] or '')
-                if not pat or any(b in pat for b in _BOILERPLATE_SUBSTRS):
+                if not pat or any(b in pat for b in _BOILERPLATE_SUBSTRS) or any(c in pat or c in title_raw for c in _SLAPFACE_CLICHE_TOKS):
                     continue
                 score = overlap * 10
                 if cid and rcid == cid:
@@ -1020,7 +1123,7 @@ def _load_db_genre_extras(
                     score += 15
                 title = str(r['title'] or '').strip()
                 bnd = _strip_depressing_prime(r['boundary_text'] or '')[:90]
-                scored.append((score, title, f"「{title}」{pat[:180]}" + (f"（边界：{bnd}）" if bnd else '')))
+                scored.append((score, title, f"「{title}」{_conceptualize_kb_text(pat[:180])}" + (f"（适用参考：{_conceptualize_kb_text(bnd)}）" if bnd else '')))
             scored.sort(key=lambda x: x[0], reverse=True)
             seen_t: set[str] = set()
             for _, ttl, line in scored:
@@ -1090,7 +1193,7 @@ def build_step_genre_kb_packet(
     lines: list[str] = [f'【精准流派知识库路由 · {glabel}】']
     mode = (substep or step_id).strip()
 
-    if mode in ('book_outline', '1A', '1B'):
+    if mode in ('book_outline', '1A'):
         lines.extend(kb_lines[:2])
         if pp.get('arc_pattern'):
             lines.append(f"- 本流派核心成长阶梯：{_strip_depressing_prime(pp['arc_pattern'])}")
@@ -1104,7 +1207,7 @@ def build_step_genre_kb_packet(
         if cp.get('antagonist_pattern'):
             lines.append(f"- 本流派合理反派与阻力生成模式：{_strip_depressing_prime(cp['antagonist_pattern'])}")
         if wprof.get('out_of_scope_categories'):
-            lines.append('- 本流派世界设定禁越界域：' + '、'.join(str(x) for x in wprof['out_of_scope_categories'][:4]))
+            lines.append('- 本流派跨界防串味边界：' + '、'.join(str(x) for x in wprof['out_of_scope_categories'][:4]))
 
     elif mode in ('2A', 'story_cards'):
         lines.extend(kb_lines[:1])
@@ -1122,7 +1225,7 @@ def build_step_genre_kb_packet(
             cn = [cat_map.get(cid_, cid_) for cid_ in wprof['primary_categories'][:7]]
             lines.append('- 本流派世界必建维度（含职业/物理/势力/自动运转生态）：' + '、'.join(cn))
         if wprof.get('out_of_scope_categories'):
-            lines.append('- 本流派禁用跨界机制：' + '、'.join(str(x) for x in wprof['out_of_scope_categories'][:4]))
+            lines.append('- 本流派跨界防串味边界：' + '、'.join(str(x) for x in wprof['out_of_scope_categories'][:4]))
 
     elif mode == '2B':
         if cp.get('archetype_focus'):
@@ -1148,22 +1251,39 @@ def build_step_genre_kb_packet(
         if pp.get('hook_foreshadow_pattern'):
             lines.append(f"- 本流派势力暗线与伏笔联动：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
 
-    elif mode in ('volume_outline', '3A', '3B'):
-        lines.append(f"- {ARCHIVE_SYNERGY_CHAINS['conflict_obstacle_cost']}")
+    elif mode == '1B':
         if pp.get('arc_pattern'):
-            lines.append(f"- 本流派分卷经历阶梯：{_strip_depressing_prime(pp['arc_pattern'])}")
-        if pp.get('pacing_profile'):
-            lines.append(f"- 本流派重轻章与生活消化呼吸：{_strip_depressing_prime(pp['pacing_profile'])}")
-        lines.append(f"- 本流派事件汇聚与陌生距离：{interaction['convergence_and_distance']}")
-        lines.append(f"- 本流派主角主动规划与成长代价：{interaction['protagonist_agency_and_growth_pace']}")
-        lines.append(f"- 独处钻研高价值与铺垫过程：{human_nature['solo_depth_and_process']}")
-        if diction.get('turn_craft') or diction.get('scene_bridge_craft') or diction.get('time_bridge_craft'):
-            lines.append(
-                f"- 本流派转折与场景/时间带过技法：{diction.get('turn_craft', '')}｜{diction.get('scene_bridge_craft', '')}｜{diction.get('time_bridge_craft', '')}"
-            )
-        lines.append(f"- {ARCHIVE_SYNERGY_CHAINS['process_setup_resonance']}")
+            lines.append(f"- 本流派跨卷成长与格局阶梯：{_strip_depressing_prime(pp['arc_pattern'])}")
         if pp.get('hook_foreshadow_pattern'):
-            lines.append(f"- 本流派钩子与长线伏笔范式：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
+            lines.append(f"- 本流派长线伏笔与钩子脉络：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
+        if wprof.get('out_of_scope_categories'):
+            lines.append('- 本流派跨界防串味边界：' + '、'.join(str(x) for x in wprof['out_of_scope_categories'][:4]))
+
+    elif mode in ('volume_outline', '3A', '3B', '3C'):
+        if mode in ('volume_outline', '3A'):
+            lines.append(f"- {ARCHIVE_SYNERGY_CHAINS['conflict_obstacle_cost']}")
+            if pp.get('arc_pattern'):
+                lines.append(f"- 本流派分卷经历阶梯：{_strip_depressing_prime(pp['arc_pattern'])}")
+            if pp.get('pacing_profile'):
+                lines.append(f"- 本流派重轻章与生活消化呼吸：{_strip_depressing_prime(pp['pacing_profile'])}")
+            lines.append(f"- 本流派事件汇聚与陌生距离：{interaction['convergence_and_distance']}")
+            lines.append(f"- 本流派主角主动规划与成长代价：{interaction['protagonist_agency_and_growth_pace']}")
+            lines.append(f"- 主角独处推进边界：{human_nature['solo_depth_and_process']}")
+            lines.append(f"- {ARCHIVE_SYNERGY_CHAINS['process_setup_resonance']}")
+            if pp.get('hook_foreshadow_pattern'):
+                lines.append(f"- 本流派钩子与长线伏笔范式：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
+        elif mode == '3B':
+            if pp.get('pacing_profile'):
+                lines.append(f"- 本流派分章重轻呼吸：{_strip_depressing_prime(pp['pacing_profile'])}")
+            lines.append(f"- 本流派主角主动推进与代价：{interaction['protagonist_agency_and_growth_pace']}")
+            lines.append(f"- 主角独处推进边界：{human_nature['solo_depth_and_process']}")
+            if pp.get('hook_foreshadow_pattern'):
+                lines.append(f"- 本流派章尾钩子与伏笔范式：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
+        else:
+            if pp.get('pacing_profile'):
+                lines.append(f"- 本流派续章呼吸：{_strip_depressing_prime(pp['pacing_profile'])}")
+            if pp.get('hook_foreshadow_pattern'):
+                lines.append(f"- 本流派伏笔续接范式：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
 
     elif mode in ('chapter_card', '4A', '4B'):
         # Consult the selected library as background; generic dialogue, resource
@@ -1177,7 +1297,9 @@ def build_step_genre_kb_packet(
         lines.append(f"- {interaction['step5_writer_cue']}")
         lines.append(f"- {human_nature['step5_human_nature_cue']}")
 
-    if tech_lines and mode not in ('draft_chapter', '5B'):
+    # Substeps 1A..4B already receive the exact ct_g35_* cards via operational_cards right below;
+    # avoid printing the exact same technique paragraph twice in the same prompt.
+    if tech_lines and mode not in ('draft_chapter', '5B', '1A', '1B', '2A', '2B', '2C', '3A', '3B', '3C', '4A', '4B'):
         lines.append('- 本流派专属技法要点：' + '；'.join(tech_lines[:2]))
 
     return {

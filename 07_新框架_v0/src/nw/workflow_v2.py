@@ -309,13 +309,34 @@ def _run_json_step(
                 _brief_hint = str(_brs[-1].text or '')[:600]
         except Exception:
             _brief_hint = ''
-        combo_playbook = resolve_runtime_combo_playbook(reference, prefs_now, brief_text=_brief_hint) if not volume_substep else None
+        combo_playbook = resolve_runtime_combo_playbook(reference, prefs_now, brief_text=_brief_hint)
         if not combo_playbook:
             combo_playbook = reference_combo_playbook(reference) or (
                 prefs_now.get('combo_playbook') if isinstance(prefs_now.get('combo_playbook'), dict) else None
             )
-        if step_id and not volume_substep:
+        if step_id:
             chapter_action = _current_chapter_action(user_payload.get('current_detailed_chapter')) if step_id == 'chapter_card' else ''
+            _sub_tag = step_id
+            if ':sub1_contract' in step_key:
+                _sub_tag = '1A'
+            elif step_id == 'book_outline' and ':sub' not in step_key:
+                _sub_tag = '1B'
+            elif ':sub1_world' in step_key:
+                _sub_tag = '2A'
+            elif ':sub2_cast' in step_key:
+                _sub_tag = '2B'
+            elif step_id == 'story_cards' and step_key == 'sixstep:story_cards':
+                _sub_tag = '2C' if 'character_cards_2b' in user_payload else 'story_cards'
+            elif ':sub1_story' in step_key:
+                _sub_tag = '3A'
+            elif step_key.startswith('sixstep:volume_rolling:'):
+                _sub_tag = '3C'
+            elif step_id == 'volume_outline' and ':sub' not in step_key:
+                _sub_tag = '3B'
+            elif ':sub1_director' in step_key:
+                _sub_tag = '4A'
+            elif step_id == 'chapter_card' and ':sub' not in step_key:
+                _sub_tag = '4B'
             if combo_playbook:
                 from nw.studio.combo_playbooks import format_playbook_for_step
                 _ch_idx = int(user_payload.get('chapter_index') or 1)
@@ -340,6 +361,7 @@ def _run_json_step(
                     stage_engine=stage_engine,
                     context_text=_ctx_blob,
                     chapter_index=_ch_idx,
+                    substep=_sub_tag,
                 ):
                     user_payload = {**user_payload, 'combo_playbook_guidance': pb_txt}
             # Precision 35-Genre Knowledge Base bridge (v6.8): wire world/cast/plot/execution genre KBs into Steps 1-4!
@@ -350,23 +372,6 @@ def _run_json_step(
                     if isinstance(reference, dict)
                     else prefs_now.get('combo_profile')
                 )
-                _sub_tag = step_id
-                if ':sub1_contract' in step_key:
-                    _sub_tag = '1A'
-                elif ':sub1_world' in step_key:
-                    _sub_tag = '2A'
-                elif ':sub2_cast' in step_key:
-                    _sub_tag = '2B'
-                elif step_id == 'story_cards' and step_key == 'sixstep:story_cards':
-                    _sub_tag = '2C' if 'character_cards_2b' in user_payload else 'story_cards'
-                elif ':sub1_story' in step_key:
-                    _sub_tag = '3A'
-                elif step_id == 'volume_outline' and ':sub' not in step_key:
-                    _sub_tag = '3B'
-                elif ':sub1_director' in step_key:
-                    _sub_tag = '4A'
-                elif step_id == 'chapter_card' and ':sub' not in step_key:
-                    _sub_tag = '4B'
                 _gkb_pkt = build_step_genre_kb_packet(
                     j.store.directory.parent,
                     step_id,
@@ -378,6 +383,39 @@ def _run_json_step(
                 )
                 if _gkb_pkt.get('prompt_block'):
                     user_payload = {**user_payload, 'genre_kb_guidance': _gkb_pkt['prompt_block']}
+            except Exception:
+                pass
+            # Four-platform writing-step channel routing (Fanqie default / Qidian / Jinjiang / Qimao)
+            try:
+                from nw.platform_channels import format_platform_step_guidance, normalize_platform_channel
+                from nw.project_card import reference_platform_channel
+                _plat_ch = reference_platform_channel(reference) if reference else normalize_platform_channel(
+                    prefs_now.get('platform_channel') or prefs_now.get('platform')
+                )
+                _sub_p = ''
+                if ':sub1_contract' in step_key:
+                    _sub_p = '1A'
+                elif step_id == 'book_outline' and ':sub' not in step_key:
+                    _sub_p = '1B'
+                elif ':sub1_world' in step_key:
+                    _sub_p = '2A'
+                elif ':sub2_cast' in step_key:
+                    _sub_p = '2B'
+                elif step_id == 'story_cards' and step_key == 'sixstep:story_cards':
+                    _sub_p = '2C' if 'character_cards_2b' in user_payload else ''
+                elif ':sub1_story' in step_key:
+                    _sub_p = '3A'
+                elif step_key.startswith('sixstep:volume_rolling:'):
+                    _sub_p = '3C'
+                elif step_id == 'volume_outline' and ':sub' not in step_key:
+                    _sub_p = '3B'
+                elif ':sub1_director' in step_key:
+                    _sub_p = '4A'
+                elif step_id == 'chapter_card' and ':sub' not in step_key:
+                    _sub_p = '4B'
+                user_payload = {**user_payload, 'platform_channel': _plat_ch}
+                if _plat_txt := format_platform_step_guidance(_plat_ch, step_id, substep=_sub_p):
+                    user_payload = {**user_payload, 'platform_step_guidance': _plat_txt}
             except Exception:
                 pass
             if include_corpus_refs:
@@ -406,7 +444,9 @@ def _run_json_step(
 
     from nw.context.briefing_compiler import should_use_natural_briefing
     from nw.context.stage_briefings import compile_plan_briefing
-    use_natural = bool(step_id) and should_use_natural_briefing(calls.provider.name, calls.config, store=j.store)
+    use_natural = (bool(step_id) or briefing_compiler is not None) and should_use_natural_briefing(
+        calls.provider.name, calls.config, store=j.store,
+    )
     collab_header = ''
     if use_natural and step_id and include_stage_handoff and not volume_substep:
         from nw.studio.combo_playbooks import format_pipeline_collab_header
@@ -417,7 +457,7 @@ def _run_json_step(
         user_content += (
             '\n\n【严格输出格式要求】请直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），'
             '严格沿用系统提示中指定的顶层字段名（勿擅自包裹外层壳键或改写键名），'
-            '严禁输出 Markdown 标题、分节报告或额外解释文字。'
+            '不输出 Markdown 标题、分节报告或额外解释文字。'
         )
     elif step_id == 'volume_outline' and step_key.endswith(':sub1_story'):
         from nw.substep_pipeline import compile_sub3a_briefing
@@ -484,56 +524,61 @@ def _run_json_step(
                 freeze_manifest(j.store, manifest, frozen_pkg)
             return TaskRequest(ident, j.store.project().id, 'material_work', manifest_id, {'messages': _msgs}, j.id)
 
-        try:
-            result = calls.task(round_key, prepare, _round_validate)
-        except JobPaused as pause_exc:
-            reason_txt = str(pause_exc)
-            can_json_repair = (
-                calls.provider.name != 'fake'
-                and ('FINISHED/INVALID' in reason_txt or 'MATERIAL_STAGE:' in reason_txt)
-            )
-            if not can_json_repair:
-                raise
-            fix_key = f'{round_key}:jsonfix'
-            bad_out = ''
+        fix_key = f'{round_key}:jsonfix'
+        existing_fix = j.latest(fix_key)
+        if existing_fix is not None and existing_fix['status'] == 'DONE':
+            # Reuse the already-completed jsonfix result instead of re-executing the failed base step on resume.
+            result = calls.task(fix_key, lambda _m=messages, _fk=fix_key, _r=lookup_round: prepare(_m, _fk, _r), _round_validate)
+        else:
             try:
-                tid = (pause_exc.outputs or {}).get('task_id')
-                if tid:
-                    trow = j.store.connection.execute(
-                        'SELECT output_text_json FROM task_calls WHERE id=?', (tid,)
-                    ).fetchone()
-                    if trow and trow[0]:
-                        bad_out = str(json.loads(trow[0]) or '')[:1600]
-            except Exception:
+                result = calls.task(round_key, prepare, _round_validate)
+            except JobPaused as pause_exc:
+                reason_txt = str(pause_exc)
+                can_json_repair = (
+                    calls.provider.name != 'fake'
+                    and ('FINISHED/INVALID' in reason_txt or 'MATERIAL_STAGE:' in reason_txt)
+                )
+                if not can_json_repair:
+                    raise
                 bad_out = ''
-            # Never feed leaked English reasoning/CoT back as an `assistant` turn: it traps thinking models in a loop.
-            if bad_out:
-                ascii_alpha = sum(1 for ch in bad_out if 'A' <= ch <= 'Z' or 'a' <= ch <= 'z')
-                if '{' not in bad_out and ascii_alpha > len(bad_out) * 0.45:
+                try:
+                    tid = (pause_exc.outputs or {}).get('task_id')
+                    if tid:
+                        trow = j.store.connection.execute(
+                            'SELECT output_text_json FROM task_calls WHERE id=?', (tid,)
+                        ).fetchone()
+                        if trow and trow[0]:
+                            bad_out = str(json.loads(trow[0]) or '')[:1600]
+                except Exception:
                     bad_out = ''
-            fix_directive = (
-                f'上次输出未通过结构化校验（{reason_txt[:220]}）。'
-                '请**直接输出单个合法 JSON 对象**'
-                '（必须以 `{` 开头、以 `}` 结尾，严禁输出英文思考过程、Markdown 标题、代码块外说明或多余文本），'
-                '并确保所有必填字段齐全且通过校验。'
-            )
-            if bad_out:
-                fix_msgs = [
-                    *messages,
-                    {'role': 'assistant', 'content': bad_out},
-                    {'role': 'user', 'content': '请保留你刚才构思好的全部精彩内容，' + fix_directive},
-                ]
-            else:
-                fix_msgs = [dict(m) for m in messages]
-                if fix_msgs and fix_msgs[-1].get('role') == 'user':
-                    fix_msgs[-1]['content'] = str(fix_msgs[-1].get('content') or '') + '\n\n【严格 JSON 纠偏】' + fix_directive
+                # Never feed leaked English reasoning/CoT back as an `assistant` turn: it traps thinking models in a loop.
+                if bad_out:
+                    ascii_alpha = sum(1 for ch in bad_out if 'A' <= ch <= 'Z' or 'a' <= ch <= 'z')
+                    if '{' not in bad_out and ascii_alpha > len(bad_out) * 0.45:
+                        bad_out = ''
+                fix_directive = (
+                    f'上次输出未通过结构化校验（{reason_txt[:220]}）。'
+                    '请**直接输出单个合法 JSON 对象**'
+                    '（必须以 `{` 开头、以 `}` 结尾，严禁输出英文思考过程、Markdown 标题、代码块外说明或多余文本），'
+                    '并确保所有必填字段齐全且通过校验。'
+                )
+                if bad_out:
+                    fix_msgs = [
+                        *messages,
+                        {'role': 'assistant', 'content': bad_out},
+                        {'role': 'user', 'content': '请保留你刚才构思好的全部精彩内容，' + fix_directive},
+                    ]
                 else:
-                    fix_msgs.append({'role': 'user', 'content': fix_directive})
-            result = calls.task(
-                fix_key,
-                lambda _m=fix_msgs, _fk=fix_key, _r=lookup_round: prepare(_m, _fk, _r),
-                _round_validate,
-            )
+                    fix_msgs = [dict(m) for m in messages]
+                    if fix_msgs and fix_msgs[-1].get('role') == 'user':
+                        fix_msgs[-1]['content'] = str(fix_msgs[-1].get('content') or '') + '\n\n【严格 JSON 纠偏】' + fix_directive
+                    else:
+                        fix_msgs.append({'role': 'user', 'content': fix_directive})
+                result = calls.task(
+                    fix_key,
+                    lambda _m=fix_msgs, _fk=fix_key, _r=lookup_round: prepare(_m, _fk, _r),
+                    _round_validate,
+                )
         parsed = result.parsed
         if not (allow_lookup and _is_plan_kb_query(parsed)):
             return parsed
@@ -727,6 +772,25 @@ def _validate_book_outline(data: dict) -> None:
     if not isinstance(data, dict) or not _model_text(data, 'protagonist_want', 'conflict', 'key_turns',
                                                      'choice', 'cost', 'consequence', 'ending_direction'):
         raise ValueError('请交付有实际故事内容的书纲，可用正文式 text 描述')
+    # Catch genuinely obscure/rare character names at Step 1B before book_outline locks them downstream.
+    declared_names: list[str] = []
+    if isinstance(data.get('protagonist'), dict) and data['protagonist'].get('name'):
+        declared_names.append(str(data['protagonist']['name']).strip())
+    if data.get('protagonist_name'):
+        declared_names.append(str(data['protagonist_name']).strip())
+    for list_key in ('core_cast', 'characters', 'key_cast', 'antagonists', 'supporting_cast'):
+        for row in (data.get(list_key) or ()):
+            if isinstance(row, dict) and row.get('name'):
+                declared_names.append(str(row['name']).strip())
+    if declared_names:
+        from nw.genre_kb_bridge import detect_rare_obscure_chars
+        bad_names: list[str] = []
+        for nm in dict.fromkeys(n for n in declared_names if n):
+            rep = detect_rare_obscure_chars(nm)
+            if rep.get('rare_chars'):
+                bad_names.append(f"「{nm}」含「{'、'.join(rep['rare_chars'])}」")
+        if bad_names:
+            raise ValueError(f"书纲角色命名含生僻/冷门字：{'；'.join(bad_names)}，请改用清亮顺口的一级常用汉字。")
 
 
 def _wizard_prefs(journal: Journal) -> dict[str, Any]:
@@ -1197,7 +1261,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
                    '可随书纲附 length_plan，写入该档的 target_words，以及可选的 chapter_count（估计章数）和 reason。')
     from nw.substep_pipeline import (
         SUB1A_CONTRACT_PROMPT,
-        SUB1B_OUTLINE_ADDENDUM,
+        SUB1B_OUTLINE_SYSTEM_PROMPT,
         compile_sub1a_briefing,
         format_contract_for_sub1b,
         merge_book_outline_with_contract,
@@ -1252,12 +1316,52 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
             **({'step_usage_rules': usage_rules} if usage_rules else {}),
             **({'step_materials': mats_1b} if mats_1b else {}),
         }
+        _prompt_1b = SUB1B_OUTLINE_SYSTEM_PROMPT
+        if suggest_length:
+            _prompt_1b += ('\n作者已将全书篇幅档位交给你提出。结合故事体量从 length_context.available_tiers 选一档，'
+                           '随书纲附 length_plan，写入 target_words、chapter_count 与 reason。')
         parsed_1b = _run_json_step(
-            plan_calls, 'sixstep:book_outline', prompt + SUB1B_OUTLINE_ADDENDUM, payload,
+            plan_calls, 'sixstep:book_outline', _prompt_1b, payload,
             _validate_book_outline, 'sixstep-book-outline-1b-v1', step_id='book_outline',
-            briefing_prefix=format_contract_for_sub1b(sub1a),
+            briefing_prefix=format_contract_for_sub1b(sub1a, payload),
         )
         parsed = merge_book_outline_with_contract(sub1a, parsed_1b)
+        # Step 1.5: zero-token substance check + optional editorial stress-test gate (1 surgical repair if weak)
+        from nw.substep_pipeline import check_book_outline_substance
+        _gov1 = j.request.get('governance_inputs') if isinstance(j.request.get('governance_inputs'), dict) else {}
+        _enable_outline_gate = _gov1.get('enable_outline_gate', False) is True
+        _sub1_issues = check_book_outline_substance(parsed, substep_mode=True)
+        _upgrade_notes_1: list[str] = list(_sub1_issues)
+        if _enable_outline_gate:
+            from nw.narrative_paradigms import build_outline_stress_test_prompt
+            _gate1 = _run_json_step(
+                plan_calls,
+                'sixstep:book_outline:stress_gate:v1',
+                build_outline_stress_test_prompt(job_paradigm),
+                {'candidate_book_outline': parsed, 'substance_issues': _sub1_issues},
+                lambda d: None if isinstance(d, dict) and d.get('verdict') else (_ for _ in ()).throw(ValueError('invalid gate')),
+                'sixstep-book-outline-gate-v1',
+                step_id='book_outline',
+                max_kb_lookups=0,
+                include_corpus_refs=False,
+            )
+            if isinstance(_gate1, dict) and str(_gate1.get('verdict') or '').strip() == 'rework_outline':
+                _upgrade_notes_1.extend(str(x) for x in (_gate1.get('weaknesses') or ()) if str(x or '').strip())
+                if _su1 := _nonempty(_gate1.get('surgical_upgrade')):
+                    _upgrade_notes_1.append(_su1)
+        if _upgrade_notes_1 and (not j.store.test_mode):
+            _repair_prefix_1 = (
+                format_contract_for_sub1b(sub1a, payload)
+                + '\n\n## 【第 1.5 步书纲体检定点补强指令（只修以下具体漏洞，保留其余精华）】\n'
+                + '\n'.join(f'- {x}' for x in _upgrade_notes_1[:8])
+            )
+            _repaired_1b = _run_json_step(
+                plan_calls, 'sixstep:book_outline:upgrade1', _prompt_1b,
+                {**payload, 'candidate_book_outline': parsed, 'outline_upgrade_issues': _upgrade_notes_1[:8]},
+                _validate_book_outline, 'sixstep-book-outline-1b-upgrade-v1', step_id='book_outline',
+                briefing_prefix=_repair_prefix_1,
+            )
+            parsed = merge_book_outline_with_contract(sub1a, _repaired_1b)
     else:
         payload = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
@@ -1368,6 +1472,8 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
             'single_volume': parsed.get('single_volume') is True, 'visibility': 'public'}
     for field in ('text', 'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'conflict', 'resistance', 'choice', 'key_turns',
                   'cost', 'consequence', 'ending_direction', 'ending_echo', 'core_selling_point',
+                  'story_drive_mode', 'ending_tone', 'dual_climax_plan', 'combo_design_blueprint',
+                  'no_easy_exit', 'first_30_payoff_ladder',
                   'world_factions_and_stakes', 'protagonist_daily_life_base', 'macro_events_and_schemes',
                   'core_mystery_and_symbol', 'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger',
                   'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise'):
@@ -1429,10 +1535,10 @@ STORY_CARDS_PROMPT = (
     'appellations（不同人群/场合对此人的称呼体系、俗称与改口落差，如小名/官称/尊称及本人反应，可选）、'
     'speech_and_habits（独有的说话腔调/用词节奏与遇事本能习惯，删掉名字也能分清谁在说话，不靠硬造口头禅）、'
     'memory_anchor（自然融进言行决策的外在/内在反差或过目不忘的真实细节）、'
-    'ooc_redline（一致性红线：此人绝不会怎么说话、绝不会做什么）及 public_persona（公开面具），避免把配角可观察特征全塞进 text。'
+    'ooc_redline（一致性底线：此人不会怎么说话、不会做什么）及 public_persona（公开面具），避免把配角可观察特征全塞进 text。'
     '为主角（及关键成长配角）附 3–5 步清晰可感的成长阶梯 arc_milestones（[{"stage":"从起点困境/盲区到新阶段的能力、心境或地位跃迁","trigger":"触发此次成长的压力或两难抉择"}]），让读者一路能真切看到其成长。'
     '每位人物按实际剧情需要写，人物关系和状态随定稿发展更新。临时出场的人可留在当章安排里。'
-    '以 JSON 对象交付，例如 {"character_cards":[{"name":"人物名","role":"身份","speech_and_habits":"腔调与处事习惯","memory_anchor":"核心反差或辨识细节","ooc_redline":"绝不OOC红线","arc_milestones":[{"stage":"阶段成长","trigger":"触发压力"}],"text":"人物设定"}],'
+    '以 JSON 对象交付，例如 {"character_cards":[{"name":"人物名","role":"身份","speech_and_habits":"腔调与处事习惯","memory_anchor":"核心反差或辨识细节","ooc_redline":"人物一致性底线","arc_milestones":[{"stage":"阶段成长","trigger":"触发压力"}],"text":"人物设定"}],'
     '"world_cards":[{"title":"规则名称","text":"世界设定"}]}。篇幅和细节由本书需要决定。'
 )
 
@@ -1474,10 +1580,11 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
     craft = build_stage_craft_spec_packet('story_cards', 'book', craft_specs) or {}
     atlas_refs: list[dict[str, Any]] = []
     try:
+        from nw.project_paths import resolve_library_db_path
         from nw.studio.character_atlas import select_atlas_for_planning
-        lib_db = j.store.directory.parent / 'library' / 'library.db'
+        lib_db = resolve_library_db_path(j.store)
         aconn = None
-        if lib_db.is_file():
+        if lib_db is not None and lib_db.is_file():
             import sqlite3
             aconn = sqlite3.connect(f'file:{lib_db}?mode=ro', uri=True, timeout=5)
             aconn.row_factory = sqlite3.Row
@@ -1554,7 +1661,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                 j, 'story_cards', q_terms + ' 121.4_配角的登场时机 121.15_配角工具化检查 欲望 认知偏差 习惯 弧光', limit=4,
                 functional_hint='人物动机能力与习惯',
             ),
-            limit=7,
+            limit=11,
         )
         payload_2b = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
@@ -1593,6 +1700,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             limit=7,
         )
         payload_2c = {
+            'book_outline': book_outline['body'],
             'world_cards_2a': worlds_2a,
             'character_cards_2b': chars_2b,
             **({'craft_relations_spec': craft['relationships']} if 'relationships' in craft else {}),
@@ -1732,7 +1840,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
             'visibility': 'public',
             'updated_at_chapter': 0,
         }
-        for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance', 'public_persona', 'appellations', 'fear_and_bottom_line',
+        for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance', 'public_persona', 'appellations', 'fear_and_bottom_line', 'personal_secret',
                     'life_background', 'daily_life_and_routine', 'personal_key_events',
                     'character_depth', 'world_binding', 'story_function',
                     'decision_and_bias', 'moral_stance', 'physical_state',
@@ -2000,11 +2108,11 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             j, 'volume_outline', get_explicit_material_specs('3A'),
             _step_materials(
                 j, 'volume_outline',
-                vol_q + ' 122.8 推进单位 122.11 快慢交替 118.1 成长代价 板块130 核心悬念',
-                limit=3,
+                vol_q + ' 41.6 多线并行 43.10 冲突类型轮换 123.16 连载节奏 板块155 情节缓冲 122.8 推进与冲突 122.11 推进与情感节奏',
+                limit=4,
                 exclude_opening_only=(volume_index > 1),
             ),
-            limit=8,
+            limit=14,
         )
         from nw.momentum_ledger import build_momentum_advisory_packet
         vol_momentum = build_momentum_advisory_packet(
@@ -2052,7 +2160,36 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
         ]
         # Resuming a volume with a previously frozen chapter plan keeps its original handoff.
         if source is None and stage_rows and plan_calls.provider.name != 'fake' and (j.latest(edit_key) or not j.latest(volume_key)):
+            from nw.context.stage_briefings import format_project_card_prose
             from nw.volume_editing import VOLUME_EDITOR_PROMPT, apply_volume_edits
+
+            def _compile_stage_edit_briefing(p: dict[str, Any]) -> str:
+                lines = [f"## 本卷标题：{p.get('volume_title') or f'第{volume_index}卷'}"]
+                bs = p.get('book_story') if isinstance(p.get('book_story'), dict) else {}
+                if bs.get('opening_arc_promise'):
+                    lines.append(f"- 开篇承诺：{bs['opening_arc_promise']}")
+                if bs.get('text'):
+                    lines.append(f"- 全书书纲：{str(bs['text'])[:1200]}")
+                lines.append('\n## 待审校的卷内阶段经过（按 stage 编号审视重复与起承衔接）')
+                for st in (p.get('stages') or ()):
+                    if not isinstance(st, dict):
+                        continue
+                    hdr = f"### 阶段 {st.get('stage', '')}"
+                    if st.get('title'):
+                        hdr += f" · {st['title']}"
+                    if st.get('chapter_range'):
+                        hdr += f"（{st['chapter_range']}）"
+                    lines.append(hdr)
+                    lines.append(f"- 经过：{st.get('journey', '')}")
+                    if st.get('key_encounters_and_turns'):
+                        lines.append(f"- 关键转折：{st['key_encounters_and_turns']}")
+                    if st.get('consequence_ripples'):
+                        lines.append(f"- 后果余波：{st['consequence_ripples']}")
+                if p.get('ending'):
+                    lines.append(f"\n## 本卷卷末抵达变化\n{p['ending']}")
+                if proj := format_project_card_prose(p.get('project_card_reference'), compact_concept_guide=True):
+                    lines.append('\n' + proj)
+                return '\n'.join(lines)
 
             edit_result = _run_json_step(
                 calls.for_stage('review'), edit_key, VOLUME_EDITOR_PROMPT,
@@ -2060,7 +2197,8 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
                  'volume_title': sub3a.get('title'),
                  'stages': stage_rows, 'ending': sub3a.get('ending_shift')},
                 lambda result: apply_volume_edits(sub3a, result), 'sixstep-volume-stage-edit-v1',
-                max_kb_lookups=0, include_corpus_refs=False, include_stage_handoff=False,
+                max_kb_lookups=0, briefing_compiler=_compile_stage_edit_briefing,
+                include_corpus_refs=False, include_stage_handoff=False,
             )
             sub3a = apply_volume_edits(sub3a, edit_result)
         if author_revision is not None:
@@ -2080,6 +2218,19 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             }
             for c in active if c['kind'] == 'character'
         ]
+        mats_3b = _merge_explicit_materials(
+            j,
+            'volume_outline',
+            get_explicit_material_specs('3B'),
+            _step_materials(
+                j,
+                'volume_outline',
+                '板块61 节奏类型 板块62 呼吸曲线 章节节奏轮换 122.10 推进速度控制 122.11 推进与情感节奏 44.3 爽点-代价 板块155 情节缓冲',
+                limit=4,
+                exclude_opening_only=(volume_index > 1),
+            ),
+            limit=12,
+        )
         payload_3b = {
             'volume_index': volume_index,
             'volume_story_3a': sub3a,
@@ -2091,6 +2242,7 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             **({'character_arcs': char_arc_roster} if char_arc_roster else {}),
             **({'wizard_preferences': prefs} if prefs else {}),
             'chapter_planning_method': chapter_planning_method(craft_specs.get('plot_pacing')),
+            **({'step_materials': mats_3b} if mats_3b else {}),
         }
         sub3b = _run_json_step(
             plan_calls, f'sixstep:volume_outline:{volume_index}', SUB3B_VOLUME_PACING_PROMPT, payload_3b,
@@ -2101,6 +2253,45 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
         )
         parsed = merge_volume_outline_substeps(sub3a, sub3b)
         _validate_volume_outline(parsed)
+        # Step 3.5: zero-token chapter-blueprint substance check + optional editorial stress-test gate (1 surgical repair)
+        from nw.substep_pipeline import check_volume_chapters_substance
+        _gov3 = j.request.get('governance_inputs') if isinstance(j.request.get('governance_inputs'), dict) else {}
+        _enable_vol_gate = _gov3.get('enable_volume_gate', False) is True
+        _sub3_issues = check_volume_chapters_substance(parsed.get('detailed_chapters'))
+        _upgrade_notes_3: list[str] = list(_sub3_issues)
+        if _enable_vol_gate:
+            from nw.narrative_paradigms import build_volume_blueprint_stress_test_prompt
+            _gate3 = _run_json_step(
+                plan_calls,
+                f'sixstep:volume_outline:{volume_index}:stress_gate:v1',
+                build_volume_blueprint_stress_test_prompt(vol_paradigm),
+                {'candidate_volume_outline': parsed, 'substance_issues': _sub3_issues},
+                lambda d: None if isinstance(d, dict) and d.get('verdict') else (_ for _ in ()).throw(ValueError('invalid gate')),
+                'sixstep-volume-blueprint-gate-v1',
+                step_id='volume_outline',
+                max_kb_lookups=0,
+                include_corpus_refs=False,
+            )
+            if isinstance(_gate3, dict) and str(_gate3.get('verdict') or '').strip() == 'rework_volume':
+                _upgrade_notes_3.extend(str(x) for x in (_gate3.get('weaknesses') or ()) if str(x or '').strip())
+                if _su3 := _nonempty(_gate3.get('surgical_upgrade')):
+                    _upgrade_notes_3.append(_su3)
+        if _upgrade_notes_3 and (not j.store.test_mode):
+            _repair_prefix_3 = (
+                '## 【第 3.5 步卷纲与章纲体检定点补强参考（补实具体事件、张弛节奏与可见局面变化）】\n'
+                + '\n'.join(f'- {x}' for x in _upgrade_notes_3[:8])
+            )
+            _repaired_3b = _run_json_step(
+                plan_calls, f'sixstep:volume_outline:{volume_index}:upgrade1', SUB3B_VOLUME_PACING_PROMPT,
+                {**payload_3b, 'candidate_detailed_chapters': parsed.get('detailed_chapters') or [], 'volume_upgrade_issues': _upgrade_notes_3[:8]},
+                validate_sub3b_volume_pacing, 'sixstep-volume-outline-3b-upgrade-v1', step_id='volume_outline',
+                max_kb_lookups=1,
+                briefing_prefix=_repair_prefix_3,
+                briefing_compiler=lambda p, _vs=sub3a: compile_sub3b_briefing(p, _vs),
+                include_corpus_refs=False,
+            )
+            parsed = merge_volume_outline_substeps(sub3a, _repaired_3b)
+            _validate_volume_outline(parsed)
     else:
         from nw.narrative_paradigms import CRAFT_MODULES
         vol_db_dims: list[str] = []
@@ -2109,9 +2300,10 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
                 if dm not in vol_db_dims:
                     vol_db_dims.append(dm)
         from nw.project_card import project_card_reference, reference_combo_id
+        from nw.project_paths import resolve_library_db_path
         _v3_ref = project_card_reference(j.store)
         _v3_combo = reference_combo_id(_v3_ref) or str(prefs.get('combo_id') or '').strip()
-        lib_db_v3 = j.store.directory.parent / 'library' / 'library.db'
+        lib_db_v3 = resolve_library_db_path(j.store) or (j.store.directory.parent / 'library' / 'library.db')
         adaptive_toolbox = build_adaptive_craft_toolbox(
             lib_db_v3,
             prefs.get('genre_ids') or (),
@@ -2581,21 +2773,40 @@ def run_chapter_card(
         if max_planned_ch < ch_idx + 2:
             batch_start = max_planned_ch + 1
             batch_end = max(ch_idx + 5, batch_start + 5)
-            recent_summs = [
-                f"第{pc['body'].get('updated_at_chapter') or '?'}章《{_nonempty(pc['body'].get('title'))}》"
-                f"[{_nonempty(pc['body'].get('chapter_rhythm_type'), '中章')}/"
-                f"{_nonempty(pc['body'].get('payoff_type') or pc['body'].get('chosen_craft'))}]："
-                f"{_nonempty(pc['body'].get('actual_summary') or pc['body'].get('consequence') or pc['body'].get('core_event'))[:160]}"
-                for pc in prev_chapters[-6:]
-            ]
-            cast_lines = [
-                f"- {c['card_id']}「{_nonempty(c['body'].get('name'))}」"
-                f"[{_nonempty(c['body'].get('lifecycle_status'), 'active')}]："
-                f"{_nonempty(c['body'].get('role'))}｜当前位置:{_nonempty(c['body'].get('last_known_location') or c['body'].get('situation'))[:80]}"
-                for c in chars
-            ]
+            recent_summs = []
+            for pc in prev_chapters[-6:]:
+                rhythm_tag = _nonempty(pc['body'].get('chapter_rhythm_type'), '中章')
+                payoff_tag = _nonempty(pc['body'].get('payoff_type') or pc['body'].get('chosen_craft'))
+                tag_str = f'{rhythm_tag}/{payoff_tag}' if payoff_tag else rhythm_tag
+                summ_txt = _nonempty(pc['body'].get('actual_summary') or pc['body'].get('consequence') or pc['body'].get('core_event'))[:160]
+                recent_summs.append(
+                    f"第{pc['body'].get('updated_at_chapter') or '?'}章《{_nonempty(pc['body'].get('title'))}》[{tag_str}]：{summ_txt}"
+                )
+            cast_lines = []
+            for c in chars:
+                loc_v = _nonempty(c['body'].get('last_known_location'))
+                sit_v = _nonempty(c['body'].get('situation'))
+                loc_part = f'当前位置:{loc_v[:80]}' if loc_v else (f'当前处境:{sit_v[:80]}' if sit_v else '')
+                cast_lines.append(
+                    f"- {c['card_id']}「{_nonempty(c['body'].get('name'))}」"
+                    f"[{_nonempty(c['body'].get('lifecycle_status'), 'active')}]："
+                    f"{_nonempty(c['body'].get('role'))}" + (f'｜{loc_part}' if loc_part else '')
+                )
             from nw.plot_pacing_specs import load_plot_pacing_spec
             from nw.substep_pipeline import chapter_planning_method
+            mats_3c = _merge_explicit_materials(
+                j,
+                'volume_outline',
+                get_explicit_material_specs('3B'),
+                _step_materials(
+                    j,
+                    'volume_outline',
+                    '板块62 呼吸曲线 章节节奏轮换 122.10 推进速度控制 122.11 推进与情感节奏 43.10 冲突类型轮换',
+                    limit=3,
+                    exclude_opening_only=True,
+                ),
+                limit=11,
+            )
             roll_payload = {
                 'start_chapter': batch_start,
                 'end_chapter': batch_end,
@@ -2606,10 +2817,16 @@ def run_chapter_card(
                 'volume_stages': vol_body.get('volume_stages') or vol_body.get('volume_arcs') or [],
                 'world_cursor_prose': world_cursor_prose,
                 'recent_chapter_summaries': recent_summs,
+                'active_promises': [{'id': c['card_id'], **c['body']} for c in promises],
+                'active_npc_plans': [
+                    f"{f.get('holder', '')}·{f.get('entity_id', '')}·{f.get('predicate', '')} = {str(f.get('value') or '')[:120]}"
+                    for f in raw_facts if isinstance(f, dict) and str(f.get('claim') or '') == 'plan'
+                ][-10:],
                 'remaining_planned_chapters': [
                     row for row in raw_det_chapters if ch_idx <= row['chapter_index'] < batch_start
                 ],
                 'active_cast_lines': cast_lines,
+                **({'step_materials': mats_3c} if mats_3c else {}),
             }
             roll_out = _run_json_step(
                 plan_calls,
@@ -2664,8 +2881,18 @@ def run_chapter_card(
             lookahead_chapters.append(row)
 
     # Lifecycle & relevance routing (Loopholes L6 & L7)
-    dc_cast_ids = list(current_detailed_chapter.get('present_cast_ids') or ()) if isinstance(current_detailed_chapter, dict) else []
-    dc_locs = list(current_detailed_chapter.get('locations') or ()) if isinstance(current_detailed_chapter, dict) else []
+    _raw_dc_cast = current_detailed_chapter.get('present_cast_ids') if isinstance(current_detailed_chapter, dict) else ()
+    dc_cast_ids = (
+        [s.strip() for s in re.split(r'[、,，；;|｜]+', _raw_dc_cast) if s.strip()]
+        if isinstance(_raw_dc_cast, str)
+        else [str(x).strip() for x in (_raw_dc_cast or ()) if str(x or '').strip()]
+    )
+    _raw_dc_locs = current_detailed_chapter.get('locations') if isinstance(current_detailed_chapter, dict) else ()
+    dc_locs = (
+        [s.strip() for s in re.split(r'[、,，；;|｜/]+', _raw_dc_locs) if s.strip()]
+        if isinstance(_raw_dc_locs, str)
+        else [str(x).strip() for x in (_raw_dc_locs or ()) if str(x or '').strip()]
+    )
     dc_q_blob = (
         f"{(current_detailed_chapter or {}).get('event_progression', '')} "
         f"{(current_detailed_chapter or {}).get('character_dynamics', '')} "
@@ -2803,9 +3030,10 @@ def run_chapter_card(
     channel1_atlas: list[dict[str, Any]] = []
     channel1_attitudes: list[dict[str, Any]] = []
     try:
+        from nw.project_paths import resolve_library_db_path
         from nw.studio.character_atlas import select_atlas_for_planning, select_attitudes_for_scene
-        lib_db_c1 = j.store.directory.parent / 'library' / 'library.db'
-        if lib_db_c1.is_file():
+        lib_db_c1 = resolve_library_db_path(j.store)
+        if lib_db_c1 is not None and lib_db_c1.is_file():
             import sqlite3
             c1_conn = sqlite3.connect(f'file:{lib_db_c1}?mode=ro', uri=True, timeout=5)
             c1_conn.row_factory = sqlite3.Row
@@ -2981,10 +3209,15 @@ def run_chapter_card(
                 ant_card = pick_arc_antagonist(arc_seed, chars, vol_body)
                 ant_sim: dict[str, Any] = {}
                 if run_ant_sim and ant_card is not None:
+                    from nw.context.stage_briefings import _split_world_and_clock_cards
+                    _ant_normal_worlds, _ = _split_world_and_clock_cards(
+                        [{'id': c['card_id'], **c['body']} for c in worlds]
+                    )
                     ant_payload = {
                         'antagonist_card': {'id': ant_card['card_id'], **ant_card['body']},
                         'arc_seed': arc_seed or {},
-                        'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds[:4]],
+                        'world_cards': _ant_normal_worlds[:4],
+                        'forbidden_spoiler_terms': list((secret_locks or {}).get('forbidden_terms') or ()),
                         'recent_story_state': (
                             str(prev_chapters[-1]['body'].get('actual_summary') or prev_chapters[-1]['body'].get('consequence') or '')
                             if prev_chapters else str(vol_body.get('opening_situation') or '')
@@ -3064,14 +3297,14 @@ def run_chapter_card(
 
         mats_4a_pov = _step_materials(
             j, 'chapter_card',
-            q_terms + ' 109.1 叙述视角选择 113.1 叙事时序 120.16 视角切换与节奏控制 120.22 视角与角色弧光绑定 知情边界',
+            q_terms + ' 109.1 叙述视角选择 113.1 叙事时序 120.12 多视角盲点设计 知情边界',
             limit=2,
             functional_hint='视角与知情边界',
             exclude_opening_only=(ch_idx > 3), exclude_ending_only=(not is_ending_chapter),
         )
         mats_4a_prom = _step_materials(
             j, 'chapter_card',
-            '板块130 核心悬念与核心谜题 121.4 配角的登场时机 122.13 场景尾部作为微型推进器 122.16 推进的反转效应 116.6 信息释放时机控制',
+            '板块130 核心悬念与核心谜题 121.4 配角的登场时机 122.16 推进的反转效应 116.6 信息释放时机控制',
             limit=5,
             functional_hint='伏笔埋设与回收',
             exclude_opening_only=(ch_idx > 3), exclude_ending_only=(not is_ending_chapter),
@@ -3093,8 +3326,8 @@ def run_chapter_card(
         focused_chars = [c for c in payload['character_cards'] if c.get('id') in chosen_ids]
         focused_chars.extend({**body, 'id': cid} for cid, body in new_cast if cid in chosen_ids)
         mats_4b_q = (
-            '115.2 地理空间与剧情关系 115.7 空间与权力关系 123.26 高潮前置 122.8 推进单位 122.21 推进停滞诊断 121.4 配角的登场时机 117.1 认知错位 42.7 配角发起转折 122.13 场景尾部作为微型推进器'
-            + (' 123.4 黄金三章爆款规则 123.5 开篇吸引力指标 123.14 爆款的身份认同强度 112.4 开篇承诺' if (ch_idx <= 3 and stage_engine.get('id') not in ('SE_LIFE_ENTRY', 'SE_GROWTH_EXPLORE')) else '')
+            '115.2 地理空间与剧情关系 122.8 推进单位 122.21 推进停滞诊断 121.4 配角的登场时机 117.1 认知错位 42.7 配角发起转折'
+            + (' 112.4 开篇承诺 112.3 开篇场景选择' if (ch_idx <= 3 and stage_engine.get('id') not in ('SE_LIFE_ENTRY', 'SE_GROWTH_EXPLORE')) else '')
         )
         mats_4b = _merge_explicit_materials(
             j, 'chapter_card', _step4b_pinned,
@@ -3153,27 +3386,20 @@ def run_chapter_card(
                 'momentum_advisory': momentum_advisory,
                 'active_arc_brief': active_arc_brief,
             }
-            try:
-                gate_report = _run_json_step(
-                    plan_calls,
-                    f'sixstep:chapter_card:{ch_idx}:reader_gate:v4',
-                    stage_gate_prompt,
-                    gate_payload,
-                    validate_reader_stress_test,
-                    'sixstep-chapter-reader-gate-v4',
-                    step_id='chapter_card',
-                    max_kb_lookups=0,
-                    briefing_compiler=compile_reader_stress_test_briefing,
-                    include_corpus_refs=False,
-                    include_stage_handoff=False,
-                    stage_engine=stage_engine,
-                )
-            except JobPaused as rg_exc:
-                # Advisory pre-draft stress test should not abort chapter creation on transient relay transport errors.
-                if any(tok in str(rg_exc) for tok in ('FINISHED/UNREVIEWED', 'UNKNOWN/UNREVIEWED', 'FINISHED/INVALID')):
-                    gate_report = {'verdict': 'unreviewed', 'skipped_reason': str(rg_exc)[:160]}
-                else:
-                    raise
+            gate_report = _run_json_step(
+                plan_calls,
+                f'sixstep:chapter_card:{ch_idx}:reader_gate:v4',
+                stage_gate_prompt,
+                gate_payload,
+                validate_reader_stress_test,
+                'sixstep-chapter-reader-gate-v4',
+                step_id='chapter_card',
+                max_kb_lookups=0,
+                briefing_compiler=compile_reader_stress_test_briefing,
+                include_corpus_refs=False,
+                include_stage_handoff=False,
+                stage_engine=stage_engine,
+            )
             if should_rework_from_stress_test(gate_report, chapter_index=ch_idx, stage_engine_id=str(stage_engine.get('id') or '')):
                 parsed = repair_chapter(parsed, sub4a, {'gate_report': gate_report}, f'sixstep:chapter_card:{ch_idx}:upgrade1:v5')
                 if active_arc and not parsed.get('arc_id'):
@@ -3222,7 +3448,7 @@ def run_chapter_card(
     for cid, c in new_cast:
         cbody = {'name': _nonempty(c['name']), 'visibility': 'public', 'updated_at_chapter': ch_idx}
         for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance',
-                    'public_persona', 'life_background', 'character_depth', 'appellations', 'fear_and_bottom_line', 'decision_and_bias', 'moral_stance', 'physical_state',
+                    'public_persona', 'life_background', 'character_depth', 'appellations', 'fear_and_bottom_line', 'personal_secret', 'decision_and_bias', 'moral_stance', 'physical_state',
                     'personality', 'emotional_traits', 'world_binding', 'story_function',
                     'cognitive_ceiling', 'cognitive_baseline', 'public_knowledge_scope', 'ongoing_affairs',
                     'operating_code', 'bound_atlas_id',
@@ -3331,6 +3557,24 @@ def run_chapter_card(
         ch_body['stage_engine'] = str(stage_engine.get('id') or 'SE_LIFE_ENTRY')
     if narrative_person:
         ch_body['narrative_person'] = narrative_person
+    if narrative_person != 'first' and isinstance(sp_beats := parsed.get('secondary_pov_beats'), list) and sp_beats:
+        clean_sp = [
+            {'pov': _nonempty(b.get('pov') or b.get('pov_id')), 'beat': _nonempty(b.get('beat') or b.get('purpose'))}
+            if isinstance(b, dict) else {'pov': _nonempty(b), 'beat': ''}
+            for b in sp_beats[:2] if b
+        ]
+        clean_sp = [x for x in clean_sp if x.get('pov')]
+        if clean_sp:
+            ch_body['secondary_pov_beats'] = clean_sp
+    if isinstance(pm_beats := parsed.get('person_mix_beats'), list) and pm_beats:
+        clean_pm = [
+            {'mode': _nonempty(b.get('mode') or b.get('scene_pov_mode')), 'beat': _nonempty(b.get('beat') or b.get('purpose'))}
+            if isinstance(b, dict) else {'mode': _nonempty(b), 'beat': ''}
+            for b in pm_beats[:2] if b
+        ]
+        clean_pm = [x for x in clean_pm if x.get('mode')]
+        if clean_pm:
+            ch_body['person_mix_beats'] = clean_pm
     for opt in ('text', 'consequence', 'inherits_from', 'time_and_span', 'location', 'spatial_anchor', 'core_event', 'chapter_synopsis',
                 'chapter_causal_spine', 'zoom_mode',
                 'obstacle_and_reversal', 'solo_thinking_and_prep', 'value_contrast_and_setup_chain',
@@ -3459,6 +3703,10 @@ def run_chapter_card(
         }
         if ch_body.get('narrative_person'):
             sc_body['narrative_person'] = ch_body['narrative_person']
+        if ch_body.get('secondary_pov_beats') and ch_body.get('narrative_person') != 'first':
+            sc_body['secondary_pov_beats'] = list(ch_body['secondary_pov_beats'])
+        if ch_body.get('person_mix_beats'):
+            sc_body['person_mix_beats'] = list(ch_body['person_mix_beats'])
         if total_scenes > 1:
             if s_idx == 1:
                 sc_body['function'] = f'本章第 1/{total_scenes} 场（开篇承接场，收尾自然过渡到下一场）'
@@ -3643,10 +3891,55 @@ def run_six_step_design(calls: JobCalls, decide: Callable) -> dict:
     direction_review = bool(j.request.get('direction_review', False))
 
     if scope == 'book':
+        gov_in = j.request.get('governance_inputs') or {}
+        raw_confirm_steps = j.request.get('confirm_steps') or gov_in.get('confirm_steps') or ()
+        confirm_each = bool(j.request.get('confirm_each_step', False) or gov_in.get('confirm_each_step', False))
+        confirm_steps = (
+            {'book_outline', 'story_cards', 'volume_outline', 'chapter_card'}
+            if confirm_each
+            else {str(s).strip() for s in raw_confirm_steps if str(s or '').strip()}
+        )
+        if j.request.get('confirm_chapter_card') or gov_in.get('confirm_chapter_card'):
+            confirm_steps.add('chapter_card')
+
         book_card = run_book_outline(calls, decide, direction_review=direction_review)
+        if 'book_outline' in confirm_steps and decide is not None:
+            choice = j.gate(
+                'sixstep:book_outline:confirm',
+                {'kind': 'book_outline_approval', 'book_outline': book_card},
+                decide,
+                {'approve': 'novel_confirm', 'reject': 'novel_reject'},
+            )
+            if choice['action'] == 'reject':
+                raise JobPaused('REJECTED', 'sixstep:book_outline:confirm', 'BOOK_OUTLINE_REJECTED: 已退回书纲，可重新生成')
+
         story_cards = run_story_cards(calls, book_card)
+        if 'story_cards' in confirm_steps and decide is not None:
+            choice = j.gate(
+                'sixstep:story_cards:confirm',
+                {'kind': 'story_cards_approval', 'story_cards_count': len(story_cards),
+                 'card_ids': [c['card_id'] for c in story_cards]},
+                decide,
+                {'approve': 'novel_confirm', 'reject': 'novel_reject'},
+            )
+            if choice['action'] == 'reject':
+                raise JobPaused('REJECTED', 'sixstep:story_cards:confirm', 'STORY_CARDS_REJECTED: 已退回设定卡，可重新生成')
+
         vol_card = run_volume_outline(calls, book_card, volume_index=1)
-        ch_card, chapters_out = run_chapter_card(calls, decide, chapter_index=1, confirm_chapter_card=False)
+        if 'volume_outline' in confirm_steps and decide is not None:
+            choice = j.gate(
+                'sixstep:volume_outline:1:confirm',
+                {'kind': 'volume_outline_approval', 'volume_index': 1, 'volume_outline': vol_card},
+                decide,
+                {'approve': 'novel_confirm', 'reject': 'novel_reject'},
+            )
+            if choice['action'] == 'reject':
+                raise JobPaused('REJECTED', 'sixstep:volume_outline:1:confirm', 'VOLUME_OUTLINE_REJECTED: 已退回卷纲，可重新生成')
+
+        ch_card, chapters_out = run_chapter_card(
+            calls, decide, chapter_index=1,
+            confirm_chapter_card=('chapter_card' in confirm_steps),
+        )
         return {
             'workflow': WORKFLOW_POLICY,
             'book_outline': book_card,

@@ -1,0 +1,45 @@
+{
+  "skill_id": "light_comedy_entertainment",
+  "step": "genre",
+  "name": "题材专属技能包·轻喜剧 / 脑洞迪化 / 直播文娱",
+  "display_name": "轻喜剧 / 脑洞迪化 / 直播文娱",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_GAOXIAO",
+    "AT_NAODONG",
+    "AT_SHAYU",
+    "AT_ERCIYUAN",
+    "AT_YULEQUAN"
+  ],
+  "match_tropes": [
+    "TR_DIHUA",
+    "TR_SHADIAO",
+    "TR_ZHIBO",
+    "TR_WENYU"
+  ],
+  "match_genres": [
+    "GENRE_GAOXIAO",
+    "GENRE_WENYU"
+  ],
+  "match_paradigms": [
+    "P3"
+  ],
+  "match_keywords": [
+    "轻喜",
+    "搞笑",
+    "迪化",
+    "沙雕",
+    "脑洞",
+    "直播",
+    "文娱",
+    "娱乐圈",
+    "弹幕",
+    "综艺"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

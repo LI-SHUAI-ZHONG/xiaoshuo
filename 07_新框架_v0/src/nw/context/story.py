@@ -638,7 +638,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             pinned_5b = retrieve_explicit_materials(
                 store.directory.parent,
                 'draft_chapter',
-                select_5b_specs_for_scene(card['body'], limit=3),
+                select_5b_specs_for_scene(card['body'], limit=4),
                 max_chars=180,
                 test_mode=store.test_mode,
                 purify=True, for_author=True,
@@ -855,7 +855,10 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         from nw.studio.craft_materials import design_genre_ids, writing_genre_guidance
         active_genre_ids = (design_genre_ids(design) if design else []) or draft_genre_ids
         explicit_combo_pb = bool(draft_playbook and not str(draft_playbook.get('combo_id') or '').startswith('auto:'))
-        if not explicit_combo_pb and (genre_note := writing_genre_guidance(active_genre_ids)):
+        _proj_ref_story = inputs.get('project_card_reference') if isinstance(inputs, dict) else None
+        _proj_card_story = (_proj_ref_story.get('card') or _proj_ref_story) if isinstance(_proj_ref_story, dict) else {}
+        has_precise_combo = isinstance(_proj_card_story.get('combo_profile'), dict) and bool(_proj_card_story['combo_profile'].get('main_type'))
+        if not explicit_combo_pb and not has_precise_combo and (genre_note := writing_genre_guidance(active_genre_ids)):
             base_prompt += ' ' + genre_note
         if design:
             session_stages = (design.get('work_session') or {}).get('stages') or ()
@@ -1004,8 +1007,9 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     auto_lib_conn = None
     eff_library_conn = library_conn
     if eff_library_conn is None:
-        lib_db_path = store.directory.parent / 'library' / 'library.db'
-        if lib_db_path.is_file():
+        from nw.project_paths import resolve_library_db_path
+        lib_db_path = resolve_library_db_path(store)
+        if lib_db_path is not None:
             try:
                 import sqlite3
                 auto_lib_conn = sqlite3.connect(f'file:{lib_db_path}?mode=ro', uri=True, timeout=5)
@@ -1016,7 +1020,8 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     try:
         _single_or_legacy = (not has_chapter_script) or len(performance_scene.get('chapter_script') or ()) <= 1
         _eff_vex_sf = voice_scene_function or (
-            ('opening_hook' if (chapter.index == 1) else 'dialogue_daily') if _single_or_legacy else ''
+            'opening_hook' if (chapter.index == 1 and scene.index == 1)
+            else ('dialogue_daily' if (_single_or_legacy or has_chapter_script) else '')
         )
         if eff_library_conn is not None and _eff_vex_sf:
             try:
@@ -1045,9 +1050,9 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                     optional_parts.insert(0, ('verified_excerpts', vex_packet))
             except Exception:
                 pass
-        # A book-wide genre is not evidence that a particular confrontation
-        # or fight example applies throughout a multi-scene chapter.
-        if eff_library_conn is not None and (voice_scene_function or _single_or_legacy):
+        # Expression craft cards score directly against the active scene beats & performing cast,
+        # so multi-scene directed chapters also receive matched genre/combo expression cards.
+        if eff_library_conn is not None:
             try:
                 from nw.studio.expression_craft import select_expression_craft_for_scene
                 g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids
@@ -1084,13 +1089,9 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                     ]))
             except Exception:
                 pass
-        # A character can distrust an adversary and ask a relative for help.
-        # Connect attitude cards when non-scripted, explicitly planned, or >=2 active performers interact on stage.
-        if eff_library_conn is not None and (
-            not has_chapter_script
-            or performance_scene.get('scene_attitude_plan')
-            or len(performing_cards) >= 2
-        ):
+        # Attitude expression cards are retired to cold storage by default (preventing
+        # stereotyped side-character templates); only attach if explicitly requested via `scene_attitude_plan`.
+        if eff_library_conn is not None and bool(performance_scene.get('scene_attitude_plan')):
             try:
                 from nw.studio.character_atlas import select_attitudes_for_scene
                 g_ids = list((book_voice_spec or {}).get('genre_ids') or ()) or draft_genre_ids

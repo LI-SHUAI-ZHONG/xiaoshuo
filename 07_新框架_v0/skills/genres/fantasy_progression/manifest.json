@@ -1,0 +1,42 @@
+{
+  "skill_id": "fantasy_progression",
+  "step": "genre",
+  "name": "题材专属技能包·玄幻 / 奇幻 / 异世升级 / 御兽",
+  "display_name": "玄幻 / 奇幻 / 异世升级 / 御兽",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_XUANHUAN",
+    "AT_QIHUAN",
+    "AT_YISHI"
+  ],
+  "match_tropes": [
+    "TR_SHENGJI",
+    "TR_YUSHOU",
+    "TR_XUEMAI",
+    "TR_WUDI"
+  ],
+  "match_genres": [
+    "GENRE_XUANHUAN",
+    "GENRE_QIHUAN"
+  ],
+  "match_paradigms": [
+    "P2"
+  ],
+  "match_keywords": [
+    "玄幻",
+    "奇幻",
+    "异世",
+    "御兽",
+    "血脉",
+    "战宠",
+    "秘境",
+    "突破",
+    "斗气"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

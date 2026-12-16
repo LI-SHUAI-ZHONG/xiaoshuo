@@ -506,7 +506,9 @@ def finalize_spec_payload(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def truncate_lines_to_budget(lines: list[str], max_chars: int) -> str:
-    """Join lines cleanly without exceeding max_chars."""
+    """Join lines cleanly without exceeding max_chars, cutting at sentence/clause boundaries."""
+    from nw.director_lens import clip_clean_sentence
+
     out: list[str] = []
     used = 0
     for ln in lines:
@@ -517,7 +519,7 @@ def truncate_lines_to_budget(lines: list[str], max_chars: int) -> str:
         if used + cost > max_chars:
             remain = max_chars - used - (1 if out else 0)
             if remain >= 24:
-                out.append(text[:remain - 1].rstrip() + '…')
+                out.append(clip_clean_sentence(text, remain))
             break
         out.append(text)
         used += cost

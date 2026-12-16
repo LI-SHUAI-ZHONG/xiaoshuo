@@ -1,0 +1,39 @@
+{
+  "skill_id": "mortal_xianxia",
+  "step": "genre",
+  "name": "题材专属技能包·凡人流 / 传统修仙 / 苟道长生",
+  "display_name": "凡人流 / 传统修仙 / 苟道长生",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_XIANXIA",
+    "AT_GUDIAN_XX"
+  ],
+  "match_tropes": [
+    "TR_FANREN",
+    "TR_GOUDAO",
+    "TR_ZHONGDAO"
+  ],
+  "match_genres": [
+    "GENRE_XIANXIA"
+  ],
+  "match_paradigms": [
+    "P1"
+  ],
+  "match_keywords": [
+    "修仙",
+    "凡人",
+    "灵根",
+    "宗门",
+    "长生",
+    "苟道",
+    "筑基",
+    "炼气",
+    "仙途"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

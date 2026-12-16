@@ -35,7 +35,19 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
     constraints = str(raw.get('constraints', '')).strip()
     if len(constraints) > 12000:
         raise ValueError('作者硬约束最多 12000 字，请先缩短内容')
-    wizard = {'title': title, 'idea': idea, 'constraints': constraints}
+    from nw.platform_channels import DEFAULT_PLATFORM_CHANNEL, normalize_platform_channel
+    wizard = {
+        'title': title,
+        'idea': idea,
+        'constraints': constraints,
+        'platform_channel': normalize_platform_channel(
+            raw.get('platform_channel') or raw.get('platform') or raw.get('target_platform'),
+            default=DEFAULT_PLATFORM_CHANNEL,
+        ),
+    }
+    for _ak in ('narrative_person', 'story_drive_mode', 'ending_tone', 'golden_finger_hint'):
+        if isinstance(raw.get(_ak), str) and raw[_ak].strip():
+            wizard[_ak] = raw[_ak].strip()[:260]
     if not six_step and (method_policy_mode is not None or creative_default):
         wizard['method_policy_mode'] = effective_method_mode
     for key, label in (('direction_review', '全书方向确认'), ('planning_hierarchy', '分级设计'),
@@ -64,12 +76,18 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         wizard['combo_profile'] = norm_combo
         if not wizard['genre_ids']:
             wizard['genre_ids'] = list(norm_combo['legacy_type_ids'])
+            if not wizard['genre_ids']:
+                # Pure opening-premise main_type (e.g. solo AT_CHUANYUE / AT_CHONGSHENG) without sub_types:
+                # bridge safely to a channel-aligned default legacy genre so wizard validation never stalls!
+                wizard['genre_ids'] = ['GENRE_YANQING' if norm_combo.get('channel') == 'female' else 'GENRE_XUANHUAN']
     elif raw.get('combo_id'):
         wizard['combo_id'] = str(raw['combo_id']).strip()[:40]
         if isinstance(raw.get('combo_profile'), dict):
             wizard['combo_profile'] = dict(raw['combo_profile'])
             if not wizard['genre_ids'] and wizard['combo_profile'].get('legacy_type_ids'):
                 wizard['genre_ids'] = list(wizard['combo_profile']['legacy_type_ids'])
+            if not wizard['genre_ids']:
+                wizard['genre_ids'] = ['GENRE_YANQING' if wizard['combo_profile'].get('channel') == 'female' else 'GENRE_XUANHUAN']
     limits = catalog.wizard_selection_limits()
     genres = catalog.genres()
     known = {item['id'] for main in genres for item in [main, *main.get('children', [])]}
@@ -104,10 +122,11 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         from nw.studio.wizard_setup import auto_select_genre_preferences
 
         wizard['auto_recommendations'] = bool(auto_recommendations)
-        wizard['title'] = title or f"未命名·{primary['name']}"
+        wizard['title'] = title or f"未命名·{(wizard.get('combo_profile') or {}).get('label') or primary['name']}"
         if not idea:
-            wizard['idea'] = (f"围绕「{primary['name']}」核心读者承诺与高辨识度冲突，结合内置写作工作流规则"
-                              f"与同类型可用参考方法，原创构思主角处境、核心矛盾、代价抉择与全书推进方向。")
+            _combo_lbl = str((wizard.get('combo_profile') or {}).get('label') or primary['name']).strip()
+            wizard['idea'] = (f"围绕「{_combo_lbl}」核心读者承诺、高概念反差与不可逃避的核心死结，结合内置星月写作规则"
+                              f"与同组合可用参考方法，原创构思主角处境、核心矛盾、代价抉择与全书推进方向。")
             wizard['idea_origin'] = 'auto_brief'
         # Fill differentiating genre/combo defaults when author left slots blank in AI Auto mode.
         defaults = auto_select_genre_preferences(

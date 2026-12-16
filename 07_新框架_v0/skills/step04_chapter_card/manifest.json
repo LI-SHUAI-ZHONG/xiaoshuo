@@ -1,0 +1,15 @@
+{
+  "skill_id": "step04_chapter_card",
+  "step": "step4",
+  "name": "第4步参考技能包·写章节卡与自选拍法（星月式+第4步直控）",
+  "version": "3.0.0",
+  "kind": "core_step",
+  "genre_agnostic": true,
+  "required": true,
+  "bound_materials": [
+    "04_写章节卡/视角与知情边界.jsonl",
+    "04_写章节卡/章节推进与转折.jsonl",
+    "04_写章节卡/伏笔埋设与回收.jsonl"
+  ],
+  "output_contract": "视角知情边界 + 硬冲突/破局/反转/强钩子剧本 + 模型自选 `chosen_craft` / `skip_fast` / `scene_craft` / `selected_skills`"
+}

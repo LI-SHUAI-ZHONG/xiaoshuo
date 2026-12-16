@@ -57,14 +57,14 @@ PIPELINE_STEP_COLLAB_MAP: dict[str, dict[str, str]] = {
         'inherits': '作者构想、硬约束与《流派 × 总字数篇幅总控蓝图》',
         'produces': '全书核心卖点、主角经历主脉、核心奇物/杠杆成长树、力量/社会格局标尺、完整分卷路线表与第 2 步建卡需求清单',
         'handoff': '交由第 2 步落地活地图与立体群像、第 3 步按卷拆解跨章经历链',
-        'boundary': '只定全书战略经历、分卷跨度与核心悬念，不写单章流水细节，绝不提前透支后卷天花板。',
+        'boundary': '只定全书战略经历、分卷跨度与核心悬念，不写单章流水细节，不提前透支后卷天花板。',
     },
     'story_cards': {
         'role': '第 2 步 / 共 6 步 · 世界实景与活人生态总设',
         'inherits': '完整《全书总纲》与《流派 × 篇幅总控蓝图》',
         'produces': '能长出剧情的实景地图与硬规则、带原生背景与首登场阶段/生命周期的 L1 常驻群像、带触发事件与演变轨迹的动态关系网及独立暗线',
         'handoff': '交由第 3 步调度卷级经历与人物交锋、第 4 步编排分场剧本',
-        'boundary': '所有设定必须服务于“角色在活世界里摸爬滚打、遇人遇事”，严禁改写书纲锁定的主角名/地名/体系词，严禁堆百科空词条。',
+        'boundary': '所有设定需要服务于“角色在活世界里摸爬滚打、遇人遇事”，避开改写书纲锁定的主角名/地名/体系词，避开堆百科空词条。',
     },
     'volume_outline': {
         'role': '第 3 步 / 共 6 步 · 分卷经历链与逐章详纲总编剧',
@@ -85,24 +85,55 @@ PIPELINE_STEP_COLLAB_MAP: dict[str, dict[str, str]] = {
         'inherits': '完整无截断《单章分场剧本》、仅本场出场人物小卡、关联硬事实、上章尾段与 1–2 段同流派真人原文语感样本',
         'produces': '有画面感、活人呼吸感、对白克制鲜活、叙述干净的连贯小说正文',
         'handoff': '交由第 6 步独立审校与状态游标回写',
-        'boundary': '严格演出剧本事件与知情边界，绝不提前泄底禁词；严禁每句台词前堆机械微动作、严禁角色当背景广播器背设定、严禁旁白替读者总结解释。',
+        'boundary': '严格演出剧本事件与知情边界，不提前泄底禁词；避开每句台词前堆机械微动作、避开角色当背景广播器背设定、避开旁白替读者总结解释。',
     },
     'review_and_update': {
         'role': '第 6 步 / 共 6 步 · 独立主编审校与《世界游标》账本回写员',
         'inherits': '冻结正文、《单章分场剧本》、《秘密禁词台账》与 0-Token 机检线索',
         'produces': '审稿结论（有确诊病灶时局部精准修补）+ 按正文实证提取的新一轮《世界游标》、状态/关系/伏笔/生命周期更新',
         'handoff': '确认定稿后持久化回库，无缝供下一章第 4 步读取',
-        'boundary': '与第 5 步审美严格同源：抓穿帮、抓微动作木偶戏、抓背景广播与流水账，绝不逼写手往干净好稿里塞废动作或科普解释；只把正文真实发生的事实写入账本。',
+        'boundary': '与第 5 步审美严格同源：抓穿帮、抓微动作木偶戏、抓背景广播与流水账，不逼写手往干净好稿里塞废动作或科普解释；只把正文真实发生的事实写入账本。',
     },
 }
 
+
+
+def _soften_conceptual_prose(text: str) -> str:
+    """Ensure combo playbook output reads as calm Xingyue-style underlying concepts, never ban lists."""
+    s = str(text or '')
+    if not s:
+        return ''
+    for old, new in (
+        ('防跑偏红线', '风味把握要点'),
+        ('建卡防跑偏红线', '建卡风味要点'),
+        ('防跑偏底线', '风味把握要点'),
+        ('法律红线', '法律边界'),
+        ('红线', '边界'),
+        ('严禁', '避开'),
+        ('严防', '留意避开'),
+        ('切忌', '避开'),
+        ('绝不', '不'),
+        ('必须', '需要'),
+        ('禁止', '避开'),
+        ('装逼打脸', '反差兑现'),
+        ('打脸爽点', '反差兑现感'),
+        ('反击打脸', '干脆反制'),
+        ('借势打脸', '借势翻盘'),
+        ('暴力打脸公式', '机械碾压套路'),
+        ('本产品建卡与生态模具', '本流派组合底层概念 · 建卡参考'),
+        ('本产品分卷经历与节奏总控', '本流派组合底层概念 · 分卷与节奏参考'),
+        ('本产品专属风味与看点落点', '本流派组合底层概念 · 叙事风味参考'),
+        ('流派 × 总字数篇幅总控蓝图', '流派组合与篇幅底层概念参考'),
+    ):
+        s = s.replace(old, new)
+    return s
 
 def format_pipeline_collab_header(step_id: str) -> str:
     """Return a crisp ~160-char workflow positioning & handoff header for any of the 6 steps."""
     meta = PIPELINE_STEP_COLLAB_MAP.get(step_id)
     if not meta:
         return ''
-    return (
+    return _soften_conceptual_prose(
         f"【全链路协作定位｜{meta['role']}】\n"
         f"- 你承接上游：{meta['inherits']}\n"
         f"- 你本步须交付：{meta['produces']}\n"
@@ -116,7 +147,7 @@ _ROMANCE_TROPES = frozenset({
     'TR_TIANCHONG', 'TR_XIANHUN', 'TR_HUOZANG', 'TR_POJING', 'TR_MENGBAO', 'TR_TUANCHONG',
 })
 _COURT_SCHEME_TROPES = frozenset({
-    'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_QUANMOU', 'TR_QIANJIN', 'TR_NUEZHA', 'TR_DANVZHU', 'TR_MAJIA',
+    'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_QUANMOU', 'TR_QIANJIN', 'TR_NUEZHA', 'TR_DANVZHU',
 })
 _CULTIVATION_TROPES = frozenset({
     'TR_FANREN', 'TR_SHENGJI', 'TR_GOUDAO', 'TR_WUDI', 'TR_FEICHAI', 'TR_NIXI',
@@ -172,17 +203,26 @@ def _infer_genre_pacing_and_ledger(
     label: str,
 ) -> tuple[str, list[str], str]:
     """Return `(pacing_speed, ledger_slots, prose_breath_profile)` tailored to this exact combo."""
+    _mystery_primary = (
+        (main_type in _MYSTERY_ATOMS)
+        or bool(trope_set & _MYSTERY_TROPES)
+        or (not (main_type and main_type not in _MYSTERY_ATOMS) and bool(atoms & _MYSTERY_ATOMS))
+    )
     if (channel == 'female' and (trope_set & _ROMANCE_TROPES or main_type == 'AT_YANQING')) and not (trope_set & _MYSTERY_TROPES):
         speed = 'layered_build' if (trope_set & {'TR_HUOZANG', 'TR_POJING'}) else 'steady_wave'
         slots = ['关系阶段与称呼变化', '信任度/误会与未说破心事', '关键信物与共同记忆节点', '外部阻力与身份处境']
-        breath = '克制自然的情感呼吸感：靠眼神错开、言不由衷的潜台词与真实处境推进拉扯，严禁油腻套词与每句前挂机械微动作。'
+        if atoms & _MYSTERY_ATOMS:
+            slots.append('关键疑点、各方知情差与暗线线索')
+        breath = '克制自然的情感呼吸感：靠眼神错开、言不由衷的潜台词与真实处境推进拉扯，避开油腻套词与每句前挂机械微动作。'
         return speed, slots, breath
-    if trope_set & _MYSTERY_TROPES or (atoms & _MYSTERY_ATOMS):
-        slots = ['已核实物理证物', '口供矛盾与疑点清单', '嫌疑人动线与不在场证明', '死亡/案发时间线与规则忌讳']
-        breath = '冷峻克制的现场观测感：用平实准确的感官细节和逻辑矛盾制造寒意，绝不替读者喊“他感到一阵毛骨悚然”。'
+    if _mystery_primary:
+        slots = ['已核实关键线索', '说法矛盾与疑点清单', '相关人动向与时空边界', '关键时间线与规则忌讳']
+        breath = '冷峻克制的现场观测感：用平实准确的感官细节和逻辑矛盾制造寒意，不替读者喊抽象惊悚标签。'
         return 'layered_build', slots, breath
     if trope_set & _COURT_SCHEME_TROPES or 'AT_GONGTING' in atoms or 'TR_SHANGZHAN' in trope_set:
         slots = ['官职/股权与真实话语权', '资金/粮草/筹码账本', '盟友与政敌利益站队', '核心把柄与期限死线']
+        if atoms & _MYSTERY_ATOMS:
+            slots.append('关键疑点、各方知情差与暗线线索')
         breath = '沉稳有锋芒的对话张力：礼数周全却句句带钩，靠利益权衡与话外之音见高低，少写多余动作标签和旁白解读。'
         return 'layered_build', slots, breath
     if (atoms & _FANTASY_ATOMS) or (trope_set & _CULTIVATION_TROPES):
@@ -194,11 +234,13 @@ def _infer_genre_pacing_and_ledger(
             breath = '举重若轻的从容笔法：语言干净洗练，反差靠局面与旁人真实失态自然显出，忌大段口号吹捧。'
         elif 'AT_GAOWU' in atoms or '高武' in label or (trope_set & _SYSTEM_TROPES or 'AT_XITONG' in atoms or '系统' in label):
             speed = 'steady_wave'
-            breath = '利落有临场感的高武叙事：探索与摸爬滚打沉得住气、交手与破限爆发干脆狠辣；严禁每句台词前挂机械微动作、严禁配角一口气背背景、严禁廉价震惊体。'
+            breath = '利落有临场感的高武叙事：探索与摸爬滚打沉得住气、交手与破限爆发干脆狠辣；避开每句台词前挂机械微动作、避开配角一口气背背景、避开廉价震惊体。'
         else:
             speed = 'steady_wave'
             breath = '张弛有度的东方幻想叙事：有画面感地推进人物在活世界里的历练与博弈，对话鲜活克制，忌套话堆砌与旁白说教。'
-        slots = ['修为境界与肉身/伤势状态', '功法武技与核心奇物/系统余量', '随身稀缺资源/银钱/丹药', '当前地域位置、同行关系与期限死线']
+        slots = ['修为境界与肉身/伤势状态', '功法武技与核心奇物/底牌余量', '随身稀缺资源/银钱/丹药', '当前地域位置、同行关系与期限死线']
+        if atoms & _MYSTERY_ATOMS:
+            slots.append('关键疑点、各方知情差与暗线线索')
         return speed, slots, breath
     if trope_set & _SLICE_BUILD_TROPES:
         slots = ['田产/工坊与资金结余', '已改良技术/配方/作物进度', '口碑客源与邻里伙伴关系', '农时/季节与外部盘剥风险']
@@ -213,7 +255,7 @@ def _infer_genre_pacing_and_ledger(
         breath = '合乎时代分寸的清健古风叙事：少用现代网络口语与翻译腔，把笔墨留给人物抉择、人情世态与实务博弈。'
         return 'layered_build', slots, breath
     slots = ['职业身份与核心资产/资源', '行业项目与期限节点', '人脉盟友与对手博弈筹码', '当前关键信息差']
-    breath = '贴地气、干净利落的现代白话语流：对话有生活味和行业分寸，绝不悬浮口嗨或堆砌无效微动作。'
+    breath = '贴地气、干净利落的现代白话语流：对话有生活味和行业分寸，不悬浮口嗨或堆砌无效微动作。'
     return 'steady_wave', slots, breath
 
 
@@ -282,10 +324,10 @@ def compile_product_dna(
 
     if channel == 'female':
         channel_pos = '女频独立赛道：以情感张力、人物关系拉扯、大女主主体判断与高情绪价值为核心驱动。'
-        redlines.append('严禁生搬男频数值升级或暴力打脸公式，冲淡女频情感张力与人物关系质感。')
+        redlines.append('避开生搬男频数值升级或机械碾压套路，冲淡女频情感张力与人物关系质感。')
     else:
         channel_pos = '男频独立赛道：以主角主动破局、清晰目标与因果推演、实力/格局跃升与爽点兑现为核心驱动。'
-        redlines.append('严禁拖沓水字数或让主角丧失主体决断力，所有破局须立在清晰因果与代价之上。')
+        redlines.append('避开拖沓水字数或让主角丧失主体决断力，所有破局须立在清晰因果与代价之上。')
 
     # Pick primary payoff formula, emotion engine, protagonist/cast DNA + POV/camera/transition craft DNA strictly matching this combo!
     protagonist_craft_dna = ''
@@ -312,38 +354,47 @@ def compile_product_dna(
             pov_and_distance_dna = '【贴身第三人称为主、情感博弈处可短切对手视角】严守情感边界与信息差，不提前剧透双方真心。'
             camera_and_scene_dna = '【光影氛围映衬心境 + 整体拉扯空间感】借晴雨明暗与空间格局衬托关系远近，镜头稳锁人物情绪交锋与立场地势。'
             transition_and_pacing_dna = '【留白停顿 + 关系位移转场】每次交锋留一个未说破的心意或悬念，自然切入下一处迫使双方再照面的场合。'
-        protagonist_craft_dna = '【清醒主体·自带锋芒与魅力型主角】人格独立、界限清晰、眼光通透，凭独特脾性与清醒手段掌握关系与事业主动权，爽感贴合清醒克制底色，该反击打脸或抽身时干脆利落绝不憋屈。'
-        cast_charm_dna = '【各有风骨与执念的立体群像】男主及关键配角各自拥有真实生活前置、独立立场、私心软肋与高光人性，在克制拉扯与态度反转中显露魅力，绝不油腻降智。'
+        protagonist_craft_dna = '【清醒主体·自带锋芒与魅力型主角】人格独立、界限清晰、眼光通透，凭独特脾性与清醒手段掌握关系与事业主动权，爽感贴合清醒克制底色，该干脆反制或抽身时干脆利落不憋屈。'
+        cast_charm_dna = '【各有风骨与执念的立体群像】男主及关键配角各自拥有真实生活前置、独立立场、私心软肋与高光人性，在克制拉扯与态度反转中显露魅力，不油腻降智。'
         reader_promise = f"围绕「{label}」兑现高辨识度人设化学反应、自然不油腻的情感拉扯与主角独立主体性。"
-        redlines.append('严禁油腻霸总说教、强行雌竞降智或让女主沦为等待拯救的被动工具人。')
+        redlines.append('避开油腻霸总说教、强行雌竞降智或让女主沦为等待拯救的被动工具人。')
         qa_checks.extend([
             '核验核心人物之间的互动拉扯、心动/护短或反差名场面是否当场演实，情绪递进是否自然不生硬。',
             '核验女主主体判断力与人设辨识度，杜绝套用男频打脸模板或油腻台词。',
         ])
-    elif trope_set & _MYSTERY_TROPES or (atoms & _MYSTERY_ATOMS):
+    elif (
+        (main_type in _MYSTERY_ATOMS)
+        or bool(trope_set & _MYSTERY_TROPES)
+        or (not (main_type and main_type not in _MYSTERY_ATOMS) and bool(atoms & _MYSTERY_ATOMS))
+    ):
         payoff_formula = '异常疑点/规则禁区前置 → 线索公平投放与试探排雷 → 逻辑收口反转真相并抛更深谜团'
         emotion_engine = '悬疑压迫波浪：诡异兆头 → 推理试错与危险逼近 → 破局证伪 → 细思极恐余波'
-        protagonist_craft_dna = '【有限线索·毒辣眼界排雷型主角】立足有限线索做精准试探与反常推演，凭冷静过人的观察力与果断决断屡屡识破杀局，爽感来自步步逼近真相与智商碾压，绝不开上帝视角也不显窝囊。'
+        protagonist_craft_dna = '【有限线索·毒辣眼界排雷型主角】立足有限线索做精准试探与反常推演，凭冷静过人的观察力与果断决断屡屡识破杀局，爽感来自步步逼近真相与智商碾压，不开上帝视角也不显窝囊。'
         cast_charm_dna = '【各怀隐情与求生执念群像】每个在场人物都有独立生活前置、隐秘执念与真实算计（反派真有城府与后手），靠人性博弈拉满悬疑张力。'
-        pov_and_distance_dna = '【严格限知第三人称或第一人称】活在主角感官与推理里，死守信息盲区与未知压迫感，绝不提前泄底。'
+        pov_and_distance_dna = '【严格限知第三人称或第一人称】活在主角感官与推理里，死守信息盲区与未知压迫感，不提前泄底。'
         camera_and_scene_dna = '【空间压迫全貌 + 违和实证清晰落地】用雾夜站台、封闭走廊、异响与空间死角建立真实在场感，镜头先稳住整体空间与人员站位，再干脆点出违和实证，不乱切零碎手脚微距。'
         transition_and_pacing_dna = '【异常线索留白硬切 + 死线逼近】前场停在刚发现的致命违和或反转节点，利落切至下一处危机现场。'
         reader_promise = f"围绕「{label}」兑现严密因果推理、规则压迫感与合乎前文伏笔的反转惊喜。"
-        redlines.append('严禁凭空机械降神破案或隐藏关键推理前提，必须保持线索公平与规则自洽。')
+        redlines.append('避开凭空机械降神破案或隐藏关键推理前提，需要保持线索公平与规则自洽。')
         qa_checks.extend([
             '核验异常规则、作案/事件逻辑与线索链条是否严密自洽，反转是否在前文有合理伏笔。',
             '核验紧张压迫感与信息逐层揭晓节奏，杜绝强行降智或凭空开天眼。',
         ])
     elif trope_set & _COURT_SCHEME_TROPES or 'AT_GONGTING' in atoms:
+        _is_household = (
+            channel == 'female'
+            or bool(trope_set & {'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_QIANJIN', 'TR_DANVZHU'})
+        )
+        _court_lbl = '权谋/宅斗' if _is_household else '朝堂权谋'
         payoff_formula = '礼法位阶与多方利益设局 → 暗线借力、话语机锋与信息差试探 → 当场破局翻盘并改写格局'
         emotion_engine = '隐忍博弈波浪：暗流试探 → 借势反制 → 撕破伪装/夺回体面与实权 → 新一轮暗线'
-        protagonist_craft_dna = '【礼法借势·藏锋制衡型主角】深谙阶层规矩与多方利益牵制，眼光毒辣、落子极稳，表面礼数周全、骨子里有狠劲与破局锋芒；爽感来自借势打脸、当堂翻盘与令强敌无话可说地认输，绝不憋屈忍气也不无脑掀桌。'
+        protagonist_craft_dna = '【礼法借势·藏锋制衡型主角】深谙阶层规矩与多方利益牵制，眼光毒辣、落子极稳，表面礼数周全、骨子里有狠劲与破局锋芒；爽感来自借势翻盘、当堂翻盘与令强敌无话可说地认输，不憋屈忍气也不无脑掀桌。'
         cast_charm_dna = '【墨大夫级城府与体面群像】上位掌权者、政敌与世家配角各有家族利益、执念私欲与高明手段，靠真城府交锋立住权谋质感，败局时亦有真实人性与体面。'
         pov_and_distance_dna = '【弹性第三人称】朝堂宴席大场面拉开看清各方阵营格局，内室密谋与礼数交锋收贴主角亲身经历。'
-        camera_and_scene_dna = '【活实景氛围 + 全局众生相】写出殿堂院落的时代质感与座次气场，镜头稳锁堂上交锋、众人神态变化与实证落地，不乱堆与剧情无关的雕梁画栋。'
+        camera_and_scene_dna = '【活实景氛围 + 全局众生相】写出殿堂院落的时代质感与座次气场，稳锁堂上交锋、众人神态变化与实证落地，不乱堆与剧情无关的雕梁画栋。'
         transition_and_pacing_dna = '【张弛有度、顺剧情推进】权谋布局可跨多章层层落子、蓄势待发，摊牌交锋时沉下来写透机锋，无聊过场干净留白过渡。'
-        reader_promise = f"围绕「{label}」兑现高智商权谋/宅斗交锋、身份礼法质感与步步为营的翻盘爽感。"
-        redlines.append('权谋/宅斗必须讲礼法分寸、证据链与利益制衡，严禁反派无脑当众自爆。')
+        reader_promise = f"围绕「{label}」兑现高智商{_court_lbl}交锋、身份礼法质感与步步为营的翻盘爽感。"
+        redlines.append(f'{_court_lbl}需要讲礼法分寸、证据链与利益制衡，避开反派无脑当众自爆。')
         qa_checks.extend([
             '核验礼法分寸、各方利益算计与证据闭环是否立得住，反派智商是否在线。',
             '核验话语机锋与反制爽感是否当场演实，避免空喊权谋口号。',
@@ -356,7 +407,7 @@ def compile_product_dna(
                 '【古典凡人历练成长型主角（《凡人修仙传》韩立范式）】贴身第三人称（自然交替「他」与姓名）：'
                 '①起步贴合真实年纪与旧世界经验（有普通人的私心、眼馋、舍不得与似懂非懂），沉稳与狠绝在后续风霜里长成；'
                 '②弱势时凭踏实、韧劲与留心观察求生，积累到位后干脆定局；'
-                '③奇物/机缘按总字数在入派安顿或历练途中（如第 5–15 章）自然撞见，高上限且重藏锋。'
+                '③奇物或机缘按全书篇幅与所选平台节奏顺势撞见，高上限且重藏锋。'
             )
             cast_charm_dna = (
                 '【真实烟火与墨大夫式立体群像】亲戚乡邻、门丁掌柜、执事同门与核心强敌各有营生、私心、身段差与真本事；'
@@ -374,7 +425,7 @@ def compile_product_dna(
             pov_and_distance_dna = '【弹性第三人称·善切旁观震撼视角】主角保持举重若轻的从容视点，爆发前后适度切入对手/强者的错愕观察，放大降维反差。'
             camera_and_scene_dna = '【开阔大殿/演武场全景 + 全局定格与众人失态】先立宏阔场域与站位气势，出手瞬间干脆利落定局，再扫视全场震动反应。'
             transition_and_pacing_dna = '【轻快蓄势 → 爆发定格 → 余波切场】冲突前短促铺垫误判，出手一击定格，借余波自然切往更大舞台。'
-            redlines.append('无敌流重在反差张力与旁人视角映衬，严禁写成毫无情绪起伏的流水账秒杀。')
+            redlines.append('无敌流重在反差张力与旁人视角映衬，避开写成毫无情绪起伏的流水账秒杀。')
         elif (
             'AT_GAOWU' in atoms
             or '高武' in label
@@ -383,36 +434,36 @@ def compile_product_dna(
             payoff_formula = '清晰境界/阶层标尺与强敌压迫 → 系统/破限高上限正反馈即时兑现 → 肉身/兵器/环境三层具象震爆破防 → 围观者与上位者认知颠覆 → 实利落袋与阶层跃迁'
             emotion_engine = '高武破限爽感波浪：强敌轻视与压阶蓄压 → 系统触发质变突破 → 硬碰硬破防震场 → 围观/高层震撼 + 战果落袋与新舞台钩子'
             protagonist_craft_dna = (
-                '【杀伐果断·破限跃迁型高武主角】有清晰野心、铁血决断与精准筹码算计，面对压迫绝不憋屈委屈；'
-                '系统/破限天赋是令人心惊的**高上限改命杠杆**（触发条件、资源门槛或暴露风险制造博弈张力，绝不削成“每打一拳就经脉寸断、皮开肉绽”的苦情自残 debuff！），'
+                '【杀伐果断·破限跃迁型高武主角】有清晰野心、铁血决断与精准筹码算计，面对压迫不憋屈委屈；'
+                '系统/破限天赋是令人心惊的**高上限改命杠杆**（触发条件、资源门槛或暴露风险制造博弈张力，不削成“每打一拳就经脉寸断、皮开肉绽”的苦情自残 debuff！），'
                 '每次突破都带来脱胎换骨的实战质变与痛快反馈，打完当场拿走实利并迈向更高阶舞台。'
             )
             cast_charm_dna = (
                 '【境界分明、各有野心与傲气的武道群像】执事、世家天骄、宗门长老与同辈竞争者皆有清晰的修为位阶、利益诉求与真手段；'
-                '他们最初基于常规九重/境界经验做出合理轻视或算计，当主角亮出破限质变实力时，借具体神态失控、兵器颤鸣、改口让位自然外化震撼，绝不无脑降智。'
+                '他们最初基于常规九重/境界经验做出合理轻视或算计，当主角亮出破限质变实力时，借具体神态失控、兵器颤鸣、改口让位自然外化震撼，不无脑降智。'
             )
             pov_and_distance_dna = (
                 '【主角亲历主线 + 高潮/亮相多机位反应切镜】日常博弈与出手紧贴主角感官判断；'
-                '但在破限爆发、大比亮相、越阶反杀或敌方密谋的关键拍点，主动切入围观弟子、上位长老或对手内心的震撼与误判反应，拉满爽感放大效应，绝不锁死单人视角。'
+                '但在破限爆发、大比亮相、越阶反杀或敌方密谋的关键拍点，主动切入围观弟子、上位长老或对手内心的震撼与误判反应，拉满爽感放大效应，不锁死单人视角。'
             )
             camera_and_scene_dna = (
                 '【活现场压迫感 + 具象实战反馈】自然写出边城、矿区、荒野或演武场的真实气息与危机感；'
-                '破限与高武交手靠利落动作、真实受阻回合与可见物理反馈立住力量标尺，严禁空洞大词与廉价震惊体。'
+                '破限与高武交手靠利落动作、真实受阻回合与可见物理反馈立住力量标尺，避开空洞大词与廉价震惊体。'
             )
             transition_and_pacing_dna = (
                 '【随总字数与剧情自然伸缩的推进节奏】允许长线历练、猎煞远行或势力暗战自然跨多章铺开、一路遇人遇事摸爬滚打；'
-                '蓄势探索与破限爆发交替呼吸，每章把真正精彩的 1–3 段戏演活演透，绝不硬塞十件事赶场报幕。'
+                '蓄势探索与破限爆发交替呼吸，每章把真正精彩的 1–3 段戏演活演透，不硬塞十件事赶场报幕。'
             )
-            redlines.append('严禁把系统/破限写成每招自残半条命的苦情 debuff，严禁无代价平推导致境界标尺崩塌，严禁生搬“划名夺药/群众齐喊卧槽”等发霉套壳桥段，也严禁混入非本体系的跨题材境界词。')
+            redlines.append('避开把系统/破限写成每招自残半条命的苦情 debuff，避开无代价平推导致境界标尺崩塌，避开生搬“划名夺药/群众齐喊卧槽”等发霉套壳桥段，也避开混入非本体系的跨题材境界词。')
         else:
             payoff_formula = '硬门槛受阻或强敌压迫 → 主角凭过人眼光、充实历练成长与底牌破局 → 合理反制/实力镇场 + 实利落袋'
             emotion_engine = '升级破局波浪：利益诱惑与压力蓄势 → 行走历练与筹谋博弈 → 亮眼反制/实力展露兑现 → 战果落袋与新地图钩子'
-            protagonist_craft_dna = '【锐气果决·成长破局型主角】有明确野心、过人悟性与敢拼敢算的手腕，每次晋升与反制既有真实代价更有痛快爽感，绝不窝囊憋屈。'
+            protagonist_craft_dna = '【锐气果决·成长破局型主角】有明确野心、过人悟性与敢拼敢算的手腕，每次晋升与反制既有真实代价更有痛快爽感，不窝囊憋屈。'
             cast_charm_dna = '【有重量、有独特手段与人性的修仙/玄幻群像】对手和伙伴皆有独立修为威压、私欲执念与高光表现，靠真博弈烘托主角锋芒。'
             pov_and_distance_dna = '【弹性第三人称】以主角亲历破局为主线，大场面演武、宗门试炼与势力角力拉开全景看清全局站位与招式因果。'
             camera_and_scene_dna = '【活现场氛围 + 全局战斗焦点】自然立住山门、荒野、坊市或秘境的画面质感；打斗与破境直白有力看全局，不堆砌无用地形修饰，也不乱切零碎微距。'
-            transition_and_pacing_dna = '【长短线交织的自然节奏】允许历练探索跨多章展开、一路结识人物与触发变故，重/中/轻章交替呼吸，绝不硬塞固定单章点数或强行每章结算。'
-            redlines.append('严禁战力崩坏或未铺垫机械降神，也严禁拖成无成长、无亮点的打工流水账。')
+            transition_and_pacing_dna = '【长短线交织的自然节奏】允许历练探索跨多章展开、一路结识人物与触发变故，重/中/轻章交替呼吸，不硬塞固定单章点数或强行每章结算。'
+            redlines.append('避开战力崩坏或未铺垫机械降神，也避开拖成无成长、无亮点的打工流水账。')
         reader_promise = f"围绕「{label}」兑现清晰的体系进阶感、充实成长事件、立体对手博弈与主角亲手挣得的性格绑定爽感。"
         qa_checks.extend([
             '核验力量体系上限、资源消耗与代价守恒是否严格自洽，无凭空拔高或战力崩坏。',
@@ -427,7 +478,7 @@ def compile_product_dna(
         camera_and_scene_dna = '【市井田园烟火全景 + 扎实产出实感】晨雾集市、灶火工坊、田垄作坊的色彩与香气扑面而来，镜头兼顾热闹场面与成品实效。'
         transition_and_pacing_dna = '【手头实务跨时距 + 产出节拍】前场落在新法试做或落子，跳过重复机械劳作，后场直接呈现熟果出炉、客流盈门的可见变化。'
         reader_promise = f"围绕「{label}」兑现扎实的种田/经营/基建实操细节、口碑打脸与一步步做大家业的获得感。"
-        redlines.append('严禁空喊经营口号跳过实操细节，严禁脱离时代与现实约束凭空变出超时代产物。')
+        redlines.append('避开空喊经营口号跳过实操细节，避开脱离时代与现实约束凭空变出超时代产物。')
         qa_checks.extend([
             '核验经营/基建/种田的实操细节、成本产出与阶段性收获是否扎实可感。',
             '核验日常烟火气与邻里/伙伴口碑反馈是否自然，避免流水账记账。',
@@ -436,12 +487,12 @@ def compile_product_dna(
         payoff_formula = '硬核生存/技术规则高压约束 → 主角凭过人智谋推演与极限操作破局 → 生存筹码扩张、强敌失算与宏大世界观展开'
         emotion_engine = '高压推演波浪：危机逼近 → 规则利用与搏命反制 → 险胜落袋与格局震撼 → 更大尺度悬念'
         protagonist_craft_dna = '【高压推演·冷静狠辣破局型主角】在硬核技术与生存绝境下凭超凡洞察拆解规则漏洞、拿有限资源打出令人拍案的翻盘操作，爽在理性碾压与极限破局。'
-        cast_charm_dna = '【极端环境下的专业与人性群像】各方在生存压力下各有信仰、算盘与硬实力，冲突源于资源与路线分歧，绝不降智。'
+        cast_charm_dna = '【极端环境下的专业与人性群像】各方在生存压力下各有信仰、算盘与硬实力，冲突源于资源与路线分歧，不降智。'
         pov_and_distance_dna = '【限知第三人称为主 + 宏观灾变/舰队远景定场】个体求生与技术排障严守亲历感，灾变爆发或星际尺度拉开宏大格局。'
         camera_and_scene_dna = '【冷峻工业/废土宏大空间 + 清晰行动结果】酸雨废土、金属舱壁、全息冷光构成高压现场，镜头稳锁全局局势、关键操作与干脆结果，不堆砌机械秒表。'
         transition_and_pacing_dna = '【危机节点利落转场 + 据点推进】以关键变故或资源拐点切入下一危机现场，节奏紧凑冷硬。'
         reader_promise = f"围绕「{label}」兑现硬核规则一致性、危机压迫感与理性推演破局的震撼感。"
-        redlines.append('严禁科幻/末世规则前后矛盾或偷换为玄幻修仙逻辑。')
+        redlines.append('避开科幻/末世规则前后矛盾或偷换为玄幻修仙逻辑。')
         qa_checks.extend([
             '核验科技/末世/规则设定是否前后一致，危机解法是否合乎硬约束。',
         ])
@@ -449,12 +500,12 @@ def compile_product_dna(
         payoff_formula = '时代制度与势力格局约束 → 主角凭过人谋略、实务手腕或战局筹算破题 → 声望、实权与对手改观/认命实质推进'
         emotion_engine = '格局推演波浪：困境入局 → 借势破冰 → 实绩震动各方/对手失算 → 更高层博弈展开'
         protagonist_craft_dna = '【知势借力·胸有丘壑型主角】懂时代制度、后勤与人心向背，眼光长远、落子果断，靠实打实的谋略与战绩立威夺权，爽在格局碾压与众望所归。'
-        cast_charm_dna = '【自带风骨、私心与立场的时代群像】士大夫、将领与豪商各有家国/派系执念、高明手段与说话气象，绝不现代口水化。'
+        cast_charm_dna = '【自带风骨、私心与立场的时代群像】士大夫、将领与豪商各有家国/派系执念、高明手段与说话气象，不现代口水化。'
         pov_and_distance_dna = '【弹性第三人称】战局沙盘、朝堂政局允许高空全景俯瞰各方阵营，核心谋断回归主角贴身亲历视角。'
         camera_and_scene_dna = '【活实景质感 + 全局交锋】自然写出城郭、边关、驿道或军帐的时代风貌与肃杀气氛，镜头稳锁军情、人情与决断，忌无关堆景。'
         transition_and_pacing_dna = '【随局势自然跨时推进】军政谋划与行军可按史实/地理自然铺展数章，无聊重复筹备干净留白跳过，关键战局与朝堂交锋写透分量。'
         reader_promise = f"围绕「{label}」兑现古风/历史制度质感、严谨权谋战局与时代风云推进感。"
-        redlines.append('严禁现代网络热词出戏，严禁无视古代官制礼法、交通通讯与后勤约束。')
+        redlines.append('避开现代网络热词出戏，避开无视古代官制礼法、交通通讯与后勤约束。')
         qa_checks.extend([
             '核验古代语体、官制礼法与后勤/信息传递约束是否可信，杜绝现代口语出戏。',
         ])
@@ -462,13 +513,13 @@ def compile_product_dna(
         # Urban / Workplace / Career / Entertainment / Youth / General
         payoff_formula = '现实困境或行业信息差 → 主角凭过人专业眼界、人情洞察与锋利手腕破题 → 合理打脸、口碑/实利与关系实质跃升'
         emotion_engine = '现实张力波浪：职场/生活施压 → 精准反制与实力证明 → 轻视者改观吃瘪与实利落袋 → 新目标钩子'
-        protagonist_craft_dna = '【专业眼界·锋利博弈型主角】靠远超常人的行业判断、信息差与人情练达在现实规则内漂亮破题立身，该展现实力与反击时干脆痛快，绝不窝囊受气也不悬浮口嗨。'
+        protagonist_craft_dna = '【专业眼界·锋利博弈型主角】靠远超常人的行业判断、信息差与人情练达在现实规则内漂亮破题立身，该展现实力与反击时干脆痛快，不窝囊受气也不悬浮口嗨。'
         cast_charm_dna = '【立得住、各有算盘的现实行业群像】上司、合伙人、同行对手与客户各有现实利益账、体面软肋与真手段，交锋真切耐品。'
         pov_and_distance_dna = '【贴身第三人称 + 关键场合群像扫视】日常博弈紧跟主角亲身经历，谈判桌/发布会/评审现场自然扫视对手与全场反应放大爽感。'
         camera_and_scene_dna = '【真实都市生活气 + 现场气场交锋】自然写出会议室、工位、街头或后台的生活细节，忌堆砌无关装潢，镜头稳锁实证与人物反应。'
         transition_and_pacing_dna = '【随项目与关系自然推进】长线商战/职场布局可跨多章层层推进，日常无效通勤寒暄干净略过，关键博弈与人情碰撞写活写透。'
-        reader_promise = f"围绕「{label}」兑现贴地气的现实质感、专业打脸爽点与鲜活人物关系推进。"
-        redlines.append('严禁引入超自然修仙术语或悬浮失真的伪行业逻辑。')
+        reader_promise = f"围绕「{label}」兑现贴地气的现实质感、专业破局爽感与鲜活人物关系推进。"
+        redlines.append('避开引入超自然修仙术语或悬浮失真的伪行业逻辑。')
         qa_checks.extend([
             '核验现实行业/生活细节质感与破局手段的可信度，杜绝悬浮爽文与套路降智。',
         ])
@@ -476,13 +527,13 @@ def compile_product_dna(
     # Add system / trope-specific refinements cleanly
     if trope_set & _SYSTEM_TROPES or 'AT_XITONG' in atoms:
         qa_checks.append('核验系统/签到/模拟规则是否清晰克制，系统只做杠杆不抢主角自主思考高光。')
-        redlines.append('系统面板必须简洁有代价边界，严禁让系统替主角包办一切剥夺主角主体性。')
+        redlines.append('系统面板需要简洁有代价边界，避开让系统替主角包办一切剥夺主角主体性。')
     if 'TR_MAJIA' in trope_set:
         qa_checks.append('核验马甲/暗身份知情隔离是否严密，掉马前奏与反差反馈是否给足悬念。')
 
     # Never leak supernatural terms into pure realistic/modern/ancient non-fantasy books
     if not (atoms & _FANTASY_ATOMS) and not (atoms & _SCIFI_ATOMS) and 'AT_LINGYI' not in atoms and 'AT_YOUXI' not in atoms:
-        redlines.append('本题材属非超凡世界观，严禁混入灵气、筑基、法宝、阵法等异类词汇。')
+        redlines.append('本题材属非超凡世界观，避开混入灵气、筑基、法宝、阵法等异类词汇。')
 
     # Fold this exact combo's own decomposed concept & technique anti-drift cues if available
     if isinstance(assets, dict):
@@ -894,7 +945,7 @@ def _clean_str_list(val: Any, *, max_items: int = 8, max_len: int = 240) -> list
 def save_combo_playbook(library: Any, combo_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """Save author customizations and/or toggle lock state on a combo's exclusive Playbook."""
     if not isinstance(body, dict):
-        raise ValueError('专属写作模板参数必须是对象')
+        raise ValueError('专属写作模板参数需要是对象')
     current = get_combo_playbook(library, combo_id)
     cid = current['combo_id']
     dna = deepcopy(current['product_dna'])
@@ -1078,6 +1129,7 @@ def format_playbook_for_step(
     context_text: str = '',
     chapter_index: int = 1,
     narrative_person: str = '',
+    substep: str = '',
 ) -> str:
     """Render a crisp, deduplicated step-scoped block from Combo Playbook × Length Matrix × Paradigm × Runtime Craft."""
     if not isinstance(playbook, dict) or not playbook.get('combo_id'):
@@ -1103,7 +1155,7 @@ def format_playbook_for_step(
             )
         paradigm_slot = format_paradigm_slot_for_step(
             p_obj,
-            step_id,
+            substep or step_id,
             stage_engine=stage_engine,
             context_text=context_text,
             chapter_index=chapter_index,
@@ -1114,11 +1166,19 @@ def format_playbook_for_step(
 
     def _with_slot(lines_list: list[str]) -> str:
         base_txt = '\n'.join(lines_list)
-        if paradigm_slot:
-            return base_txt + '\n\n' + paradigm_slot
-        return base_txt
+        out = (base_txt + '\n\n' + paradigm_slot) if paradigm_slot else base_txt
+        return _soften_conceptual_prose(out)
 
     if step_id == 'book_outline':
+        _sub_u = str(substep or '').strip().upper()
+        if _sub_u == '1B':
+            lines = [f'【流派 × 长篇卷级与卖点合同参考 · {lbl}{lock_tag}】']
+            lines.extend(_format_scale_matrix_lines(dna, detailed=False))
+            if dna.get('core_payoff_formula'):
+                lines.append(f"- 跨卷核心看点引擎：{dna['core_payoff_formula']}")
+            if ledger_slots:
+                lines.append('- 全书持续追踪核心账本项：' + ' / '.join(ledger_slots))
+            return _with_slot(lines)
         lines = [f'【流派 × 总字数篇幅总控蓝图 · {lbl}{lock_tag}】']
         lines.extend(_format_scale_matrix_lines(dna, detailed=True))
         if dna.get('channel_positioning'):
@@ -1130,48 +1190,104 @@ def format_playbook_for_step(
         if dna.get('protagonist_craft_dna'):
             lines.append(f"- 本赛道主角塑造 DNA：{dna['protagonist_craft_dna']}")
         if redlines and not paradigm_slot:
-            lines.append('- 防跑偏红线：' + '；'.join(redlines[:2]))
+            lines.append('- 风味把握要点：' + '；'.join(redlines[:2]))
         return _with_slot(lines)
 
     if step_id == 'story_cards':
-        lines = [f'【本产品建卡与生态模具 · {lbl}{lock_tag}】']
-        lines.extend(_format_scale_matrix_lines(dna, detailed=False))
-        if dna.get('channel_positioning'):
-            lines.append(f"- 频道隔离定位：{dna['channel_positioning']}")
-        if dna.get('protagonist_craft_dna'):
-            lines.append(f"- 主角认知与处世 DNA：{dna['protagonist_craft_dna']}")
-        if dna.get('cast_charm_dna'):
-            lines.append(f"- 配角人格魅力 DNA：{dna['cast_charm_dna']}")
-        if ledger_slots:
-            lines.append('- 本题材世界与角色必追踪账本项：' + ' / '.join(ledger_slots))
+        _sub_u = str(substep or '').strip().upper()
+        lines = [f'【本流派组合 · 建卡参考 · {lbl}{lock_tag}】']
+        if _sub_u == '2A':
+            if ledger_slots:
+                lines.append('- 本题材世界与资源必追踪状态项：' + ' / '.join(ledger_slots))
+            if dna.get('exposition_style'):
+                lines.append(f"- 规则显露方式：{dna['exposition_style']}")
+        elif _sub_u == '2B':
+            if dna.get('protagonist_craft_dna'):
+                lines.append(f"- 主角塑造基调：{dna['protagonist_craft_dna']}")
+            if dna.get('cast_charm_dna'):
+                lines.append(f"- 配角群像基调：{dna['cast_charm_dna']}")
+        elif _sub_u == '2C':
+            if dna.get('cast_charm_dna'):
+                lines.append(f"- 群像立场与关系基调：{dna['cast_charm_dna']}")
+            if ledger_slots:
+                lines.append('- 关系与信息差追踪项：' + ' / '.join(ledger_slots))
+        else:
+            lines.extend(_format_scale_matrix_lines(dna, detailed=False))
+            if dna.get('channel_positioning'):
+                lines.append(f"- 频道隔离定位：{dna['channel_positioning']}")
+            if dna.get('protagonist_craft_dna'):
+                lines.append(f"- 主角认知与处世 DNA：{dna['protagonist_craft_dna']}")
+            if dna.get('cast_charm_dna'):
+                lines.append(f"- 配角人格魅力 DNA：{dna['cast_charm_dna']}")
+            if ledger_slots:
+                lines.append('- 本题材世界与角色必追踪账本项：' + ' / '.join(ledger_slots))
         if redlines and not paradigm_slot:
-            lines.append('- 建卡防跑偏红线：' + '；'.join(redlines[:2]))
+            lines.append('- 建卡风味把握要点：' + '；'.join(redlines[:2]))
         return _with_slot(lines)
 
     if step_id == 'volume_outline':
-        lines = [f'【本产品分卷经历与节奏总控 · {lbl}{lock_tag}】']
-        lines.extend(_format_scale_matrix_lines(dna, detailed=True))
-        if dna.get('emotion_engine'):
-            lines.append(f"- 本类型情绪波浪引擎：{dna['emotion_engine']}")
-        if dna.get('transition_and_pacing_dna'):
-            lines.append(f"- 长短事件跨度与推进哲学：{dna['transition_and_pacing_dna']}")
-        if dna.get('core_payoff_formula'):
-            lines.append(f"- 阶段高潮兑现引擎：{dna['core_payoff_formula']}")
-        if ledger_slots:
-            lines.append('- 本卷持续追踪状态槽位：' + ' / '.join(ledger_slots))
+        _sub_u = str(substep or '').strip().upper()
+        lines = [f'【本流派组合 · 分卷与节奏参考 · {lbl}{lock_tag}】']
+        if _sub_u == '3B':
+            lines.extend(_format_scale_matrix_lines(dna, detailed=False))
+            if dna.get('emotion_engine'):
+                lines.append(f"- 本类型情绪波浪：{dna['emotion_engine']}")
+            if dna.get('transition_and_pacing_dna'):
+                lines.append(f"- 长短事件跨度与推进：{dna['transition_and_pacing_dna']}")
+        elif _sub_u == '3C':
+            if dna.get('emotion_engine'):
+                lines.append(f"- 本批次情绪呼吸参考：{dna['emotion_engine']}")
+            if ledger_slots:
+                lines.append('- 本批次持续追踪状态槽位：' + ' / '.join(ledger_slots))
+        else:
+            lines.extend(_format_scale_matrix_lines(dna, detailed=True))
+            if dna.get('core_payoff_formula'):
+                lines.append(f"- 阶段高潮兑现引擎：{dna['core_payoff_formula']}")
+            if dna.get('emotion_engine'):
+                lines.append(f"- 本类型情绪波浪：{dna['emotion_engine']}")
+            if ledger_slots:
+                lines.append('- 本卷持续追踪状态槽位：' + ' / '.join(ledger_slots))
         return _with_slot(lines)
 
     if step_id == 'chapter_card':
-        return _with_slot([f'【本书已选类型 · {lbl}{lock_tag}】'])
+        _sub_u = str(substep or '').strip().upper()
+        lines = [f'【本书流派组合卡 · {lbl}{lock_tag}】']
+        if _sub_u == '4A':
+            if dna.get('pov_and_distance_dna'):
+                lines.append(f"- 视角与距离感：{dna['pov_and_distance_dna']}")
+            if ledger_slots:
+                lines.append('- 本章核对的状态与信息槽位：' + ' / '.join(ledger_slots))
+        elif _sub_u == '4B':
+            if dna.get('core_payoff_formula'):
+                lines.append(f"- 本组合爽点与看点闭环：{dna['core_payoff_formula']}")
+            if dna.get('emotion_engine'):
+                lines.append(f"- 情绪呼吸走向：{dna['emotion_engine']}")
+            if dna.get('transition_and_pacing_dna'):
+                lines.append(f"- 场次推进与转场：{dna['transition_and_pacing_dna']}")
+            if ledger_slots:
+                lines.append('- 本章留心承接的状态项：' + ' / '.join(ledger_slots))
+        else:
+            if dna.get('core_payoff_formula'):
+                lines.append(f"- 本组合爽点与看点闭环：{dna['core_payoff_formula']}")
+            if dna.get('emotion_engine'):
+                lines.append(f"- 情绪呼吸走向：{dna['emotion_engine']}")
+            if dna.get('pov_and_distance_dna'):
+                lines.append(f"- 视角与距离感：{dna['pov_and_distance_dna']}")
+            if dna.get('transition_and_pacing_dna'):
+                lines.append(f"- 场次推进与转场：{dna['transition_and_pacing_dna']}")
+            if ledger_slots:
+                lines.append('- 本章留心承接的状态项：' + ' / '.join(ledger_slots))
+        return _with_slot(lines)
 
     if step_id == 'draft_chapter':
         # Ultra-lean Step 5 drafting guide (v6.0): design-layer DNA stays in Steps 1–4;
         # the writer receives ONLY concise prose feel, POV/scene lens, and pacing breath.
+        from nw.director_lens import clip_clean_sentence
         lines = [f'【本产品专属风味与看点落点 · {lbl}{lock_tag}】']
         if dna.get('prose_breath_profile'):
             lines.append(f"- 正文呼吸：{dna['prose_breath_profile']}")
         if dna.get('protagonist_craft_dna'):
-            lines.append(f"- 本赛道主角写法 DNA：{str(dna['protagonist_craft_dna']).strip()[:140]}")
+            lines.append(f"- 本赛道主角写法 DNA：{clip_clean_sentence(str(dna['protagonist_craft_dna']).strip(), 200)}")
         if dna.get('pov_and_distance_dna'):
             lines.append(f"- 视角距离：{dna['pov_and_distance_dna']}")
         if dna.get('camera_and_scene_dna'):
@@ -1278,7 +1394,7 @@ def resolve_runtime_combo_playbook(
     card = (reference.get('card') if isinstance(reference, dict) and isinstance(reference.get('card'), dict) else {})
     prefs_d = prefs if isinstance(prefs, dict) else {}
     lp = card.get('length_preferences') if isinstance(card.get('length_preferences'), dict) else {}
-    tw_raw = prefs_d.get('target_words') or lp.get('target_words')
+    tw_raw = prefs_d.get('target_words') or lp.get('target_words') or prefs_d.get('total_words') or lp.get('total_words')
     target_words = int(tw_raw) if isinstance(tw_raw, (int, float)) and int(tw_raw) > 0 else None
     length_mode = str(prefs_d.get('length_mode') or lp.get('length_mode') or '').strip()
 
@@ -1313,8 +1429,9 @@ def resolve_runtime_combo_playbook(
                 existing_mat['recommended_volumes'] = current['recommended_volumes']
         return pb_copy
 
-    # 2) Infer combo_profile from card.combo_profile, card.genres, prefs & brief_text
-    cp = dict(card.get('combo_profile')) if isinstance(card.get('combo_profile'), dict) else {}
+    # 2) Infer combo_profile from card.combo_profile, prefs.combo_profile, card.genres, prefs & brief_text
+    _raw_cp = card.get('combo_profile') if isinstance(card.get('combo_profile'), dict) and card.get('combo_profile') else prefs_d.get('combo_profile')
+    cp = dict(_raw_cp) if isinstance(_raw_cp, dict) else {}
     genres_list = card.get('genres') if isinstance(card.get('genres'), list) else []
     genre_ids: list[str] = [
         str(g.get('id') or '').strip() for g in genres_list if isinstance(g, dict) and str(g.get('id') or '').strip()
@@ -1357,8 +1474,9 @@ def resolve_runtime_combo_playbook(
             elif atom != main_type and atom not in sub_types:
                 sub_types.append(atom)
 
+    _explicit_combo_locked = bool(cp.get('main_type') and cp.get('tropes'))
     _neg_prefix_re = re.compile(r'(?:不靠|不用|不要|没有|无|非|拒绝|别用|禁)\s*$')
-    for kw, atom_hint, trope_hint in _KEYWORD_ATOM_TROPE_HINTS:
+    for kw, atom_hint, trope_hint in (() if _explicit_combo_locked else _KEYWORD_ATOM_TROPE_HINTS):
         if kw in idea_blob:
             # Skip negated mentions such as "不靠系统白送" or "无系统"
             positive_hit = False
@@ -1389,9 +1507,32 @@ def resolve_runtime_combo_playbook(
 
     label = str(cp.get('label') or '').strip()
     if not label:
+        from nw.studio.combo_taxonomy import ATOMIC_TYPE_MAP, TROPE_MAP
+        _atom_alias = {
+            'AT_JINGYING': '经营', 'AT_SHANGZHAN': '商战', 'AT_ZHONGTIAN': '种田',
+            'AT_JIJIAN': '基建', 'AT_XIANSHI': '现实', 'AT_GUDAI': '古代',
+        }
         ch_lbl = '女频' if channel == 'female' else '男频'
-        g_lbl = ' · '.join(genre_names[:3]) if genre_names else (main_type or '综合')
-        t_lbl = ' / '.join(trope_names[:3])
+        atom_names = [
+            str((ATOMIC_TYPE_MAP.get(a) or {}).get('name') or _atom_alias.get(a) or a)
+            for a in ([main_type, *sub_types] if main_type else sub_types)
+            if a
+        ]
+        if atom_names:
+            g_lbl = ' + '.join(dict.fromkeys(atom_names[:3]))
+        elif genre_names:
+            g_lbl = ' · '.join(genre_names[:3])
+        else:
+            g_lbl = '综合'
+        resolved_trope_names = [
+            str((TROPE_MAP.get(t) or {}).get('name') or t)
+            for t in tropes
+            if t
+        ]
+        for tn in trope_names:
+            if tn and not any(tn in x or x in tn for x in resolved_trope_names):
+                resolved_trope_names.append(tn)
+        t_lbl = ' / '.join(dict.fromkeys(resolved_trope_names[:4]))
         label = f'{ch_lbl} › {g_lbl}' + (f' › {t_lbl}' if t_lbl else '')
 
     synth_profile = {

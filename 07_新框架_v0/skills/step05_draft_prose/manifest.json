@@ -1,0 +1,17 @@
+{
+  "skill_id": "step05_draft_prose",
+  "step": "step5",
+  "name": "第5步极简执笔心法（星月精瘦版）",
+  "version": "3.0.0",
+  "kind": "core_step",
+  "genre_agnostic": true,
+  "required": true,
+  "bound_materials": [
+    "05_写正文/动作与肢体描写.jsonl",
+    "05_写正文/句式节奏与叙述距离.jsonl",
+    "05_写正文/对白与潜台词.jsonl",
+    "05_写正文/情绪与心理表现.jsonl",
+    "05_写正文/感官与环境细节.jsonl"
+  ],
+  "output_contract": "精干利落、主角带感、强冲突爽点到位、零废描写的小说正文"
+}

@@ -371,21 +371,35 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     step_material = package.get('state_extract_material')
     material_prompt = '\n\n' + step_material if step_material else ''
     from nw.step_materials_reader import retrieve_step_materials
-    update_mats = retrieve_step_materials(
-        store.directory.parent,
-        'review_and_update',
-        '状态 关系 知情 更新 后果',
-        functional_hint='状态与关系更新规则',
-        limit=3,
-        test_mode=store.test_mode,
-        purify=True, for_author=True,
-        genre_ids=package.get('genre_ids'),
-    )
+    update_mats = [
+        item for item in retrieve_step_materials(
+            store.directory.parent,
+            'review_and_update',
+            '代价 追踪 置换 叠加 状态 更新',
+            functional_hint='状态与关系更新规则',
+            limit=3,
+            test_mode=store.test_mode,
+            purify=True, for_author=True,
+            genre_ids=package.get('genre_ids'),
+        )
+        if str(item.get('key') or '').startswith('118.')
+    ]
     if update_mats:
         mat_lines = ['\n【本步状态与关系更新参考资料（按需参考）】']
         for item in update_mats:
             mat_lines.append(f'- 【{item["key"]}】{item["excerpt"]}')
         material_prompt += '\n' + '\n'.join(mat_lines)
+    from nw.operational_cards import render_operational_cards_block
+    if _op6b := render_operational_cards_block(
+        'step6',
+        substep='6b',
+        context_text='代价追踪 状态更新 StateDelta 证据区间 说辞隔离',
+        limit=2,
+        compact=True,
+        heading='\n【星月式定稿状态与代价回写卡（6B 产物红线）】',
+        include_library_cards=False,
+    ):
+        material_prompt += '\n' + _op6b
     genre_note = ''
     if package.get('genre_ids'):
         from nw.studio.craft_materials import acceptance_genre_guidance
@@ -439,9 +453,11 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         '且此时严禁使用 "advance_promise"（尚无旧记录的伏笔只能用 "introduce_promise" 或 "set"）！'
         ' evidence 须使用输入 evidence_format 的完整对象（含 draft_id、text_sha256、start、end）；'
         ' disclosure_order 须为三元数组且前两位与输入 disclosure_order 一致。'
-        ' 伏笔/承诺变更须遵守：顺口提及不等于实质推进（可写 action_kind="mention"）；'
-        '仅新增线索、升级风险或改变结论才算实质推进（action_kind="advance"）；'
+        ' 伏笔/承诺与事件后续铺垫须遵守（星月法 17）：顺口提及不等于实质推进（可写 action_kind="mention"）；'
+        '仅新增线索、升级风险或改变结论才算实质推进（action_kind="advance"），并在 new_value 中标明状态（已兑现 / 只答一半 / 待兑现）及正文载体证据；'
+        '若正文事件收尾或离场余波中出现配角/势力商议改判后的新去向、新决定或后续方案（如拍板定论、上报请示、动身前往某地、追踪布控等），须登记为 `introduce_promise`（标明发起人、触发依据与待展开后续方向）及对应角色的 `plan`/`location` 变更，供后文续排展开。'
         '数值资源变更须确保期初+正文增减=期末平账。'
+        ' 定稿交接概要（星月法 21）：若正文推动了关键决定、局面变化或信息知情变动，请顺手提取一条 entity_id="__CHAPTER_SUMMARY__"、predicate="chapter_summary"、holder="WORLD"、claim="fact"、expected_old=null 的简明连续事实概要（含本章实际决定、改变后的局面、被谁获知的新事实及待接续后续动向），供下一章直接承接。'
         ' 若正文明确写出主要人物经历事件后的情绪/心境显著转变或章末情绪余波，请额外提取一条 '
         'predicate="mood"、entity_id 与 holder 均为该人物 ID、claim="fact" 的操作'
         '（若 context.facts 尚无该人物 mood 记录，expected_old 必须为 null），'

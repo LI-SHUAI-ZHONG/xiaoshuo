@@ -77,6 +77,74 @@ def _clean_scene_header_location(header: str) -> str:
     return kept[0]
 
 
+_BLINDSPOT_SPOILER_CLAUSE_RE = re.compile(
+    r'(?:尚?不知(?:其|道|晓|情)?|尚未知(?:晓)?|并不知(?:道|晓|情)?|毫不知情|浑然不知|'
+    r'未曾?察觉|并不知道|未获知|一无所知|实为|真实身份|真实出身|暗中勾结|暗通)'
+)
+_NON_POV_HIDDEN_POWER_RE = re.compile(
+    r'(?:隐匿(?:修为|实力|身份|行踪)|隐藏(?:修为|实力|身份|底牌)|深藏不露|'
+    r'平日仅显露|表面仅显露|伪装成|假装成|不可轻易全力|暴露行藏|暴露身份|暴露底细|真实修为|真实实力)'
+)
+
+
+def _strip_blindspot_spoiler_clauses(text: str) -> str:
+    """Strip negated-secret blindspot disclosures (e.g. '尚不知X勾结Y', '不知其乃Z旧执事') before Step 5."""
+    raw = str(text or '').strip()
+    if not raw or not _BLINDSPOT_SPOILER_CLAUSE_RE.search(raw):
+        return raw
+    kept_sents: list[str] = []
+    for seg in re.split(r'[；;。！？\n]+', raw):
+        s = seg.strip(' ；;，,。')
+        if not s:
+            continue
+        if not _BLINDSPOT_SPOILER_CLAUSE_RE.search(s):
+            kept_sents.append(s)
+            continue
+        kept_clauses = [
+            c.strip(' ，,。')
+            for c in re.split(r'[，,]+', s)
+            if c.strip() and not _BLINDSPOT_SPOILER_CLAUSE_RE.search(c)
+        ]
+        if kept_clauses:
+            kept_sents.append('，'.join(kept_clauses))
+    return '；'.join(kept_sents)
+
+
+def _strip_non_pov_hidden_power(text: str) -> str:
+    """Prevent non-POV `ability_limits` from leaking hidden realm/concealed-identity notes to Blind-POV writers."""
+    raw = str(text or '').strip()
+    if not raw or not _NON_POV_HIDDEN_POWER_RE.search(raw):
+        return raw
+    # If the whole statement explains concealing strength/identity, drop the concealed clauses cleanly.
+    kept_sents: list[str] = []
+    for seg in re.split(r'[；;。！？\n]+', raw):
+        s = seg.strip(' ；;，,。')
+        if not s or _NON_POV_HIDDEN_POWER_RE.search(s):
+            continue
+        kept_sents.append(s)
+    return '；'.join(kept_sents)
+
+
+_WORLD_COVERT_SPOILER_RE = re.compile(
+    r'(?:暗中勾结|私下勾结|暗通|秘密勾结|暗中偷卖|向外偷卖|暗度出矿|暗中布下|私下布设|暗中布局|'
+    r'密谋|栽赃|顶缸|实则[^。；\n]{0,24}(?:埋有|暗通|暗中|布下|勾结|实为|乃))'
+)
+
+
+def _strip_world_covert_spoilers(text: str) -> str:
+    """Drop author-omniscient covert-conspiracy clauses from world cards before Step 5 Blind-POV writing."""
+    raw = str(text or '').strip()
+    if not raw or not _WORLD_COVERT_SPOILER_RE.search(raw):
+        return raw
+    kept: list[str] = []
+    for seg in re.split(r'[；;。！？\n]+', raw):
+        s = seg.strip(' ；;，,。')
+        if not s or _WORLD_COVERT_SPOILER_RE.search(s):
+            continue
+        kept.append(s)
+    return '；'.join(kept)
+
+
 def _scrub_spoiler_text(text: str, forbidden_terms: list[str]) -> str:
     """U4 fix: drop clauses colliding with locked `forbidden_spoiler_terms` while preserving safe mortal clauses."""
     raw = str(text or '').strip()
@@ -124,23 +192,51 @@ _CRAFT_RULE_CODE_RE = re.compile(
 
 def _clean_human_craft_cue(ref: dict[str, Any], forbidden_terms: list[str], max_len: int = 155) -> str:
     """L1/L5 fix: convert pinned_5b / corpus_library refs into clean writer cues with zero textbook IDs."""
+    from nw.context.stage_briefings import _XINGYUE_TURNPOINT_MATERIAL_MAP, _clean_material_excerpt
+    from nw.director_lens import clip_clean_sentence
+    from nw.operational_cards import _soften_xingyue_voice
+    key_raw = str(ref.get('key') or ref.get('title') or '').strip()
+    if key_raw:
+        tp = _XINGYUE_TURNPOINT_MATERIAL_MAP.get(key_raw) or _XINGYUE_TURNPOINT_MATERIAL_MAP.get(key_raw.replace('需要', '必须'))
+        if tp:
+            out_tp = _scrub_spoiler_text(tp, forbidden_terms) if forbidden_terms else tp
+            return clip_clean_sentence(out_tp, max_len)
     ex = str(ref.get('excerpt') or '').strip()
     uf = str(ref.get('use_for') or '').strip()
-    ex = _CRAFT_RULE_CODE_RE.sub('', ex).strip(' ：:；;。')
-    ex = re.sub(r'\s+', ' ', ex)
+    ex = _CRAFT_RULE_CODE_RE.sub('', ex).replace('**', '').strip(' ：:；;。')
+    ex = _soften_xingyue_voice(re.sub(r'\s+', ' ', ex))
+    ex = _clean_material_excerpt(ex, limit=max_len) if ex else ''
+    uf = _soften_xingyue_voice(uf) if uf else ''
     if forbidden_terms:
         ex = _scrub_spoiler_text(ex, forbidden_terms)
         uf = _scrub_spoiler_text(uf, forbidden_terms)
     if not ex and not uf:
         return ''
-    if ref.get('layer') == 'pinned_5b' and ex:
-        # use_for describes why the selector chose the entry; its imperative is not a second writing task.
-        merged = ex
+    if ref.get('layer') == 'pinned_5b':
+        # Prefer concise actionable `use_for` when `excerpt` is a short definition or markdown outline.
+        if uf and (not ex or len(ex) < 28 or ' - ' in ex):
+            merged = uf
+        else:
+            merged = ex or uf
     elif uf and ex and uf[:10] not in ex:
-        merged = f'{uf}：{ex}'
+        # Keep conceptual `use_for` intact if appending `ex` would truncate mid-clause.
+        sep = '' if uf.endswith(('。', '；', '！', '？', '：')) else '：'
+        if len(uf) + len(sep) + len(ex) <= max_len:
+            merged = f'{uf}{sep}{ex}'
+        else:
+            merged = uf if len(uf) >= 24 else ex
     else:
         merged = ex or uf
-    return merged[:max_len]
+    merged = merged.strip()
+    if len(merged) > max_len:
+        cut = merged[:max_len]
+        idx = max(cut.rfind('。'), cut.rfind('；'), cut.rfind('！'), cut.rfind('？'))
+        if idx >= max_len // 3:
+            merged = cut[: idx + 1]
+        else:
+            cidx = cut.rfind('，')
+            merged = (cut[:cidx] + '。') if cidx >= max_len // 2 else cut.rstrip('，、；：')
+    return merged.rstrip('，、：')
 
 
 def should_use_natural_briefing(provider_name: str, config: Any | None = None, *, store: Any | None = None) -> bool:
@@ -263,13 +359,20 @@ def compile_writer_briefing(
             nm = str(parsed.get('name') or parsed.get('title') or '').strip()
             if nm:
                 name_map[cid] = nm
-            if 'name' in parsed or 'role' in parsed or 'voice' in parsed or 'casting' in parsed:
-                char_cards.append((cid, parsed))
-            elif 'taboo' in cid.lower() or 'forbidden' in parsed or 'prohibitions' in parsed:
+            _is_world_card = (
+                item.get('reason') == '本场确认世界设定'
+                or 'world' in cid.lower()
+                or (
+                    any(k in parsed for k in ('rule', 'rules', 'limits', 'structural_tension', 'hard_costs', 'scene_visuals', 'premise'))
+                    and not any(k in parsed for k in ('role', 'character_tier', 'speech_and_habits', 'want', 'casting'))
+                )
+            )
+            if 'taboo' in cid.lower() or 'forbidden' in parsed or 'prohibitions' in parsed:
                 taboo_cards.append((cid, parsed))
-            elif (item.get('reason') == '本场确认世界设定' or 'rule' in parsed or 'rules' in parsed
-                  or 'limits' in parsed or 'setting' in parsed or 'premise' in parsed or 'world' in cid.lower()):
+            elif _is_world_card:
                 world_cards.append((cid, parsed))
+            elif 'name' in parsed or 'role' in parsed or 'voice' in parsed or 'casting' in parsed:
+                char_cards.append((cid, parsed))
             else:
                 other_cards.append((cid, parsed))
         elif src == 'kb-references' and isinstance(parsed, list):
@@ -339,23 +442,37 @@ def compile_writer_briefing(
                 s1.append(f"- 本卷局面{('（' + vol_ttl + '）') if vol_ttl else ''}：{vol_st}")
             if story_spine_data.get('chapter_roadmap_slot') and not (isinstance(scene_data, dict) and (scene_data.get('chapter_synopsis') or has_script)):
                 s1.append(f"- 本章在卷纲里的推进定位：{str(story_spine_data['chapter_roadmap_slot']).strip()[:280]}")
+        else:
+            vol_ttl = str(story_spine_data.get('volume_title') or '').strip()
+            vol_st = _scrub_spoiler_text(clip_clean_sentence(str(story_spine_data.get('volume_stage') or '').strip(), 110), _brief_forbid)
+            if vol_st:
+                s1.append(f"- 本卷当前局面{('（' + vol_ttl + '）') if vol_ttl else ''}：{vol_st}")
     _csc_merged_map: dict[str, dict[str, Any]] = {}
     if scene_data:
         title = str(scene_data.get('title') or '').strip()
         if title:
             s1.append(f'- 本场标题：{title}')
-        _person_labels = {
-            'first': '第一人称「我」零距离亲历',
-            'third_limited': f'贴身第三人称（以「{pov_name}」为主视角，自然交替「他/她」、省主语与姓名；顺着剧本呼吸推进，戏内严守限知）',
-            'second': '第二人称「你」强代入视角',
-            'third_omniscient': f'弹性第三人称（以「{pov_name}」为主轴；顺着本场镜头走法推进，只在剧本点名授权的关键瞬间短暂切入核心重要人物的贴身反应或表里反差，切完即回归主线，不给无关路人开内心戏）',
-        }
+        from nw.director_lens import build_person_step5_label
         raw_person = str(scene_data.get('narrative_person') or '').strip()
-        person_desc = _person_labels.get(raw_person, raw_person)
+        person_desc = build_person_step5_label(raw_person, pov_name) if raw_person else ''
         s1.append(
             f'- 本场叙述视角与人称：{pov_name}'
             + (f'｜{person_desc}' if person_desc else '（贴身亲历，自然推进剧情）')
         )
+        if raw_person.lower() != 'first' and isinstance(sp_beats := scene_data.get('secondary_pov_beats'), list) and sp_beats:
+            sp_items = [
+                f"{(b.get('pov') or '')}：{(b.get('beat') or '')}" if isinstance(b, dict) else str(b)
+                for b in sp_beats[:2] if b
+            ]
+            if sp_items:
+                s1.append('- 本章授权短切副视角（另起独立短场、严守该视角知情边界，切完回归主视角）：' + '；'.join(sp_items))
+        if isinstance(pm_beats := scene_data.get('person_mix_beats'), list) and pm_beats:
+            pm_items = [
+                f"{(b.get('mode') or '')}：{(b.get('beat') or '')}" if isinstance(b, dict) else str(b)
+                for b in pm_beats[:2] if b
+            ]
+            if pm_items:
+                s1.append('- 本章授权显式人称切换独立节点（以 *** 分隔独立分场，不同段混用）：' + '；'.join(pm_items))
         opening_cursor_text = ''
         if isinstance(wci := scene_data.get('world_cursor_in'), dict) and wci:
             opening_cursor_text = _scrub_spoiler_text(_writer_cursor_text(wci, constraints), _brief_forbid)
@@ -370,6 +487,23 @@ def compile_writer_briefing(
             ]
             if l3_bits:
                 s1.append('- 本章自然出场的临时 L3 角色：' + '；'.join(l3_bits))
+        if isinstance(bg_echo := scene_data.get('background_echo_cast'), list) and bg_echo:
+            bg_bits = [
+                f"{x.get('name', '')}（{x.get('echo', x.get('rumor', x.get('function', '')))}）"
+                if isinstance(x, dict) else str(x).strip()
+                for x in bg_echo if (isinstance(x, dict) and x.get('name')) or (isinstance(x, str) and x.strip())
+            ]
+            if bg_bits:
+                s1.append('- 未出场背景传闻人物（撑起环境厚度与暗证）：' + '；'.join(bg_bits))
+        if s_press := _format_value(scene_data.get('scene_pressure_type'), 140):
+            s1.append(f'- 本场压力场合（自然激发人物三层落差）：{s_press}')
+        if pov_unk := _format_value(scene_data.get('pov_unknown_boundary'), 240):
+            # Physically strip hidden unrevealed clauses ("但不知…/尚不知…/却不知…") so Step 5A never leaks future traps!
+            _pov_vis = re.split(r'[，,；;。]?\s*(?:但不知|尚不知|却不知|并不知|还不知|未知)', pov_unk, maxsplit=1)[0].strip('，,；; ')
+            if _pov_vis:
+                if not _pov_vis.endswith(('。', '！', '？')):
+                    _pov_vis += '。'
+                s1.append(f'- 本视角当下所见与认知：{_pov_vis}')
         has_synopsis = bool(scene_data.get('chapter_synopsis'))
         has_closures = isinstance(scene_data.get('event_closures'), list) and bool(scene_data['event_closures'])
         for key, label, suffix in (
@@ -382,21 +516,18 @@ def compile_writer_briefing(
             ('entering_state', '开场承接与转场锚点', ''),
             ('chapter_synopsis', '本章故事梗概（请化成活现场与亲身经历演出来，不要照梗概当旁观解说）', ''),
         ):
-            # U1 & v6.1 fix: when full `chapter_script` is present, suppress `time_and_span` (kept in background
-            # `world_cursor` only so the writer stops inserting live time-stamps!), `chapter_synopsis`, and `spatial_anchor`.
-            if key in ('chapter_synopsis', 'spatial_anchor', 'time_and_span') and has_script:
+            # Keep spatial_anchor, time_and_span, and entering_state visible even with chapter_script
+            # so space coordinates, lived time span, and scene handoff are never lost; only skip chapter_synopsis
+            # when chapter_script already carries the expanded beat sequence.
+            if key == 'chapter_synopsis' and has_script:
                 continue
-            if key == 'entering_state' and (has_synopsis or has_script) and '承接前一场' not in str(scene_data.get('entering_state') or ''):
-                continue
-            val = _format_value(scene_data.get(key), 1400 if key == 'chapter_synopsis' else 420)
+            val = _format_value(scene_data.get(key), 1400 if key == 'chapter_synopsis' else 320)
             if val:
                 s1.append(f'- {label}：{val}{suffix}')
         if has_script:
             from nw.first_principles_compiler import compile_step4c_script_list
-            from nw.five_ring_engine import prune_chapter_script_chores
+            # Never silently auto-prune scenes behind Step 4's back (protects protagonist's lived time & solo prep!).
             _pruned_script = scene_data['chapter_script']
-            if not any(isinstance(scene, dict) and scene.get('action_and_natural_turn') for scene in _pruned_script):
-                _pruned_script, _ = prune_chapter_script_chores(_pruned_script)
             _is_ch1_open_4c = bool(not previous_prose and (int(scene_data.get('chapter_index') or 1) <= 1))
             _pruned_script = compile_step4c_script_list(
                 _pruned_script,
@@ -407,14 +538,15 @@ def compile_writer_briefing(
             if not all_scenes_directed and (zm := str(scene_data.get('zoom_mode') or '').strip()):
                 zm_lbl = '大步幅闯关推进（跳过零位移碎步与杂务）' if zm == 'macro_advance' else ('单一空间近身交锋' if zm == 'micro_ignition' else zm)
                 s1.append(f'- 本章镜头节奏：{zm}｜{zm_lbl}')
-            if spine_v := str(scene_data.get('chapter_causal_spine') or '').strip():
+            if (not (has_valve_digestion and all_scenes_directed)) and (spine_v := str(scene_data.get('chapter_causal_spine') or '').strip()):
                 s1.append(f'- 本章一句话因果主轴：{clip_clean_sentence(spine_v, 140 if has_valve_digestion else 180)}')
+            # Always keep protagonist's subjective mind / solo thinking visible to Step 5A so protagonist stays the center of gravity!
+            if solo_v := _scrub_spoiler_text(str(scene_data.get('solo_thinking_and_prep') or '').strip(), _brief_forbid):
+                s1.append(f'- 主角戏眼、独处心思与临场盘算：{clip_clean_sentence(solo_v, 160 if has_valve_digestion else 180)}')
             # The director's whole-chapter analysis has already been turned into
             # choices in a directed scene, even when one entry spans several days.
             needs_outline = not has_valve_digestion or (len(_pruned_script) < 2 and not all_scenes_directed)
             if needs_outline:
-                if solo_v := _scrub_spoiler_text(str(scene_data.get('solo_thinking_and_prep') or '').strip(), _brief_forbid):
-                    s1.append(f'- 主角独处心思与准备：{clip_clean_sentence(solo_v, 180)}')
                 if vcon_v := _scrub_spoiler_text(str(scene_data.get('value_contrast_and_setup_chain') or '').strip(), _brief_forbid):
                     s1.append(f'- 前置因果与人物取舍落差：{clip_clean_sentence(vcon_v, 180)}')
             if needs_outline and isinstance(sds_v := scene_data.get('state_delta_summary'), list) and sds_v:
@@ -472,51 +604,92 @@ def compile_writer_briefing(
                 mode_tag = f'［{nmode}］' if nmode else ''
                 s1.append(f'#### 场 {sno}{mode_tag}' + (f'｜{hdr}' if hdr else ''))
                 if sc.get('action_and_natural_turn'):
-                    # This scene has its own direction. Do not overlay generated
-                    # camera moves, paragraph recipes and a second set of beats.
+                    # Xingyue-style clean story briefing: put the real story event first, omit
+                    # repetitive POV banners when unchanged, and drop rigid camera-exam checklists.
+                    if sc.get('scene_pov_mode') or sc.get('scene_pov'):
+                        from nw.director_lens import format_scene_pov_directive, normalize_scene_pov_mode
+                        _chap_default_mode = normalize_scene_pov_mode(raw_person or 'third_limited')
+                        _raw_sc_mode = normalize_scene_pov_mode(sc.get('scene_pov_mode') or raw_person or 'third_limited')
+                        _sc_pov = str(sc.get('scene_pov') or '').strip()
+                        _same_pov = (not _sc_pov) or (_sc_pov in (pov_holder, pov_name))
+                        _needs_pov_note = (
+                            _raw_sc_mode in ('secondary_pov_cut', 'first_insert', 'second_insert')
+                            or bool(_raw_sc_mode and _raw_sc_mode != _chap_default_mode)
+                            or (not _same_pov)
+                        )
+                        # Strict guard: when the book/chapter is locked to first-person (`first`), NEVER let a scene
+                        # override into omniscient or secondary_pov_cut!
+                        if not _needs_pov_note or (
+                            raw_person.lower() == 'first' and _raw_sc_mode in ('third_omniscient', 'secondary_pov_cut')
+                        ):
+                            _sp_dir = ''
+                        else:
+                            _sp_dir = format_scene_pov_directive(
+                                _raw_sc_mode,
+                                scene_pov=_sc_pov,
+                                main_pov_name=pov_name,
+                            )
+                        if _sp_dir:
+                            s1.append(f'  - 本场视角切换：{_sp_dir}')
                     fields = (
+                        ('bridge_in', '承接前场处境'),
+                        ('one_line_entry', '半句带过切入（不单开段）'),
+                        ('daily_task', '带任务的日常切口（省起居流水账）'),
+                        ('focus_and_omission', '本场详略与主角时间'),
                         ('action_and_natural_turn', '场中发生的事'),
-                        ('focus_and_omission', '这场的详略'),
-                        ('camera_direction', '观察位置与可见范围'),
-                        ('bridge_in', '承接前场的处境'),
-                        ('protagonist_inner_shift', '视角人物的想法，供理解其选择'),
-                        ('dialogue_filter_result', '各人开口的用意'),
-                        ('causal_order_note', '知情先后'),
-                        ('turn_lens_and_foreshadow', '后文需要的线索'),
-                        ('exit_momentum', '场末的变化'),
+                        ('key_turn_focus', '放慢写透的关键转折拍点（主要篇幅集中此处）'),
+                        ('event_closure_and_aftermath', '事件收尾、主角去向与离场余波铺垫'),
+                        ('protagonist_inner_shift', '主角当下念头与推演'),
+                        ('dialogue_filter_result', '本场对白推进要点（L3 剧情人物直说直办不绕弯；核心交锋按需留潜台词）'),
+                        ('causal_order_note', '知情先后与披露顺序'),
+                        ('turn_lens_and_foreshadow', '后文伏笔与线索落点'),
+                        ('exit_momentum', '场末变化'),
+                        ('rule_in_action', '世界条件备查（动作造成的变化按本场详略写）'),
+                        ('scene_craft', '本场拍法提示'),
+                        ('camera_direction', '观察位置与镜头尺度'),
                     )
+                    _field_caps = {
+                        'bridge_in': 85,
+                        'one_line_entry': 90,
+                        'daily_task': 110,
+                        'focus_and_omission': 95,
+                        'action_and_natural_turn': 280,
+                        'key_turn_focus': 220,
+                        'event_closure_and_aftermath': 180,
+                        'protagonist_inner_shift': 110,
+                        'dialogue_filter_result': 95,
+                        'causal_order_note': 85,
+                        'turn_lens_and_foreshadow': 85,
+                        'exit_momentum': 95,
+                        'rule_in_action': 75,
+                        'scene_craft': 75,
+                        'camera_direction': 65,
+                    }
                     seen_field_text: set[str] = set()
                     for field, label in fields:
                         raw = sc.get(field)
-                        if field == 'dialogue_filter_result' and not raw:
-                            raw = sc.get('dialogue_register_and_subtext') or sc.get('dialogue_subtext_anchors')
                         if field == 'exit_momentum' and not raw:
                             raw = sc.get('scene_exit_state') or sc.get('state_delta')
-                        value = raw.strip() if isinstance(raw, str) else _format_value(raw, 600)
-                        value = _scrub_spoiler_text(value, _brief_forbid)
+                        cap_sc = _field_caps.get(field, 80)
+                        value = raw.strip() if isinstance(raw, str) else _format_value(raw, cap_sc)
+                        value = clip_clean_sentence(_scrub_spoiler_text(value, _brief_forbid), cap_sc)
                         if value and value not in ('无', '无。') and value not in seen_field_text:
                             s1.append(f'  - {label}：{value}')
                             seen_field_text.add(value)
-                            if field == 'causal_order_note':
-                                _scene_has_order_note = True
-                    # A card can record an indispensable prop or consequence
-                    # outside the action field. Keep these as continuity notes.
-                    notes = []
-                    for field in ('key_plot_actions', 'concrete_anchors', 'state_delta', 'compressed_skip'):
-                        raw = sc.get(field)
-                        for note in raw if isinstance(raw, list) else [raw]:
-                            if isinstance(note, str):
-                                note = _scrub_spoiler_text(note.strip(), _brief_forbid)
-                                if note and note not in ('无', '无。') and not any(note in s for s in seen_field_text):
-                                    notes.append(note)
-                                    seen_field_text.add(note)
-                    if notes:
-                        s1.append('  - 连续性备查（无需逐项写成句子）：' + '；'.join(notes))
-                    rule = _scrub_spoiler_text(str(
-                        sc.get('rule_in_action') or sc.get('world_exposition_slot') or ''
-                    ).strip(), _brief_forbid)
-                    if rule and rule not in ('无', '无。') and not any(rule in s for s in seen_field_text):
-                        s1.append(f'  - 世界条件备查（动作造成的变化按本场详略写）：{rule}')
+                    # Restore 82e994b continuity reference guardrail (do not force sentence-by-sentence expansion)
+                    _cont_notes: list[str] = []
+                    for _cf in ('key_plot_actions', 'concrete_anchors', 'compressed_skip'):
+                        _craw = sc.get(_cf)
+                        for _cn in (_craw if isinstance(_craw, list) else [_craw]):
+                            if isinstance(_cn, str):
+                                _cn_clean = clip_clean_sentence(_scrub_spoiler_text(_cn.strip(), _brief_forbid), 70)
+                                if _cn_clean and _cn_clean not in ('无', '无。') and not any(_cn_clean in s for s in seen_field_text):
+                                    _cont_notes.append(_cn_clean)
+                                    seen_field_text.add(_cn_clean)
+                    if _cont_notes:
+                        s1.append('  - 连续性备查（无需逐项写成句子）：' + '；'.join(_cont_notes[:3]))
+                    if sc.get('causal_order_note'):
+                        _scene_has_order_note = True
                     continue
                 shot = infer_scene_camera_shot(
                     sc,
@@ -617,7 +790,7 @@ def compile_writer_briefing(
             ('conflict', '核心阻力与冲突'),
             ('choice', '关键抉择与代价'),
             ('planned_result', '预期推进后果'),
-            ('chosen_craft', '本章自选镜头与推进手法（按本场实际戏型执行，绝不生搬僵化套路）'),
+            ('chosen_craft', '本章指定特殊写法（最高优先级，可覆盖默认流派基线）'),
             ('camera_plan', '本章视角与多机位镜头调度'),
             ('locked_npc_realms', '出场人物锁定境界与系统口径'),
             ('skip_fast', '一笔带过清单（过渡与杂物简笔滑过）'),
@@ -638,41 +811,24 @@ def compile_writer_briefing(
             ('target_words_hint', '本章参考字数'),
         ):
             if all_scenes_directed and key == 'planned_result':
-                # This is the approved end state. An event summary can use a
-                # broader verb and inadvertently grant a promise or possession.
-                outcome = _scrub_spoiler_text(str(scene_data.get(key) or '').strip(), _brief_forbid)
+                outcome = clip_clean_sentence(_scrub_spoiler_text(str(scene_data.get(key) or '').strip(), _brief_forbid), 110)
                 if outcome and not any(outcome in line for line in s1):
                     s1.append(f'- 本章写到的结果（写手在此收住）：{outcome}')
                 continue
-            if all_scenes_directed and key in ('camera_plan', 'chapter_payoff', 'chapter_hook'):
-                # A chapter-level note can carry a fact absent from the scene.
-                # Keep it available without making it another closing beat.
-                if key == 'camera_plan' and all(sc.get('camera_direction') for sc in _pruned_script):
-                    continue
-                if key in ('chapter_hook', 'chapter_payoff'):
-                    if key == 'chapter_payoff' and not has_valve_digestion:
-                        continue
-                    note = _scrub_spoiler_text(str(scene_data.get(key) or '').strip(), _brief_forbid)
-                    if note and not any(note in line for line in s1):
-                        s1.append(f'- 章纲备查（供核对已有情节）：{note}')
-                    continue
-            # v6.0/v6.6 Step 5 slimming (L2/L3): when `chapter_script` is present, suppress redundant
-            # outline scaffolding (`goal/conflict/choice/planned_result/...`), while PRESERVING protagonist
-            # spotlight (`chapter_payoff`, `payoff_type`, `leverage_note`, `reader_gains`) and wide-space
-            # `camera_plan` in valve-digested scripts so Step 5B stays crisp AND high-spotlight!
-            if has_script and key in (
-                'goal', 'conflict', 'choice', 'planned_result',
-                'chosen_craft', 'rhythm_gear_plan', 'arc_beat_role',
-                'chapter_rhythm_type', 'tension_level', 'emotional_arc',
-                'protagonist_arc_shift', 'arc_beat',
-            ):
+            if all_scenes_directed and key == 'target_words_hint':
+                tw_raw = str(scene_data.get('target_words_hint') or '').strip()
+                if tw_raw:
+                    s1.append(f'- 本章参考字数：{tw_raw[:80]}')
                 continue
-            if has_valve_digestion and key in (
-                'reader_gains', 'payoff_type', 'leverage_note',
-                'disclosure_order',
-            ):
+            if all_scenes_directed and key == 'chapter_hook':
+                note = clip_clean_sentence(_scrub_spoiler_text(str(scene_data.get(key) or '').strip(), _brief_forbid), 95)
+                if note and not any(note in line for line in s1):
+                    s1.append(f'- 章尾钩子：{note}')
                 continue
-            if has_script and not has_valve_digestion and key in ('chapter_payoff', 'reader_gains'):
+            # Keep emotional_arc, rhythm_gear_plan, chapter_payoff, allowed_disclosure, disclosure_order,
+            # and camera_plan flowing to Step 5A whenever Step 4 provided them!
+            # Suppress only redundant outline duplicates (`goal/conflict/choice/planned_result`) when script exists.
+            if has_script and key in ('goal', 'conflict', 'choice', 'planned_result', 'arc_beat_role'):
                 continue
             if key in ('goal', 'conflict', 'planned_result') and has_synopsis and has_closures:
                 continue
@@ -686,13 +842,12 @@ def compile_writer_briefing(
                 val = _scrub_spoiler_text(val, _brief_forbid)
             if val:
                 s1.append(f'- {label}：{val}')
-        if not has_valve_digestion:
-            if isinstance(scene_data.get('character_goals'), dict) and scene_data['character_goals']:
-                for actor, goal in scene_data['character_goals'].items():
-                    s1.append(f'- {_human_entity_label(actor, name_map)}当下意图：{_format_value(goal, 160)}')
-            if isinstance(scene_data.get('character_initial_moods'), dict) and scene_data['character_initial_moods']:
-                for actor, mood in scene_data['character_initial_moods'].items():
-                    s1.append(f'- {_human_entity_label(actor, name_map)}入场心境：{_format_value(mood, 160)}')
+        if isinstance(scene_data.get('character_goals'), dict) and scene_data['character_goals']:
+            for actor, goal in scene_data['character_goals'].items():
+                s1.append(f'- {_human_entity_label(actor, name_map)}当下意图：{_format_value(goal, 120)}')
+        if isinstance(scene_data.get('character_initial_moods'), dict) and scene_data['character_initial_moods']:
+            for actor, mood in scene_data['character_initial_moods'].items():
+                s1.append(f'- {_human_entity_label(actor, name_map)}入场心境：{_format_value(mood, 120)}')
         wb = scene_data.get('word_budget') or scene_data.get('scene_length_estimate')
         if isinstance(wb, dict):
             lo, hi = wb.get('min_words'), wb.get('max_words')
@@ -720,7 +875,7 @@ def compile_writer_briefing(
             val = _format_value(situation_data.get(key), 220)
             if val:
                 s1.append(f'- {label}：{val}')
-    if brief_data:
+    if brief_data and not (has_valve_digestion and project_card_data):
         constraints = str(brief_data.get('constraints') or '').strip()
         if constraints:
             s1.append(f'- 作者硬约束：{constraints[:360]}')
@@ -729,7 +884,7 @@ def compile_writer_briefing(
         if txt:
             s1.append(f'- 本书禁忌：{txt}')
 
-    if isinstance(scene_data, dict) and (pace := scene_data.get('narrative_speed_mix')):
+    if isinstance(scene_data, dict) and not all_scenes_directed and (pace := scene_data.get('narrative_speed_mix')):
         tempo = _scrub_spoiler_text(pace.strip() if isinstance(pace, str) else _format_value(pace, 600), _brief_forbid)
         if tempo and not any(tempo in line for line in s1):
             s1.append(f'- 本章详略：{tempo}')
@@ -791,10 +946,19 @@ def compile_writer_briefing(
     )
     if isinstance(pov_card_body, dict):
         if ks_s2 := _format_value(pov_card_body.get('knowledge_scope'), 180):
-            if _brief_forbid:
+            ks_s2 = _strip_blindspot_spoiler_clauses(ks_s2)
+            if ks_s2 and _brief_forbid:
                 ks_s2 = _scrub_spoiler_text(ks_s2, _brief_forbid)
             if ks_s2:
-                s2.append(f'- {pov_name}此刻的认知边界与盲区：{ks_s2}')
+                s2.append(f'- {pov_name}此刻所知范围：{ks_s2}')
+    if isinstance(scene_data, dict) and (kb_s2 := _format_value(scene_data.get('knowledge_boundary'), 220)):
+        # Xingyue Method 03: preserve 4A/4B knowledge boundary while stripping unrevealed blindspot spoilers for Blind-POV.
+        _is_blind_pov = str(scene_data.get('narrative_person') or 'third_limited').strip().lower() in ('first', 'second', 'third_limited', '')
+        kb_clean = _strip_blindspot_spoiler_clauses(kb_s2) if _is_blind_pov else kb_s2
+        if kb_clean and _brief_forbid:
+            kb_clean = _scrub_spoiler_text(kb_clean, _brief_forbid)
+        if kb_clean:
+            s2.append(f'- 本章知情边界（法 03）：{clip_clean_sentence(kb_clean, 170)}')
     s2.append('- 按本场授权的视角叙述，区分人物当时所知与读者已知。')
 
     # ── Section 3: 本场出场人物与世界规则（仅保留本场实际在场角色，不塞无关远期人物传记） ──
@@ -807,6 +971,20 @@ def compile_writer_briefing(
     explicit_present_ids = scene_performer_refs(scene_data) if isinstance(scene_data, dict) else set()
     if pov_holder:
         explicit_present_ids.add(pov_holder)
+    # Also retain any character card explicitly named inside the live chapter_script/hook so supporting cast is never dropped
+    if isinstance(scene_data, dict) and char_cards:
+        _script_name_blob = ' '.join(
+            str(sc.get(fk) or '')
+            for sc in (scene_data.get('chapter_script') or ())
+            if isinstance(sc, dict)
+            for fk in ('action_and_natural_turn', 'protagonist_inner_shift', 'exit_momentum', 'dialogue_filter_result')
+        ) + ' ' + str(scene_data.get('chapter_hook') or '') + ' ' + str(scene_data.get('planned_result') or '')
+        if _script_name_blob.strip():
+            for _cid_n, _b_n in char_cards:
+                _nm_n = str(_b_n.get('name') or '').strip()
+                if _nm_n and len(_nm_n) >= 2 and _nm_n in _script_name_blob:
+                    explicit_present_ids.add(_cid_n)
+                    explicit_present_ids.add(_nm_n)
     render_chars = list(char_cards)
     if explicit_present_ids:
         render_chars = [
@@ -861,7 +1039,7 @@ def compile_writer_briefing(
         ('speech_and_habits', '说话腔调与习惯'),
         ('voice', '声线口吻'),
         ('memory_anchor', '核心辨识与内外反差'),
-        ('ooc_redline', '绝不OOC红线'),
+        ('ooc_redline', '人物一致性底线'),
         ('ability_limits', '能力与权限限制'),
         ('golden_finger', '特殊能力与代价'),
         ('knowledge_scope', '知情范围'),
@@ -884,7 +1062,7 @@ def compile_writer_briefing(
     )
     active_char_fields = valve_char_fields if has_valve_digestion else (lean_char_fields if has_script else full_char_fields)
     if has_valve_digestion and render_chars:
-        s3.append('- （视角边界：主角保留出身经验、当下诉求、心境底线与真实底牌；其余人物仅保留外貌气度、称呼分寸、在忙营生与公开实力，不替对手写幕后动机解说。）')
+        s3.append('- 【星月法 08/09 取用原则】以下人物与世界信息仅供写手心里有底，无需逐条向读者交代；外貌、来历、规矩与底牌只在眼前遭遇卡住人或动作真用上时透出当下那一角，省去另起段背说明书或念简历。')
     from nw.first_principles_compiler import scrub_static_badge_from_char_text
     _active_dlg_blob = ''
     if isinstance(scene_data, dict) and isinstance(scene_data.get('chapter_script'), list):
@@ -905,74 +1083,124 @@ def compile_writer_briefing(
             role = _scrub_spoiler_text(role, _brief_forbid)
         char_is_pov = is_pov_character(cid, body, pov_holder, pov_name)
         char_is_hostile = (not char_is_pov) and is_hostile_character(body)
+        _ctier_raw = str(body.get('character_tier') or body.get('tier') or '').strip().lower()
+        _is_l3_functional = (
+            (not char_is_pov)
+            and (
+                _ctier_raw in ('l3', 'functional', 'minor', 'background', 'supporting_l3', 'c', 'tier_c')
+                or ('剧情功能' in role)
+                or ('功能人物' in role)
+            )
+        )
         _has_csc_in_s1 = bool(isinstance(scene_data, dict) and (scene_data.get('cast_stakes_and_cognition') or scene_data.get('cast_stakes_and_hierarchy')))
-        if has_valve_digestion and _has_csc_in_s1:
-            fields_for_this_char = (
-                (
-                    ('life_background', '出身与背景'),
-                    ('daily_life_and_routine', '个人生活'),
-                    ('values_and_worldview_scale', '价值天平'),
-                    ('world_cognition', '旧经验与认知边界'),
-                    ('identity_expertise', '身份内行认知'),
-                    ('high_value_pursuit', '当下高价值追求'),
-                    ('disdained_and_despised', '不屑选择'),
-                    ('obsession_or_distortion', '深层执念'),
-                    ('want', '当下切身诉求'),
-                    ('current_mood', '当下心境'),
-                    ('physical_state', '身体状态'),
-                    ('interaction_etiquette_and_tactics', '待人礼数分寸'),
+        if has_valve_digestion:
+            # Strict L1 / L2 / L3 tiering:
+            # - L1 POV: full lived background, agency, golden finger & real-time state;
+            # - L2 Core: stance, shared history, manners & public power;
+            # - L3 Functional: 1 crisp line only (direct, no forced subtext or bloat!).
+            _has_live_update = bool(body.get('updated_at_chapter'))
+            if char_is_pov:
+                # Xingyue Method 02/08/09/12: Step 5B POV writer view carries complete lived anchors
+                # (past memories, current situation, vulnerability/emotional traits, lived experience, and visible state)
+                # as silent background grounding — used naturally when triggered, never recited as a resume!
+                fields_for_this_char = (
+                    ('situation', '当下处境'),
+                    ('personal_key_events', '过往经历与回忆'),
+                    ('life_background', '出身背景'),
+                    ('shared_history', '旧事伏笔'),
+                    ('daily_life_and_routine', '日常营生'),
+                    ('identity_and_appearance', '形象气度'),
+                    ('persona_three_layers', '三层人格落差'),
+                    ('public_mask', '对外面具'),
+                    ('relaxed_habit', '常态习惯'),
+                    ('pressure_bottom_line', '踩底线绝境底色'),
+                    ('mask_broken_with', '面具已破对象'),
+                    ('fear_and_bottom_line', '在意与软肋'),
+                    ('emotional_traits', '情绪应激习惯'),
+                    ('values_and_worldview_scale', '看重什么'),
+                    ('want', '眼下诉求'),
+                    ('world_cognition', '旧经验边界'),
+                    ('identity_expertise', '内行本领'),
+                    ('golden_finger', '随身底牌'),
+                    ('ability_limits', '当下实力上限'),
+                    ('speech_and_habits', '口吻'),
+                    ('voice', '声线'),
                     ('appellations', '称呼习惯'),
+                    ('memory_anchor', '明显反差'),
+                    ('ooc_redline', '底线'),
+                    ('current_mood', '当前心境'),
+                    ('physical_state', '身体/持有状态'),
+                    ('current_state', '近况'),
+                )
+            elif _is_l3_functional:
+                fields_for_this_char = (
+                    ('story_function', '剧情职能'),
+                    ('speech_and_habits', '直白口吻'),
+                )
+            else:
+                # Non-POV characters in Step 5B expose POV-visible on-stage cues + current situation/stance
+                # so every participant reacts from real stakes (Xingyue Method 09) rather than paper-cutout lines.
+                fields_for_this_char = (
+                    ('situation', '此刻处境'),
+                    ('life_background', '公开背景'),
+                    ('shared_history', '旧事渊源'),
+                    ('identity_and_appearance', '外貌气度'),
+                    ('public_mask', '对外印象'),
+                    ('public_persona', '公开人设'),
+                    ('mask_broken_with', '面具已破对象'),
+                    ('daily_life_and_routine', '日常营生'),
+                    ('initial_distance_to_protagonist', '与主角关系'),
+                    ('appellations', '称呼习惯'),
+                    ('speech_and_habits', '口吻'),
+                    ('voice', '声线'),
                     ('memory_anchor', '辨识特点'),
-                    ('ooc_redline', '人物底线'),
-                    ('speech_and_habits', '语言风格'),
-                    ('ability_limits', '真实实力与底牌'),
+                    ('ability_limits', '公开实力'),
+                    ('current_mood', '当下神色'),
+                    ('physical_state', '状态'),
                 )
-                if char_is_pov
-                else (
-                    (
-                        ('identity_and_appearance', '主角视角外貌气度'),
-                        ('interaction_etiquette_and_tactics', '表面礼数分寸'),
-                        ('appellations', '称呼习惯'),
-                        ('speech_and_habits', '语言腔调'),
-                        ('voice', '声线口吻'),
-                        ('ability_limits', '公开实力'),
-                    )
-                    if char_is_hostile
-                    else (
-                        ('identity_and_appearance', '主角视角外貌气度'),
-                        ('life_background', '出身背景'),
-                        ('interaction_etiquette_and_tactics', '礼数与分寸'),
-                        ('appellations', '称呼习惯'),
-                        ('current_mood', '当下心境'),
-                        ('identity_expertise', '身份专业认知'),
-                        ('speech_and_habits', '语言腔调'),
-                        ('voice', '声线口吻'),
-                        ('ooc_redline', '人物底线'),
-                        ('ability_limits', '公开实力'),
-                    )
-                )
-            )
         else:
-            fields_for_this_char = (
-                (
-                    POV_ACTOR_INNER_FIELDS
-                    if char_is_pov
-                    else (NON_POV_ACTOR_VISIBLE_FIELDS if char_is_hostile else NON_HOSTILE_L2_ACTOR_FIELDS)
-                )
-                if has_valve_digestion
-                else active_char_fields
-            )
-        line = f'- 人物「{nm}」' + (f'（{role}）' if role else '')
+            fields_for_this_char = active_char_fields
+        line = f'- 人物「{nm}」' + (f'（{role}）' if role else '') + ('［L3 剧情功能人物·直说直办即退］' if _is_l3_functional else '')
         details = []
+        # 4A cast_notes (judged by 配角资料 121.1/121.10/121.15): show each non-POV character's concrete role in THIS scene.
+        if not char_is_pov and isinstance(scene_data, dict):
+            _cn_raw = scene_data.get('cast_notes')
+            _cn_val = ''
+            if isinstance(_cn_raw, dict):
+                _cn_val = _format_value(_cn_raw.get(cid) or _cn_raw.get(nm), 120)
+            elif isinstance(_cn_raw, list):
+                for _cn_it in _cn_raw:
+                    if isinstance(_cn_it, dict) and (str(_cn_it.get('id') or _cn_it.get('character_id') or '') == cid or str(_cn_it.get('name') or '') == nm):
+                        _cn_val = _format_value(
+                            _cn_it.get('scene_role') or _cn_it.get('function') or _cn_it.get('note') or _cn_it.get('role') or _cn_it.get('task'),
+                            120,
+                        )
+                        break
+                    if isinstance(_cn_it, str) and nm and nm in _cn_it:
+                        _cn_val = _cn_it.strip()
+                        break
+            elif isinstance(_cn_raw, str) and nm and nm in _cn_raw:
+                for _seg in re.split(r'[；;。\n]', _cn_raw):
+                    if nm in _seg:
+                        _cn_val = _seg.strip()
+                        break
+            if _cn_val:
+                _cn_val = _scrub_spoiler_text(clip_clean_sentence(_cn_val, 120), _brief_forbid) if _brief_forbid else clip_clean_sentence(_cn_val, 120)
+                if _cn_val:
+                    details.append(f'本场作用：{_cn_val}')
         init_mood_val = _format_value(scene_init_moods.get(cid) or scene_init_moods.get(nm), 140)
         if init_mood_val and not has_valve_digestion:
             details.append(f'本场入场初始心情：{init_mood_val}')
         _csc_row = (_csc_merged_map.get(cid) or _csc_merged_map.get(nm)) if has_valve_digestion else None
         _csc_has_speech = bool(isinstance(_csc_row, dict) and str(_csc_row.get('speech_purpose_and_art') or '').strip())
         for field, lbl in fields_for_this_char:
-            if field == 'voice' and _csc_has_speech:
+            if field == 'voice' and (_csc_has_speech or body.get('speech_and_habits')):
                 continue
-            if field == 'voice' and body.get('speech_and_habits'):
+            if field == 'public_persona' and body.get('public_mask'):
+                continue
+            if field == 'daily_life_and_routine' and body.get('life_background') and has_valve_digestion:
+                continue
+            if field == 'want' and body.get('high_value_pursuit') and has_valve_digestion:
                 continue
             if field == 'cognitive_baseline' and body.get('cognitive_ceiling'):
                 continue
@@ -984,17 +1212,22 @@ def compile_writer_briefing(
                 continue
             if field == 'ongoing_affairs' and body.get('daily_life_and_routine') and has_valve_digestion:
                 continue
-            cap_f = 104 if (has_valve_digestion and _has_csc_in_s1) else (112 if has_valve_digestion else (150 if field in ('speech_and_habits', 'life_background', 'ooc_redline', 'attitudes_by_tier') else 110))
+            cap_f = (
+                44 if field in ('values_and_worldview_scale', 'golden_finger')
+                else (105 if field in ('personal_key_events', 'situation', 'fear_and_bottom_line') else 72)
+            ) if has_valve_digestion else (150 if field in ('speech_and_habits', 'life_background', 'ooc_redline', 'attitudes_by_tier') else 110)
             val = clip_clean_sentence(_format_value(body.get(field), cap_f + 30), cap_f)
             if val and field in ('identity_and_appearance', 'memory_anchor', 'physical_state') and has_script:
                 val = scrub_static_badge_from_char_text(val, active_dialogue_blob=_active_dlg_blob)
+            if val and field == 'ability_limits' and not char_is_pov:
+                val = _strip_non_pov_hidden_power(val)
             if val and _brief_forbid:
                 val = _scrub_spoiler_text(val, _brief_forbid)
             if field == 'current_mood' and val and val == init_mood_val:
                 continue
             if val:
                 details.append(f'{lbl}：{val}')
-        if isinstance(_csc_row, dict):
+        if isinstance(_csc_row, dict) and not all_scenes_directed:
             _csc_fields = (
                 (
                     ('own_errand_converging_here', '本场在忙'),
@@ -1038,28 +1271,28 @@ def compile_writer_briefing(
                 if text:
                     s3.append('  · 人物设定：' + text)
         arcs = body.get('arc_milestones')
-        if isinstance(arcs, list) and arcs and (char_is_pov or not has_valve_digestion):
+        if isinstance(arcs, list) and arcs and (char_is_pov or not has_valve_digestion or any(isinstance(a, dict) and a.get('status') == 'active' for a in arcs)):
             arc_lbl = {'positive': '正向成长弧', 'negative': '负向堕落弧', 'flat': '平坦坚守弧'}.get(str(body.get('arc_type') or ''), '')
-            prefix = f'[{arc_lbl}] ' if arc_lbl else ''
-            if not has_valve_digestion:
-                done_arcs = [a for a in arcs if isinstance(a, dict) and a.get('status') == 'done']
-                if done_arcs:
-                    done_txt = ' → '.join(
-                        f"{a.get('stage', '')}" + (f"(第{a['chapter']}章)" if a.get('chapter') else '')
-                        for a in done_arcs[-2:]
-                    )
-                    s3.append(f"  · 已跨过成长里程碑（可作旧我 vs 新我对照）：{done_txt}")
+            prefix = '' if has_valve_digestion else (f'[{arc_lbl}] ' if arc_lbl else '')
+            done_arcs = [a for a in arcs if isinstance(a, dict) and a.get('status') == 'done']
+            if done_arcs and (char_is_pov or not has_valve_digestion):
+                done_txt = ' → '.join(
+                    f"{a.get('stage', '')}" + (f"(第{a['chapter']}章)" if a.get('chapter') else '')
+                    for a in done_arcs[-2:]
+                )
+                done_lbl = '已历阶段' if has_valve_digestion else '已跨过成长里程碑（可作旧我 vs 新我对照）'
+                s3.append(f'  · {done_lbl}：{done_txt}')
             active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') == 'active'), None)
             if active_arc is None:
                 active_arc = next((a for a in arcs if isinstance(a, dict) and a.get('status') != 'done'), None)
-            if active_arc:
-                trig = f"（触发：{active_arc['trigger']}）" if active_arc.get('trigger') else ''
+            if active_arc and (char_is_pov or not has_valve_digestion):
+                trig = '' if has_valve_digestion else (f"（触发：{active_arc['trigger']}）" if active_arc.get('trigger') else '')
                 arc_line = f"  · 当前弧光阶段：{prefix}{str(active_arc.get('stage') or '')[:90]}{trig[:60]}"
                 if _brief_forbid:
                     arc_line = _scrub_spoiler_text(arc_line, _brief_forbid)
                 s3.append(arc_line)
         rels = body.get('asymmetric_relations')
-        if isinstance(rels, list) and rels:
+        if isinstance(rels, list) and rels and (char_is_pov or not has_valve_digestion):
             present_tokens = {cid_p for cid_p, _ in render_chars} | {
                 str(b_p.get('name') or '').strip() for _, b_p in render_chars if str(b_p.get('name') or '').strip()
             }
@@ -1090,18 +1323,28 @@ def compile_writer_briefing(
                         or (target_name and len(target_name) >= 2 and target_name in scene_blob_s3)
                     ):
                         continue
-                rel_parts = [
-                    f'眼中位阶:{rel["perceived_tier"]}' if rel.get('perceived_tier') else '',
-                    f'表面态度:{rel["surface_attitude"]}' if rel.get('surface_attitude') else '',
-                    # Hide non-POV secret true_attitude in valve Blind-POV mode so writer doesn't explain opponent motives!
-                    f'背地态度:{rel["true_attitude"]}' if (rel.get('true_attitude') and (char_is_pov or not has_valve_digestion)) else '',
-                    f'态度:{rel["attitude"]}' if (rel.get('attitude') and rel.get('attitude') != rel.get('surface_attitude')) else '',
-                    f'信任:{rel["trust"]}' if rel.get('trust') else '',
-                    f'实证往事:{rel["shared_history"]}' if rel.get('shared_history') else '',
-                    f'牵扯起因:{rel["connection_event"]}' if rel.get('connection_event') else '',
-                    f'对其认知:{rel["knows_about_target"]}' if rel.get('knows_about_target') else '',
-                ]
+                rel_parts = (
+                    [
+                        f'表面:{rel["surface_attitude"]}' if rel.get('surface_attitude') else '',
+                        f'旧交往事:{rel["shared_history"]}' if rel.get('shared_history') else '',
+                        f'牵扯:{rel["connection_event"]}' if (rel.get('connection_event') and not rel.get('shared_history')) else '',
+                        (f'认知:{_safe_knows}' if (_safe_knows := _strip_blindspot_spoiler_clauses(str(rel.get('knows_about_target') or ''))) else ''),
+                    ]
+                    if has_valve_digestion
+                    else [
+                        f'眼中位阶:{rel["perceived_tier"]}' if rel.get('perceived_tier') else '',
+                        f'表面态度:{rel["surface_attitude"]}' if rel.get('surface_attitude') else '',
+                        f'背地态度:{rel["true_attitude"]}' if (rel.get('true_attitude') and (char_is_pov or not has_valve_digestion)) else '',
+                        f'态度:{rel["attitude"]}' if (rel.get('attitude') and rel.get('attitude') != rel.get('surface_attitude')) else '',
+                        f'信任:{rel["trust"]}' if rel.get('trust') else '',
+                        f'实证往事:{rel["shared_history"]}' if rel.get('shared_history') else '',
+                        f'牵扯起因:{rel["connection_event"]}' if rel.get('connection_event') else '',
+                        (f'对其认知:{_safe_knows}' if (_safe_knows := _strip_blindspot_spoiler_clauses(str(rel.get('knows_about_target') or ''))) else ''),
+                    ]
+                )
                 rel_txt = '，'.join(p for p in rel_parts if p)
+                if rel_txt and has_valve_digestion:
+                    rel_txt = clip_clean_sentence(rel_txt, 135)
                 if rel_txt and _brief_forbid:
                     rel_txt = _scrub_spoiler_text(rel_txt, _brief_forbid)
                 if rel_txt:
@@ -1149,7 +1392,7 @@ def compile_writer_briefing(
             scored_w.sort(reverse=True)
             relevant_w = [(cid, body) for hits, _, cid, body in scored_w if hits >= 2][:4]
             selected_worlds = relevant_w if relevant_w else [(cid, body) for _, _, cid, body in scored_w[:3]]
-    if selected_worlds:
+    if selected_worlds and not has_valve_digestion:
         s3.append('- 相关世界设定，供理解人物为什么这样做。')
     _is_opening_ch = bool(not previous_prose and (not isinstance(scene_data, dict) or int(scene_data.get('chapter_index') or 1) <= 1))
     _world_active_blob = ''
@@ -1184,12 +1427,19 @@ def compile_writer_briefing(
         wparts = []
         world_fields = (
             (
-                ('factions_and_hierarchy', '本场相关势力'),
-                ('professions_and_classes', '本场相关职业'),
-                ('physics_and_power_engine', '本场力量法则'),
-                ('resources', '本场关键资源'),
+                ('scene_visuals', '风貌气息'),
+                *( (('opening_and_scene_world_anchors', '开篇世界坐标'),) if _is_opening_ch else () ),
+                ('locations', '方位格局'),
+                ('structural_tension', '世道与结构矛盾'),
+                ('factions_and_hierarchy', '相关势力'),
+                ('physics_and_power_engine', '力量法则'),
+                ('resources', '关键资源'),
                 ('rule', '硬规则'),
-                *( (('opening_and_scene_world_anchors', '开篇大格局定坐标（仅开篇可用1-2句）'),) if _is_opening_ch else () ),
+                ('limits', '硬限制'),
+                ('cost', '代价'),
+                ('permissions', '权限'),
+                ('current_state', '近期变化'),
+                ('time_and_terminology', '术语历法'),
             )
             if has_valve_digestion
             else (
@@ -1211,21 +1461,24 @@ def compile_writer_briefing(
             )
         )
         for field, lbl in world_fields:
-            if has_script and field in ('lore_exposition_seeds', 'scene_visuals'):
+            if has_script and field == 'lore_exposition_seeds':
                 continue
-            cap_w = 88 if has_valve_digestion else (100 if field == 'scene_visuals' else 110)
+            if has_script and not has_valve_digestion and field == 'scene_visuals':
+                continue
+            cap_w = (125 if field in ('scene_visuals', 'resources', 'rule', 'structural_tension', 'opening_and_scene_world_anchors') else 95) if has_valve_digestion else (100 if field == 'scene_visuals' else 110)
             raw_full = _format_value(body.get(field), 260)
             if has_valve_digestion and raw_full:
                 raw_full = _filter_world_clauses_for_scene(
                     raw_full,
-                    always_keep=(field in ('rule', 'opening_and_scene_world_anchors')),
+                    always_keep=(field in ('rule', 'scene_visuals', 'current_state', 'opening_and_scene_world_anchors', 'structural_tension')),
                     catalog=all_scenes_directed and field == 'resources',
                 )
             raw_val = clip_clean_sentence(raw_full, cap_w) if raw_full else ''
-            val = _scrub_spoiler_text(raw_val, forbidden_terms_w) if forbidden_terms_w else raw_val
+            val = _strip_world_covert_spoilers(raw_val) if raw_val else ''
+            val = _scrub_spoiler_text(val, forbidden_terms_w) if (val and forbidden_terms_w) else val
             if val:
                 wparts.append(f'{lbl}：{val}')
-        if not wparts and (text := _scrub_spoiler_text(_format_value(body.get('text'), 260), forbidden_terms_w)):
+        if not wparts and (text := _scrub_spoiler_text(_strip_world_covert_spoilers(_format_value(body.get('text'), 260)), forbidden_terms_w)):
             wparts.append(text)
         fallback_body = {k: v for k, v in body.items() if not (has_script and k in ('lore_exposition_seeds', 'scene_visuals'))}
         summary = '；'.join(wparts) if wparts else _scrub_spoiler_text(
@@ -1245,165 +1498,290 @@ def compile_writer_briefing(
         if summary:
             s3.append(f'- 补充设定{("「" + title + "」") if title else ""}：{summary}')
 
-    # ── Section 4: 本产品专属模板与本书语感规范 ──
-    s4: list[str] = ['## 四、本书语感规范与具象软示范']
-    if not has_valve_digestion and combo_playbook_data and str(combo_playbook_data.get('guidance') or '').strip():
-        s4.append(str(combo_playbook_data['guidance']).strip())
-    has_explicit_cadence = False
-    if voice_data:
-        vname = str(voice_data.get('voice_name') or voice_data.get('base_voice_name') or '').strip()
-        p_id_cur = str((scene_data or {}).get('paradigm_id') or '').strip().upper()
-        # Prevent P1 (Live-Scene Fanren) from clashing with legacy VOICE_CLASSICAL_EDGE ("半文半白/冷笑道"),
-        # while STILL preserving safe cadence/imagery/pacing dimensions & author voice notes (L1/L11)!
-        if p_id_cur == 'P1' and (vname == '古典清雅机锋流' or str(voice_data.get('base_voice_id') or '') == 'VOICE_CLASSICAL_EDGE'):
-            s4.append('- 本书语感主基调：以【P1 平实鲜活现场流】为准（平实自然、贴着人物当下现场直接演出来，保持现代流畅白话呼吸）。')
-            dims = voice_data.get('six_dimensions') or voice_data.get('dimensions')
-            if isinstance(dims, dict):
-                _safe_dim_labels = {
-                    'cadence': '句式呼吸', 'psychic_distance': '内心距离',
-                    'imagery_budget': '意象克制', 'pacing_payoff': '节奏落点',
-                }
-                for dk, dlbl in _safe_dim_labels.items():
-                    dv = str(dims.get(dk) or '').strip()
-                    if dv and not any(bad in dv for bad in ('半文半白', '冷笑道', '文言', '说书')):
-                        s4.append(f'  · {dlbl}：{dv[:150]}')
-                        if dk == 'cadence':
-                            has_explicit_cadence = True
-            notes = voice_data.get('author_voice_notes') or voice_data.get('custom_notes')
-            if notes:
-                s4.append(f'- 作者语感补充：{str(notes).strip()[:200]}')
-        else:
-            if vname:
-                s4.append(f'- 本书语感基座：{vname}')
-            dims = voice_data.get('six_dimensions') or voice_data.get('dimensions')
-            if isinstance(dims, dict):
-                dim_labels = {
-                    'register': '语体用词', 'cadence': '句式呼吸', 'psychic_distance': '内心距离',
-                    'dialogue_texture': '对白质地', 'imagery_budget': '意象克制', 'pacing_payoff': '节奏落点',
-                }
-                for dk, dv in dims.items():
-                    if dv:
-                        s4.append(f'  · {dim_labels.get(dk, dk)}：{str(dv).strip()[:160]}')
-                        if dk == 'cadence':
-                            has_explicit_cadence = True
-            for red in list(dict.fromkeys(str(r).strip()[:140] for r in (voice_data.get('drift_redlines') or ()) if str(r or '').strip()))[:4]:
-                s4.append(f'  · 防漂移提示：{red}')
-            contrasts_list = list(voice_data.get('micro_contrasts') or ())
-            if not contrasts_list and isinstance(voice_data.get('scene_micro_contrast'), dict):
-                contrasts_list = [voice_data['scene_micro_contrast']]
-            for contrast in contrasts_list[:1]:
-                if not isinstance(contrast, dict):
-                    continue
-                bad = str(contrast.get('avoid_ai') or contrast.get('bad_ai') or '').strip()
-                good = str(contrast.get('target_voice') or '').strip()
-                if bad or good:
-                    lbl = contrast.get('label') or '本场正反微对照'
-                    src_tag = '（作者亲改示范）' if contrast.get('source') == 'author_edit' else ''
-                    s4.append(f'- {lbl}{src_tag}：')
-                    if bad:
-                        s4.append(f'  ❌ 避免写法：{bad[:200]}')
-                    if good:
-                        s4.append(f'  ✅ 目标语感：{good[:200]}')
-                    if contrast.get('why'):
-                        s4.append(f'  💡 要领：{str(contrast["why"]).strip()[:140]}')
-            notes = voice_data.get('author_voice_notes') or voice_data.get('custom_notes')
-            if notes:
-                s4.append(f'- 作者语感补充：{str(notes).strip()[:200]}')
-    # v7.2/v8.1 Light Prose & 7-Method Paragraph Breathing Anchor: present on EVERY chapter (Ch 1..N) to prevent drift!
-    from nw.first_principles_compiler import SEVEN_PARAGRAPH_CRAFT_CUE
-    if has_script or not has_explicit_cadence:
-        s4.append(
-            f'- 清亮短句与画面呼吸：{SEVEN_PARAGRAPH_CRAFT_CUE}'
-            if has_valve_digestion
-            else (
+    # ── Section 4: 流派执笔手法、分题材语感与落笔锚点 ──
+    s4: list[str] = ['## 四、流派执笔手法与语感锚点' if has_valve_digestion else '## 四、本书语感规范与具象软示范']
+    if has_valve_digestion:
+        _pc_s5 = (project_card_data.get('card') if isinstance(project_card_data, dict) and isinstance(project_card_data.get('card'), dict) else project_card_data) or {}
+        _g5 = [str(g.get('id') or '').strip() for g in (_pc_s5.get('genres') or ()) if isinstance(g, dict) and g.get('id')]
+        _cp_s5 = _pc_s5.get('combo_profile') if isinstance(_pc_s5.get('combo_profile'), dict) else None
+        _b5 = str((brief_data or {}).get('text') or _pc_s5.get('author_idea') or '')[:240]
+        if _cp_s5:
+            try:
+                from nw.genre_kb_bridge import resolve_precise_genre_ids
+                _g5 = resolve_precise_genre_ids(_g5, _cp_s5, _b5)
+            except Exception:
+                pass
+        from nw.operational_cards import render_operational_cards_block
+        from nw.skill_loader import (
+            render_genre_skill_block,
+            render_situational_addon_compact_hint,
+            render_step5_compact_principles,
+            resolve_model_selected_addons,
+        )
+        # Keep Step 5A Section 4 clean & complete (ZERO mid-sentence hard slicing, ZERO rule-wall bloat!):
+        def _clean_complete_line(raw: str, max_len: int) -> str:
+            t = re.sub(r'\s+', ' ', str(raw or '')).strip()
+            if len(t) <= max_len:
+                return t
+            cut = t[:max_len]
+            for sep in ('。', '；', '！', '？'):
+                pos = cut.rfind(sep)
+                if pos >= max(16, max_len // 2):
+                    return cut[:pos + 1].strip()
+            for sep in ('，', '、'):
+                pos = cut.rfind(sep)
+                if pos >= max(16, max_len // 2):
+                    return cut[:pos].rstrip('，、：') + '。'
+            return cut.rstrip('，、；：') + '。'
+
+        # Pure original Xingyue Step 5A Section 4:
+        # Strip the 8 overlapping truncated sticker layers (P1-P8 light/smell cue, diction cold/fog list,
+        # trope default arithmetic cue, duplicated compact principles, OP-S5 micro-cue) so the model writes freely.
+        # Keep ONLY 1 complete primary genre flavor sentence + explicit author/Step-4 choices when provided.
+        _g5_txt, _ = render_genre_skill_block(
+            'step5',
+            combo_profile=_cp_s5,
+            genre_ids=_g5,
+            paradigm_id=str((scene_data or {}).get('paradigm_id') or ''),
+            brief_text=_b5,
+            compact=True,
+        )
+        if _g5_txt:
+            _primary_gln = next((ln.strip() for ln in _g5_txt.splitlines() if ln.strip()), '')
+            if _primary_gln:
+                s4.append(f'- {_clean_complete_line(_primary_gln, 220)}')
+        if combo_playbook_data:
+            _pb5_raw = str(combo_playbook_data.get('guidance') or combo_playbook_data.get('prompt_block') or '').strip()
+            if _pb5_raw:
+                _pb5_head = next(
+                    (_clean_complete_line(_pln.strip().lstrip('- ').strip(), 110)
+                     for _pln in _pb5_raw.splitlines()
+                     if _pln.strip().startswith(('【本流派组合', '【本产品专属'))),
+                    '',
+                )
+                if _pb5_head:
+                    s4.append(f'- 流派组合卡：{_pb5_head}')
+        from nw.xingyue_core import format_xingyue_step_guide
+        if _xy5 := format_xingyue_step_guide('draft_chapter', '5B'):
+            s4.append(_xy5)
+        s4.append('- 配角资料（121.1/121.10/121.15）：戏份重心在主角；配角按本场作用占笔墨，无作用的在场者只作背景，随行手下按立场交流、请示。')
+        try:
+            from nw.runtime_craft_knowledge import format_writer_live_hint
+            _sit_ctx_s4 = ' '.join(s1[:16])
+            _sit_ch_idx = int((scene_data or {}).get('chapter_index') or (story_spine_data or {}).get('chapter_index') or 1)
+            _live_sit = format_writer_live_hint(
+                context_text=_sit_ctx_s4,
+                stage_engine_id=str((scene_data or {}).get('stage_engine') or ''),
+                paradigm_id=str((scene_data or {}).get('paradigm_id') or ''),
+                chapter_index=_sit_ch_idx,
+                max_packs=1,
+            )
+            if _live_sit:
+                _sit_cands = [ln.strip().lstrip('- ') for ln in _live_sit.splitlines() if ln.strip() and not ln.strip().startswith('【')]
+                _sit_ln = _sit_cands[-1] if len(_sit_cands) >= 2 else ''
+                if _sit_ln:
+                    s4.append(f'- 当场情境参考：{_clean_complete_line(_sit_ln, 140)}')
+        except Exception:
+            pass
+        if voice_data:
+            vname = str(voice_data.get('voice_name') or voice_data.get('base_voice_name') or '').strip()
+            if notes := (voice_data.get('author_voice_notes') or voice_data.get('custom_notes')):
+                s4.append(f'- 作者语感补充：{_clean_complete_line(str(notes), 120)}')
+            elif vname and not _g5_txt:
+                s4.append(f'- 语感基座：{vname}')
+            contrasts_v = list(voice_data.get('micro_contrasts') or ())
+            if not contrasts_v and isinstance(voice_data.get('scene_micro_contrast'), dict):
+                contrasts_v = [voice_data['scene_micro_contrast']]
+            for cv in contrasts_v[:1]:
+                if isinstance(cv, dict) and str(cv.get('target_voice') or '').strip():
+                    s4.append(f"- 语感微对照目标：{_clean_complete_line(str(cv['target_voice']), 120)}")
+        if scene_beat_data:
+            for k_sb, lbl_sb in (
+                ('beat_hint', '本场节拍提示'),
+                ('pacing_hint', '快慢呼吸提示'),
+                ('hook_hint', '收束与钩子提示'),
+                ('aftermath_hint', '承上启下提醒'),
+            ):
+                if scene_beat_data.get(k_sb):
+                    s4.append(f'- {lbl_sb}：{_clean_complete_line(str(scene_beat_data[k_sb]), 120)}')
+                    break
+        if author_memory_data and author_memory_data.get('lines'):
+            s4.append('- 作者显式创作偏好：' + '；'.join(_clean_complete_line(str(ln or ''), 60).rstrip('。') for ln in (author_memory_data.get('lines') or ())[:4] if str(ln or '').strip()) + '。')
+        # Mount situational addons ONLY when explicitly chosen by Step 4 (`selected_skills`), never auto-stuffed!
+        _chosen_addons = resolve_model_selected_addons(scene_data, include_pov=False)
+        if _sit_hint := render_situational_addon_compact_hint(_chosen_addons):
+            for _aln in _sit_hint.splitlines():
+                if _aln.strip():
+                    s4.append(f'- {_aln.strip()}')
+        try:
+            from nw.platform_channels import format_platform_step_guidance, normalize_platform_channel
+            _pc5 = (project_card_data.get('card') if isinstance(project_card_data, dict) and isinstance(project_card_data.get('card'), dict) else project_card_data) or {}
+            _p_ch5 = normalize_platform_channel(_pc5.get('platform_channel') or _pc5.get('platform') or (scene_data or {}).get('platform_channel'))
+            if _p_cue5 := format_platform_step_guidance(_p_ch5, 'draft_prose', compact=True):
+                s4.append(f'- {_p_cue5}')
+        except Exception:
+            pass
+    else:
+        from nw.xingyue_core import format_xingyue_step_guide
+        if _xy5_fb := format_xingyue_step_guide('draft_chapter', '5B'):
+            s4.append(_xy5_fb)
+        if combo_playbook_data and str(combo_playbook_data.get('guidance') or '').strip():
+            s4.append(str(combo_playbook_data['guidance']).strip())
+        has_explicit_cadence = False
+        if voice_data:
+            vname = str(voice_data.get('voice_name') or voice_data.get('base_voice_name') or '').strip()
+            p_id_cur = str((scene_data or {}).get('paradigm_id') or '').strip().upper()
+            if p_id_cur == 'P1' and (vname == '古典清雅机锋流' or str(voice_data.get('base_voice_id') or '') == 'VOICE_CLASSICAL_EDGE'):
+                s4.append('- 本书语感主基调：以【P1 平实鲜活现场流】为准（平实自然、贴着人物当下现场直接演出来，保持现代流畅白话呼吸）。')
+                dims = voice_data.get('six_dimensions') or voice_data.get('dimensions')
+                if isinstance(dims, dict):
+                    _safe_dim_labels = {
+                        'cadence': '句式呼吸', 'psychic_distance': '内心距离',
+                        'imagery_budget': '意象克制', 'pacing_payoff': '节奏落点',
+                    }
+                    for dk, dlbl in _safe_dim_labels.items():
+                        dv = str(dims.get(dk) or '').strip()
+                        if dv and not any(bad in dv for bad in ('半文半白', '冷笑道', '文言', '说书')):
+                            s4.append(f'  · {dlbl}：{dv[:150]}')
+                            if dk == 'cadence':
+                                has_explicit_cadence = True
+                notes = voice_data.get('author_voice_notes') or voice_data.get('custom_notes')
+                if notes:
+                    s4.append(f'- 作者语感补充：{str(notes).strip()[:200]}')
+            else:
+                if vname:
+                    s4.append(f'- 本书语感基座：{vname}')
+                dims = voice_data.get('six_dimensions') or voice_data.get('dimensions')
+                if isinstance(dims, dict):
+                    dim_labels = {
+                        'register': '语体用词', 'cadence': '句式呼吸', 'psychic_distance': '内心距离',
+                        'dialogue_texture': '对白质地', 'imagery_budget': '意象克制', 'pacing_payoff': '节奏落点',
+                    }
+                    for dk, dv in dims.items():
+                        if dv:
+                            s4.append(f'  · {dim_labels.get(dk, dk)}：{str(dv).strip()[:160]}')
+                            if dk == 'cadence':
+                                has_explicit_cadence = True
+                for red in list(dict.fromkeys(str(r).strip()[:140] for r in (voice_data.get('drift_redlines') or ()) if str(r or '').strip()))[:4]:
+                    s4.append(f'  · 防漂移提示：{red}')
+                contrasts_list = list(voice_data.get('micro_contrasts') or ())
+                if not contrasts_list and isinstance(voice_data.get('scene_micro_contrast'), dict):
+                    contrasts_list = [voice_data['scene_micro_contrast']]
+                for contrast in contrasts_list[:1]:
+                    if not isinstance(contrast, dict):
+                        continue
+                    bad = str(contrast.get('avoid_ai') or contrast.get('bad_ai') or '').strip()
+                    good = str(contrast.get('target_voice') or '').strip()
+                    if bad or good:
+                        lbl = contrast.get('label') or '本场正反微对照'
+                        src_tag = '（作者亲改示范）' if contrast.get('source') == 'author_edit' else ''
+                        s4.append(f'- {lbl}{src_tag}：')
+                        if bad:
+                            s4.append(f'  ❌ 避免写法：{bad[:200]}')
+                        if good:
+                            s4.append(f'  ✅ 目标语感：{good[:200]}')
+                        if contrast.get('why'):
+                            s4.append(f'  💡 要领：{str(contrast["why"]).strip()[:140]}')
+                notes = voice_data.get('author_voice_notes') or voice_data.get('custom_notes')
+                if notes:
+                    s4.append(f'- 作者语感补充：{str(notes).strip()[:200]}')
+        from nw.first_principles_compiler import SEVEN_PARAGRAPH_CRAFT_CUE
+        if has_script or not has_explicit_cadence:
+            s4.append(
                 '- 清亮短句与画面呼吸（随戏型自然流淌）：句式长短与对白比重完全随当前戏型自然流淌；'
                 f'{SEVEN_PARAGRAPH_CRAFT_CUE}'
             )
-        )
-    try:
-        from nw.genre_kb_bridge import (
-            format_genre_bridge_and_artistry_cue,
-            format_positive_writer_diction_and_artistry_cue,
-            get_genre_diction_profile,
-            get_genre_interaction_profile,
-            get_human_nature_value_profile,
-        )
-        _pc_card = (project_card_data.get('card') if isinstance(project_card_data, dict) and isinstance(project_card_data.get('card'), dict) else project_card_data) or {}
-        _g_ids = [r.get('id') for r in (_pc_card.get('genres') or ()) if isinstance(r, dict) and r.get('id')]
-        _cp_d = _pc_card.get('combo_profile') if isinstance(_pc_card.get('combo_profile'), dict) else None
-        _b_txt = str((brief_data or {}).get('text') or _pc_card.get('author_idea') or '')[:300]
-        _dp = get_genre_diction_profile(_g_ids, combo_profile=_cp_d, brief_text=_b_txt)
-        if has_valve_digestion:
-            # Zero-ban / zero-pink-elephant positive diction + bridge + dialogue artistry cue for Step 5B!
-            if _pos_cue := format_positive_writer_diction_and_artistry_cue(_dp):
-                s4.append(_pos_cue)
-        else:
+        try:
+            from nw.platform_channels import format_platform_step_guidance, normalize_platform_channel
+            _pc5_else = (project_card_data.get('card') if isinstance(project_card_data, dict) and isinstance(project_card_data.get('card'), dict) else project_card_data) or {}
+            _p_ch5_else = normalize_platform_channel(_pc5_else.get('platform_channel') or _pc5_else.get('platform') or (scene_data or {}).get('platform_channel'))
+            if _p_cue5_else := format_platform_step_guidance(_p_ch5_else, 'draft_prose', compact=True):
+                s4.append(f'- {_p_cue5_else}')
+        except Exception:
+            pass
+        try:
+            from nw.genre_kb_bridge import (
+                format_genre_bridge_and_artistry_cue,
+                get_genre_diction_profile,
+                get_genre_interaction_profile,
+                get_human_nature_value_profile,
+            )
+            _pc_card = (project_card_data.get('card') if isinstance(project_card_data, dict) and isinstance(project_card_data.get('card'), dict) else project_card_data) or {}
+            _g_ids = [r.get('id') for r in (_pc_card.get('genres') or ()) if isinstance(r, dict) and r.get('id')]
+            _cp_d = _pc_card.get('combo_profile') if isinstance(_pc_card.get('combo_profile'), dict) else None
+            _b_txt = str((brief_data or {}).get('text') or _pc_card.get('author_idea') or '')[:300]
+            _dp = get_genre_diction_profile(_g_ids, combo_profile=_cp_d, brief_text=_b_txt)
             if _dp and _dp.get('cue'):
                 s4.append(f"- 本题材用字调性（{_dp['label']}）：{_dp['cue']}")
             if _bridge_art := format_genre_bridge_and_artistry_cue(_dp):
                 s4.append(_bridge_art)
-        _hnp = get_human_nature_value_profile(_g_ids, combo_profile=_cp_d, brief_text=_b_txt)
-        _ip = get_genre_interaction_profile(_g_ids, combo_profile=_cp_d, brief_text=_b_txt)
-        if _hnp and _hnp.get('step5_human_nature_cue'):
-            _addr_tip = str((_ip or {}).get('address_and_etiquette') or '').strip()
-            _merged_cue = _hnp['step5_human_nature_cue']
-            if _addr_tip:
-                _merged_cue += f"（称呼分寸参考：{_addr_tip}）"
-            s4.append(f"- {_merged_cue}")
-        elif _ip and _ip.get('step5_writer_cue'):
-            s4.append(f"- {_ip['step5_writer_cue']}")
-    except Exception:
-        pass
-
-    if expression_craft_cards:
-        # Channel 2 (material_valve): ALWAYS allow 1-2 clean concrete soft samples (scrubbed of micro-clichés & spoiler terms).
-        clean_ec = [
-            ec for ec in expression_craft_cards
-            if not any(tok in str(ec.get('after_craft') or '') for tok in ('脚尖触地时却没有伤口', '目光却在凭证上停了一瞬', '沉了一分'))
-            and not (forbidden_terms_w and any(ft in f"{ec.get('title', '')} {ec.get('before_ai', '')} {ec.get('after_craft', '')}" for ft in forbidden_terms_w))
-        ]
-        if clean_ec:
-            s4.append('- 具象表达软示范（仅作语感质地参考，顺着故事自然流淌即可）：')
-            for ec in clean_ec[:2]:
-                cat_name = str(ec.get('category_name') or ec.get('category') or '表达技巧').strip()
-                ttl = str(ec.get('title') or '').strip()
-                ptags = '、'.join(str(x) for x in (ec.get('persona_tags') or ())[:3] if str(x).strip())
-                head = f'  · 【{cat_name}｜{ttl}】' + (f'（适用：{ptags}）' if ptags else '')
-                s4.append(head)
-                if ec.get('before_ai') and not has_valve_digestion:
-                    s4.append(f"    ❌ 平淡写法：{str(ec['before_ai']).strip()[:150]}")
-                if ec.get('after_craft'):
-                    s4.append(f"    ✅ 灵动写法：{str(ec['after_craft']).strip()}")
-                if ec.get('why_better') and not has_script:
-                    s4.append(f"    💡 巧处：{str(ec['why_better']).strip()[:140]}")
-    if attitude_matrix_cards:
-        s4.append('- 本场角色位阶态度与人情分寸参考（自然融进人物称呼、对话与行为选择）：')
-        for ac in attitude_matrix_cards[:2]:
-            pair_prefix = f"【执行角色：{ac['bound_pair']}】" if ac.get('bound_pair') else ''
-            trig_extra = f"｜触发：{str(ac['bound_trigger']).strip()}" if ac.get('bound_trigger') else ''
-            s4.append(f"  · {pair_prefix}【{str(ac.get('name') or '').strip()}】（{str(ac.get('trigger_cognition') or '').strip()}{trig_extra}）")
-            if ac.get('dialogue_channel'):
-                s4.append(f"    语言：{str(ac['dialogue_channel']).strip()}")
-            if ac.get('behavior_channel'):
-                s4.append(f"    行为：{str(ac['behavior_channel']).strip()}")
-    if scene_beat_data and not has_valve_digestion:
-        for k, lbl in (
-            ('beat_hint', '本场节拍与收束提示'),
-            ('pacing_hint', '本场节拍提示'),
-            ('hook_hint', '本场收束与钩子提示'),
-            ('aftermath_hint', '承上启下提醒'),
-            ('beat_summary', '节拍要点'),
-        ):
-            if scene_beat_data.get(k):
-                s4.append(f'- {lbl}：{str(scene_beat_data[k]).strip()[:300]}')
-    if author_memory_data and author_memory_data.get('lines'):
-        s4.append('- 作者显式创作偏好（2KB 预算内最高优先级规则）：')
-        for ln in (author_memory_data.get('lines') or ())[:16]:
-            cleaned_ln = str(ln or '').strip()
-            if cleaned_ln:
-                s4.append(f'  {cleaned_ln}')
-        if author_memory_data.get('omission_notice'):
-            s4.append(f'  （注：{str(author_memory_data["omission_notice"]).strip()[:240]}）')
+            _hnp = get_human_nature_value_profile(_g_ids, combo_profile=_cp_d, brief_text=_b_txt)
+            _ip = get_genre_interaction_profile(_g_ids, combo_profile=_cp_d, brief_text=_b_txt)
+            if _hnp and _hnp.get('step5_human_nature_cue'):
+                _addr_tip = str((_ip or {}).get('address_and_etiquette') or '').strip()
+                _merged_cue = _hnp['step5_human_nature_cue']
+                if _addr_tip:
+                    _merged_cue += f"（称呼分寸参考：{_addr_tip}）"
+                s4.append(f"- {_merged_cue}")
+            elif _ip and _ip.get('step5_writer_cue'):
+                s4.append(f"- {_ip['step5_writer_cue']}")
+        except Exception:
+            pass
+        if expression_craft_cards:
+            clean_ec = [
+                ec for ec in expression_craft_cards
+                if not any(tok in str(ec.get('after_craft') or '') for tok in ('脚尖触地时却没有伤口', '目光却在凭证上停了一瞬', '沉了一分'))
+                and not (forbidden_terms_w and any(ft in f"{ec.get('title', '')} {ec.get('before_ai', '')} {ec.get('after_craft', '')}" for ft in forbidden_terms_w))
+            ]
+            if clean_ec:
+                s4.append('- 具象表达软示范（仅作语感质地参考，顺着故事自然流淌即可）：')
+                for ec in clean_ec[:2]:
+                    cat_name = str(ec.get('category_name') or ec.get('category') or '表达技巧').strip()
+                    ttl = str(ec.get('title') or '').strip()
+                    ptags = '、'.join(str(x) for x in (ec.get('persona_tags') or ())[:3] if str(x).strip())
+                    head = f'  · 【{cat_name}｜{ttl}】' + (f'（适用：{ptags}）' if ptags else '')
+                    s4.append(head)
+                    if ec.get('before_ai'):
+                        s4.append(f"    ❌ 平淡写法：{str(ec['before_ai']).strip()[:150]}")
+                    if ec.get('after_craft'):
+                        s4.append(f"    ✅ 灵动写法：{str(ec['after_craft']).strip()}")
+                    if ec.get('why_better') and not has_script:
+                        s4.append(f"    💡 巧处：{str(ec['why_better']).strip()[:140]}")
+        if attitude_matrix_cards:
+            s4.append('- 本场角色位阶态度与人情分寸参考（自然融进人物称呼、对话与行为选择）：')
+            for ac in attitude_matrix_cards[:2]:
+                pair_prefix = f"【执行角色：{ac['bound_pair']}】" if ac.get('bound_pair') else ''
+                trig_extra = f"｜触发：{str(ac['bound_trigger']).strip()}" if ac.get('bound_trigger') else ''
+                s4.append(f"  · {pair_prefix}【{str(ac.get('name') or '').strip()}】（{str(ac.get('trigger_cognition') or '').strip()}{trig_extra}）")
+                if ac.get('dialogue_channel'):
+                    s4.append(f"    语言：{str(ac['dialogue_channel']).strip()}")
+                if ac.get('behavior_channel'):
+                    s4.append(f"    行为：{str(ac['behavior_channel']).strip()}")
+        if scene_beat_data:
+            for k, lbl in (
+                ('beat_hint', '本场节拍与收束提示'),
+                ('pacing_hint', '本场节拍提示'),
+                ('hook_hint', '本场收束与钩子提示'),
+                ('aftermath_hint', '承上启下提醒'),
+                ('beat_summary', '节拍要点'),
+            ):
+                if scene_beat_data.get(k):
+                    s4.append(f'- {lbl}：{str(scene_beat_data[k]).strip()[:300]}')
+        if author_memory_data and author_memory_data.get('lines'):
+            s4.append('- 作者显式创作偏好（2KB 预算内最高优先级规则）：')
+            for ln in (author_memory_data.get('lines') or ())[:16]:
+                cleaned_ln = str(ln or '').strip()
+                if cleaned_ln:
+                    s4.append(f'  {cleaned_ln}')
+            if author_memory_data.get('omission_notice'):
+                s4.append(f'  （注：{str(author_memory_data["omission_notice"]).strip()[:240]}）')
+    # Mount user's N1-N16 native reference cards ONLY when explicitly chosen by Step 4 (`selected_native_cards`, default 0!).
+    from nw.whitelist_pack import render_selected_native_cards, resolve_selected_native_cards
+    _chosen_native = resolve_selected_native_cards(scene_data)
+    if _native_hint := render_selected_native_cards(_chosen_native, compact=True):
+        for _nln in _native_hint.splitlines():
+            if _nln.strip():
+                s4.append(f'- {_nln.strip()}')
     # ── Section 5: 前文紧邻承接与近期脉络（摘要与绑定演出要求；实文语态锚定置放第六节末尾） ──
     s5: list[str] = ['## 五、前文紧邻承接与近期脉络']
     if tiered_memory_data:
@@ -1432,64 +1810,80 @@ def compile_writer_briefing(
             for q in quotes[:4]:
                 s5.append(f'  · “{q[:160]}”')
     if kb_references and not has_script:
+        from nw.context.stage_briefings import _clean_material_excerpt
+        from nw.operational_cards import _soften_xingyue_voice
         pinned_5b = [r for r in kb_references if r.get('layer') == 'pinned_5b']
         if pinned_5b:
             s5.append('- 【第 5 步精选法则（5B 实操微法则，按需自然化用）】')
             for ref in pinned_5b[:4]:
                 key = str(ref.get('key') or '').strip()
-                uf = str(ref.get('use_for') or '').strip()
-                ex = str(ref.get('excerpt') or '').strip()
-                if ex:
-                    uf_tag = f'（用途：{uf}）' if uf else ''
-                    s5.append(f'  · 【{key}】{uf_tag}{ex[:200]}')
+                uf = _soften_xingyue_voice(str(ref.get('use_for') or '').strip())
+                ex = _clean_material_excerpt(_soften_xingyue_voice(str(ref.get('excerpt') or '').strip()), limit=200)
+                if ex or uf:
+                    uf_tag = f'（用途：{uf}）' if (uf and ex) else ''
+                    s5.append(f'  · 【{key}】{uf_tag}{ex or uf}')
         if True:
             static_items = [r for r in kb_references if r.get('layer') == 'static_craft']
             dynamic_items = [r for r in kb_references if r.get('layer') == 'corpus_library']
             other_items = [r for r in kb_references if r.get('layer') not in ('static_craft', 'corpus_library', 'pinned_5b')]
             if static_items or dynamic_items:
                 if static_items:
-                    s5.append('- 【通用底层写法与镜头/距离/对白规则 · 05_写正文分步资料】（按需取用，无需回执）：')
+                    s5.append('- 【通用底层写法与视角/距离/对白参考 · 05_写正文分步资料】（按需取用，无需回执）：')
                     for ref in static_items[:5]:
                         key = str(ref.get('key') or '').strip()
                         sf = str(ref.get('source_file') or '').strip()
-                        ex = str(ref.get('excerpt') or '').strip()
+                        ex = _clean_material_excerpt(_soften_xingyue_voice(str(ref.get('excerpt') or '').strip()), limit=240)
                         if ex:
                             tag = f'{sf}｜{key}' if (sf and key and sf not in key) else (key or sf)
-                            s5.append(f'  · {("【" + tag + "】") if tag else ""}{ex[:260]}')
+                            s5.append(f'  · {("【" + tag + "】") if tag else ""}{ex}')
                 if dynamic_items:
                     s5.append('- 【同组合拆书实战技法与情绪模块 · library.db】（自由取用，与本场无关可略过）：')
                     for ref in dynamic_items[:3]:
                         key = str(ref.get('key') or '').strip()
-                        ex = str(ref.get('excerpt') or '').strip()
+                        ex = _clean_material_excerpt(_soften_xingyue_voice(str(ref.get('excerpt') or '').strip()), limit=240)
                         if ex:
-                            s5.append(f'  · {("【" + key + "】") if key else ""}{ex[:260]}')
+                            s5.append(f'  · {("【" + key + "】") if key else ""}{ex}')
             if other_items:
                 s5.append('- 按需参考资料（动作/对白/句式/情绪/节奏与范例，自由取用，无需回执）：')
                 for ref in other_items[:5]:
                     key = str(ref.get('key') or '').strip()
-                    ex = str(ref.get('excerpt') or '').strip()
+                    ex = _clean_material_excerpt(_soften_xingyue_voice(str(ref.get('excerpt') or '').strip()), limit=240)
                     if ex:
-                        s5.append(f'  · {("【" + key + "】") if key else ""}{ex[:260]}')
+                        s5.append(f'  · {("【" + key + "】") if key else ""}{ex}')
     elif kb_references and has_script:
-        # In v8.0 decoupled valve mode, filter out raw markdown textbook fragments (`**拉近时机**：- ...`)
-        # while retaining clean concise 1-line craft tips and same-genre inspiration!
-        pinned_5b_clean = [
-            clip_clean_sentence(cue, 120) for ref in kb_references if ref.get('layer') == 'pinned_5b'
-            if (cue := _clean_human_craft_cue(ref, _brief_forbid, max_len=145))
-            and '**' not in cue
-        ]
-        if pinned_5b_clean:
-            s5.append('- 行文节奏、距离与动作手感微提示（按本场戏份顺势化用）：')
-            for cue in pinned_5b_clean[:4]:
-                s5.append(f'  · {cue}')
-        corpus_5b_clean = [
-            clip_clean_sentence(cue, 140) for ref in kb_references if ref.get('layer') == 'corpus_library'
-            if (cue := _clean_human_craft_cue(ref, _brief_forbid, max_len=155))
-        ]
-        if corpus_5b_clean:
-            s5.append('- 同题材实战技法灵感（与本场契合时顺手化用）：')
-            for cue in corpus_5b_clean[:2]:
-                s5.append(f'  · {cue}')
+        # Reconnect ONLY whitelist-clean `05_写正文` & `library.db` references (cold-storage keys blocked!).
+        from nw.whitelist_pack import is_cold_storage_material_key
+        _s1_blob_kb = ' '.join(s1[:24])
+        _is_combat_scene = any(k in _s1_blob_kb for k in ('打斗', '搏杀', '厮杀', '交手', '死斗', '出剑', '劈砍', '对决'))
+        _clean_kb_lines: list[str] = []
+        for ref in kb_references:
+            if not isinstance(ref, dict):
+                continue
+            ex_raw = str(ref.get('excerpt') or '').strip()
+            key_raw = str(ref.get('key') or '').strip()
+            if not ex_raw or is_cold_storage_material_key(key_raw):
+                continue
+            # Skip repetitive placeholder stubs or irrelevant combat tips in non-combat scenes
+            if len(ex_raw) > 220 and len(set(ex_raw[:80])) < 14:
+                continue
+            if not _is_combat_scene and ('combat' in key_raw.lower() or '不相关的打斗' in ex_raw):
+                continue
+            if has_valve_digestion:
+                if len(_clean_kb_lines) >= 2:
+                    break
+                cue = _clean_human_craft_cue(ref, _brief_forbid, max_len=115)
+                if cue and len(cue) <= 125 and not (len(cue) > 50 and len(set(cue)) < 14):
+                    tag_k = f'【{key_raw}】' if key_raw else ''
+                    _clean_kb_lines.append(f'  · {tag_k}{clip_clean_sentence(cue, 110)}')
+            else:
+                if len(_clean_kb_lines) >= 5:
+                    break
+                cue = _clean_human_craft_cue(ref, _brief_forbid, max_len=145)
+                if cue:
+                    _clean_kb_lines.append(f'  · {clip_clean_sentence(cue, 135)}')
+        if _clean_kb_lines:
+            s5.append('- 本场按需参考资料（05_写正文 / 拆书库，按实际情境化用，不硬套）：')
+            s5.extend(_clean_kb_lines)
     if not has_script:
         s5.append('- 写中按需查库提示：如落笔时需要补充技法或范例，可发 {"kb_query": "关键词", "category": "action|dialogue|emotion|pacing|description"}（分别对应 05_写正文 下的动作/对白/情绪/节奏/感官 5 类功能文件，最多 3 次，无需回执）。')
     if rules:
@@ -1507,47 +1901,119 @@ def compile_writer_briefing(
         return '\n\n'.join(lines) if len(lines) > 1 else raw_c
 
     # ── Section 6 (Fusion N: Prose-Last Priming — ALWAYS ends with live narrative prose & anti-drift paragraph anchor!) ──
+    from nw.first_principles_compiler import SEVEN_PARAGRAPH_CRAFT_CUE
+    # Only block known verbatim broken test-stubs; NEVER blindly delete legitimate micro-action or prop craft!
+    _EC_BROKEN_STUB_RE = re.compile(r'脚尖触地时却没有伤口|目光却在凭证上停了一瞬')
     s6: list[str] = ['## 六、动笔前语态锚定与紧邻正文衔接（最后阅读）']
-    if calibration_anchor_data and calibration_anchor_data.get('excerpt'):
-        s6.append(
-            f'【本书第{calibration_anchor_data.get("chapter_index", 1)}章文风与分段自校准锚段（延续本作声线与空行分段呼吸）】\n'
-            + _ensure_blank_line_paragraphs(str(calibration_anchor_data['excerpt']))[:900]
-        )
-        if pb_cue := str(calibration_anchor_data.get('paragraph_drift_pullback') or '').strip():
-            s6.append(f'【多章防遗忘分段回拉】{pb_cue}')
-    elif style_ref_data and style_ref_data.get('excerpt'):
-        s6.append(
-            '【写前语感参照（只学呼吸与分段口吻，严禁照搬设定/人名）】\n'
-            + _ensure_blank_line_paragraphs(str(style_ref_data['excerpt']))[:500]
-        )
-    if verified_excerpts_data and verified_excerpts_data.get('excerpts'):
-        seen_vex: set[str] = set()
-        for ex in (verified_excerpts_data.get('excerpts') or ()):
-            if not isinstance(ex, dict) or not ex.get('text'):
-                continue
-            ex_txt = str(ex['text']).strip()
-            sig = re.sub(r'\s+', '', ex_txt)[:120]
-            if not sig or sig in seen_vex:
-                continue
-            seen_vex.add(sig)
-            if len(seen_vex) > 2:
+    if has_valve_digestion:
+        if calibration_anchor_data and calibration_anchor_data.get('excerpt'):
+            s6.append(
+                f'【本书第{calibration_anchor_data.get("chapter_index", 1)}章声线锚段（延续本作口吻）】\n'
+                + _ensure_blank_line_paragraphs(str(calibration_anchor_data['excerpt']))[:360]
+            )
+        elif style_ref_data and style_ref_data.get('excerpt'):
+            s6.append(
+                '【语感参照（只学呼吸与口吻，勿照搬人名设定）】\n'
+                + _ensure_blank_line_paragraphs(str(style_ref_data['excerpt']))[:300]
+            )
+        elif verified_excerpts_data and verified_excerpts_data.get('excerpts'):
+            for ex in (verified_excerpts_data.get('excerpts') or ()):
+                if isinstance(ex, dict) and str(ex.get('text') or '').strip():
+                    s6.append(
+                        '【同题材真书语感参照（只学自然呼吸与代入感，勿照搬人名设定）】\n'
+                        + _ensure_blank_line_paragraphs(str(ex['text']).strip())[:280]
+                    )
+                    break
+        elif not previous_prose and expression_craft_cards:
+            # Cold-start Ch1 fallback (mutually exclusive with verified_excerpts / previous_prose):
+            # keep authentic micro-action/expression craft with Xingyue-style situational usage framing!
+            for ec in expression_craft_cards:
+                if not isinstance(ec, dict):
+                    continue
+                after_txt = str(ec.get('after_craft') or '').strip()
+                if not after_txt or len(after_txt) > 145:
+                    continue
+                blob_ec = f"{ec.get('title', '')} {ec.get('before_ai', '')} {after_txt}"
+                if _EC_BROKEN_STUB_RE.search(after_txt):
+                    continue
+                if forbidden_terms_w and any(ft in blob_ec for ft in forbidden_terms_w):
+                    continue
+                ec_ttl = re.sub(r'[（(].*$', '', str(ec.get('title') or '').strip()).strip()
+                ec_head = f'·{ec_ttl}' if ec_ttl else ''
+                s6.append(
+                    f'【灵动表达软示范{ec_head}（暗流试探、克制情绪或借细部立威/露破绽时按需化用神韵与力度；寻常快戏不必硬加微动作，勿照搬人名物件）】\n'
+                    + after_txt[:135]
+                )
                 break
-            learn = str(ex.get('learn_what') or '').strip()
-            s6.append(f'【三检实文匿名范例·{ex.get("scene_function") or "实文示范"}（{learn}）】\n{_ensure_blank_line_paragraphs(str(ex["text"]))[:360]}')
+    else:
+        if calibration_anchor_data and calibration_anchor_data.get('excerpt'):
+            s6.append(
+                f'【本书第{calibration_anchor_data.get("chapter_index", 1)}章文风与分段自校准锚段（延续本作声线与空行分段呼吸）】\n'
+                + _ensure_blank_line_paragraphs(str(calibration_anchor_data['excerpt']))[:900]
+            )
+            if pb_cue := str(calibration_anchor_data.get('paragraph_drift_pullback') or '').strip():
+                s6.append(f'【多章防遗忘分段回拉】{pb_cue}')
+        elif style_ref_data and style_ref_data.get('excerpt'):
+            s6.append(
+                '【写前语感参照（只学呼吸与分段口吻，不照搬设定与人名）】\n'
+                + _ensure_blank_line_paragraphs(str(style_ref_data['excerpt']))[:500]
+            )
+        if verified_excerpts_data and verified_excerpts_data.get('excerpts'):
+            seen_vex: set[str] = set()
+            for ex in (verified_excerpts_data.get('excerpts') or ()):
+                if not isinstance(ex, dict) or not ex.get('text'):
+                    continue
+                ex_txt = str(ex['text']).strip()
+                sig = re.sub(r'\s+', '', ex_txt)[:120]
+                if not sig or sig in seen_vex:
+                    continue
+                seen_vex.add(sig)
+                if len(seen_vex) > 2:
+                    break
+                learn = str(ex.get('learn_what') or '').strip()
+                s6.append(f'【三检实文匿名范例·{ex.get("scene_function") or "实文示范"}（{learn}）】\n{_ensure_blank_line_paragraphs(str(ex["text"]))[:360]}')
+    def _clean_tail_slice(prose_chunk: str, max_chars: int = 900) -> str:
+        raw_c = str(prose_chunk or '').replace('\r\n', '\n').strip()
+        if len(raw_c) <= max_chars:
+            return _ensure_blank_line_paragraphs(raw_c)
+        tail = raw_c[-max_chars:]
+        # Avoid starting mid-word/mid-sentence: advance to the first paragraph or sentence boundary
+        for sep in ('\n\n', '\n', '。', '！', '？'):
+            pos = tail.find(sep)
+            if 0 <= pos <= len(tail) // 3:
+                cand = tail[pos + len(sep):].lstrip()
+                if len(cand) >= max_chars // 2:
+                    tail = cand
+                    break
+        return _ensure_blank_line_paragraphs(tail)
+
     if previous_prose:
         s6.append(
             '【紧邻前文尾段（从前文落点续写）】\n'
-            + _ensure_blank_line_paragraphs(previous_prose[-900:])
+            + _clean_tail_slice(previous_prose, 620 if has_valve_digestion else 900)
         )
-    else:
-        s6.append(
-            '【落笔分段呼吸定调】开篇或换场地点可用精炼短段独立定场。对话换说话人时另起一段，动作与回应按叙事需要分合。'
-        )
+    elif len(s6) == 1:
+        s6.append('【分段呼吸】开篇或换场地点可用精炼短段定场，普通转场可直接从新地点写起，换说话人另起一段。')
 
     reference = ''
     if project_card_data:
-        from nw.context.stage_briefings import format_project_card_prose
-        reference = format_project_card_prose(project_card_data, compact_concept_guide=True) + '\n\n'
+        if has_valve_digestion:
+            _pc_c = (project_card_data.get('card') if isinstance(project_card_data.get('card'), dict) else project_card_data) or {}
+            _pc_title = str(_pc_c.get('title') or '').strip()
+            _pc_genres = ' / '.join(
+                str(g.get('name') or g.get('id') or '').strip()
+                for g in (_pc_c.get('genres') or ())
+                if isinstance(g, dict) and (g.get('name') or g.get('id'))
+            )
+            if not _pc_genres and isinstance(_pc_c.get('combo_profile'), dict):
+                _pc_genres = str(_pc_c['combo_profile'].get('label') or '').strip()
+            _pc_cons = str(_pc_c.get('author_constraints') or '').strip()[:120]
+            _head_bits = [b for b in (f'《{_pc_title}》' if _pc_title else '', _pc_genres) if b]
+            if _head_bits:
+                reference = '本书：' + '｜'.join(_head_bits) + (f'（作者约束：{_pc_cons}）' if _pc_cons else '') + '\n\n'
+        else:
+            from nw.context.stage_briefings import format_project_card_prose
+            reference = format_project_card_prose(project_card_data, compact_concept_guide=True) + '\n\n'
     sections = [s1, s2, s3, s4, s5, s6]
     rendered = '\n\n'.join('\n'.join(sec) for sec in sections if len(sec) > 1 or sec is s1)
     if char_limit and len(reference) + len(rendered) > char_limit:

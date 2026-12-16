@@ -46,6 +46,11 @@ def _append_note(existing: str | None, addition: str, *, max_len: int = 1200) ->
         return base
     if addition in base:
         return base
+    # If the new chapter-stamped note already supersedes/contains the full old base text,
+    # replace rather than duplicating the same prefix twice.
+    payload = addition.split('：', 1)[1].strip() if '：' in addition else addition.strip()
+    if base and len(base) >= 4 and (base in payload or payload == base):
+        return addition[-max_len:] if len(addition) > max_len else addition
     merged = f'{base}；{addition}' if base else addition
     return merged[-max_len:] if len(merged) > max_len else merged
 
@@ -180,21 +185,44 @@ def apply_post_acceptance_card_updates(
             prose = store.get('draft', delta.draft_id).text.strip()
         except Exception:
             prose = ''
-        op_notes = [
-            f"{op.get('predicate')}={_fmt(op.get('new_value'))}"
-            for op in (delta.operations or [])[:5]
-            if op.get('predicate') and _fmt(op.get('new_value'))
-        ]
+        from nw.director_lens import clip_clean_sentence
+        from nw.fact_ledger import format_world_cursor_prose
+
+        chapter_summary_note = ''
+        op_notes: list[str] = []
+        for op in (delta.operations or []):
+            pred = str(op.get('predicate') or '').strip()
+            ent = str(op.get('entity_id') or '').strip()
+            raw_v = op.get('new_value')
+            if not pred or raw_v in (None, '', [], {}):
+                continue
+            if pred == 'chapter_summary' or ent == '__CHAPTER_SUMMARY__':
+                fmt_cs = _fmt(raw_v)
+                if fmt_cs:
+                    chapter_summary_note = clip_clean_sentence(fmt_cs, 280)
+                continue
+            if len(op_notes) >= 8 and op.get('op') not in ('introduce_promise', 'advance_promise') and op.get('claim') != 'plan':
+                continue
+            if (pred == 'world_cursor' or ent == '__WORLD_CURSOR__') and isinstance(raw_v, dict):
+                wc_txt = format_world_cursor_prose(raw_v).replace('\n', '；')
+                if wc_txt:
+                    op_notes.append(f'世界游标={clip_clean_sentence(wc_txt, 220)}')
+                continue
+            fmt_v = _fmt(raw_v)
+            if fmt_v:
+                op_notes.append(f'{pred}={clip_clean_sentence(fmt_v, 180)}')
         ch_cid = chapter_cards_by_idx.get(ch_idx) or (f'chapter_{ch_idx}' if f'chapter_{ch_idx}' in active_by_id else None)
         if ch_cid and ch_cid in active_by_id:
             tail_excerpt = prose[-180:] if len(prose) > 180 else prose
             summary_parts = [f'定稿正文约{len(prose)}字']
+            if chapter_summary_note:
+                summary_parts.append('定稿概要：' + chapter_summary_note)
             if op_notes:
-                summary_parts.append('实际变化：' + '；'.join(op_notes))
+                summary_parts.append('实际变化：' + '；'.join(op_notes[:8]))
             if tail_excerpt:
                 summary_parts.append('章末实写：' + tail_excerpt.replace('\n', ' '))
             ch_body = get_mut_body(ch_cid, ch_idx)
-            ch_body['actual_summary'] = '｜'.join(summary_parts)[:900]
+            ch_body['actual_summary'] = clip_clean_sentence('｜'.join(summary_parts), 900)
             # 0c. Advance core character arc_milestones ONLY when this chapter genuinely hits that milestone's
             #     stage/trigger (preventing full-book milestones from all being marked done by Chapter 4!).
             arc_beat_txt = str(ch_body.get('arc_beat') or '').strip()

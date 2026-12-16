@@ -1,0 +1,14 @@
+{
+  "skill_id": "cognitive_shock_and_anomaly",
+  "step": "addon",
+  "name": "专项技能包·旧经验落差与反常冲击（按需挂载）",
+  "version": "2.0.0",
+  "kind": "addon",
+  "required": false,
+  "mount_condition": "仅当角色首次撞见超出旧世界经验的超常现象、巨大阶层落差、规矩突变或关键反常线索时加载。",
+  "bound_materials": [
+    "02_建世界卡和人物卡/人物动机能力与习惯.jsonl",
+    "05_写正文/情绪与心理表现.jsonl"
+  ],
+  "output_contract": "用旧经验比对失效的自然反应写出真实冲击感，彻底消灭“错愕/震惊”死标签"
+}

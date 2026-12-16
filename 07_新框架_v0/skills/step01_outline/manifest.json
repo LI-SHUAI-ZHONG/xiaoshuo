@@ -1,0 +1,15 @@
+{
+  "skill_id": "step01_outline",
+  "step": "step1",
+  "name": "第1步参考技能包·定方向写书纲（星月式自选）",
+  "version": "3.0.0",
+  "kind": "core_step",
+  "genre_agnostic": true,
+  "required": true,
+  "bound_materials": [
+    "01_定方向写书纲/主线结构与开篇承诺.jsonl",
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ],
+  "output_contract": "《故事书纲》（开篇切身死局/核心卖点/金手指或底牌/主线大钩子/主角成长弧）+ 精简第2步建卡清单"
+}

@@ -27,7 +27,8 @@ from nw.voice_specs import SCENE_FUNCTION_LABELS
 
 DEFAULT_EXCERPT_MIN_CHARS = 120
 DEFAULT_EXCERPT_MAX_CHARS = 420
-_NEUTRAL_ROLES = ('那人', '来客', '中年人', '青年', '对手', '长者')
+_NEUTRAL_ROLES = ('那人', '少年', '来客', '中年人', '同伴', '长者')
+_PLACE_ORG_SUFFIX_RE = re.compile(r'(?:宗|门|派|阁|馆|宫|殿|帮|会|府|院|楼|谷|山|城|镇|村|岭|寨)$')
 
 VERIFIED_EXCERPT_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS verified_corpus_excerpts (
@@ -70,9 +71,14 @@ def anonymize_excerpt_text(
                 mapping[src] = dst
     else:
         clean_names = [str(n or '').strip() for n in known_names if len(str(n or '').strip()) >= 2]
-        # Replace longest names first to avoid partial collisions
-        for idx, nm in enumerate(sorted(dict.fromkeys(clean_names), key=len, reverse=True)):
-            mapping[nm] = _NEUTRAL_ROLES[idx % len(_NEUTRAL_ROLES)]
+        # Replace longest names first to avoid partial collisions; keep org/place names distinct from people.
+        person_idx = 0
+        for nm in sorted(dict.fromkeys(clean_names), key=len, reverse=True):
+            if _PLACE_ORG_SUFFIX_RE.search(nm):
+                mapping[nm] = '此地' if nm[-1] in '山城镇村岭谷' else '该派'
+            else:
+                mapping[nm] = _NEUTRAL_ROLES[person_idx % len(_NEUTRAL_ROLES)]
+                person_idx += 1
 
     out = text
     applied: dict[str, str] = {}

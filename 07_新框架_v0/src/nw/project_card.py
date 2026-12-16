@@ -49,9 +49,14 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
     length = length_fields(wizard)
     if 'auto_length' in wizard:
         length['auto_length'] = wizard['auto_length']
+    from nw.platform_channels import DEFAULT_PLATFORM_CHANNEL, normalize_platform_channel
     card = {
         'project_id': project.id,
         'title': project.name,
+        'platform_channel': normalize_platform_channel(
+            wizard.get('platform_channel') or wizard.get('platform') or wizard.get('target_platform'),
+            default=DEFAULT_PLATFORM_CHANNEL,
+        ),
         'brief_version': brief.version if brief else None,
         'genres': genres,
         'author_idea': author_idea,
@@ -59,6 +64,10 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
         'preferences': preferences,
         'length_preferences': length,
     }
+    for _anchor_k in ('narrative_person', 'story_drive_mode', 'ending_tone', 'golden_finger_hint'):
+        _av = str(wizard.get(_anchor_k) or '').strip()
+        if _av:
+            card[_anchor_k] = _av[:260]
     if wizard.get('combo_id'):
         card['combo_id'] = str(wizard['combo_id']).strip()
     if isinstance(wizard.get('combo_profile'), dict) and wizard['combo_profile']:
@@ -68,7 +77,19 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
         if compact_cp:
             card['combo_profile'] = compact_cp
     if isinstance(wizard.get('combo_playbook'), dict) and wizard['combo_playbook']:
-        card['combo_playbook'] = wizard['combo_playbook']
+        pb = wizard['combo_playbook']
+        try:
+            from nw.studio.combo_playbooks import resolve_runtime_combo_playbook
+            synced = resolve_runtime_combo_playbook(
+                {'card': {**card, 'combo_playbook': pb}},
+                prefs=wizard,
+                brief_text=str(author_idea or ''),
+            )
+            if isinstance(synced, dict) and synced:
+                pb = synced
+        except Exception:
+            pass
+        card['combo_playbook'] = pb
     path = project_card_path(store)
     saved = _stored_card(path)
     if not path.is_file():
@@ -117,8 +138,19 @@ def project_card_reference(store: Store) -> dict[str, Any] | None:
 
 
 def reference_genre_ids(reference: dict[str, Any]) -> list[str]:
-    return [row['id'] for row in reference.get('card', {}).get('genres', [])
-            if isinstance(row, dict) and isinstance(row.get('id'), str)]
+    if not isinstance(reference, dict):
+        return []
+    card = reference.get('card') if isinstance(reference.get('card'), dict) else {}
+    out = [row['id'] for row in (card.get('genres') or ())
+           if isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'].strip()]
+    cp = card.get('combo_profile')
+    if isinstance(cp, dict) and cp:
+        try:
+            from nw.genre_kb_bridge import resolve_precise_genre_ids
+            return resolve_precise_genre_ids(out, cp)
+        except Exception:
+            pass
+    return out
 
 
 def reference_combo_id(reference: dict[str, Any] | None) -> str:
@@ -132,3 +164,14 @@ def reference_combo_playbook(reference: dict[str, Any] | None) -> dict[str, Any]
         return None
     pb = (reference.get('card') or {}).get('combo_playbook')
     return pb if isinstance(pb, dict) and pb.get('combo_id') else None
+
+
+def reference_platform_channel(reference: dict[str, Any] | None) -> str:
+    from nw.platform_channels import DEFAULT_PLATFORM_CHANNEL, normalize_platform_channel
+    if not isinstance(reference, dict):
+        return DEFAULT_PLATFORM_CHANNEL
+    card = reference.get('card') if isinstance(reference.get('card'), dict) else reference
+    return normalize_platform_channel(
+        card.get('platform_channel') or card.get('platform') or card.get('target_platform'),
+        default=DEFAULT_PLATFORM_CHANNEL,
+    )

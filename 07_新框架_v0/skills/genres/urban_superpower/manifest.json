@@ -1,0 +1,41 @@
+{
+  "skill_id": "urban_superpower",
+  "step": "genre",
+  "name": "题材专属技能包·都市高武 / 异能 / 系统 / 天赋觉醒",
+  "display_name": "都市高武 / 异能 / 系统 / 天赋觉醒",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_GAOWU",
+    "AT_YINENG",
+    "AT_XITONG"
+  ],
+  "match_tropes": [
+    "TR_XITONG",
+    "TR_TIANFU",
+    "TR_LINGQI",
+    "TR_GAOWU"
+  ],
+  "match_genres": [
+    "GENRE_GAOWU"
+  ],
+  "match_paradigms": [
+    "P3"
+  ],
+  "match_keywords": [
+    "高武",
+    "异能",
+    "系统",
+    "觉醒",
+    "灵气复苏",
+    "武道",
+    "气血",
+    "武馆",
+    "考核"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

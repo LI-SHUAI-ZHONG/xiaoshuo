@@ -279,14 +279,14 @@ def pick_arc_antagonist(
 
 ANTAGONIST_SIM_PROMPT = (
     '你是小说反派与对手博弈推演师，正在为当前单元博弈弧执行【对手独立落子推演】。\n'
-    '请短暂完全站进这位核心对手自己的鞋子与有限认知里（只使用他自己此刻掌握的情报、真实身份地位、私欲执念、人脉与手段，严禁偷看主角未暴露的底牌）：\n'
-    '1. 他绝不是等主角来打脸的蠢木桩——他是一个有自己活法、体面、算盘与真本事的狠人/活人（如《凡人》里的墨大夫，或各类题材里令人难忘的强大对手/情感博弈对手）。\n'
+    '请短暂完全站进这位核心对手自己的鞋子与有限认知里（只使用他自己此刻掌握的情报、真实身份地位、私欲执念、人脉与手段，避开偷看主角未暴露的底牌）：\n'
+    '1. 他不是等主角来打脸的蠢木桩——他是一个有自己活法、体面、算盘与真本事的狠人/活人（如《凡人》里的墨大夫，或各类题材里令人难忘的强大对手/情感博弈对手）。\n'
     '2. 结合当前利益冲突与他的独特人性（`life_background` + `character_depth`），推演他在本单元里环环相扣的真实棋路：\n'
-    '   - `private_agenda`：他在这局里真正图什么、最怕失去什么、为什么绝不轻易让步？\n'
+    '   - `private_agenda`：他在这局里真正图什么、最怕失去什么、为什么不轻易让步？\n'
     '   - `opening_move`：他的第一步体面/阴狠落子是什么（施压、给甜头设套、借规矩卡人或暗中布局）？\n'
     '   - `escalation_trap`：一旦发现对方没按剧本就范或嗅到破绽，他的第二步加码狠招/后手是什么？\n'
     '   - `trump_card`：被逼到退无可退时，他压箱底、赌上身家体面的最后一张杀招/保底手段是什么？\n'
-    '   - `defeat_or_shift_reaction`：当他拼尽全力却还是算漏了主角最致命的一步（或被主角真正实力/手腕压住）时，以他的人性与体面会作出什么令人印象深刻的真实反应（如冷静认命、体面割席、忌惮改观、破防追悔或留下致命后患，严禁无脑尖叫降智）？\n'
+    '   - `defeat_or_shift_reaction`：当他拼尽全力却还是算漏了主角最致命的一步（或被主角真正实力/手腕压住）时，以他的人性与体面会作出什么令人印象深刻的真实反应（如冷静认命、体面割席、忌惮改观、破防追悔或留下致命后患，避开无脑尖叫降智）？\n'
     '3. 高度凝练真实（总字数约 260–420 字），只输出一个合法 JSON 对象：\n'
     '{"antagonist_id": "", "antagonist_name": "", "private_agenda": "", "opening_move": "", '
     '"escalation_trap": "", "trump_card": "", "defeat_or_shift_reaction": ""}。'
@@ -295,7 +295,7 @@ ANTAGONIST_SIM_PROMPT = (
 
 def validate_antagonist_sim(data: dict[str, Any]) -> None:
     if not isinstance(data, dict):
-        raise ValueError('对手落子推演必须是 JSON 对象')
+        raise ValueError('对手落子推演需要是 JSON 对象')
     for target, aliases in (
         ('private_agenda', ('agenda', 'motivation', 'goal', 'core_agenda')),
         ('opening_move', ('first_move', 'initial_move', 'move_1')),
@@ -310,29 +310,87 @@ def validate_antagonist_sim(data: dict[str, Any]) -> None:
         raise ValueError('对手落子推演至少需给出 private_agenda / opening_move / escalation_trap')
 
 
+def _sanitize_antagonist_text(text: Any, forbidden_terms: list[str]) -> str:
+    """Keep antagonist sim strictly inside the antagonist's own knowledge (strip locked spoilers & protagonist trump leaks)."""
+    from nw.context.briefing_compiler import _scrub_spoiler_text, _strip_blindspot_spoiler_clauses
+
+    raw = str(text or '').strip()
+    if not raw:
+        return ''
+    out = _strip_blindspot_spoiler_clauses(raw)
+    if out and forbidden_terms:
+        out = _scrub_spoiler_text(out, forbidden_terms)
+    # Also strip clauses that directly leak the protagonist's hidden trump card / golden finger to the antagonist.
+    if out and re.search(r'(?:底牌|金手指|隐藏(?:实力|修为|身份)|暗中觉醒|未暴露)', out):
+        kept = [
+            seg.strip(' ；;，,。')
+            for seg in re.split(r'[；;。！？\n]+', out)
+            if seg.strip() and not re.search(r'(?:底牌|金手指|隐藏(?:实力|修为|身份)|暗中觉醒|未暴露)', seg)
+        ]
+        out = '；'.join(kept)
+    return out
+
+
 def compile_antagonist_sim_briefing(payload: dict[str, Any]) -> str:
-    lines: list[str] = ['## 一、本单元核心对手档案（请完全站在此人当下有限认知与私欲立场推演，绝不剧透主角底牌）']
+    from nw.context.stage_briefings import _split_world_and_clock_cards
+    from nw.director_lens import clip_clean_sentence
+
+    forbid = [str(x).strip() for x in (payload.get('forbidden_spoiler_terms') or ()) if len(str(x or '').strip()) >= 2]
+    lines: list[str] = ['## 一、本单元核心对手档案（请完全站在此人当下有限认知与私欲立场推演，不剧透主角底牌）']
     ant = payload.get('antagonist_card') if isinstance(payload.get('antagonist_card'), dict) else {}
     if ant:
-        lines.append(_render_character_card(ant, mode='full'))
+        clean_ant = dict(ant)
+        if clean_ant.get('knowledge_scope'):
+            clean_ant['knowledge_scope'] = _sanitize_antagonist_text(clean_ant['knowledge_scope'], forbid)
+        if isinstance(clean_ant.get('asymmetric_relations'), list):
+            clean_rels = []
+            for r in clean_ant['asymmetric_relations']:
+                if not isinstance(r, dict):
+                    continue
+                rc = dict(r)
+                if rc.get('knows_about_target'):
+                    rc['knows_about_target'] = _sanitize_antagonist_text(rc['knows_about_target'], forbid)
+                clean_rels.append(rc)
+            clean_ant['asymmetric_relations'] = clean_rels
+        lines.append(_render_character_card(clean_ant, mode='full'))
     if seed := payload.get('arc_seed'):
         lines.append('\n## 二、本单元所处局势与利益焦点')
         if isinstance(seed, dict):
+            protag_journey = str(seed.get('protagonist_journey') or '').strip()
             for k, lbl in (
                 ('title', '单元名称'),
                 ('chapter_range', '预计章节跨度'),
+                ('stakes', '本局核心利益/冲突焦点'),
                 ('growth_incentive', '本局核心利益/冲突焦点'),
                 ('opponent_depth_and_moves', '卷纲对其预设方向'),
             ):
-                if v := str(seed.get(k) or '').strip():
-                    lines.append(f'- {lbl}：{v[:240]}')
+                v = str(seed.get(k) or '').strip()
+                if not v:
+                    continue
+                # Never dump the protagonist's spoiler journey into the antagonist's private simulation!
+                if k == 'growth_incentive' and (seed.get('stakes') or (protag_journey and v[:40] == protag_journey[:40])):
+                    continue
+                v = _sanitize_antagonist_text(v, forbid)
+                if v:
+                    lines.append(f'- {lbl}：{clip_clean_sentence(v, 240)}')
     if worlds := payload.get('world_cards'):
-        lines.append('\n## 三、相关世界规则与舞台限制')
-        for w in worlds[:4]:
-            if isinstance(w, dict):
-                lines.append(_render_world_card(w, compact=True))
+        normal_worlds, _ = _split_world_and_clock_cards(worlds)
+        rendered_w: list[str] = []
+        for w in normal_worlds[:4]:
+            if not isinstance(w, dict):
+                continue
+            wc = dict(w)
+            for wk in ('rule', 'limits', 'cost', 'physics_and_power_engine', 'world_autonomous_events', 'text'):
+                if wc.get(wk):
+                    wc[wk] = _sanitize_antagonist_text(wc[wk], forbid)
+            rendered_w.append(_render_world_card(wc, compact=True))
+        if rendered_w:
+            lines.append('\n## 三、相关世界规则与舞台限制')
+            lines.extend(rendered_w)
     if prev_state := str(payload.get('recent_story_state') or '').strip():
-        lines.append(f'\n## 四、前情最新局势\n{prev_state[:450]}')
+        clean_prev = _sanitize_antagonist_text(prev_state, forbid)
+        if clean_prev:
+            lines.append(f'\n## 四、前情最新局势\n{clip_clean_sentence(clean_prev, 450)}')
     return '\n'.join(lines)
 
 
@@ -342,10 +400,10 @@ ARC_DUEL_BLUEPRINT_PROMPT = (
     '你是长篇小说单元总编剧，正在执行【单元博弈弧蓝图设计（连接卷纲与单章的核心剧情棋谱）】。\n'
     '你的任务是把本单元（3–10 章）打造成一段像经典名场面那样有来有往、主角光彩夺目、对手有血有肉、成长收获实实在在、爽感贴合性格且层层递进的完整好戏（全题材通用）：\n'
     '核心要求：\n'
-    '1. 【主角过人之处 + 性格绑定爽感换挡】紧扣本书 `protagonist_payoff_dna` 与动态账本提醒：让主角在本弧里充分发挥他的性格优点、眼光、手腕或底气，兑现**合乎人设的本弧爽感层级**（弱势时智斗识破/借力反杀；成长后合理打脸令轻视者吃瘪改观；实力到位或主动掀牌时干脆利落碾压镇场、让强敌拼尽全力后认命）——绝不写扁成憋屈打工流水账，也绝不 OOC 乱装逼！\n'
+    '1. 【主角过人之处 + 性格绑定爽感换挡】紧扣本书 `protagonist_payoff_dna` 与动态账本提醒：让主角在本弧里充分发挥他的性格优点、眼光、手腕或底气，兑现**合乎人设的本弧爽感层级**（弱势时智斗识破/借力反杀；成长后合理打脸令轻视者吃瘪改观；实力到位或主动掀牌时干脆利落碾压镇场、让强敌拼尽全力后认命）——不写扁成憋屈打工流水账，也不 OOC 乱装逼！\n'
     '2. 【墨大夫式双向拆招】直接承接【对手独立落子推演】里的真实狠招，不降智、不送人头：对手出第 1 招 → 主角凭性格优点/成长/金手指看穿并暗中落子 → 对手加码出杀招 → 主角亮底牌/破局反制 → 对手拼尽全力后按其人性真实落幕（认命/改观/结仇/破防），让双方的魅力和人性都立起来！\n'
-    '3. 【充实的个人成长事件 + 高上限金手指/核心底牌演进】写实本弧给主角带来什么肉眼可见的成长跃升（实力、资源、地位、技艺或关系突破）；若本书有金手指/奇物，须写出令人心惊的**高回报上限与改命想象空间**（克制与代价来自主角藏锋、暴露风险或阶段条件，绝不把金手指削成“用三秒就伤残半条命”的鸡肋副作用！第 1 弧第 1 章给惊艳火花，第 2–3 章就应验证其远超常人的实效价值）；无金手指题材则突出主角破格才智/杠杆升级。\n'
-    '4. 【有机长短线事件棋谱（按流派与篇幅从容铺展，严禁慢动作注水！）】把本弧拆成 **3–5 个层次分明的推进回合（`rounds`）**，清晰对应章节区间。严禁把同一场几十秒僵持拆成多章原地打转凑字数，但同时尊重本流派与总字数节奏——允许一次远行、查证、潜伏或大历练自然跨多章铺开，只要每章都有实打实的画面、人物碰撞、局面位移或新线索推进即可，绝不硬逼每章都仓促打完大架结账。\n'
+    '3. 【充实的个人成长事件 + 高上限金手指/核心底牌演进】写实本弧给主角带来什么肉眼可见的成长跃升（实力、资源、地位、技艺或关系突破）；若本书有金手指/奇物，须写出令人心惊的**高回报上限与改命想象空间**（克制与代价来自主角藏锋、暴露风险或阶段条件，不把金手指削成“用三秒就伤残半条命”的鸡肋副作用！第 1 弧第 1 章给惊艳火花，第 2–3 章就应验证其远超常人的实效价值）；无金手指题材则突出主角破格才智/杠杆升级。\n'
+    '4. 【有机长短线事件棋谱（按流派与篇幅从容铺展，避开慢动作注水！）】把本弧拆成 **3–5 个层次分明的推进回合（`rounds`）**，清晰对应章节区间。避开把同一场几十秒僵持拆成多章原地打转凑字数，但同时尊重本流派与总字数节奏——允许一次远行、查证、潜伏或大历练自然跨多章铺开，只要每章都有实打实的画面、人物碰撞、局面位移或新线索推进即可，不硬逼每章都仓促打完大架结账。\n'
     '只输出一个合法 JSON 对象：\n'
     '{"title": "本单元弧名", "chapter_start": 1, "chapter_end": 5, '
     '"protagonist_growth_goal": "本弧充实的个人成长与实利目标", '
@@ -363,7 +421,7 @@ ARC_DUEL_BLUEPRINT_PROMPT = (
 
 def validate_arc_blueprint(data: dict[str, Any]) -> None:
     if not isinstance(data, dict):
-        raise ValueError('单元博弈弧蓝图必须是 JSON 对象')
+        raise ValueError('单元博弈弧蓝图需要是 JSON 对象')
     rounds = data.get('rounds')
     if not isinstance(rounds, list) or not rounds:
         for alias in ('duel_rounds', 'beats', 'phases', 'turns', 'chapters', 'arc_rounds'):
@@ -373,7 +431,7 @@ def validate_arc_blueprint(data: dict[str, Any]) -> None:
                 rounds = cand
                 break
     if not isinstance(rounds, list) or not rounds:
-        raise ValueError('单元博弈弧蓝图必须包含非空 rounds 双向拆招回合列表')
+        raise ValueError('单元博弈弧蓝图需要包含非空 rounds 双向拆招回合列表')
 
 
 def compile_arc_blueprint_briefing(payload: dict[str, Any]) -> str:
@@ -402,7 +460,7 @@ def compile_arc_blueprint_briefing(payload: dict[str, Any]) -> str:
 
     if ant_sim := payload.get('antagonist_simulation'):
         if isinstance(ant_sim, dict):
-            sa = [f"## 三、对手独立落子推演结果（{ant_sim.get('antagonist_name', '核心对手')} — 绝不降智，须双向拆招）"]
+            sa = [f"## 三、对手独立落子推演结果（{ant_sim.get('antagonist_name', '核心对手')} — 不降智，须双向拆招）"]
             for k, lbl in (
                 ('private_agenda', '核心私欲与底线'),
                 ('opening_move', '第一步落子'),
@@ -424,7 +482,7 @@ def compile_arc_blueprint_briefing(payload: dict[str, Any]) -> str:
     sections.append('\n'.join(s4))
 
     if prev_arcs := payload.get('previous_arcs'):
-        sp = ['## 五、已完成前序单元弧（请换新对手、换新一档爽法，绝不重复套路）']
+        sp = ['## 五、已完成前序单元弧（请换新对手、换新一档爽法，不重复套路）']
         for pa in prev_arcs[-3:]:
             if isinstance(pa, dict):
                 bp = pa.get('duel_blueprint') or {}
@@ -482,14 +540,14 @@ def format_arc_blueprint_for_chapter(arc: dict[str, Any] | None, chapter_index: 
 
 READER_STRESS_TEST_PROMPT = (
     '你是眼光极毒的网文金牌责编兼资深付费老读者，正在执行【第 4.5 步：写前章节蓝图盲测体检】。\n'
-    '此刻正文一个字还没写——你的职责是在动笔前用 10 秒揪出“写出来一定平淡、憋屈、跑偏或没期待”的章节设计缺陷，绝不放行“主角像普通打工小喽喽”的软绵绵细纲！\n'
+    '此刻正文一个字还没写——你的职责是在动笔前用 10 秒揪出“写出来一定平淡、憋屈、跑偏或没期待”的章节设计缺陷，不放行“主角像普通打工小喽喽”的软绵绵细纲！\n'
     '请严格按全题材通用的 5 条读者尺打分（1–5 分）：\n'
     '1. `protagonist_shine`（主角认可度与性格优点落地）：看完这章蓝图，主角像真正的主角还是像普通办事小喽喽？他不可替代的性格优点、毒辣眼光、破局手腕或底气有没有真正用上？\n'
-    '2. `payoff_fit`（性格绑定爽感与份量）：本章爽点/反制/高光有没有份量（绝不拿“按规矩领一份应得低保”当整章唯一高光）？是否紧贴本书 `protagonist_payoff_dna` 不 OOC 跑歪（如稳健藏锋主角不能突然跳脱装逼；该亮实力或反咬时也不能缩手缩脚）？\n'
+    '2. `payoff_fit`（性格绑定爽感与份量）：本章爽点/反制/高光有没有份量（不拿“按规矩领一份应得低保”当整章唯一高光）？是否紧贴本书 `protagonist_payoff_dna` 不 OOC 跑歪（如稳健藏锋主角不能突然跳脱装逼；该亮实力或反咬时也不能缩手缩脚）？\n'
     '3. `cast_depth`（配角独特性、活人拉扯与反“单人走路模拟器”）：出场对手/配角是否把卡片里的私心、笑里藏刀的城府与真手段真正演在台面上，形成有来有往的精彩交锋？**若开场寒暄几句后全章 75% 以上只剩主角一个人走地形/踩石头/自言自语、或好反派被缩成三五句干巴巴客套话，此项必打 ≤ 3 分！**\n'
     '4. `hook_and_leverage`（高上限金手指/核心杠杆期待与追更钩）：读完章尾，付费读者会不会立刻想点下一章？若本书设有金手指/核心奇物，它展现的是**令人心跳加速的高上限改命潜力**（只是受藏锋/环境限制暂未放开），还是被“硬代价”压成“吸三秒就手废半残”的憋屈鸡肋？第 1 章表层大谜题（`surface_mystery`）是否完整保留？\n'
-    '5. `growth_substance`（实效推进与画面质感）：本章是否按本流派与篇幅节奏完成了实打实的剧情位移、关系演进或线索/筹码推进？严禁整章原地僵持打转或堆砌空洞废话凑字数；同时尊重跨多章大历练的从容呼吸与真实环境氛围，不强求每章都仓促打完大架结算，只要有清晰画面、活人交锋与真实前进一步即合格。\n'
-    '判定红线（严格但公正，不吹毛求疵）：\n'
+    '5. `growth_substance`（实效推进与画面质感）：本章是否按本流派与篇幅节奏完成了实打实的剧情位移、关系演进或线索/筹码推进？避开整章原地僵持打转或堆砌空洞废话凑字数；同时尊重跨多章大历练的从容呼吸与真实环境氛围，不强求每章都仓促打完大架结算，只要有清晰画面、活人交锋与真实前进一步即合格。\n'
+    '判定边界（严格但公正，不吹毛求疵）：\n'
     '- 若 5 项均 ≥ 4 分（或允许中后期过渡章有 1 项为 3 分但 `protagonist_shine` ≥ 4 且 `hook_and_leverage` ≥ 4），判 `"pass"`；\n'
     '- 若任意核心项 ≤ 3（尤其出现原地僵持注水、单人空走无戏可演、主角像小喽喽、反派缩成客套 NPC、金手指抠门鸡肋或剧情脱离详纲），果断判 `"rework_plot"`，并在 `surgical_upgrade` 给出 2–4 条具体、不违背书纲/卷纲事实的剧情升级方案！\n'
     '只输出一个合法 JSON 对象：\n'
@@ -501,7 +559,7 @@ READER_STRESS_TEST_PROMPT = (
 
 def validate_reader_stress_test(data: dict[str, Any]) -> None:
     if not isinstance(data, dict):
-        raise ValueError('写前盲测结果必须是 JSON 对象')
+        raise ValueError('写前盲测结果需要是 JSON 对象')
     raw_v = data.get('verdict') or data.get('decision') or data.get('result') or data.get('status')
     v = str(raw_v or '').strip().lower()
     if v in ('pass', 'passed', 'ok', 'approve', 'approved'):
@@ -509,7 +567,7 @@ def validate_reader_stress_test(data: dict[str, Any]) -> None:
     elif v in ('rework_plot', 'rework', 'fail', 'failed', 'revise', 'reject'):
         data['verdict'] = 'rework_plot'
     else:
-        raise ValueError('verdict 必须是 pass 或 rework_plot')
+        raise ValueError('verdict 需要是 pass 或 rework_plot')
 
 
 def should_rework_from_stress_test(
@@ -568,14 +626,30 @@ def chapter_review_source_evidence(candidate: dict, detail: dict, world_cards: l
     ], ensure_ascii=False))
     regular, _ = _split_world_and_clock_cards(world_cards)
     rules = []
+    seen_rule_sigs: set[tuple[str, str]] = set()
     for world in regular:
-        for key in ('rule', 'limits', 'permissions', 'cost', 'resources', 'time_and_terminology', 'current_state', 'text'):
+        w_cid = str(world.get('id') or world.get('card_id') or '')
+        has_structured_w = any(
+            isinstance(world.get(k), str) and world.get(k).strip()
+            for k in ('rule', 'limits', 'permissions', 'cost', 'resources', 'time_and_terminology', 'current_state')
+        )
+        scan_keys = (
+            ('rule', 'limits', 'permissions', 'cost', 'resources', 'time_and_terminology', 'current_state')
+            if has_structured_w
+            else ('text',)
+        )
+        for key in scan_keys:
             raw = world.get(key)
             if not isinstance(raw, str):
                 continue
             for sentence in re.findall(r'[^。！？\n]+[。！？]?', raw):
-                if overlap := len(target & grams(sentence)):
-                    rules.append((overlap, {'card': world.get('id') or world.get('card_id'), 'field': key, 'source': sentence.strip()}))
+                sent_clean = sentence.strip()
+                sig = (w_cid, re.sub(r'^[^：:]{1,8}[：:]', '', sent_clean))
+                if not sent_clean or sig in seen_rule_sigs:
+                    continue
+                if overlap := len(target & grams(sent_clean)):
+                    seen_rule_sigs.add(sig)
+                    rules.append((overlap, {'card': world.get('id') or world.get('card_id'), 'field': key, 'source': sent_clean}))
     matched_facts = []
     for fact in facts:
         if fact.get('predicate') == 'world_cursor':
@@ -636,7 +710,7 @@ def _chapter_review_basis(payload: dict[str, Any]) -> str:
                      '若一句话有两种读法且会改变后果，修法只恢复原文已证实的最小变化。'
                      '知道一件事、同意某人去做、实际去做各是不同的事，未获依据的后一步保持未定，不能替人物添加承诺或权限。'
                      '作者安排的事可以真的发生，而在场人只听到动静、作出猜测。若漏了作者层的局势，只须在幕后交代；'
-                     '除非人物之后必须凭此采取行动，不得为了交代实况把未知改成亲见。')
+                     '除非人物之后需要凭此采取行动，不得为了交代实况把未知改成亲见。')
     return '\n'.join(lines)
 
 
@@ -681,7 +755,7 @@ def compile_reader_stress_test_briefing(payload: dict[str, Any]) -> str:
         ('protagonist_arc_shift', '主角本章真实位移'),
         ('chapter_hook', '章尾钩子'),
         ('cast_notes', '出场人物与拉扯'),
-        ('forbidden_spoiler_terms', '本章绝对禁止提前泄露的剧透词'),
+        ('forbidden_spoiler_terms', '本章绝对避开提前泄露的剧透词'),
     ):
         raw_v = card.get(k)
         if isinstance(raw_v, list) and raw_v:
@@ -739,5 +813,5 @@ def format_stress_test_upgrade_note(report: dict[str, Any], *, stage_engine_labe
         f'- 上一版剧本评分：{score_txt or "存在关键短板"}\n'
         + (f'- 体检揪出的问题：{weak_txt}\n' if weak_txt else '')
         + (f'- 定向修订建议：{upg}\n' if upg else '')
-        + '- 请在严格守住书纲/卷纲硬事实、当前阶段引擎定位与防剧透边界的前提下，直接重写修订本章分场剧本（重点修补活人真实度、自然转折与时间/场景带过、详略呼吸或连续性缺口），绝不强塞违和套路！'
+        + '- 请在严格守住书纲/卷纲硬事实、当前阶段引擎定位与防剧透边界的前提下，直接重写修订本章分场剧本（重点修补活人真实度、自然转折与时间/场景带过、详略呼吸或连续性缺口），不强塞违和套路！'
     )

@@ -1,0 +1,39 @@
+{
+  "skill_id": "apocalypse_survival",
+  "step": "genre",
+  "name": "题材专属技能包·末世废土 / 无限流 / 规则副本求生",
+  "display_name": "末世废土 / 无限流 / 规则副本求生",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_MOSHI",
+    "AT_WUXIAN"
+  ],
+  "match_tropes": [
+    "TR_TUNHUO",
+    "TR_WUXIAN",
+    "TR_MOSHI"
+  ],
+  "match_genres": [
+    "GENRE_MOSHI"
+  ],
+  "match_paradigms": [
+    "P2"
+  ],
+  "match_keywords": [
+    "末世",
+    "废土",
+    "丧尸",
+    "囤货",
+    "无限流",
+    "副本",
+    "求生",
+    "倒计时",
+    "安全屋"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

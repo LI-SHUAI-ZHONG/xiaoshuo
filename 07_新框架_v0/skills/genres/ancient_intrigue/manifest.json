@@ -1,0 +1,42 @@
+{
+  "skill_id": "ancient_intrigue",
+  "step": "genre",
+  "name": "题材专属技能包·古言宅斗 / 宫斗 / 后院权谋",
+  "display_name": "古言宅斗 / 宫斗 / 后院权谋",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_GONGDOU",
+    "AT_ZHAIDOU"
+  ],
+  "match_tropes": [
+    "TR_ZHAIDOU",
+    "TR_GONGDOU",
+    "TR_QUANMOU",
+    "TR_HUOZANG"
+  ],
+  "match_genres": [
+    "GENRE_GONGDOU",
+    "GENRE_ZHAIDOU"
+  ],
+  "match_paradigms": [
+    "P7"
+  ],
+  "match_keywords": [
+    "宅斗",
+    "宫斗",
+    "古言",
+    "嫡女",
+    "庶女",
+    "后宅",
+    "宗妇",
+    "主母",
+    "嫁妆",
+    "世子"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

@@ -608,9 +608,9 @@ def compute_scale_profile(
             'recommended_volumes': '3–6 卷（每卷 60–80 章）',
             'small_climax_every_chapters': [5, 8],
             'major_arc_every_chapters': [55, 75],
-            'chapter_weight_ratio': '重3 : 中4 : 轻2 : 过渡1',
+            'chapter_weight_ratio': '重章、中章与缓冲章依剧情呼吸交替，不僵化硬凑固定配比',
             'golden_three_target': '第 1 章入核心冲突，第 3 章前兑现首个可见小爽点/反转并立长期主线钩',
-            'stage_escalation_rule': '批准书纲定档后自动重算精准卷数与阶梯梯度；前卷严禁透支全书天花板。',
+            'stage_escalation_rule': '批准书纲定档后自动重算精准卷数与阶梯梯度；前卷保留全书成长上限，不提前透支。',
         }
     elif tw <= 35_000:
         base = {
@@ -657,9 +657,9 @@ def compute_scale_profile(
             'recommended_volumes': '5–7 卷（每卷 65–85 章）',
             'small_climax_every_chapters': [6, 10],
             'major_arc_every_chapters': [65, 85],
-            'chapter_weight_ratio': '重3 : 中4 : 轻2 : 过渡1',
-            'golden_three_target': '黄金三章强抓力起势 + 首卷前 15 章确立稳定追读循环',
-            'stage_escalation_rule': '至少规划 3 级舞台/力量/格局阶梯，严禁前两卷透支战力或悬念天花板。',
+            'chapter_weight_ratio': '重章、中章与缓冲章依剧情呼吸交替，不僵化硬凑固定配比',
+            'golden_three_target': '黄金三章强抓力起势 + 首卷前段确立稳定追读循环',
+            'stage_escalation_rule': '规划多级舞台、力量与格局阶梯，前卷稳步抬升，不提前透支全书上限。',
         }
     else:
         tier_name = '200 万字超长篇档' if tw >= 1_750_000 else '150 万字大长篇档'
@@ -670,31 +670,31 @@ def compute_scale_profile(
             'recommended_volumes': '8–12 卷（每卷 70–95 章）',
             'small_climax_every_chapters': [8, 12],
             'major_arc_every_chapters': [75, 95],
-            'chapter_weight_ratio': '重3 : 中4 : 轻2 : 过渡1',
+            'chapter_weight_ratio': '重章、中章与缓冲章依剧情呼吸交替，不僵化硬凑固定配比',
             'golden_three_target': '黄金三章即时兑现首波抓力，同时暗埋跨卷长期终极悬念',
-            'stage_escalation_rule': '强制卷间推进世界时钟与配角阶梯退场/复现；伏笔按短线(3-8章)/中线(半卷)/长线(跨卷)分账管理。',
+            'stage_escalation_rule': '卷间推进世界时钟与配角阶梯退场/复现；伏笔按短线、中线、长线分账管理。',
         }
 
     lo, hi = base['small_climax_every_chapters']
     if pacing_speed == 'fast_punchy':
         base['small_climax_every_chapters'] = [max(3, lo - 1), max(4, hi - 2)]
-        base['speed_adjustment'] = '疾走强冲突：冲突切入更快、反馈周期更紧，但每章仍须把当前核心一两场戏演透，严禁一章硬塞十件事赶场报幕。'
+        base['speed_adjustment'] = '疾走强冲突：冲突切入更快、反馈周期更紧，每章把核心转折演实落地，不靠堆砌碎事赶场报幕。'
     elif pacing_speed == 'layered_build':
         base['small_climax_every_chapters'] = [lo + 2, hi + 4]
-        base['speed_adjustment'] = '蓄势厚积（历练/探索/权谋/悬疑）：充分允许一件核心大事件、远行探索或谜案自然跨 5–15 章甚至书内数月展开，主角在路上摸爬滚打、识人查线索、积累际遇；每章精彩靠真实画面、人物碰撞与长短线双轨推进，绝不强求每章结算。'
+        base['speed_adjustment'] = '蓄势递进（历练/探索/权谋/悬疑）：大事件可跨多章层层发酵，但每一章本身仍须交付可感知的局势、信息或筹码推进，紧戏与短缓冲交替呼吸，不为了抻篇幅原地打转。'
     else:
-        base['speed_adjustment'] = '稳健波浪（张弛交替）：长事件（跨 4–12 章的阶段历练/势力博弈）与短冲突（1–3 章的局部交锋/奇遇）自然交错，重/中/轻章呼吸轮换，绝不硬限每章固定点数。'
+        base['speed_adjustment'] = '稳健波浪（张弛交替）：长线大局与短线交锋自然交错，重、中、缓冲章依剧情呼吸轮换，每章都有实打实的局势变化。'
 
     if tw is not None and tw <= 35_000:
-        base['event_span_guidance'] = '短篇单主线直入核心冲突，单个关键节点 1–2 节集中引爆并收束，不铺多卷庞大地图。'
+        base['event_span_guidance'] = '短篇单主线直入核心冲突，关键节点集中引爆并收束，不铺多卷庞大地图。'
     elif tw is not None and tw <= 399_999:
-        base['event_span_guidance'] = '30万字紧凑长篇：单件大事件通常自然跨 3–8 章，主线紧凑、高价值支线少而精，各卷格局跃迁干脆。'
+        base['event_span_guidance'] = '30万字紧凑长篇：大事件推进紧凑，高价值支线少而精，各卷格局跃迁干脆。'
     elif tw is not None and tw <= 749_999:
-        base['event_span_guidance'] = '50万字中长篇：单件核心历练/大局可自然跨 4–12 章，允许旅途遇人、波折试探与阶段爆发交错推进，绝不硬塞固定单章点数。'
+        base['event_span_guidance'] = '50万字中长篇：核心历练与大局逐层展开，波折试探与阶段爆发交错推进，每章落清可见变化。'
     elif tw is not None and tw <= 1_249_999:
-        base['event_span_guidance'] = '100万字标准长篇：单卷 65–85 章，充分允许核心大事件/远行探索/势力布局自然跨 6–20 章（书内可跨数周至半年），在行走与摸爬滚打中逐层遇人、起波澜、藏伏笔，绝不前两卷透支全书天花板。'
+        base['event_span_guidance'] = '100万字标准长篇：大事件与势力布局可跨多章逐层推进，但每章仍靠具体冲突、新实据或筹码变动维持强追读力，前卷不提前透支全书上限。'
     else:
-        base['event_span_guidance'] = '150–200万字大长篇：单卷 70–95 章，必须分层展开地域版图与阶层阶梯；允许漫长历练与多线潜流跨 8–25 章层层发酵，长/中/短三线伏笔并行，同时靠每章活人碰撞与新变化维持强追读欲。'
+        base['event_span_guidance'] = '150–200万字大长篇：分层展开地域版图与阶层阶梯，多线潜流层层发酵，同时靠每章活人碰撞与真实推进维持追读欲。'
     return base
 
 
@@ -927,17 +927,17 @@ def build_writer_scene_beat_hint(
     text = ' '.join(str(body.get(k) or '') for k in ('title', 'goal', 'conflict', 'summary', 'emotional_arc', 'beat_role'))
 
     if any(w in (rhythm_raw + tension_raw + beat_role) for w in ('重章', '高潮', '重拍', '高', '爆发', '极高')):
-        beat_weight = '重章/高张力（慢蓄压+潜台词博弈→静默半拍→快节奏短句动词爆发，绝不匀速平推！）'
+        beat_weight = '重章/高张力（把主要篇幅集中到真正决定结果的关键转折与交锋上，随局势起伏自然拉开快慢呼吸）'
     elif any(w in (rhythm_raw + tension_raw + beat_role) for w in ('空章', '极慢', '静默')):
-        beat_weight = '空章/深内省（长句慢镜、感官留白与角色内心权衡，让余波沉淀）'
+        beat_weight = '空章/深内省（放慢呼吸留足感官余波与主角内心权衡，仍带出后续变化的种子）'
     elif any(w in (rhythm_raw + tension_raw + beat_role) for w in ('轻章', '轻拍', '低', '缓冲', '消化')):
-        beat_weight = '轻章/张弛缓冲（中慢句式写人物呼吸、关系暗流与新筹码抬头，不拖水）'
+        beat_weight = '轻章/张弛缓冲（写实人物呼吸与关系暗流，直切承担规则/关系/条件任务的互动，省去无任务起居流水账）'
     elif any(w in text for w in ('冲突', '决战', '对峙', '揭晓', '反转', '杀', '破局', '交锋', '摊牌', '反锁', '窒息', '倒计时', '伏击', '陷阱', '破防')):
-        beat_weight = '重拍/强博弈（前段稳压铺异常→交锋拉扯有输家→高潮骤收短句动词劈斩）'
+        beat_weight = '重拍/强博弈（把篇幅和反应留给关键交锋与局势改写那一拍，避免匀速平推）'
     elif any(w in text for w in ('日常', '休息', '整理', '商议', '谈话', '复盘', '余波')):
-        beat_weight = '轻拍（人物呼吸、人情温度与暗线渗入，不拖水）'
+        beat_weight = '轻拍（写活人物呼吸、人情温度与暗线渗入，省去无增量起居流程）'
     else:
-        beat_weight = '中拍（稳推处境变化，场内保持慢蓄→中交锋→短句落点起伏）'
+        beat_weight = '中拍（稳推处境变化，顺着场内关键转折自然拉开快慢起伏）'
 
     lines = [
         f"本场节拍档位：{beat_weight}（{speed_opt['label'] if speed_opt else spec.get('base_name', '')}）",
@@ -945,19 +945,19 @@ def build_writer_scene_beat_hint(
     if gear_plan:
         lines.append(f'本场变速曲线：{gear_plan[:110]}')
     elif emo_arc:
-        lines.append(f'情绪与句式变速：{emo_arc[:80]}（按情绪拐点切换慢长句蓄压 / 中句交锋 / 快短句爆发）')
+        lines.append(f'情绪与句式变速：{emo_arc[:80]}（随局面与心境拐点自然切换句式长短与快慢）')
     if chapter_index <= 3 and scene_index == 1:
         se_id = str(body.get('stage_engine') or '').strip().upper()
         if se_id in ('SE_LIFE_ENTRY', 'SE_GROWTH_EXPLORE') or knobs.get('pacing_speed') == 'layered_build':
             lines.append('开篇稳健入局：写出活人处境与命运前兆，按本场速度自然伸缩。')
         else:
-            lines.append('黄金三章起势：直切高利害异常与主角切身困局，主角当章必主动反制落子。')
+            lines.append('开篇直接入局：从主角切身困局与正在发生的异常切入，让读者看见主角的真实处境与第一步应对。')
     if is_chapter_end:
         from nw.expansion_advisor import recommend_chapter_opener_and_hook
         scale_id = str((spec.get('scale_profile') or {}).get('tier_id') or 'long')
         rec = recommend_chapter_opener_and_hook(chapter_index, scale=scale_id)
         hk_label = hook_opt['label'] if hook_opt else rec['hook']['name']
-        lines.append(f'章尾落点：{hk_label}/{rec["hook"]["name"]}（强度{rec["wave_intensity"]}/5）——完整收束后留白/物证/抉择定格，禁替读者说破。')
+        lines.append(f'章尾落点：{hk_label}/{rec["hook"]["name"]}（强度{rec["wave_intensity"]}/5）——先确认本章实际变化，再落到具体物证、新动向或明确决定上。')
     else:
         lines.append('离场承接：带着本场真实得失与未了压力顺畅转入下场。')
     return {

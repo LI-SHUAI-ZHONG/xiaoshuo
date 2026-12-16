@@ -580,7 +580,18 @@ class ProductionViews:
                     )
                 else:
                     result['author_edit_contrasts'] = []
-                result['metrics'] = {'draft_versions': len(drafts), 'review_rounds': sum(run.kind == 'review' for run in runs),
+                def _is_main_review_run(run_obj: Any) -> bool:
+                    if run_obj.kind != 'review' or run_obj.finish_reason != 'complete':
+                        return False
+                    try:
+                        snap_r = json.loads(run_obj.input_snapshot_json or '{}')
+                        if snap_r.get('prompt_version') == 'novel-prose-reading-v1':
+                            return False
+                    except (ValueError, TypeError):
+                        pass
+                    return True
+
+                result['metrics'] = {'draft_versions': len(drafts), 'review_rounds': sum(_is_main_review_run(run) for run in runs),
                                      'words': count_words(draft_obj.text) if draft_obj else 0,
                                      'model_calls': sum(run.provider != 'author' for run in runs)}
             from nw.craft_specs import load_all_craft_specs, summarize_craft_specs
@@ -611,14 +622,39 @@ class ProductionViews:
 
     @staticmethod
     def review_for_draft(store: Any, scene: str, draft_id: str) -> dict | None:
-        """Only a review whose frozen prompt names this exact version can clear it."""
+        """Only a review whose frozen prompt or manifest names this exact version can clear it."""
         records = store.connection.execute("""SELECT id,input_snapshot_json,output_text FROM runs
             WHERE scene_id=? AND kind='review' AND finish_reason='complete' ORDER BY rowid DESC""", (scene,))
         for run in records:
             try:
                 snapshot = json.loads(run['input_snapshot_json'])
-                payload = json.loads(snapshot['messages'][-1]['content'])
-                if payload.get('draft', {}).get('id') != draft_id:
+                if snapshot.get('prompt_version') == 'novel-prose-reading-v1':
+                    continue
+                reviewed_draft_id = None
+                last_content = str((snapshot.get('messages') or [{}])[-1].get('content') or '')
+                if last_content.lstrip().startswith('{'):
+                    try:
+                        payload = json.loads(last_content)
+                        if isinstance(payload, dict):
+                            reviewed_draft_id = (payload.get('draft') or {}).get('id')
+                    except (ValueError, TypeError, AttributeError):
+                        reviewed_draft_id = None
+                if reviewed_draft_id is None:
+                    # Natural-briefing reviews store prose in messages[-1]; resolve the exact draft ref from input_manifests.
+                    mid = snapshot.get('manifest_id') or f"run:{run['id']}"
+                    mrow = store.connection.execute(
+                        'SELECT payload_json FROM input_manifests WHERE id=?', (mid,)
+                    ).fetchone()
+                    if mrow and mrow['payload_json']:
+                        mdata = json.loads(mrow['payload_json'])
+                        draft_refs = [
+                            ref.get('id')
+                            for ref in (mdata.get('dependency_refs') or ())
+                            if isinstance(ref, dict) and ref.get('kind') == 'draft' and ref.get('id')
+                        ]
+                        if draft_refs:
+                            reviewed_draft_id = draft_refs[-1]
+                if reviewed_draft_id != draft_id:
                     continue
                 result = json.loads(run['output_text'])
                 if isinstance(result, dict):

@@ -1,0 +1,38 @@
+{
+  "skill_id": "farming_infrastructure",
+  "step": "genre",
+  "name": "题材专属技能包·种田经营 / 基建攀科技 / 经商致富",
+  "display_name": "种田经营 / 基建攀科技 / 经商致富",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_ZHONGTIAN"
+  ],
+  "match_tropes": [
+    "TR_ZHONGTIAN",
+    "TR_JIJIAN",
+    "TR_JINGSHANG"
+  ],
+  "match_genres": [
+    "GENRE_ZHONGTIAN"
+  ],
+  "match_paradigms": [
+    "P6"
+  ],
+  "match_keywords": [
+    "种田",
+    "基建",
+    "经商",
+    "工坊",
+    "开荒",
+    "酿酒",
+    "致富",
+    "领地",
+    "商号"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

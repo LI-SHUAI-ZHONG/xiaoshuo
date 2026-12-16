@@ -1,0 +1,40 @@
+{
+  "skill_id": "weird_rules_horror",
+  "step": "genre",
+  "name": "题材专属技能包·规则怪谈 / 民俗诡秘 / 灵异克系",
+  "display_name": "规则怪谈 / 民俗诡秘 / 灵异克系",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_LINGYI",
+    "AT_KONGFU"
+  ],
+  "match_tropes": [
+    "TR_GUZE",
+    "TR_KONGFU",
+    "TR_LINGYI",
+    "TR_MINSU"
+  ],
+  "match_genres": [
+    "GENRE_LINGYI"
+  ],
+  "match_paradigms": [
+    "P5"
+  ],
+  "match_keywords": [
+    "规则怪谈",
+    "民俗",
+    "诡秘",
+    "灵异",
+    "禁忌",
+    "纸扎",
+    "守夜",
+    "不可名状",
+    "怪谈"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

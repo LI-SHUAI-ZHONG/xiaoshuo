@@ -1,0 +1,44 @@
+{
+  "skill_id": "scifi_game_esports",
+  "step": "genre",
+  "name": "题材专属技能包·科幻星际 / 游戏异界 / 电竞竞技",
+  "display_name": "科幻星际 / 游戏异界 / 电竞竞技",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_KEHUAN",
+    "AT_XINGJI",
+    "AT_YOUXI",
+    "AT_DIANJING"
+  ],
+  "match_tropes": [
+    "TR_WANGYOU",
+    "TR_DIANJING",
+    "TR_SHUJU",
+    "TR_JIAJIA"
+  ],
+  "match_genres": [
+    "GENRE_KEHUAN",
+    "GENRE_YOUXI"
+  ],
+  "match_paradigms": [
+    "P2"
+  ],
+  "match_keywords": [
+    "科幻",
+    "星际",
+    "机甲",
+    "舰队",
+    "电竞",
+    "网游",
+    "全息",
+    "赛场",
+    "副本",
+    "战队"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

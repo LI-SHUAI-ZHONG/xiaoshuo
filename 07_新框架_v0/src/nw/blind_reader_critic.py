@@ -69,6 +69,11 @@ _NAMELESS_CROWD_COMMENTARY_RE = re.compile(
 _COMBAT_OPPONENT_MIND_HOP_RE = re.compile(
     r'(?:(?:那黑衣人|对手|敌修|恶汉|刀客)(?:心中|心底)(?:大骇|暗惊|一凛|暗骂一声|盘算着))'
 )
+_POV_SELF_EXTERNAL_CAMERA_RE = re.compile(
+    r'(?:(?:眼里|眼中|眸中|眼底)(?:渐渐|慢慢|一点点|顿时)?(?:亮了起来|亮起来|亮了三分|泛起一丝|闪过一丝|掠过一丝|浮出几分)|'
+    r'(?:嘴角|唇角)(?:微微|极轻地)?(?:扬起|勾起|弯起)(?:一丝|一抹|几分)|'
+    r'(?:脸上|面上)(?:浮出|露出)(?:几分|一丝)(?:沉静|得意|笃定|玩味|冷意))'
+)
 
 # 4. Omniscient offscreen declarations bypassing POV perception
 _OMNISCIENT_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -109,6 +114,8 @@ def run_blind_reader_regression_checks(
     genre_ids: list[str] | tuple[str, ...] | None = None,
     pov_name: str = '',
     source_names: tuple[str, ...] = (),
+    narrative_person: str = '',
+    scene_pov_modes: tuple[str, ...] | list[str] = (),
 ) -> dict[str, Any]:
     """Run deterministic 0-token blind-reader regression audit covering the 10 recurring prose failures.
 
@@ -173,16 +180,21 @@ def run_blind_reader_regression_checks(
                     p[max(0, m.start() - 8): min(len(p), m.end() + 24)],
                     f'核对神态、声音与前后文是否重复表现同一情绪（{subcode}）；动作、感受与直叙可各有作用。',
                 )
-        for subcode, rx in _OMNISCIENT_LEAK_PATTERNS:
-            m = rx.search(p)
-            if m:
-                _add(
-                    'BLIND_OMNISCIENT_POV_LEAK',
-                    'review',
-                    idx,
-                    p[max(0, m.start() - 8): min(len(p), m.end() + 24)],
-                    f'疑似上帝视角越界宣布主角未亲眼看到的动静或敌方内心（{subcode}），须改为由主角眼耳现场观察发现。',
-                )
+        _allow_omni = (
+            str(narrative_person or '').strip().lower() == 'third_omniscient'
+            or any(str(m or '').strip().lower() in ('third_omniscient', 'secondary_pov_cut') for m in (scene_pov_modes or ()))
+        )
+        if not _allow_omni:
+            for subcode, rx in _OMNISCIENT_LEAK_PATTERNS:
+                m = rx.search(p)
+                if m:
+                    _add(
+                        'BLIND_OMNISCIENT_POV_LEAK',
+                        'review',
+                        idx,
+                        p[max(0, m.start() - 8): min(len(p), m.end() + 24)],
+                        f'疑似上帝视角越界宣布主角未亲眼看到的动静或敌方内心（{subcode}），须改为由主角眼耳现场观察发现。',
+                    )
         if m := _DISGUISED_EYE_SCAN_RE.search(narration_only):
             _add(
                 'BLIND_DISGUISED_EYE_SCAN_EXPLANATION',
@@ -207,6 +219,31 @@ def run_blind_reader_regression_checks(
                 narration_only[max(0, m.start() - 4): min(len(narration_only), m.end() + 24)].strip(),
                 '交手过程中越界切入对手内心想法，破坏主角对战视角紧迫感，应锁死视角人物可感知的招式力道与破绽。',
             )
+        if pov_name:
+            if m := _POV_SELF_EXTERNAL_CAMERA_RE.search(narration_only):
+                prefix = narration_only[max(0, m.start() - 36): m.start()]
+                if pov_name in prefix or re.search(r'(?:^|[，。！？\s])[他她](?:[^，。！？]{0,18})$', prefix):
+                    _add(
+                        'BLIND_EXTERNAL_POV_SELF_CAMERA',
+                        'advisory',
+                        idx,
+                        narration_only[max(0, m.start() - 12): min(len(narration_only), m.end() + 12)].strip(),
+                        '疑似外置摄影机拍视角人物自己看不见的眼神/神态（如“眼里渐渐亮起来”），破坏代入感；建议删去外貌播报，改由人物当下的念头或顺势而起的下一步动作直接推出去。',
+                    )
+
+    # Check unmarked same-paragraph person drift (allows legal *** separated first_insert/second_insert scenes)
+    try:
+        from nw.director_lens import check_same_paragraph_person_drift
+        for drift_row in check_same_paragraph_person_drift(raw, narrative_person=narrative_person, pov_name=pov_name):
+            _add(
+                drift_row['code'],
+                drift_row['severity'],
+                drift_row['paragraph_index'],
+                drift_row['excerpt'],
+                drift_row['diagnosis'],
+            )
+    except Exception:
+        pass
 
     # Check opening paragraph scene-vs-character separation:
     # Explicitly WELCOME crisp standalone location-anchoring short paragraphs (6–74 chars, e.g. "外门丹坪，青石长案前早已排起长队。");

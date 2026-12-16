@@ -1,0 +1,39 @@
+{
+  "skill_id": "suspense_mystery",
+  "step": "genre",
+  "name": "题材专属技能包·悬疑探案 / 刑侦 / 推理破案",
+  "display_name": "悬疑探案 / 刑侦 / 推理破案",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_XUANYI",
+    "AT_XINGZHEN"
+  ],
+  "match_tropes": [
+    "TR_TANAN",
+    "TR_TUILI"
+  ],
+  "match_genres": [
+    "GENRE_XUANYI"
+  ],
+  "match_paradigms": [
+    "P5"
+  ],
+  "match_keywords": [
+    "悬疑",
+    "探案",
+    "刑侦",
+    "推理",
+    "凶案",
+    "命案",
+    "嫌疑人",
+    "侦探",
+    "卷宗",
+    "不在场证明"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

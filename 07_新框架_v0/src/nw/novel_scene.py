@@ -336,12 +336,14 @@ def _spot_fix_revise(calls: JobCalls, step_key: str, scene: str, frozen: dict, d
     remedy_text, remedy_trace = '', []
     try:
         from nw.project_card import project_card_reference, reference_combo_id, reference_genre_ids
+        from nw.project_paths import resolve_library_db_path
         _ref_sf = project_card_reference(j.store)
         _sf_genres = reference_genre_ids(_ref_sf) if _ref_sf else []
         _sf_combo = reference_combo_id(_ref_sf) or None
+        _sf_lib = resolve_library_db_path(j.store)
         remedy_text, remedy_trace = prescribe_spot_fix_remedies(
-            j.store.directory.parent / 'library' / 'library.db',
-            j.store.directory.parent,
+            _sf_lib or (j.store.directory.parent / 'library' / 'library.db'),
+            _sf_lib.parent.parent if _sf_lib is not None else j.store.directory.parent,
             instruction=instruction,
             pre_report=pre_report,
             genre_ids=_sf_genres,
@@ -497,11 +499,16 @@ def _extract(calls: JobCalls, scene: str, draft: Draft, frozen: dict,
                         + '请直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），严格沿用系统提示中指定的顶层字段名。'
                     )
                     req_to_send = replace(request, payload={**request.payload, 'messages': msgs_c})
+        fix_task_key = f'{task_key}:jsonfix'
+        existing_fix = j.latest(fix_task_key)
+        if existing_fix is not None and existing_fix['status'] == 'DONE':
+            return target_calls.task(fix_task_key, lambda: replace(req_to_send, id=f'{req_to_send.id}:jsonfix'), validate,
+                                     verify=lambda: _verify_context(calls, fix_task_key, scene, frozen['manifest']))
         try:
             return target_calls.task(task_key, lambda: req_to_send, validate,
                                      verify=lambda: _verify_context(calls, task_key, scene, frozen['manifest']))
         except JobPaused as ext_exc:
-            if target_calls.provider.name == 'fake' or not any(tok in str(ext_exc) for tok in ('FINISHED/INVALID', 'FINISHED/UNREVIEWED')):
+            if target_calls.provider.name == 'fake' or 'FINISHED/INVALID' not in str(ext_exc):
                 raise
             msgs_fix = [dict(m) for m in (req_to_send.payload.get('messages') or ())]
             if msgs_fix and msgs_fix[-1].get('role') == 'user':
@@ -510,8 +517,8 @@ def _extract(calls: JobCalls, scene: str, draft: Draft, frozen: dict,
                     + '\n【JSON 强制纠偏】上次回复误输出了小说续写正文或非 JSON 内容。此次严禁写小说正文，必须仅输出单个合法 JSON 对象（以 `{` 开头、`}` 结尾）！'
                 )
             fix_req = replace(req_to_send, id=f'{req_to_send.id}:jsonfix', payload={**req_to_send.payload, 'messages': msgs_fix})
-            return target_calls.task(f'{task_key}:jsonfix', lambda: fix_req, validate,
-                                     verify=lambda: _verify_context(calls, f'{task_key}:jsonfix', scene, frozen['manifest']))
+            return target_calls.task(fix_task_key, lambda: fix_req, validate,
+                                     verify=lambda: _verify_context(calls, fix_task_key, scene, frozen['manifest']))
 
     delta = prepare_delta(
         j.store, draft.id, base_ident, calls.provider, calls.config, j.id,
@@ -703,6 +710,12 @@ def _run_step5b_blind_subtraction_pass(
         if out_did:
             return j.store.get('draft', out_did)
         return draft
+    next_attempt = 1
+    if step and step['status'] == 'FAILED':
+        if not revise_calls.retry_failed:
+            raise revise_calls._blocked(step_key, str((step.get('output') or {}).get('reason') or 'step5b provider error'))
+        next_attempt = int(step.get('attempt') or 1) + 1
+        step = None
 
     # Resolve the actual viewpoint; only spellings already visible in the draft go to the blind editor.
     name_by_id = {}
@@ -762,10 +775,25 @@ def _run_step5b_blind_subtraction_pass(
         )
     except Exception as exc:
         if step is None:
-            step = j.reserve(step_key, {'source_draft_id': draft.id, 'mode': 'step5b-subtract', 'messages': sub_messages})
-        j.result(step_key, 'DONE', {'skipped': True, 'reason': 'provider_error', 'error_type': type(exc).__name__,
-                                    'draft_id': draft.id, 'editor_handoff': [{'status': 'provider_error'}]})
-        return draft
+            step = j.reserve(step_key, {'source_draft_id': draft.id, 'mode': 'step5b-subtract', 'messages': sub_messages},
+                             attempt=next_attempt)
+        reason = f'step5b-subtract provider_error ({type(exc).__name__}): {exc}'
+        j.result(step_key, 'FAILED', {'reason': reason, 'error_type': type(exc).__name__,
+                                      'draft_id': draft.id, 'editor_handoff': [{'status': 'provider_error'}]})
+        raise revise_calls._blocked(step_key, reason) from exc
+
+    finish_reason = str(getattr(gen, 'finish_reason', '') or '')
+    if finish_reason == 'error':
+        if step is None:
+            step = j.reserve(step_key, {'source_draft_id': draft.id, 'mode': 'step5b-subtract', 'messages': sub_messages},
+                             attempt=next_attempt)
+        raw_err = ''
+        if isinstance(getattr(gen, 'raw', None), dict):
+            raw_err = str(gen.raw.get('error') or '')[:160]
+        reason = f'step5b-subtract provider_error (finish_reason=error{": " + raw_err if raw_err else ""})'
+        j.result(step_key, 'FAILED', {'reason': reason, 'finish_reason': finish_reason,
+                                      'draft_id': draft.id, 'editor_handoff': [{'status': 'provider_error'}]})
+        raise revise_calls._blocked(step_key, reason)
 
     editor_reply = str(getattr(gen, 'text', '') or '').strip()
     try:
@@ -775,10 +803,10 @@ def _run_step5b_blind_subtraction_pass(
         handoff = [{'status': 'unreadable_reply'}]
     orig_len = len(draft.text.strip())
     skip_reason = ''
-    if getattr(gen, 'finish_reason', '') == 'complete' and pruned_text == draft.text:
+    if finish_reason == 'complete' and pruned_text == draft.text:
         skip_reason = 'unchanged'
     elif (
-        getattr(gen, 'finish_reason', '') != 'complete'
+        finish_reason != 'complete'
         or not pruned_text
         or pruned_text.lstrip().startswith('{')
     ):
@@ -786,11 +814,11 @@ def _run_step5b_blind_subtraction_pass(
     if skip_reason:
         if step is None:
             step = j.reserve(step_key, {'source_draft_id': draft.id, 'mode': 'step5b-subtract-skipped',
-                                        'messages': sub_messages})
+                                        'messages': sub_messages}, attempt=next_attempt)
         if skip_reason != 'unchanged':
             handoff = [{**row, 'status': skip_reason} for row in handoff] or [{'status': skip_reason}]
         j.result(step_key, 'DONE', {'skipped': True, 'reason': skip_reason, 'draft_id': draft.id, 'editor_handoff': handoff,
-                                    'candidate_text': editor_reply, 'finish_reason': getattr(gen, 'finish_reason', '')})
+                                    'candidate_text': editor_reply, 'finish_reason': finish_reason})
         return draft
 
     if step is None:
@@ -798,7 +826,7 @@ def _run_step5b_blind_subtraction_pass(
             'source_draft_id': draft.id,
             'mode': 'step5b-subtract',
             'issues_count': len(blocking_issues),
-        })
+        }, attempt=next_attempt)
     ident = call_id(j.id, step_key, step['attempt'])
     dependencies = [*frozen['manifest']['dependency_refs'], asdict(draft_ref(draft))]
     manifest = replace(
@@ -1109,6 +1137,19 @@ def scene_delta(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...],
                     it for it in (pre_report.get('review_required_items') or ())
                     if isinstance(it, dict) and it.get('code') in stage_a_codes
                 ]
+                # If the live reviewer explicitly inspected `pre_review_note` and ruled PASS_UNTOUCHED,
+                # do not forcibly override solely on overridable heuristics (realm whitelist / intra-sentence repeat).
+                if (
+                    blocking_a
+                    and result.get('recommendation') == 'pass'
+                    and result.get('verdict') == 'PASS_UNTOUCHED'
+                    and all(
+                        it.get('code') in ('PRE_UNDEFINED_REALM', 'PRE_INTRA_SENTENCE_REPEAT')
+                        and it.get('overridable', True)
+                        for it in blocking_a
+                    )
+                ):
+                    blocking_a = []
                 if blocking_a:
                     has_oversized = any(it.get('code') == 'PRE_CHAPTER_OVERSIZED' for it in blocking_a)
                     extra_notes = '；'.join(str(it.get('message') or '') for it in blocking_a[:4])
@@ -1150,32 +1191,42 @@ def scene_delta(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...],
         if (calls.for_stage('review').provider.name != 'fake' or getattr(calls.config, 'enable_prose_reading', False)) and (
                 not j.latest(f'{prefix}:review:{round_no}') or j.latest(reading_key)):
             literary_reading = _run_prose_reading(calls, reading_key, scene, frozen, draft, verify)
-        try:
+        rev_fix_key = f'{prefix}:review:{round_no}:jsonfix'
+        existing_rev_fix = j.latest(rev_fix_key)
+        if existing_rev_fix is not None and existing_rev_fix['status'] == 'DONE':
             review_run, _, review = calls.for_stage('review').run(
-                f'{prefix}:review:{round_no}', scene,
+                rev_fix_key, scene,
                 lambda: _draft_input(calls, frozen, 'review', draft, review, contract=contract,
                                      length_feedback=length_feedback, pre_review_note=pre_note,
                                      revision_diff_note=diff_note, literary_reading=literary_reading),
                 assess, verify=verify)
-        except JobPaused as rev_exc:
-            if calls.for_stage('review').provider.name == 'fake' or 'INVALID_REVIEW' not in str(rev_exc):
-                raise
-            def _review_jsonfix_input() -> dict:
-                inp = _draft_input(calls, frozen, 'review', draft, review, contract=contract,
-                                   length_feedback=length_feedback, pre_review_note=pre_note,
-                                   revision_diff_note=diff_note, literary_reading=literary_reading)
-                msgs_fix = [dict(m) for m in inp['messages']]
-                if msgs_fix and msgs_fix[-1].get('role') == 'user':
-                    msgs_fix[-1]['content'] = (
-                        str(msgs_fix[-1].get('content') or '')
-                        + '\n【JSON 格式强制纠偏】上一次回复误输出了非 JSON 正文。此次必须只输出单个 JSON 对象（以 `{` 开头、`}` 结尾），'
-                        + '包含 recommendation / notes / core_changes / repair_scope / target_paragraphs。'
-                    )
-                inp['messages'] = msgs_fix
-                return inp
-            review_run, _, review = calls.for_stage('review').run(
-                f'{prefix}:review:{round_no}:jsonfix', scene,
-                _review_jsonfix_input, assess, verify=verify)
+        else:
+            try:
+                review_run, _, review = calls.for_stage('review').run(
+                    f'{prefix}:review:{round_no}', scene,
+                    lambda: _draft_input(calls, frozen, 'review', draft, review, contract=contract,
+                                         length_feedback=length_feedback, pre_review_note=pre_note,
+                                         revision_diff_note=diff_note, literary_reading=literary_reading),
+                    assess, verify=verify)
+            except JobPaused as rev_exc:
+                if calls.for_stage('review').provider.name == 'fake' or 'INVALID_REVIEW' not in str(rev_exc):
+                    raise
+                def _review_jsonfix_input() -> dict:
+                    inp = _draft_input(calls, frozen, 'review', draft, review, contract=contract,
+                                       length_feedback=length_feedback, pre_review_note=pre_note,
+                                       revision_diff_note=diff_note, literary_reading=literary_reading)
+                    msgs_fix = [dict(m) for m in inp['messages']]
+                    if msgs_fix and msgs_fix[-1].get('role') == 'user':
+                        msgs_fix[-1]['content'] = (
+                            str(msgs_fix[-1].get('content') or '')
+                            + '\n【JSON 格式强制纠偏】上一次回复误输出了非 JSON 正文。此次必须只输出单个 JSON 对象（以 `{` 开头、`}` 结尾），'
+                            + '包含 recommendation / notes / core_changes / repair_scope / target_paragraphs。'
+                        )
+                    inp['messages'] = msgs_fix
+                    return inp
+                review_run, _, review = calls.for_stage('review').run(
+                    rev_fix_key, scene,
+                    _review_jsonfix_input, assess, verify=verify)
         if review['core_changes']:
             _core_gate(calls, decide, f'{prefix}:core:{round_no}',
                        {'scene_id': scene, 'draft': asdict(draft_ref(draft)), 'review': review})

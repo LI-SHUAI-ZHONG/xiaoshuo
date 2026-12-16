@@ -409,7 +409,10 @@ _TALK_WHILE_ACTING_RE = re.compile(
     r'(?:一边(?:挥刀|出剑|搏杀|包扎|藏起|塞进|擦血|闪避)[^，。！？]{0,16}一边(?:说道|喝道|笑道|开口|解释))'
 )
 _POST_FACT_TAIL_EXPLAIN_RE = re.compile(
-    r'(?:经此一事[，,]?[^。！？]{4,35}(?:必将|定会|再不敢)|他很清楚[，,]?接下来[^。！？]{4,35}(?:一定会|必会|绝不会善罢甘休))'
+    r'(?:经此一事[，,]?[^。！？]{4,35}(?:必将|定会|再不敢)|'
+    r'他很清楚[，,]?接下来[^。！？]{4,35}(?:一定会|必会|绝不会善罢甘休)|'
+    r'一旦(?:刚才|刚刚|方才)[^。！？]{2,26}[，,][^。！？]{2,24}(?:就已经|已经被|早就|便已|就会)|'
+    r'(?:这说明|也就是说|由此可见|换句话说)[，,]?[^。！？]{4,36}[。！])'
 )
 _ZERO_RISK_PROP_STORAGE_RE = re.compile(
     r'(?:把半[粒颗枚][^，。！？]{1,8}放回油纸|扯过[^，。！？]{0,8}油纸[，,]?\s*(?:把|将)[^，。！？]{1,16}包好[，,]?\s*揣进(?:贴身)?衣袋|'
@@ -435,6 +438,9 @@ _CONJOINED_TWO_SPEAKERS_RE = re.compile(
 )
 _GLUED_VECTOR_SCENE_CUT_RE = re.compile(
     r'便向[^，。！？\n]{2,16}赶去[。；]\s*[^。！？\n]{12,}'
+)
+_DIALOGUE_POLICY_LECTURE_RE = re.compile(
+    r'按[^，。！？]{1,12}(?:学制|族规|规矩|律法|条例|制度)[，,][^。！？]{8,80}(?:不得|须|凡持|违者|一律)'
 )
 
 
@@ -501,14 +507,15 @@ def audit_ring4_crispness_and_dialogue(text: str) -> list[dict[str, Any]]:
                 'diagnosis': '旁观式“看着”收尾悬空，宜改为贴身视角“看向”并紧接对方实质回应。',
             })
 
-        # 5. Post-fact narrator explanation tail
-        if m := _POST_FACT_TAIL_EXPLAIN_RE.search(p):
+        # 5. Post-fact narrator explanation tail (ignore text inside dialogue quotes)
+        _narr_only = re.sub(r'[“「『][^”」』]*[”」』]', '', p)
+        if m := _POST_FACT_TAIL_EXPLAIN_RE.search(_narr_only):
             issues.append({
                 'code': 'RING4_POST_FACT_EXPLANATION_TAIL',
                 'severity': 'review',
                 'paragraph_index': idx,
                 'excerpt': m.group(0)[:68],
-                'diagnosis': '写出关键事实后又由旁白解释后续人物会怎么做，应果断删去尾巴、事实落地即止。',
+                'diagnosis': '写出关键事实后又由旁白翻译或解释后果，应果断删去解释尾巴、事实落地即止。',
             })
 
         # 6. Zero-risk housework chore chain leaking into prose
@@ -561,6 +568,18 @@ def audit_ring4_crispness_and_dialogue(text: str) -> list[dict[str, Any]]:
                 'excerpt': m_ho.group(0)[:64],
                 'diagnosis': '此处略去收礼后的客套。看双方关系与后续反应；熟人间的默契、有意失礼和一句带过都可能成立。',
             })
+
+        # 11. Long quoted speech reciting institutional rules like a policy manual (no fixed dialogue quota!)
+        for _q in re.findall(r'[“「『]([^”」』]+)[”」』]', p):
+            if len(_q) >= 55 and _DIALOGUE_POLICY_LECTURE_RE.search(_q):
+                issues.append({
+                    'code': 'RING4_DIALOGUE_POLICY_LECTURE',
+                    'severity': 'advisory',
+                    'paragraph_index': idx,
+                    'excerpt': _q[:64],
+                    'diagnosis': '单句长台词像在替作者背诵制度法条说明书，建议拆短或让规矩借现场阻拦与后果显露。',
+                })
+                break
 
         # 11. Sticky / conjoined paragraph violating 7-method paragraph separation (V7-B: anti-drift across Ch 1..N)
         p_cjk_len = len(re.findall(r'[\u4e00-\u9fff]', p))

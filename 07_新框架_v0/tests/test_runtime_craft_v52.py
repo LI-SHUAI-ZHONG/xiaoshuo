@@ -1016,8 +1016,8 @@ def test_v67_tiered_camera_grammar_and_cross_step_alignment() -> None:
     r_myst = get_camera_recipe_for_stage('step4', 'P5', 'SE_MYSTERY_CASE')
     r_rom = get_camera_recipe_for_stage('step4', 'P7', 'SE_RELATIONSHIP_PULL')
     r_farm = get_camera_recipe_for_stage('step4', 'P6', 'SE_GROWTH_EXPLORE')
-    assert 'L2 核心重要人物' in r_step2 and '内外立场反差' in r_step2
-    assert '全景立热闹' in r_arena and 'L3 功能配角' in r_arena and '承受不住裂了' in r_arena
+    assert 'L2 核心重要人物' in r_step2 and '表里反差' in r_step2
+    assert '热闹人群' in r_arena and '功能配角' in r_arena and '静物受击只写核心结果' in r_arena
     assert 'third_limited' in r_myst and '宏观扫描' in r_myst and '擂台' not in r_myst
     assert '过肩交锋' in r_rom and '嘴上体面' in r_rom and '不硬塞男频擂台' in r_rom
     assert '种田经营' in r_farm and '不强套擂台打脸' in r_farm

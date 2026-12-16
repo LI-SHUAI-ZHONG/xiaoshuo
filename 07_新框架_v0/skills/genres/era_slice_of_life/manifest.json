@@ -1,0 +1,41 @@
+{
+  "skill_id": "era_slice_of_life",
+  "step": "genre",
+  "name": "题材专属技能包·年代文 / 现实生活 / 家庭烟火美食养娃",
+  "display_name": "年代文 / 现实生活 / 家庭烟火美食养娃",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_NIANDAI",
+    "AT_XIANSHI"
+  ],
+  "match_tropes": [
+    "TR_MEISHI",
+    "TR_MENGBAO",
+    "TR_NIANDAI"
+  ],
+  "match_genres": [
+    "GENRE_NIANDAI",
+    "GENRE_XIANSHI"
+  ],
+  "match_paradigms": [
+    "P6"
+  ],
+  "match_keywords": [
+    "年代",
+    "七零",
+    "八零",
+    "九零",
+    "现实",
+    "养娃",
+    "美食",
+    "邻里",
+    "供销社",
+    "烟火"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

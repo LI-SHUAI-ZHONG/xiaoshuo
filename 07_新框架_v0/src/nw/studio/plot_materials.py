@@ -450,7 +450,7 @@ GENRE_PLOT_PROFILES: dict[str, dict[str, Any]] = {
         optional_mechanisms=('PLOT_MECHANISM_POLITICAL', 'PLOT_MECHANISM_GROWTH'),
         arc_pattern='核心异常/悬案抛出→多重假说与误导→关键证物撕裂旧判断→双伏笔联动终极反转。',
         pacing_profile='强时间压力与信息释放节奏控制，严格区分“决策前必要信息”与“回溯延迟信息”。',
-        hook_foreshadow_pattern='核心在于深层伏笔掩体、延迟解码、反转前奏（1–2场）与反转余响（1–2场）及 80%+ 回收率。',
+        hook_foreshadow_pattern='核心在于深层伏笔掩体、延迟解码、反转前的蓄势与反转后的余响，以及埋下的伏笔大多能被回收。',
         event_trigger_pattern='调查发现新证物、证人失踪或翻供、密闭时间窗逼近触发连锁事件；严禁副本/外星/生化等跨题材危机。',
         decomposition_focus='重点拆解信息披露先后（reader_plan）、认知错位误导、双线索交汇反转及每条伏笔的跨章回收路径。',
     ),

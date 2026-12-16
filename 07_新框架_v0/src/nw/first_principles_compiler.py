@@ -59,6 +59,7 @@ CANONICAL_BLIND_AND_RING_REVIEW_CODES: frozenset[str] = frozenset({
     # V5: Action-speech-perception closed loop
     'RING4_HOLLOW_ADJECTIVE_OR_DRAGGED_RESULT',
     'BLIND_OMNISCIENT_POV_LEAK',
+    'BLIND_SAME_PARAGRAPH_PERSON_DRIFT',
     # V6: Micro-expression fraction telemetry & flat emotion adjective labels
     # V7: Multi-camera, 7-method paragraph separation & combat POV purity
     'BLIND_COMBAT_OPPONENT_MIND_HOP',
@@ -375,10 +376,12 @@ def compile_step4c_script_list(
             # Clean director-authored events stay minimal without injecting extra staging keys.
             projected.append(deepcopy(sc))
             continue
+        sc_mode = str(sc.get('scene_pov_mode') or '').strip().lower()
+        eff_person = sc_mode if sc_mode in ('first', 'second', 'third_limited', 'third_omniscient') else narrative_person
         projected.append(
             compile_step4c_scene_projection(
                 sc,
-                narrative_person=narrative_person,
+                narrative_person=eff_person,
                 is_opening_scene=(is_opening_chapter and idx == 1),
                 forbidden_terms=forbidden_terms,
             )
@@ -424,7 +427,7 @@ STEP5B_BLIND_SUBTRACTION_SYSTEM_PROMPT = (
     '不补动作前置、感官步骤或物资账目。删句不要改写人名、称呼、地名、物名、数量、否定与先后关系。\n'
     '先决定这句话在小说里要不要留，然后再作文字编辑。仅把一条已经表达清楚的意思换成短句，会把重复本身留在原处。\n'
     '只交编辑改动：{"edits":[{"paragraph":0,"original":"该段全文","replacement":"删并后保留的文字，整段可删时为空串",'
-    '"reader_evidence":"正文里已经讲明此意的原句；单纯修饰词删繁可省略这一项"}]}。'
+    '"reader_evidence":"（可选）仅在删除重复意思时逐字摘录正文另一处原句；单纯删繁、去套话或修正外置旁观句务必直接省略此键，严禁在此填写编辑理由"}]}。'
     '段号从0开始，引用须来自这份正文。以删并为主，可为接句调整措辞，保住原意、说话人、主客体、否定和先后。原稿已妥则只回 PASS_UNTOUCHED。'
 )
 
@@ -453,7 +456,9 @@ def apply_blind_editor_changes(source: str, reply: str, *, source_names: tuple[s
         p = paragraphs[index]
         before = p['text']
         record = {'paragraph': index, 'original': before}
-        if (index in changes or not isinstance(replacement, str) or before != edit.get('original')):
+        raw_orig = edit.get('original')
+        if (index in changes or not isinstance(replacement, str)
+                or not isinstance(raw_orig, str) or before.strip() != raw_orig.strip()):
             handoff.append({**record, 'status': 'unmatched'})
             continue
         evidence = edit.get('reader_evidence')

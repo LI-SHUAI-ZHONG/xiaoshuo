@@ -1,0 +1,42 @@
+{
+  "skill_id": "modern_romance",
+  "step": "genre",
+  "name": "题材专属技能包·现代言情 / 甜宠 / 豪门虐恋 / 破镜重圆",
+  "display_name": "现代言情 / 甜宠 / 豪门虐恋 / 破镜重圆",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_YANQING",
+    "AT_HAOMEN",
+    "AT_XIAOYUAN"
+  ],
+  "match_tropes": [
+    "TR_TIANCHONG",
+    "TR_XIANHUN",
+    "TR_POJING",
+    "TR_NUEZHA",
+    "TR_QIANJIN"
+  ],
+  "match_genres": [
+    "GENRE_YANQING"
+  ],
+  "match_paradigms": [
+    "P8"
+  ],
+  "match_keywords": [
+    "言情",
+    "甜宠",
+    "破镜重圆",
+    "先婚后爱",
+    "豪门",
+    "暗恋",
+    "追妻",
+    "男女主",
+    "心动"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

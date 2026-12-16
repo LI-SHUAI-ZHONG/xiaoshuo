@@ -36,6 +36,13 @@ const LEGACY_TO_ATOMIC = {
   GENRE_GONGTING: {channel: 'female', main_type: 'AT_YANQING', sub_types: ['AT_GONGTING']},
 };
 
+const PLATFORM_CHANNELS = [
+  {id: 'fanqie', titleKey: 'fanqie', name: '番茄小说', badge: '默认 · 星月通用版', desc: '全题材兼容：读者视角强抓核、随题材自由变化的张弛呼吸、主角主动扛事与动作态度立人'},
+  {id: 'qidian', titleKey: 'qidian', name: '起点中文网', badge: '大世界强主线', desc: '大世界观纵深、蓄势厚积、阶梯严谨、长中短线伏笔并行'},
+  {id: 'jinjiang', titleKey: 'jjwxc', name: '晋江文学城', badge: '强人设细腻情感', desc: '人设动作态度反差、细腻情绪拉扯、关系演变与成长弧光'},
+  {id: 'qimao', titleKey: 'qimao', name: '七猫小说', badge: '强脑洞高反转', desc: '一眼抓人强脑洞、高密度悬念反转、明快起势与大众可读性'},
+];
+
 const fields = {tone:'tone_ids', style:'style_ids', narration:'narration_ids', world:'world_ids',
   character:'character_ids', structure:'structure_ids', hook:'mechanism_ids'};
 let session = 0;
@@ -69,7 +76,7 @@ export async function openWizard({mode, prefill} = {}) {
   let title = '', idea = '', constraints = '', lengthPlan = {length_mode:'tiered'};
   let directionReview = true, submitting = false;
   let limits = {}, defaultBudget = {}, tierRecommendation = null;
-  let setupProfile = null, stepBlueprint = null, wizardPrefs = null, titleWorkshopRes = null, titlePlatform = 'fanqie';
+  let setupProfile = null, stepBlueprint = null, wizardPrefs = null, titleWorkshopRes = null, titlePlatform = 'fanqie', platformChannel = 'fanqie';
   let selectedVoiceBase = '', voiceKnobs = null, selectedFingerprints = new Set(), voiceCustomNotes = '';
   const craftState = {world: null, cast: null, plot_pacing: null, voice: null};
 
@@ -305,11 +312,33 @@ export async function openWizard({mode, prefill} = {}) {
     </section>`;
   }
 
-  function genrePickerHtml() {
-    return `<div id="wizardTypeSelection" class="stack" style="gap:10px">
+  function platformChannelPickerHtml() {
+    return `<section class="card stack" id="wizardPlatformChannelSection" style="gap:8px;padding:12px 14px">
       <div class="row spread wrap">
         <div>
-          <h2>选择流派组合（点击列表直接用于制作）</h2>
+          <h3 style="margin:0;font-size:15px">一、选择目标平台写作通道（默认：番茄小说）</h3>
+          <p class="muted" style="margin:2px 0 0;font-size:12px">四个平台各自独立驱动第 1–6 步写作与审稿重点；番茄通道已完成全六步精雕并默认启用。</p>
+        </div>
+        <span class="tag green">四平台独立通道</span>
+      </div>
+      <div class="option-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px">
+        ${PLATFORM_CHANNELS.map(p => {
+          const active = platformChannel === p.id;
+          return `<button type="button" class="card" data-platform-channel="${esc(p.id)}" aria-pressed="${active ? 'true' : 'false'}" style="text-align:left;padding:10px 12px;cursor:pointer;border:${active ? '2px solid var(--accent, #2563eb)' : '1px solid var(--border, #e2e8f0)'};background:${active ? 'var(--accent-soft, rgba(37,99,235,0.06))' : 'var(--surface, #fff)'}">
+            <div class="row spread wrap" style="gap:4px"><strong>${esc(p.name)}</strong><span class="tag ${active ? 'green' : ''}" style="font-size:11px">${esc(p.badge)}</span></div>
+            <p class="muted" style="margin:4px 0 0;font-size:11.5px;line-height:1.45">${esc(p.desc)}</p>
+          </button>`;
+        }).join('')}
+      </div>
+    </section>`;
+  }
+
+  function genrePickerHtml() {
+    return `<div id="wizardTypeSelection" class="stack" style="gap:10px">
+      ${platformChannelPickerHtml()}
+      <div class="row spread wrap">
+        <div>
+          <h2>二、选择流派组合（点击列表直接用于制作）</h2>
           <p class="muted" style="margin-top:3px">男女频硬隔离 · 点击上方流派组合列表即可一键选定制作方案（自动带入专属模板与同组合资料）；需要拼装新搭配时，可在下方展开自定义手选组合。</p>
         </div>
       </div>
@@ -390,6 +419,20 @@ export async function openWizard({mode, prefill} = {}) {
   }
 
   function bindGenrePicker() {
+    $$('#wizardPlatformChannelSection [data-platform-channel]').forEach(btn => {
+      btn.onclick = () => {
+        const picked = PLATFORM_CHANNELS.find(p => p.id === btn.dataset.platformChannel);
+        if (!picked) return;
+        platformChannel = picked.id;
+        titlePlatform = picked.titleKey;
+        $$('#wizardPlatformChannelSection [data-platform-channel]').forEach(el => {
+          const isAct = el.dataset.platformChannel === platformChannel;
+          el.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+          el.style.border = isAct ? '2px solid var(--accent, #2563eb)' : '1px solid var(--border, #e2e8f0)';
+          el.style.background = isAct ? 'var(--accent-soft, rgba(37,99,235,0.06))' : 'var(--surface, #fff)';
+        });
+      };
+    });
     const mountEl = $('#wizardComboPickerMount');
     if (!mountEl) return;
     mountComboPicker(mountEl, {
@@ -786,6 +829,7 @@ export async function openWizard({mode, prefill} = {}) {
         try {
           const payload = {
             design_mode:'auto',
+            platform_channel: platformChannel,
             combo: {
               channel: comboSpec.channel,
               main_type: comboSpec.main_type,
@@ -847,6 +891,7 @@ export async function openWizard({mode, prefill} = {}) {
     }
     const payload = {
       title:title || '未命名小说', idea, constraints, genre_ids:types(),
+      platform_channel: platformChannel,
       ...(comboProfile ? {
         combo: {
           channel: comboSpec.channel,

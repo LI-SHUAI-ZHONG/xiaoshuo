@@ -39,7 +39,7 @@ _OPTIONAL = {
                   'background', 'life_background', 'daily_life_and_routine', 'personal_key_events',
                   'character_depth', 'core_conflict', 'behavior', 'boundaries', 'change_conditions',
                   'ability_cost', 'independent_goal',
-                  'identity_and_appearance', 'public_persona', 'fear_and_bottom_line',
+                  'identity_and_appearance', 'public_persona', 'fear_and_bottom_line', 'personal_secret',
                   'world_binding', 'story_function',
                   'decision_and_bias', 'moral_stance', 'physical_state', 'character_tier', 'arc_type', 'golden_finger',
                   'situation', 'knowledge_scope', 'ability_limits', 'speech_and_habits',
@@ -58,7 +58,9 @@ _OPTIONAL = {
              'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'cost', 'key_turns', 'ending_echo',
              'core_selling_point', 'world_factions_and_stakes', 'protagonist_daily_life_base', 'macro_events_and_schemes',
              'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger',
-             'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise', 'paradigm_id'),
+             'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise', 'paradigm_id',
+             'story_drive_mode', 'ending_tone', 'dual_climax_plan', 'combo_design_blueprint',
+             'no_easy_exit', 'first_30_payoff_ladder'),
     'scene': ('function', 'location', 'spatial_anchor', 'story_time', 'time_and_span', 'entering_state', 'conflict', 'choice',
               'planned_result', 'allowed_disclosure', 'disclosure_order', 'length_flexibility', 'narrative_person',
               'chapter_synopsis', 'emotional_arc', 'arc_beat', 'protagonist_arc_shift',
@@ -74,7 +76,7 @@ _OPTIONAL = {
     'promise': ('due', 'introduced_at', 'misdirection', 'partial_payoff', 'invalidation_reason'),
     'rule': ('number',),
     'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift', 'protagonist_arc_stage',
-               'chapter_outline_summary', 'volume_antagonist', 'volume_promises', 'paradigm_id'),
+               'chapter_outline_summary', 'volume_antagonist', 'volume_promises', 'paradigm_id', 'chosen_craft'),
     'chapter': ('reader_promise', 'inherits_from', 'pov', 'narrative_person', 'time_and_span', 'location', 'spatial_anchor',
                 'core_event', 'key_choice_and_cost',
                 'chapter_payoff', 'reader_gains', 'chapter_hook', 'knowledge_boundary', 'disclosure_order', 'cast_notes', 'promise_plan',
@@ -132,8 +134,8 @@ def _body(kind: str, value: object) -> dict:
         'world': {'state_history', 'updated_at_chapter'},
         'plot': {'members', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap'},
         'volume': {'reused_from_book', 'pacing_table', 'sub_arcs', 'volume_arcs', 'volume_stages', 'volume_l2_cast', 'detailed_chapters', 'secret_unlock_ledger'},
-        'chapter': {'updated_at_chapter', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition'},
-        'scene': {'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition'},
+        'chapter': {'updated_at_chapter', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
+        'scene': {'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
     }.get(kind, set())
     if (not isinstance(value, dict) or
             not required <= value.keys() or
@@ -170,6 +172,20 @@ def _body(kind: str, value: object) -> dict:
         va = value['volume_arcs']
         if not isinstance(va, list) or any(not isinstance(row, dict) or not _text(row.get('title')) for row in va):
             raise ValueError(f'Invalid {kind} volume_arcs')
+    if 'secondary_pov_beats' in value:
+        spb = value['secondary_pov_beats']
+        if not isinstance(spb, list) or any(
+            not ((isinstance(r, dict) and _text(r.get('pov') or r.get('pov_id'))) or _text(r))
+            for r in spb
+        ):
+            raise ValueError(f'Invalid {kind} secondary_pov_beats')
+    if 'person_mix_beats' in value:
+        pmb = value['person_mix_beats']
+        if not isinstance(pmb, list) or any(
+            not ((isinstance(r, dict) and _text(r.get('mode') or r.get('scene_pov_mode'))) or _text(r))
+            for r in pmb
+        ):
+            raise ValueError(f'Invalid {kind} person_mix_beats')
     if 'event_closures' in value:
         ec = value['event_closures']
         if not isinstance(ec, list) or any(not isinstance(row, dict) or not _text(row.get('event')) for row in ec):

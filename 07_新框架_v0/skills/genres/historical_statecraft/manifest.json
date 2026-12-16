@@ -1,0 +1,42 @@
+{
+  "skill_id": "historical_statecraft",
+  "step": "genre",
+  "name": "题材专属技能包·历史争霸 / 朝堂军事 / 架空治世",
+  "display_name": "历史争霸 / 朝堂军事 / 架空治世",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_LISHI",
+    "AT_GUDAI",
+    "AT_JIAGOU"
+  ],
+  "match_tropes": [
+    "TR_ZHENGBA",
+    "TR_CHAOTANG",
+    "TR_JUNSHI"
+  ],
+  "match_genres": [
+    "GENRE_LISHI",
+    "GENRE_GUDAI"
+  ],
+  "match_paradigms": [
+    "P4"
+  ],
+  "match_keywords": [
+    "历史",
+    "朝堂",
+    "争霸",
+    "军务",
+    "藩王",
+    "科举",
+    "天下",
+    "兵马",
+    "皇权",
+    "架空历史"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "skill_id": "step06_review_update",
+  "step": "step6",
+  "name": "第6步参考技能包·审稿与更新（星月式自选）",
+  "version": "3.0.0",
+  "kind": "core_step",
+  "genre_agnostic": true,
+  "required": true,
+  "bound_materials": [
+    "06_审稿与更新/剧情与人物一致性核查.jsonl",
+    "06_审稿与更新/视角与知情边界核查.jsonl",
+    "06_审稿与更新/状态与关系更新规则.jsonl"
+  ],
+  "output_contract": "6A 聚焦追读感与去废描写的最小精修 + 6B 客观记账更新"
+}

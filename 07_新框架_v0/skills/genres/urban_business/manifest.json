@@ -1,0 +1,42 @@
+{
+  "skill_id": "urban_business",
+  "step": "genre",
+  "name": "题材专属技能包·都市职场 / 商战 / 现实逆袭",
+  "display_name": "都市职场 / 商战 / 现实逆袭",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_DUSHI",
+    "AT_ZHICHANG",
+    "AT_YILIAO"
+  ],
+  "match_tropes": [
+    "TR_SHANGZHAN",
+    "TR_ZHICHANG",
+    "TR_NIXI"
+  ],
+  "match_genres": [
+    "GENRE_DUSHI",
+    "GENRE_ZHIYE"
+  ],
+  "match_paradigms": [
+    "P3"
+  ],
+  "match_keywords": [
+    "职场",
+    "商战",
+    "都市",
+    "公司",
+    "评标",
+    "项目",
+    "投行",
+    "律所",
+    "创业",
+    "逆袭"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}

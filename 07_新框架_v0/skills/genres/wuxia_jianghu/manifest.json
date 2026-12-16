@@ -1,0 +1,35 @@
+{
+  "skill_id": "wuxia_jianghu",
+  "step": "genre",
+  "name": "题材专属技能包·武侠 / 江湖恩怨 / 志怪侠义",
+  "display_name": "武侠 / 江湖恩怨 / 志怪侠义",
+  "version": "1.0.0",
+  "kind": "genre",
+  "required": false,
+  "match_atoms": [
+    "AT_WUXIA"
+  ],
+  "match_tropes": [
+    "TR_JIANGHU",
+    "TR_XIAYI"
+  ],
+  "match_genres": [
+    "GENRE_WUXIA"
+  ],
+  "match_paradigms": [],
+  "match_keywords": [
+    "武侠",
+    "江湖",
+    "镖局",
+    "刀客",
+    "门派",
+    "侠客",
+    "绿林",
+    "恩怨",
+    "武林"
+  ],
+  "bound_materials": [
+    "01_定方向写书纲/题材类型与读者承诺.jsonl",
+    "01_定方向写书纲/多类型组合与冲突.jsonl"
+  ]
+}
