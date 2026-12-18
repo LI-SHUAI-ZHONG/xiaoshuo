@@ -373,6 +373,11 @@ def compile_writer_briefing(
                 world_cards.append((cid, parsed))
             elif 'name' in parsed or 'role' in parsed or 'voice' in parsed or 'casting' in parsed:
                 char_cards.append((cid, parsed))
+            elif cid.lower().startswith(('plot:', 'volume:')) or (
+                any(k in parsed for k in ('core_selling_point', 'volume_roadmap', 'reader_promise', 'detailed_chapters'))
+                and not any(k in parsed for k in ('rule', 'limits', 'locations'))
+            ):
+                continue
             else:
                 other_cards.append((cid, parsed))
         elif src == 'kb-references' and isinstance(parsed, list):
@@ -404,14 +409,14 @@ def compile_writer_briefing(
     has_script = isinstance(scene_data, dict) and isinstance(scene_data.get('chapter_script'), list) and bool(scene_data['chapter_script'])
     script = scene_data['chapter_script'] if has_script else []
     all_scenes_directed = bool(script) and all(
-        isinstance(sc, dict) and sc.get('action_and_natural_turn')
+        isinstance(sc, dict) and (sc.get('steps') or sc.get('action_and_natural_turn'))
         for sc in script
     )
     constraints = None
     if all_scenes_directed:
         constraints = ' '.join(
-            str(sc.get(k) or '') for sc in script
-            for k in ('action_and_natural_turn', 'rule_in_action', 'world_exposition_slot', 'protagonist_inner_shift')
+            _format_value(sc.get(k), 2000) for sc in script
+            for k in ('steps', 'action_and_natural_turn', 'ending_static_state', 'rule_in_action', 'world_exposition_slot', 'protagonist_inner_shift')
         )
     has_valve_digestion = bool(
         has_script and (
@@ -513,15 +518,21 @@ def compile_writer_briefing(
             ('location', '主要地点', ''),
             ('spatial_anchor', '空间站位、遮挡与感官感知边界', ''),
             ('pruned_non_essentials', '本场明确砍掉的无关物品/路人NPC/琐事噪音', ''),
+            ('opening_static_state', '开章静态起点（人物位置/持有/知情与状态）', ''),
             ('entering_state', '开场承接与转场锚点', ''),
             ('chapter_synopsis', '本章故事梗概（请化成活现场与亲身经历演出来，不要照梗概当旁观解说）', ''),
         ):
-            # Keep spatial_anchor, time_and_span, and entering_state visible even with chapter_script
+            # Keep spatial_anchor, time_and_span, opening_static_state, and entering_state visible even with chapter_script
             # so space coordinates, lived time span, and scene handoff are never lost; only skip chapter_synopsis
             # when chapter_script already carries the expanded beat sequence.
             if key == 'chapter_synopsis' and has_script:
                 continue
-            val = _format_value(scene_data.get(key), 1400 if key == 'chapter_synopsis' else 320)
+            if key == 'entering_state' and scene_data.get('opening_static_state'):
+                if str(scene_data.get('entering_state') or '').strip() == str(scene_data.get('opening_static_state') or '').strip():
+                    continue
+            val = _format_value(scene_data.get(key), 1400 if key == 'chapter_synopsis' else (800 if key == 'opening_static_state' else 320))
+            if key == 'opening_static_state' and val:
+                val = _scrub_spoiler_text(val, _brief_forbid)
             if val:
                 s1.append(f'- {label}：{val}{suffix}')
         if has_script:
@@ -583,7 +594,11 @@ def compile_writer_briefing(
                             forbid_terms=_brief_forbid,
                         )
                     )
-            s1.append('\n### 本章《视角亲历剧本》')
+            _single_segment = len(_pruned_script) == 1
+            if _single_segment:
+                s1.append('\n### 本章完整细纲（单场连续推进，直接按顺序写进正文）')
+            else:
+                s1.append(f'\n### 本章细纲（共 {len(_pruned_script)} 段，按地点/时间/视角自然切分，直接按顺序写进正文）')
             _scene_has_order_note = False
             _is_ch1_open = bool(not previous_prose and (int(scene_data.get('chapter_index') or 1) <= 1))
             try:
@@ -600,12 +615,71 @@ def compile_writer_briefing(
                     continue
                 sno = sc.get('scene_no', idx_sc)
                 nmode = str(sc.get('narrative_mode') or '').strip()
-                hdr = _clean_scene_header_location(str(sc.get('scene_header') or ''))
+                hdr = _clean_scene_header_location(str(sc.get('where_and_when') or sc.get('scene_header') or ''))
                 mode_tag = f'［{nmode}］' if nmode else ''
-                s1.append(f'#### 场 {sno}{mode_tag}' + (f'｜{hdr}' if hdr else ''))
+                if _single_segment:
+                    if hdr:
+                        s1.append(f'#### 地点与时间：{hdr}')
+                else:
+                    s1.append(f'#### 第 {sno} 段{mode_tag}' + (f'｜{hdr}' if hdr else ''))
+                # Direct-to-prose structured `steps` (具体人物地点 → 具体做法与回应 → 发生后的静态改变): render completely untruncated!
+                raw_steps = sc.get('steps') if isinstance(sc.get('steps'), list) else None
+                if raw_steps:
+                    if sc.get('scene_pov_mode') or sc.get('scene_pov'):
+                        from nw.director_lens import format_scene_pov_directive, normalize_scene_pov_mode
+                        _chap_default_mode = normalize_scene_pov_mode(raw_person or 'third_limited')
+                        _raw_sc_mode = normalize_scene_pov_mode(sc.get('scene_pov_mode') or raw_person or 'third_limited')
+                        _sc_pov = str(sc.get('scene_pov') or '').strip()
+                        _same_pov = (not _sc_pov) or (_sc_pov in (pov_holder, pov_name))
+                        _needs_pov_note = (
+                            _raw_sc_mode in ('secondary_pov_cut', 'first_insert', 'second_insert')
+                            or bool(_raw_sc_mode and _raw_sc_mode != _chap_default_mode)
+                            or (not _same_pov)
+                        )
+                        if not _needs_pov_note or (
+                            raw_person.lower() == 'first' and _raw_sc_mode in ('third_omniscient', 'secondary_pov_cut')
+                        ):
+                            _sp_dir = ''
+                        else:
+                            _sp_dir = format_scene_pov_directive(
+                                _raw_sc_mode,
+                                scene_pov=_sc_pov,
+                                main_pov_name=pov_name,
+                            )
+                        if _sp_dir:
+                            s1.append(f'  - 本段视角切换：{_sp_dir}')
+                    if stg_snap := _scrub_spoiler_text(str(sc.get('stage_snapshot') or sc.get('stage_and_props') or '').strip(), _brief_forbid):
+                        s1.append(f'  - 本段现场空间与可用物件：{stg_snap}')
+                    skip_b = _scrub_spoiler_text(str(sc.get('skip_before') or sc.get('compressed_skip') or '').strip(), _brief_forbid)
+                    if skip_b and skip_b not in ('无', '无。', 'none', 'None'):
+                        s1.append(f'  - 段前一句略过：{clip_clean_sentence(skip_b, 240)}')
+                    for step_i, st in enumerate(raw_steps[:16], 1):
+                        if isinstance(st, dict):
+                            ww = _scrub_spoiler_text(str(st.get('who') or st.get('who_and_where') or '').strip(), _brief_forbid)
+                            ar = _scrub_spoiler_text(
+                                str(st.get('action_and_dialogue') or st.get('action_and_response') or st.get('action') or '').strip(),
+                                _brief_forbid,
+                            )
+                            pm = _scrub_spoiler_text(str(st.get('pov_mind_and_reactions') or '').strip(), _brief_forbid)
+                            chg = _scrub_spoiler_text(str(st.get('static_change') or '').strip(), _brief_forbid)
+                            head_s = f'【{ww}】' if ww else ''
+                            if head_s or ar:
+                                s1.append(f'  {step_i}. {head_s}{ar}')
+                            if pm:
+                                s1.append(f'     · 当场心理与在场表现：{pm}')
+                            if chg:
+                                s1.append(f'     → 发生后的静态改变：{chg}')
+                        elif isinstance(st, str) and st.strip():
+                            s1.append(f'  {step_i}. {_scrub_spoiler_text(st.strip(), _brief_forbid)}')
+                    end_ss = _scrub_spoiler_text(str(sc.get('ending_static_state') or sc.get('exit_momentum') or '').strip(), _brief_forbid)
+                    if end_ss and end_ss not in ('无', '无。'):
+                        s1.append(f'  - 本段结束时的静态状态：{clip_clean_sentence(end_ss, 600)}')
+                    if co_note := _scrub_spoiler_text(str(sc.get('causal_order_note') or '').strip(), _brief_forbid):
+                        s1.append(f'  - 知情先后与披露顺序：{clip_clean_sentence(co_note, 260)}')
+                        _scene_has_order_note = True
+                    continue
                 if sc.get('action_and_natural_turn'):
-                    # Xingyue-style clean story briefing: put the real story event first, omit
-                    # repetitive POV banners when unchanged, and drop rigid camera-exam checklists.
+                    # Legacy chapter_script path: keep full progression untruncated (no 280-char chop!).
                     if sc.get('scene_pov_mode') or sc.get('scene_pov'):
                         from nw.director_lens import format_scene_pov_directive, normalize_scene_pov_mode
                         _chap_default_mode = normalize_scene_pov_mode(raw_person or 'third_limited')
@@ -630,40 +704,40 @@ def compile_writer_briefing(
                                 main_pov_name=pov_name,
                             )
                         if _sp_dir:
-                            s1.append(f'  - 本场视角切换：{_sp_dir}')
+                            s1.append(f'  - 本段视角切换：{_sp_dir}')
                     fields = (
-                        ('bridge_in', '承接前场处境'),
+                        ('compressed_skip', '段前一句略过'),
+                        ('bridge_in', '承接前段处境'),
                         ('one_line_entry', '半句带过切入（不单开段）'),
                         ('daily_task', '带任务的日常切口（省起居流水账）'),
-                        ('focus_and_omission', '本场详略与主角时间'),
-                        ('action_and_natural_turn', '场中发生的事'),
-                        ('key_turn_focus', '放慢写透的关键转折拍点（主要篇幅集中此处）'),
-                        ('event_closure_and_aftermath', '事件收尾、主角去向与离场余波铺垫'),
-                        ('protagonist_inner_shift', '主角当下念头与推演'),
-                        ('dialogue_filter_result', '本场对白推进要点（L3 剧情人物直说直办不绕弯；核心交锋按需留潜台词）'),
+                        ('focus_and_omission', '本段详略与略过'),
+                        ('scene_beats', '依次推进步骤'),
+                        ('action_and_natural_turn', '本段推进经过'),
+                        ('key_turn_focus', '关键转折写透处'),
+                        ('event_closure_and_aftermath', '事件收尾、主角去向与余波衔接'),
+                        ('protagonist_inner_shift', '主角当下念头与盘算'),
+                        ('dialogue_filter_result', '本段对白推进要点'),
                         ('causal_order_note', '知情先后与披露顺序'),
                         ('turn_lens_and_foreshadow', '后文伏笔与线索落点'),
-                        ('exit_momentum', '场末变化'),
-                        ('rule_in_action', '世界条件备查（动作造成的变化按本场详略写）'),
-                        ('scene_craft', '本场拍法提示'),
-                        ('camera_direction', '观察位置与镜头尺度'),
+                        ('exit_momentum', '本段结束时的静态状态'),
+                        ('rule_in_action', '当场生效的世界条件'),
                     )
                     _field_caps = {
-                        'bridge_in': 85,
-                        'one_line_entry': 90,
-                        'daily_task': 110,
-                        'focus_and_omission': 95,
-                        'action_and_natural_turn': 280,
-                        'key_turn_focus': 220,
-                        'event_closure_and_aftermath': 180,
-                        'protagonist_inner_shift': 110,
-                        'dialogue_filter_result': 95,
-                        'causal_order_note': 85,
-                        'turn_lens_and_foreshadow': 85,
-                        'exit_momentum': 95,
-                        'rule_in_action': 75,
-                        'scene_craft': 75,
-                        'camera_direction': 65,
+                        'compressed_skip': 240,
+                        'bridge_in': 240,
+                        'one_line_entry': 200,
+                        'daily_task': 240,
+                        'focus_and_omission': 260,
+                        'scene_beats': 1400,
+                        'action_and_natural_turn': 2400,
+                        'key_turn_focus': 500,
+                        'event_closure_and_aftermath': 450,
+                        'protagonist_inner_shift': 320,
+                        'dialogue_filter_result': 240,
+                        'causal_order_note': 260,
+                        'turn_lens_and_foreshadow': 220,
+                        'exit_momentum': 450,
+                        'rule_in_action': 200,
                     }
                     seen_field_text: set[str] = set()
                     for field, label in fields:
@@ -821,13 +895,11 @@ def compile_writer_briefing(
                     s1.append(f'- 本章参考字数：{tw_raw[:80]}')
                 continue
             if all_scenes_directed and key == 'chapter_hook':
-                note = clip_clean_sentence(_scrub_spoiler_text(str(scene_data.get(key) or '').strip(), _brief_forbid), 95)
+                note = clip_clean_sentence(_scrub_spoiler_text(str(scene_data.get(key) or '').strip(), _brief_forbid), 260)
                 if note and not any(note in line for line in s1):
                     s1.append(f'- 章尾钩子：{note}')
                 continue
-            # Keep emotional_arc, rhythm_gear_plan, chapter_payoff, allowed_disclosure, disclosure_order,
-            # and camera_plan flowing to Step 5A whenever Step 4 provided them!
-            # Suppress only redundant outline duplicates (`goal/conflict/choice/planned_result`) when script exists.
+            # Suppress redundant summary duplicates when chapter_script already carries the complete fine outline.
             if has_script and key in ('goal', 'conflict', 'choice', 'planned_result', 'arc_beat_role'):
                 continue
             if key in ('goal', 'conflict', 'planned_result') and has_synopsis and has_closures:
@@ -841,6 +913,8 @@ def compile_writer_briefing(
             ):
                 val = _scrub_spoiler_text(val, _brief_forbid)
             if val:
+                if all_scenes_directed and any(val in line for line in s1):
+                    continue
                 s1.append(f'- {label}：{val}')
         if isinstance(scene_data.get('character_goals'), dict) and scene_data['character_goals']:
             for actor, goal in scene_data['character_goals'].items():
@@ -994,7 +1068,7 @@ def compile_writer_briefing(
     else:
         render_chars = [
             (cid, b) for cid, b in render_chars
-            if str(b.get('lifecycle_status') or 'active').strip().lower() not in ('dead', 'retired')
+            if str(b.get('lifecycle_status') or 'active').strip().lower() not in ('dead', 'retired', 'dormant')
         ] or render_chars
     lean_char_fields = (
         ('public_persona', '外在气度'),

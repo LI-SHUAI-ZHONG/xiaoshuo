@@ -69,6 +69,7 @@ def _is_knowledge_op(predicate: str, claim: str) -> bool:
 
 _DEATH_HINT_RE = re.compile(r'(?:身死|死亡|毙命|气绝|殒落|伏诛|斩杀|格杀|被杀|断气|丧命|dead|killed)', re.IGNORECASE)
 _RETIRED_HINT_RE = re.compile(r'(?:离去|远遁|隐退|退场|离开本域|调离|流放|retired|departed)', re.IGNORECASE)
+_DORMANT_HINT_RE = re.compile(r'(?:dormant|暂离休眠|异地休眠|留守旧域|留在旧地|暂居旧域)', re.IGNORECASE)
 _LOCATION_PRED_RE = re.compile(r'(?:location|地点|位置|身处|前往|抵达|落脚)', re.IGNORECASE)
 
 
@@ -78,8 +79,12 @@ def _infer_lifecycle_update(predicate: str, new_val: str) -> str | None:
     if any(k in low_p for k in ('lifecycle', 'life_status', 'death', '生死', '存活')):
         if _DEATH_HINT_RE.search(blob):
             return 'dead'
+        if _DORMANT_HINT_RE.search(blob):
+            return 'dormant'
         if _RETIRED_HINT_RE.search(blob):
             return 'retired'
+        if any(k in new_val.casefold() for k in ('active', '唤醒', '回归', '重逢')):
+            return 'active'
     if _DEATH_HINT_RE.search(new_val) and any(k in low_p for k in ('physical', 'status', 'state', 'fate', '结局', '状态')):
         return 'dead'
     return None
@@ -409,6 +414,8 @@ def apply_post_acceptance_card_updates(
             if holder in char_ids:
                 body = get_mut_body(holder, ch_idx)
                 body['updated_at_chapter'] = ch_idx
+                if body.get('lifecycle_status') in ('unintroduced', 'dormant'):
+                    body['lifecycle_status'] = 'active'
                 hist = list(body.get('state_history') or [])
 
                 if _is_relation_op(predicate) and entity_id in char_ids and entity_id != holder:
@@ -508,6 +515,8 @@ def apply_post_acceptance_card_updates(
                     body['current_mood'] = f'第{ch_idx}章末：{new_val}'[:240]
                 elif _is_physical_op(predicate):
                     body['physical_state'] = _append_note(body.get('physical_state'), note)
+                elif any(tok in predicate.lower() for tok in ('ongoing_affairs', 'affair', '私事', '事务')):
+                    body['ongoing_affairs'] = clip_clean_sentence(new_val, 300)
                 else:
                     body['current_state'] = _append_note(body.get('current_state'), note)
                 if _LOCATION_PRED_RE.search(predicate):
@@ -515,7 +524,7 @@ def apply_post_acceptance_card_updates(
                 lc = _infer_lifecycle_update(predicate, new_val)
                 if lc:
                     body['lifecycle_status'] = lc
-                elif body.get('lifecycle_status') == 'unintroduced':
+                elif body.get('lifecycle_status') in ('unintroduced', 'dormant'):
                     body['lifecycle_status'] = 'active'
                 hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
@@ -536,6 +545,103 @@ def apply_post_acceptance_card_updates(
                     body = get_mut_body(entity_id, ch_idx)
                     note = f'第{ch_idx}章进展：{new_val}'
                     body['partial_payoff'] = _append_note(body.get('partial_payoff'), note)
+
+        # 5. Track volume `sub_arcs` closure on accepted chapters so rolling 3U/3C never replay finished subplots!
+        if volume_ids:
+            latest_vid = sorted(volume_ids)[-1]
+            v_orig = active_by_id.get(latest_vid, {}).get('body') or {}
+            if isinstance(v_orig.get('sub_arcs'), list) and v_orig['sub_arcs']:
+                closure_blob = ' '.join(
+                    x for x in (
+                        chapter_summary_note,
+                        str((active_by_id.get(ch_cid, {}).get('body') or {}).get('subplot_progress') or '') if ch_cid else '',
+                        ' '.join(op_notes),
+                    ) if x
+                )
+                explicit_sub_ops = [
+                    op for op in (delta.operations or [])
+                    if any(tok in str(op.get('predicate') or '').lower() for tok in ('sub_arc', 'subplot', '支线'))
+                ]
+                _close_cues = ('已收束', '收束', '收口', '闭合', '完结', '落幕', '已了结', '结束', 'closed', 'completed')
+                _cont_cues = ('跨卷', '延续', '未完', '待续', '尚未收束', '未收口')
+                closure_clauses = [
+                    cl.strip() for cl in re.split(r'[。；;！？!\n]+', closure_blob) if cl.strip()
+                ]
+                mutated_subs: list[dict[str, Any]] | None = None
+                for idx_sa, sa in enumerate(v_orig['sub_arcs']):
+                    if not isinstance(sa, dict):
+                        continue
+                    sa_id = str(sa.get('id') or '').strip()
+                    sa_ttl = str(sa.get('title') or sa.get('name') or '').strip()
+                    cur_st = str(sa.get('status') or '').strip()
+                    if any(tok in cur_st for tok in ('已收束', '完结', 'closed', 'completed')):
+                        continue
+                    matched_close = False
+                    matched_note = ''
+                    for sop in explicit_sub_ops:
+                        sent = str(sop.get('entity_id') or '').strip()
+                        sval = _fmt(sop.get('new_value'))
+                        if (sa_id and sent == sa_id) or (sa_ttl and (sa_ttl in sent or sa_ttl in sval)):
+                            if any(c in sval.lower() for c in _close_cues) and not any(c in sval for c in _cont_cues):
+                                matched_close = True
+                                matched_note = sval
+                                break
+                    if not matched_close and closure_clauses:
+                        for cl in closure_clauses:
+                            hit_sa = (
+                                (sa_ttl and len(sa_ttl) >= 2 and sa_ttl in cl)
+                                or (sa_id and len(sa_id) >= 2 and re.search(rf'(?<![A-Za-z0-9_]){re.escape(sa_id)}(?![A-Za-z0-9_])', cl))
+                            )
+                            if hit_sa and any(c in cl.lower() for c in _close_cues) and not any(c in cl for c in _cont_cues):
+                                matched_close = True
+                                matched_note = cl
+                                break
+                    if matched_close:
+                        if mutated_subs is None:
+                            mutated_subs = [dict(x) if isinstance(x, dict) else x for x in v_orig['sub_arcs']]
+                        mutated_subs[idx_sa]['status'] = f'已收束（第{ch_idx}章）'
+                        mutated_subs[idx_sa]['closed_at_chapter'] = ch_idx
+                        if matched_note:
+                            mutated_subs[idx_sa]['actual_outcome'] = clip_clean_sentence(matched_note, 240)
+                if mutated_subs is not None:
+                    v_mut = get_mut_body(latest_vid, ch_idx)
+                    v_mut['sub_arcs'] = mutated_subs
+
+        # 6. Auto-advance 2C villain/NPC offscreen clock cards from accepted chapter `offscreen_clock_tick`
+        # so offscreen clocks stay live across chapters even when strict POV prose did not witness them directly!
+        clock_ids = [cid for cid in ('world_villain_schemes', 'world_independent_subplots') if cid in world_ids]
+        if clock_ids:
+            explicitly_ticked_clocks = {
+                str(op.get('entity_id') or '').strip()
+                for op in (delta.operations or [])
+                if str(op.get('entity_id') or '').strip() in clock_ids
+            }
+            tick_txt = ''
+            if ch_cid and ch_cid in active_by_id:
+                tick_txt = str((active_by_id[ch_cid].get('body') or {}).get('offscreen_clock_tick') or '').strip()
+            if not tick_txt and volume_ids:
+                v_body_tick = active_by_id.get(sorted(volume_ids)[-1], {}).get('body') or {}
+                for drow in (v_body_tick.get('detailed_chapters') or ()):
+                    if isinstance(drow, dict) and str(drow.get('chapter_index') or '') == str(ch_idx):
+                        tick_txt = str(drow.get('offscreen_clock_tick') or '').strip()
+                        if tick_txt:
+                            break
+            if tick_txt and tick_txt not in ('无', '无。', '暂无', 'none', 'None'):
+                villain_cues = ('反派', '阴谋', '暗算', '截杀', '施压', '灭口', '构陷', '勾结', '黑幕', '私货', '追查', '主谋')
+                prefer_villain = any(tok in tick_txt for tok in villain_cues)
+                target_clock = (
+                    'world_villain_schemes'
+                    if (prefer_villain and 'world_villain_schemes' in clock_ids)
+                    else ('world_independent_subplots' if 'world_independent_subplots' in clock_ids else clock_ids[0])
+                )
+                if target_clock not in explicitly_ticked_clocks:
+                    ck_body = get_mut_body(target_clock, ch_idx)
+                    ck_body['updated_at_chapter'] = ch_idx
+                    ck_note = f'第{ch_idx}章暗流推进：{clip_clean_sentence(tick_txt, 220)}'
+                    ck_body['current_state'] = _append_note(ck_body.get('current_state'), ck_note, max_len=600)
+                    ck_hist = list(ck_body.get('state_history') or [])
+                    ck_hist.append({'chapter': ch_idx, 'summary': ck_note, 'change': f'offscreen_clock_tick={tick_txt[:120]}'})
+                    ck_body['state_history'] = ck_hist[-30:]
 
     updates: list[dict[str, Any]] = []
     if not dirty:

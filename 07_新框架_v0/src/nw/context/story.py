@@ -73,6 +73,50 @@ class StoryWork:
     omitted_optional_groups: tuple[str, ...] = ()
 
 
+def _is_directed_script(script: object) -> bool:
+    """True when `chapter_script` contains concrete directed beats (either new 4B `steps` or legacy `action_and_natural_turn`)."""
+    return isinstance(script, list) and bool(script) and all(
+        isinstance(sc, dict) and (
+            (isinstance(sc.get('steps'), list) and bool(sc['steps']))
+            or bool(sc.get('action_and_natural_turn'))
+        )
+        for sc in script
+    )
+
+
+def _extract_script_prose_blob(script: object, *, per_scene_cap: int = 520, total_cap: int = 2400) -> str:
+    """Flatten both new 4B dynamic `steps`/`stage_snapshot` and legacy `action_and_natural_turn` into searchable text."""
+    if not isinstance(script, list) or not script:
+        return ''
+    chunks: list[str] = []
+    for sc in script[:6]:
+        if not isinstance(sc, dict):
+            continue
+        bits: list[str] = []
+        for fk in (
+            'where_and_when', 'stage_snapshot', 'ending_static_state',
+            'bridge_in', 'action_and_natural_turn', 'action_and_drama_flow',
+            'protagonist_inner_shift', 'causal_order_note', 'rule_in_action',
+            'cast_alive_state', 'present_and_intent', 'dialogue_filter_result',
+            'dialogue_register_and_subtext', 'turn_lens_and_foreshadow',
+        ):
+            val = sc.get(fk)
+            if isinstance(val, str) and val.strip():
+                bits.append(val.strip())
+        if isinstance(steps := sc.get('steps'), list):
+            for st in steps[:12]:
+                if isinstance(st, dict):
+                    for sk in ('who', 'who_and_where', 'action_and_dialogue', 'action_and_response', 'pov_mind_and_reactions', 'static_change'):
+                        sv = st.get(sk)
+                        if isinstance(sv, str) and sv.strip():
+                            bits.append(sv.strip())
+                elif isinstance(st, str) and st.strip():
+                    bits.append(st.strip())
+        if bits:
+            chunks.append(' '.join(bits)[:per_scene_cap])
+    return ' '.join(chunks)[:total_cap]
+
+
 def _pov_goals(body: dict, pov: str) -> dict:
     result = dict(body)
     if isinstance(goals := body.get('character_goals'), dict):
@@ -102,7 +146,7 @@ def _filter_settings_for_pov(settings: list[dict], scene_body: dict, pov: str) -
         body = card['body']
         if card['kind'] == 'character' and card['card_id'] not in present_set:
             lc = str(body.get('lifecycle_status') or 'active').strip().lower()
-            if lc in ('dead', 'retired', 'unintroduced'):
+            if lc in ('dead', 'retired', 'unintroduced', 'dormant'):
                 continue
         if card['kind'] == 'character' and 'casting' in body:
             from nw.materials.cast_design import writer_card
@@ -453,9 +497,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                 if pw_clean := _scrub_spine_text(str(pb['protagonist_want']).strip()[:320]):
                     spine['protagonist_predicament'] = pw_clean
             script = card['body'].get('chapter_script')
-            directed_chapter = isinstance(script, list) and script and all(
-                isinstance(scene, dict) and scene.get('action_and_natural_turn') for scene in script
-            )
+            directed_chapter = _is_directed_script(script)
             if pb.get('protagonist_payoff_dna') and not directed_chapter:
                 if dna_clean := _scrub_spine_text(str(pb['protagonist_payoff_dna']).strip()[:360]):
                     spine['protagonist_payoff_dna'] = dna_clean
@@ -587,23 +629,8 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             for k in ('title', 'chapter_causal_spine', 'chapter_synopsis', 'core_event', 'chapter_hook', 'emotional_arc')
             if card['body'].get(k)
         ]
-        if isinstance(card['body'].get('chapter_script'), list):
-            for _sc_item in card['body']['chapter_script'][:5]:
-                if isinstance(_sc_item, dict):
-                    _sc_scene_bits = [
-                        str(_sc_item.get(fk) or '')
-                        for fk in (
-                            'bridge_in', 'action_and_natural_turn', 'action_and_drama_flow',
-                            'protagonist_inner_shift', 'causal_order_note',
-                            'cast_alive_state', 'present_and_intent', 'dialogue_filter_result',
-                            'dialogue_register_and_subtext', 'turn_lens_and_foreshadow',
-                        )
-                        if isinstance(_sc_item.get(fk), str) and _sc_item.get(fk)
-                    ]
-                    if _sc_scene_bits:
-                        _sc_ctx_parts.append(' '.join(_sc_scene_bits)[:520])
-                    else:
-                        _sc_ctx_parts.append(' '.join(str(v) for v in _sc_item.values() if isinstance(v, str))[:520])
+        if script_blob := _extract_script_prose_blob(card['body'].get('chapter_script'), per_scene_cap=520, total_cap=2000):
+            _sc_ctx_parts.append(script_blob)
         _sc_ctx_blob = ' '.join(_sc_ctx_parts)[:2600]
         pb_draft_txt = format_playbook_for_step(
             draft_playbook,
@@ -652,9 +679,8 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                 for k in ('title', 'chapter_payoff', 'chapter_causal_spine', 'camera_plan')
                 if card['body'].get(k)
             ]
-            for _sc_row in (card['body'].get('chapter_script') or ())[:3]:
-                if isinstance(_sc_row, dict):
-                    _sc_q_bits.append(str(_sc_row.get('action_and_natural_turn') or _sc_row.get('action_and_drama_flow') or '')[:120])
+            if _sc_blob_5b := _extract_script_prose_blob(card['body'].get('chapter_script'), per_scene_cap=240, total_cap=600):
+                _sc_q_bits.append(_sc_blob_5b)
             _sc_q = ' '.join(_sc_q_bits).strip()
             decon_5b = step_deconstruct_references(
                 store.directory.parent,
@@ -983,15 +1009,9 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             if scene_body_filtered.get(k)
         )
         scenes = scene_body_filtered.get('chapter_script') or []
-        directed_scene = bool(scenes) and all(
-            isinstance(sc, dict) and sc.get('action_and_natural_turn')
-            for sc in scenes
-        )
+        directed_scene = _is_directed_script(scenes)
         if directed_scene:
-            _sc_txt += ' ' + ' '.join(
-                str(sc.get(k) or '') for sc in scenes
-                for k in ('action_and_natural_turn', 'rule_in_action', 'protagonist_inner_shift')
-            )
+            _sc_txt += ' ' + _extract_script_prose_blob(scenes, per_scene_cap=700, total_cap=2800)
         fl_packet = build_writer_fact_ledger_packet(
             store,
             branch_id=scope.branch_id,

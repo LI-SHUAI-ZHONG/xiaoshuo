@@ -634,6 +634,30 @@ def build_world_stage_packet(
         lines.append(f"- 红线：{rl}")
     for mc in contrasts:
         lines.append(f"- 微对照[{mc.get('label', '')}] ❌{mc.get('bad_ai', '')[:65]} → ✅{mc.get('target_craft', '')[:85]}")
+    gset = set(spec.get('genre_ids') or ())
+    if (gset & {'GENRE_DUSHI', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_ZHIYE', 'GENRE_XIANDAI_YANQING', 'GENRE_XIANSHI'}) and not (
+        gset & {'GENRE_XIANXIA', 'GENRE_WUXIA', 'GENRE_LISHI', 'GENRE_GONGTING', 'GENRE_GUDAI_YANQING'}
+    ):
+        modern_reps = (
+            ('“外门杂役—内门执事—峰主”三级可见秩序及灵石税规', '“基层—中层执事—高层主事”三级可见秩序及资源配额规矩'),
+            ('宗门执法司', '监管/执法机构'),
+            ('低阶修士借秘宝', '低阶武者借高阶装备'),
+            ('净灵丹', '高阶气血药剂'),
+            ('筑基丹', '破境核心药剂'),
+            ('灵石', '能源晶石/功勋点'),
+            ('灵气', '气血/能量'),
+            ('法宝', '高阶装备'),
+            ('丹药', '气血药剂'),
+            ('宗门', '武馆/机构'),
+        )
+        cleaned_lines: list[str] = []
+        for ln in lines:
+            cur = ln
+            for old, new in modern_reps:
+                if old in cur:
+                    cur = cur.replace(old, new)
+            cleaned_lines.append(cur)
+        lines = cleaned_lines
     return {
         'domain': 'world',
         'base_id': spec.get('base_id', ''),

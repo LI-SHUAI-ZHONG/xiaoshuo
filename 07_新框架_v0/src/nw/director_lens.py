@@ -169,6 +169,16 @@ def scene_performer_refs(scene: dict[str, Any]) -> set[str]:
     for row in (scene, *(scene.get('chapter_script') or ())):
         if isinstance(row, dict) and isinstance(row.get('present_cast_ids'), list):
             refs.update(value.strip() for value in row['present_cast_ids'] if isinstance(value, str) and value.strip())
+        if isinstance(row, dict) and isinstance(row.get('steps'), list):
+            for st in row['steps']:
+                if isinstance(st, dict):
+                    raw_who = str(st.get('who') or '').strip()
+                    if not raw_who and isinstance(st.get('who_and_where'), str):
+                        raw_who = st['who_and_where'].split('｜', 1)[0].split('|', 1)[0].strip()
+                    for tok in re.split(r'[、,，；;|｜/]+', raw_who):
+                        tok_c = tok.strip()
+                        if tok_c and len(tok_c) <= 16:
+                            refs.add(tok_c)
     stakes = scene.get('cast_stakes_and_cognition') or scene.get('cast_stakes_and_hierarchy') or ()
     for row in stakes:
         if isinstance(row, dict):

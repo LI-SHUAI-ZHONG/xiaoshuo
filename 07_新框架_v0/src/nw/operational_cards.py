@@ -38,7 +38,7 @@ QUARANTINED_LIBRARY_CARD_IDS: frozenset[str] = frozenset({
 
 _LIBRARY_DOGMA_TOKENS: tuple[str, ...] = (
     '放茶杯', '按剑柄', '高危 AI 套话', '负面防线', '每章4个场景', '每句对话至少', '身体反应是情感的唯一',
-    '端茶', '轻叩', '敲桌', '每章至少3种感官', '每段对话至少', '三层压抑', '配角里层目标',
+    '端茶', '轻叩', '敲桌', '每章至少3种感官', '每段对话至少', '配角里层目标',
 )
 
 _STEP_TO_LIB_TARGET: dict[str, str] = {
@@ -121,13 +121,20 @@ STEP_ARTIFACT_CONTRACTS: dict[str, dict[str, Any]] = {
     },
     '3a': {
         'title': '本卷阶段推进故事线',
-        'hands_off_to': '3B 首批逐章详纲 / 3C 滚动续排',
+        'hands_off_to': '3U 单元做局 / 3B 首单元逐章章纲 / 3C 滚动续排',
         'must_deliver': ['3–5 个因果咬合、不可逆位移阶段', '每阶段收获与后续隐患并生', '明确张弛章型轮换与主伏笔三拍'],
         'forbid': ['拼凑彼此无关的单元循环', '在 3A 抢写逐章动作分镜'],
         'preferred_cards': ('OP-S3-01', 'OP-S3-02', 'OP-S3-03', 'OP-S3-04', 'OP-S3-05'),
     },
+    '3u': {
+        'title': '当前 4–5 章单元主支线做局',
+        'hands_off_to': '3B 首单元逐章章纲 / 3C 滚动续排逐章章纲',
+        'must_deliver': ['写实本单元核心死局、对手图谋与主角蓄势反击主线', '挂载 1–2 条由上游人物/世界生发且明确写清主角最终收获的附着支线', '写清本单元信息差、高潮名场面与结束时不可逆局势位移'],
+        'forbid': ['抢切具体章号或写正文动作描写', '生造与主角成长和后续主线无关的凑数水支线'],
+        'preferred_cards': ('OP-S3-01', 'OP-S3-03', 'OP-S3-04', 'OP-S3-05'),
+    },
     '3b': {
-        'title': '首批逐章详纲（第 1–8 章）',
+        'title': '首单元逐章章纲（第 1–5 章）',
         'hands_off_to': '4A/4B 单章章节卡',
         'must_deliver': ['每章 event_progression 写清遇事→改选→读者可见变化', '标清 chapter_gain_or_shift 供下章核对', '重复赶路与同类过程果断带过'],
         'forbid': ['替第 5 步正文写逐句台词或繁琐微动作', '用空泛“展开激烈交锋”代替实际事件结果'],
@@ -561,7 +568,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
             '明确写出每章 `stage_engine / tension_level`（紧戏暗流 / 缓冲收获 / 日常群像 / 副本探索 / 高潮爆发），让全卷有呼吸感。',
             '缓冲章不是灌水，安排一件读者愿意看的事（清点收获、买药破境、关系升温、顺手验出新规则）。',
         ],
-        'good_example': '2 章暗流紧戏 → 1 章攒够灵石买药突破+熟人透半句旧事的缓冲收获 → 2 章深入探索 → 1 章正面掀桌大高潮。',
+        'good_example': '2 章暗流紧戏 → 1 章攒够资源完成突破/换装+熟人透半句旧事的缓冲收获 → 2 章深入探索 → 1 章正面掀桌大高潮。',
         'bad_example': '连着十章全员阴森森搞黑幕把读者绷断，或连着十章无休止斗嘴打怪。',
         'boundary': '紧戏和松戏的比例随题材微调（悬疑偏紧、种田/甜宠偏松），但任何题材都要有起伏。',
         'micro_cue': '卷内轮换紧戏、缓冲收获、探索与高潮爆发，让节奏张弛有度。',
@@ -1653,7 +1660,7 @@ def select_operational_cards(
                 _strip_example = True
         elif gset & _modern_genres and not (gset & _ancient_genres):
             _court_ex = ('上朝', '皇帝', '太后', '太子', '满朝文武', '皇亲国戚')
-            _super_ex = ('宗门', '灵石', '法器', '狐狸精') if not (gset & _supernatural_genres) else ()
+            _super_ex = ('宗门', '灵石', '法器', '狐狸精', '丹药', '筑基', '金丹', '炼气') if 'GENRE_XIANXIA' not in gset else ()
             if any(k in _example_txt for k in (_court_ex + _super_ex)):
                 _strip_example = True
         if _strip_example:

@@ -134,8 +134,13 @@ def _review_chapter_sources(store, manifest: dict, scene_id: str) -> tuple[list[
         for row in card['body'].get('detailed_chapters') or ():
             if not isinstance(row, dict) or str(row.get('chapter_index')) != str(chapter.index):
                 continue
-            fields = {key: row[key] for key in ('chapter_causal_spine', 'event_progression', 'narrative_speed_mix', 'character_dynamics',
-                                                'chapter_gain_or_shift', 'chapter_hook') if row.get(key)}
+            fields = {key: row[key] for key in (
+                'entry_state', 'protagonist_active_task', 'obstacle_and_info_gap',
+                'chapter_causal_spine', 'event_chain', 'event_progression',
+                'subplot_progress', 'offscreen_clock_tick',
+                'narrative_speed_mix', 'character_dynamics',
+                'chapter_gain_or_shift', 'chapter_hook',
+            ) if row.get(key)}
             if fields:
                 ref = asdict(card_input_ref(card))
                 outlines.append({'volume': ref['id'], 'version': ref['version'],

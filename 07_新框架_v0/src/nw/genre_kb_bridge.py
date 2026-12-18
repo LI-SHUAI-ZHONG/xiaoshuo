@@ -411,6 +411,11 @@ def get_genre_diction_profile(
         str(x).strip() for x in ((combo_profile or {}).get('sub_types') or ()) if str(x).strip()
     }
     _is_modern_gaowu = ('AT_GAOWU' in _cp_atoms) and bool(_cp_atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO'}) and not bool(_cp_atoms & {'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI'})
+    _is_modern_non_xianxia = bool(
+        (_has_scifi_or_modern or (_cp_atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO', 'AT_ZHICHANG'}))
+        and not (gset & {'GENRE_XIANXIA', 'GENRE_WUXIA', 'GENRE_LISHI', 'GENRE_GONGTING', 'GENRE_GUDAI_YANQING'})
+        and not (_cp_atoms & {'AT_XIANXIA', 'AT_GUDIAN_XX', 'AT_XIUZHEN', 'AT_WUXIA', 'AT_GUDAI', 'AT_LISHI', 'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI'})
+    )
     _mystery_atoms = {'AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU', 'AT_MOSHI', 'AT_XINGZHEN', 'AT_GUITAN'}
     _main_is_mystery = _cp_main in _mystery_atoms
     _main_is_non_mystery = bool(_cp_main) and not _main_is_mystery
@@ -431,12 +436,17 @@ def get_genre_diction_profile(
         fam = _GENRE_DICTION_FAMILIES['historical_court']
     elif (
         not _is_modern_gaowu
+        and not _is_modern_non_xianxia
         and (gset & {'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_QIHUAN'} or any(k in blob for k in ('玄幻', '高武', '异世大陆', '斗气', '血脉', '家族流')))
         and 'GENRE_XIANXIA' not in gset
         and not any(k in blob for k in ('仙侠', '修仙', '修真', '凡人流'))
     ):
         fam = _GENRE_DICTION_FAMILIES['xuanhuan_fantasy']
-    elif gset & {'GENRE_XIANXIA', 'GENRE_WUXIA'} or any(k in blob for k in ('仙侠', '修仙', '修真', '武侠', '凡人流')):
+    elif (
+        gset & {'GENRE_XIANXIA', 'GENRE_WUXIA'}
+        or any(k in blob for k in ('仙侠', '修仙', '修真', '武侠'))
+        or ('凡人流' in blob and not _is_modern_non_xianxia and not _is_modern_gaowu)
+    ):
         fam = _GENRE_DICTION_FAMILIES['xianxia_xuanhuan']
     elif (
         (
@@ -709,6 +719,19 @@ def get_genre_interaction_profile(
     tropes = set(str(x).strip() for x in ((combo_profile or {}).get('tropes') or ()) if str(x).strip())
     blob = f"{(combo_profile or {}).get('label') or ''} {brief_text or ''}"
 
+    _cp_main = str((combo_profile or {}).get('main_type') or '').strip()
+    _cp_atoms = ({_cp_main} if _cp_main else set()) | {
+        str(x).strip() for x in ((combo_profile or {}).get('sub_types') or ()) if str(x).strip()
+    }
+    _is_modern_non_ancient = bool(
+        (
+            gset & {'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_XIANDAI_YANQING', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI'}
+            or (_cp_atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO', 'AT_ZHICHANG'})
+        )
+        and not (gset & {'GENRE_XIANXIA', 'GENRE_WUXIA', 'GENRE_LISHI', 'GENRE_GONGTING', 'GENRE_GUDAI_YANQING'})
+        and not (_cp_atoms & {'AT_XIANXIA', 'AT_GUDIAN_XX', 'AT_XIUZHEN', 'AT_WUXIA', 'AT_GUDAI', 'AT_LISHI', 'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI'})
+    )
+
     if (
         gset & {'GENRE_XUANYI', 'GENRE_TUILI', 'GENRE_LINGYI', 'GENRE_KONGBU', 'GENRE_SHEHUI'}
         or tropes & {'TR_TANAN', 'TR_GUITAN'}
@@ -731,12 +754,17 @@ def get_genre_interaction_profile(
     ):
         fam = _GENRE_INTERACTION_FAMILIES['history_court_ancient_romance']
     elif (
-        (gset & {'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_QIHUAN'} or any(k in blob for k in ('玄幻', '高武', '异世大陆', '斗气', '血脉', '家族流')))
+        not _is_modern_non_ancient
+        and (gset & {'GENRE_XUANHUAN', 'GENRE_GAOWU', 'GENRE_QIHUAN'} or any(k in blob for k in ('玄幻', '高武', '异世大陆', '斗气', '血脉', '家族流')))
         and 'GENRE_XIANXIA' not in gset
         and not any(k in blob for k in ('仙侠', '修仙', '修真', '凡人流'))
     ):
         fam = _GENRE_INTERACTION_FAMILIES['xuanhuan_fantasy']
-    elif gset & {'GENRE_XIANXIA', 'GENRE_WUXIA'} or any(k in blob for k in ('仙侠', '修仙', '修真', '武侠', '凡人流')):
+    elif (
+        gset & {'GENRE_XIANXIA', 'GENRE_WUXIA'}
+        or any(k in blob for k in ('仙侠', '修仙', '修真', '武侠'))
+        or ('凡人流' in blob and not _is_modern_non_ancient)
+    ):
         fam = _GENRE_INTERACTION_FAMILIES['xianxia_wuxia']
     elif (
         gset & {'GENRE_QINGXIAOSHUO', 'GENRE_ERCIYUAN', 'GENRE_QINGCHUN', 'GENRE_TIYU', 'GENRE_TONGHUA', 'GENRE_ERTONG', 'GENRE_TONGREN'}
@@ -1140,6 +1168,57 @@ def _load_db_genre_extras(
     return kb_lines, tech_lines
 
 
+def _is_modern_non_ancient_combo(
+    combo_profile: dict[str, Any] | None,
+    resolved_genres: list[str] | tuple[str, ...],
+) -> bool:
+    cp = combo_profile if isinstance(combo_profile, dict) else {}
+    atoms = {str(cp.get('main_type') or '').strip(), *(str(x).strip() for x in (cp.get('sub_types') or ()))}
+    atoms.discard('')
+    gset = set(resolved_genres or ())
+    has_modern = bool(
+        atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO', 'AT_ZHICHANG', 'AT_HAOMEN', 'AT_YULEQUAN', 'AT_XIAOYUAN', 'AT_DIANJING', 'AT_TIYU'}
+        or gset & {'GENRE_DUSHI', 'GENRE_XIANSHI', 'GENRE_ZHIYE', 'GENRE_XIANDAI_YANQING', 'GENRE_KEHUAN', 'GENRE_SAIBO', 'GENRE_WEILAI'}
+    )
+    has_ancient_or_xianxia = bool(
+        atoms & {'AT_XIANXIA', 'AT_GUDIAN_XX', 'AT_XIUZHEN', 'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI', 'AT_WUXIA', 'AT_GUDAI', 'AT_LISHI', 'AT_GONGTING', 'AT_JIAKONG'}
+        or gset & {'GENRE_XIANXIA', 'GENRE_WUXIA', 'GENRE_LISHI', 'GENRE_GONGTING', 'GENRE_GUDAI_YANQING'}
+    )
+    return has_modern and not has_ancient_or_xianxia
+
+
+def _adapt_modern_kb_lines(lines: list[str]) -> list[str]:
+    """Adapt archaic cultivation vocabulary leaking from GENRE_XUANHUAN fallback on modern combos (e.g. 都市+高武)."""
+    reps = (
+        ('丹药/灵材', '气血药剂/异兽材料'),
+        ('神器/法宝', '高阶合金兵器/特种装备'),
+        ('高纯度能量币/灵石', '通用货币/能源晶石与功勋点'),
+        ('资源枯竭与宗门垄断', '资源稀缺与武馆/机构壁垒'),
+        ('宗门垄断', '武馆/机构资源壁垒'),
+        ('宗门制度', '武馆与军政院校制度'),
+        ('宗族师门', '现代武馆、院校与都市势力'),
+        ('宗族血脉', '都市武道与阶层资源'),
+        ('宗族大变', '都市异兽危机与势力变局'),
+        ('领地/矿脉', '特区资源点/异兽禁区'),
+        ('灵石', '能源晶石/功勋点'),
+        ('灵材', '高阶异兽材料'),
+        ('丹药', '气血药剂'),
+        ('法宝', '高阶装备'),
+        ('宗门', '武馆/机构'),
+        ('门派', '武馆/流派'),
+        ('仙侠', '高武'),
+        ('修仙', '武道修炼'),
+    )
+    adapted: list[str] = []
+    for ln in lines:
+        cur = ln
+        for old, new in reps:
+            if old in cur:
+                cur = cur.replace(old, new)
+        adapted.append(cur)
+    return adapted
+
+
 def build_step_genre_kb_packet(
     workspace_root: Path | None,
     step_id: str,
@@ -1301,6 +1380,9 @@ def build_step_genre_kb_packet(
     # avoid printing the exact same technique paragraph twice in the same prompt.
     if tech_lines and mode not in ('draft_chapter', '5B', '1A', '1B', '2A', '2B', '2C', '3A', '3B', '3C', '4A', '4B'):
         lines.append('- 本流派专属技法要点：' + '；'.join(tech_lines[:2]))
+
+    if _is_modern_non_ancient_combo(combo_profile, resolved):
+        lines = _adapt_modern_kb_lines(lines)
 
     return {
         'resolved_genre_ids': resolved,

@@ -268,10 +268,26 @@ def extract_outline_text_from_scene_card(scene_card_body: dict[str, Any] | None)
         return '', []
     parts: list[str] = []
     anchors: list[str] = []
-    for key in ('goal', 'conflict', 'entering_state', 'planned_result', 'outcome', 'turning_point', 'summary', 'outline'):
+    for key in ('goal', 'conflict', 'entering_state', 'opening_static_state', 'chapter_synopsis',
+                'planned_result', 'outcome', 'turning_point', 'summary', 'outline'):
         val = scene_card_body.get(key)
         if isinstance(val, str) and val.strip():
             parts.append(val.strip())
+    if isinstance(script := scene_card_body.get('chapter_script'), list):
+        for sc in script:
+            if not isinstance(sc, dict):
+                continue
+            for sk in ('stage_snapshot', 'ending_static_state', 'action_and_natural_turn', 'action_and_drama_flow', 'protagonist_inner_shift'):
+                if isinstance(sc.get(sk), str) and sc[sk].strip():
+                    parts.append(sc[sk].strip())
+            if isinstance(steps := sc.get('steps'), list):
+                for st in steps:
+                    if isinstance(st, dict):
+                        for stk in ('action_and_dialogue', 'action_and_response', 'pov_mind_and_reactions', 'static_change'):
+                            if isinstance(st.get(stk), str) and st[stk].strip():
+                                parts.append(st[stk].strip())
+                    elif isinstance(st, str) and st.strip():
+                        parts.append(st.strip())
     beats = scene_card_body.get('beats') or scene_card_body.get('playable_beats')
     if isinstance(beats, list):
         for b in beats:

@@ -266,9 +266,10 @@ def _compact_delta_context(
             if active_chapter is not None and s is not active_chapter:
                 continue
             compact_body = {
-                k: _clip_str(body[k], 500)
+                k: (_clip_str(body[k], 500) if isinstance(body[k], str) else body[k])
                 for k in ('title', 'pov', 'characters', 'location', 'time_and_span', 'goal',
                           'core_event', 'consequence', 'key_choice_and_cost',
+                          'subplot_progress', 'offscreen_clock_tick', 'world_cursor_out',
                           'knowledge_boundary', 'character_initial_moods', 'chapter_hook')
                 if k in body
             }
@@ -277,12 +278,30 @@ def _compact_delta_context(
         elif kind == 'volume':
             if active_volume is not None and s is not active_volume:
                 continue
-            # Never feed future chapter_roadmap / pacing_table into state_extract (avoids token bloat & spoilers).
+            # Never feed future chapter_roadmap / pacing_table into state_extract (avoids token bloat & spoilers),
+            # but DO preserve active volume `sub_arcs` so 6B can accurately report subplot closure/advancement!
             compact_body = {
                 k: _clip_str(body[k], 320)
                 for k in ('title', 'goal', 'opening_situation', 'ending_shift')
                 if k in body
             }
+            if isinstance(raw_sa := body.get('sub_arcs'), list) and raw_sa:
+                open_subs = []
+                for sa in raw_sa[:8]:
+                    if not isinstance(sa, dict):
+                        continue
+                    st_str = str(sa.get('status') or '')
+                    if any(tok in st_str.lower() for tok in ('已收束', '已完结', 'closed', 'completed')):
+                        continue
+                    sub_row = {
+                        k: _clip_str(sa[k], 140)
+                        for k in ('id', 'title', 'chapter_span', 'status', 'closure_static_changes')
+                        if sa.get(k)
+                    }
+                    if sub_row:
+                        open_subs.append(sub_row)
+                if open_subs:
+                    compact_body['sub_arcs'] = open_subs
             compact_settings.append({**base, 'body': compact_body or {}})
 
         elif kind == 'plot':
@@ -303,11 +322,19 @@ def _compact_delta_context(
             if is_on_screen:
                 compact_body = {
                     k: _clip_str(body[k], 260)
-                    for k in ('name', 'role', 'character_tier', 'situation', 'current_mood',
+                    for k in ('name', 'role', 'character_tier', 'situation', 'ongoing_affairs',
+                              'current_state', 'current_mood', 'last_known_location',
                               'physical_state', 'knowledge_scope', 'want', 'secret', 'resources',
                               'assets', 'ability_limits', 'world_binding', 'updated_at_chapter')
                     if k in body
                 }
+                if isinstance(ams := body.get('arc_milestones'), list) and ams:
+                    active_ams = [
+                        {k: _clip_str(m[k], 100) for k in ('stage', 'trigger', 'status') if m.get(k)}
+                        for m in ams if isinstance(m, dict) and str(m.get('status') or '') != 'done'
+                    ][:3]
+                    if active_ams:
+                        compact_body['arc_milestones'] = active_ams
                 rels = body.get('asymmetric_relations')
                 if isinstance(rels, list) and rels:
                     compact_rels = []
@@ -466,12 +493,14 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         ' 若本章场景卡带有 world_cursor_in / world_cursor_out 或发生明显时间推移、地点转换、期限倒计时扣减、重要资源/伤势变更，请额外输出一条 '
         'entity_id="__WORLD_CURSOR__"、predicate="world_cursor"、holder="WORLD"、claim="fact"、expected_old=null、'
         'new_value 为结构化对象 {"time_cursor":"章末书内时间","protagonist_location":"主角章末位置","location_cursors":{},"countdowns":[],"resources_and_inventory":"","injuries_and_marks":"","domain_trackers":{}} 的操作，严格以正文实写为准，供下一章精确承接《世界游标》。'
+        ' 若正文实质推进或彻底收束了卷卡 sub_arcs 中的某条活跃支线，请额外提取一条 entity_id 为该支线 id（如 "V1_S1"）、predicate="subplot_status"、holder="WORLD"、claim="fact"、expected_old=null、new_value 以 "已收束："（若彻底闭合）或 "推进至：" 开头的事实操作。'
+        ' 若正文实际印证了反派阴谋链（world_villain_schemes）或场外暗流（world_independent_subplots）推进了一步或被打破，或某位角色完成了/转向了自己的私事（ongoing_affairs），请对应提取 predicate="clock_progress" 或 predicate="ongoing_affairs" 的事实操作。'
     )
     extract_cfg, extract_prov = resolve_stage_runtime(config, provider, 'state_extract')
     fact_cfg, fact_prov = resolve_stage_runtime(config, provider, 'fact_review')
     live_extract_tail = (
         '\n\n【严格输出格式要求】你是状态与事实账本提取器，严禁续写、改写或输出小说正文！'
-        '请严格根据 `draft.text` 已发生的事实，精选最关键的 3–6 条核心变化，直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），扁平结构示例如下：\n'
+        '请严格根据 `draft.text` 已发生的事实，按实际变动提取 3–8 条核心变化（包含章末概要、游标及正文确已发生的支线收束/人物私事/关系变化），直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），扁平结构示例如下：\n'
         f'{{"operations":[{{"op":"set","entity_id":"实体ID","predicate":"状态或关系键","holder":"WORLD","claim":"fact",'
         f'"story_order":{manifest["story_order"]},"disclosure_order":{json.dumps(list(manifest["disclosure_order"]))},'
         f'"expected_old":null,"new_value":"简短明确事实","evidence":{json.dumps(evidence_format, ensure_ascii=False)}}}]}}'

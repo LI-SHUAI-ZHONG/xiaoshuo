@@ -367,9 +367,11 @@ def format_world_cursor_prose(cursor: dict[str, Any] | None) -> str:
         (('summary',), '交接概要'),
     )
     parts: list[str] = []
+    used_keys: set[str] = {'chapter_index'}
     for keys, lbl in labels:
         v = None
         for k in keys:
+            used_keys.add(k)
             cand = cursor.get(k)
             if cand not in (None, '', [], {}):
                 v = cand
@@ -386,6 +388,20 @@ def format_world_cursor_prose(cursor: dict[str, Any] | None) -> str:
                 parts.append(f'{lbl}：{sub}')
         else:
             parts.append(f'{lbl}：{str(v).strip()}')
+    # Preserve any custom non-empty keys emitted by chapter cards so Ch2+ continuity never drops to empty.
+    for extra_k, extra_v in cursor.items():
+        if extra_k in used_keys or extra_v in (None, '', [], {}):
+            continue
+        if isinstance(extra_v, dict):
+            sub = '；'.join(f'{sk}:{sv}' for sk, sv in extra_v.items() if str(sv or '').strip())
+            if sub:
+                parts.append(f'{extra_k}：{sub}')
+        elif isinstance(extra_v, list):
+            sub = '；'.join(str(x).strip() for x in extra_v if str(x or '').strip())
+            if sub:
+                parts.append(f'{extra_k}：{sub}')
+        else:
+            parts.append(f'{extra_k}：{str(extra_v).strip()}')
     return '｜'.join(parts)
 
 
@@ -425,13 +441,14 @@ def collect_active_secret_locks(
                             forbidden_terms.append(t)
     prompt_lines: list[str] = []
     if locked_items:
-        prompt_lines.append('- 🔒 本章尚未解锁的卷级秘密（解锁章之前严禁提前揭晓或写进角色口中/内心）：')
-        for it in locked_items[:10]:
-            ft = '、'.join(it['forbidden_terms'][:8])
-            prompt_lines.append(
-                f"  · [第{it['unlock_chapter']}章解锁] {it['secret']}"
-                + (f"｜正文禁词：{ft}" if ft else '')
-            )
+        # Epistemic safety: do NOT echo raw future secret truth verbatim into early chapters (pink-elephant spoiler leak).
+        # Surface only locked-window boundaries; keep `forbidden_terms` in the returned dict for scrubbing.
+        unlock_windows = sorted({int(it['unlock_chapter']) for it in locked_items if it.get('unlock_chapter')})
+        win_hint = f'（最早解锁于第{unlock_windows[0]}章）' if unlock_windows else ''
+        prompt_lines.append(
+            f'- 🔒 未到期暗线隔离提醒{win_hint}：尚有 {len(locked_items)} 条后文底层真相未到揭晓窗口，'
+            '本章严禁提前泄底、严禁让未知情角色道出真相或用旁白解释幕后全貌，只按在场者当前可见线索推进。'
+        )
     return {
         'locked_secrets': locked_items,
         'active_locks': locked_items,

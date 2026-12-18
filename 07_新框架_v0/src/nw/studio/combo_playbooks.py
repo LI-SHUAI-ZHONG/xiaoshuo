@@ -238,7 +238,13 @@ def _infer_genre_pacing_and_ledger(
         else:
             speed = 'steady_wave'
             breath = '张弛有度的东方幻想叙事：有画面感地推进人物在活世界里的历练与博弈，对话鲜活克制，忌套话堆砌与旁白说教。'
-        slots = ['修为境界与肉身/伤势状态', '功法武技与核心奇物/底牌余量', '随身稀缺资源/银钱/丹药', '当前地域位置、同行关系与期限死线']
+        _modern_fantasy = bool(atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO', 'AT_ZHICHANG', 'AT_XIAOYUAN'}) and not bool(
+            atoms & {'AT_XIANXIA', 'AT_GUDIAN_XX', 'AT_GUDAI', 'AT_LISHI', 'AT_WUXIA', 'AT_XUANHUAN', 'AT_DONGFANG_XH'}
+        )
+        if _modern_fantasy:
+            slots = ['气血/实力进度与肉身暗伤状态', '核心功法/技能与底牌余量', '稀缺补剂/资金/装备与配额', '当前地点、人脉关系与期限死线']
+        else:
+            slots = ['修为境界与肉身/伤势状态', '功法武技与核心奇物/底牌余量', '随身稀缺资源/银钱/丹药', '当前地域位置、同行关系与期限死线']
         if atoms & _MYSTERY_ATOMS:
             slots.append('关键疑点、各方知情差与暗线线索')
         return speed, slots, breath
@@ -401,7 +407,13 @@ def compile_product_dna(
         ])
     elif (atoms & _FANTASY_ATOMS) or (trope_set & _CULTIVATION_TROPES):
         if 'TR_FANREN' in trope_set or 'TR_GOUDAO' in trope_set:
-            payoff_formula = '凡俗处境、资源稀缺与朴素奔头入局 → 借入派/历练/奇物踏实积累筹码 → 识破暗算、虎口夺食或实力到位后干脆收割跃升'
+            _is_modern_fanren = bool(atoms & {'AT_DUSHI', 'AT_KEHUAN', 'AT_SAIBO', 'AT_ZHICHANG', 'AT_XIAOYUAN'}) and not bool(
+                atoms & {'AT_XIANXIA', 'AT_GUDIAN_XX', 'AT_GUDAI', 'AT_LISHI', 'AT_WUXIA', 'AT_XUANHUAN', 'AT_DONGFANG_XH'}
+            )
+            if _is_modern_fanren:
+                payoff_formula = '现实处境、资源稀缺与切身目标入局 → 借考核/历练/独门本领踏实积累筹码 → 识破阻力与算计、实力到位后干脆破局跃升'
+            else:
+                payoff_formula = '凡俗处境、资源稀缺与朴素奔头入局 → 借入派/历练/奇物踏实积累筹码 → 识破暗算、虎口夺食或实力到位后干脆收割跃升'
             emotion_engine = '烟火呼吸波浪：常态温度 → 旧经验撞上大世界落差与独处沉淀 → 实干破局释放 → 消化筹码步入新天地'
             protagonist_craft_dna = (
                 '【古典凡人历练成长型主角（《凡人修仙传》韩立范式）】贴身第三人称（自然交替「他」与姓名）：'

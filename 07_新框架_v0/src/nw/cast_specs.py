@@ -523,7 +523,7 @@ def compile_cast_spec(
     bid = base_id if (base_id and base_id in CAST_BASE_MAP) else default_cast_base_id(norm_genres)
     base = dict(CAST_BASE_MAP[bid])
     is_clan_or_group = any(
-        tok in raw_tokens or any(k in tok for k in ('TR_JIAZU', 'TR_QUNXIANG', '家族', '宗族', '群像'))
+        any(k in tok for k in ('TR_JIAZU', 'TR_QUNXIANG', '家族', '宗族', '群像'))
         for tok in raw_tokens
     )
     if bid == 'CAST_LONE_BREAKER' and is_clan_or_group:

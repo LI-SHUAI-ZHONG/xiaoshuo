@@ -55,13 +55,14 @@ _OPTIONAL = {
     'style': ('reference', 'pov', 'syntax', 'avoid'),
     'taboo': ('reason',),
     'plot': ('choice', 'resistance', 'ending_direction', 'central_question', 'payoff_window',
-             'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'cost', 'key_turns', 'ending_echo',
+             'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'protagonist_arc_spine', 'protagonist_emotional_anchor',
+             'cost', 'key_turns', 'ending_echo',
              'core_selling_point', 'world_factions_and_stakes', 'protagonist_daily_life_base', 'macro_events_and_schemes',
              'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger',
              'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise', 'paradigm_id',
              'story_drive_mode', 'ending_tone', 'dual_climax_plan', 'combo_design_blueprint',
-             'no_easy_exit', 'first_30_payoff_ladder'),
-    'scene': ('function', 'location', 'spatial_anchor', 'story_time', 'time_and_span', 'entering_state', 'conflict', 'choice',
+             'no_easy_exit', 'escalation_ladder', 'first_30_payoff_ladder', 'calibration_notes'),
+    'scene': ('function', 'location', 'spatial_anchor', 'story_time', 'time_and_span', 'entering_state', 'opening_static_state', 'conflict', 'choice',
               'planned_result', 'allowed_disclosure', 'disclosure_order', 'length_flexibility', 'narrative_person',
               'chapter_synopsis', 'emotional_arc', 'arc_beat', 'protagonist_arc_shift',
               'arc_id', 'arc_beat_role', 'payoff_type', 'leverage_note',
@@ -77,7 +78,7 @@ _OPTIONAL = {
     'rule': ('number',),
     'volume': ('ending_direction', 'opening_situation', 'key_choices', 'ending_shift', 'protagonist_arc_stage',
                'chapter_outline_summary', 'volume_antagonist', 'volume_promises', 'paradigm_id', 'chosen_craft'),
-    'chapter': ('reader_promise', 'inherits_from', 'pov', 'narrative_person', 'time_and_span', 'location', 'spatial_anchor',
+    'chapter': ('reader_promise', 'inherits_from', 'opening_static_state', 'pov', 'narrative_person', 'time_and_span', 'location', 'spatial_anchor',
                 'core_event', 'key_choice_and_cost',
                 'chapter_payoff', 'reader_gains', 'chapter_hook', 'knowledge_boundary', 'disclosure_order', 'cast_notes', 'promise_plan',
                 'chapter_synopsis', 'emotional_arc', 'arc_beat', 'protagonist_arc_shift',
@@ -88,6 +89,7 @@ _OPTIONAL = {
                 'chapter_causal_spine', 'zoom_mode',
                 'obstacle_and_reversal', 'solo_thinking_and_prep', 'value_contrast_and_setup_chain',
                 'protagonist_inner_shift', 'causal_order_note',
+                'subplot_progress', 'offscreen_clock_tick',
                 'track_focus', 'pruned_non_essentials', 'lookahead_note', 'stage_engine', 'paradigm_id'),
 }
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
@@ -131,9 +133,9 @@ def _body(kind: str, value: object) -> dict:
                   'scene': {'word_budget', 'chapter_word_budget', 'length_policy'}}.get(kind, set())
     extra = {
         'character': {'casting', 'asymmetric_relations', 'arc_milestones', 'state_history', 'updated_at_chapter', 'first_appear_chapter'},
-        'world': {'state_history', 'updated_at_chapter'},
-        'plot': {'members', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap'},
-        'volume': {'reused_from_book', 'pacing_table', 'sub_arcs', 'volume_arcs', 'volume_stages', 'volume_l2_cast', 'detailed_chapters', 'secret_unlock_ledger'},
+        'world': {'state_history', 'updated_at_chapter', 'secrets'},
+        'plot': {'members', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap', 'long_lines', 'finale_master_event', 'macro_landmarks_and_bosses', 'world_macro_atlas', 'book_major_events'},
+        'volume': {'reused_from_book', 'pacing_table', 'sub_arcs', 'volume_arcs', 'volume_stages', 'volume_l2_cast', 'chapter_slots', 'unit_blueprints', 'detailed_chapters', 'secret_unlock_ledger'},
         'chapter': {'updated_at_chapter', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
         'scene': {'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
     }.get(kind, set())
@@ -154,6 +156,22 @@ def _body(kind: str, value: object) -> dict:
         cms = value['core_mystery_and_symbol']
         if not (_text(cms) or (isinstance(cms, dict) and cms and all(_text(k) and _text(v) for k, v in cms.items()))):
             raise ValueError('Invalid plot core_mystery_and_symbol')
+    if 'finale_master_event' in value:
+        fme = value['finale_master_event']
+        if not (_text(fme) or (isinstance(fme, dict) and bool(fme))):
+            raise ValueError('Invalid plot finale_master_event')
+    if 'macro_landmarks_and_bosses' in value:
+        mlb = value['macro_landmarks_and_bosses']
+        if not (isinstance(mlb, (dict, list)) and bool(mlb)):
+            raise ValueError('Invalid plot macro_landmarks_and_bosses')
+    if 'world_macro_atlas' in value:
+        wma = value['world_macro_atlas']
+        if not (isinstance(wma, dict) and bool(wma)):
+            raise ValueError('Invalid plot world_macro_atlas')
+    if 'book_major_events' in value:
+        bme = value['book_major_events']
+        if not (isinstance(bme, list) and bool(bme) and all(isinstance(x, dict) for x in bme)):
+            raise ValueError('Invalid plot book_major_events')
     if 'reused_from_book' in value and type(value['reused_from_book']) is not bool:
         raise ValueError('Invalid volume reused_from_book flag')
     if 'pacing_table' in value:

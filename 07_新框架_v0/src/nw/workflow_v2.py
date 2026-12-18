@@ -496,13 +496,6 @@ def _run_json_step(
         def prepare(_msgs: list[dict[str, str]] = list(messages), _rkey: str = round_key, _r: int = lookup_round) -> TaskRequest:
             j.check_active(_rkey)
             base_params = dict(calls.config.params or {})
-            if (
-                step_id in ('book_outline', 'story_cards', 'volume_outline', 'chapter_card')
-                and str(calls.provider.name or '').strip().lower() not in ('', 'fake', 'mock')
-            ):
-                cur_mt = int(base_params.get('max_tokens') or 0)
-                if cur_mt < 10240:
-                    base_params['max_tokens'] = 10240
             params, _ = prepare_call(
                 j.store, j.id, calls.provider.name, base_params, _msgs,
                 context_window_tokens=getattr(calls.config, 'context_window_tokens', None),
@@ -875,9 +868,34 @@ def _normalize_volume_arcs(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _volume_master_event_for(book_body: dict[str, Any] | None, volume_index: int) -> dict[str, str] | str:
+    """Extract the target volume's L1 volume_master_event (7-slot dict or string) from book_outline.volume_roadmap."""
+    if not isinstance(book_body, dict):
+        return ''
+    vr = book_body.get('volume_roadmap')
+    if not isinstance(vr, list):
+        return ''
+    from nw.major_event_specs import normalize_major_event_blueprint
+
+    for idx, row in enumerate(vr, 1):
+        if not isinstance(row, dict):
+            continue
+        try:
+            vi = int(row.get('volume_index') or idx)
+        except (TypeError, ValueError):
+            vi = idx
+        if vi == int(volume_index or 1):
+            norm = normalize_major_event_blueprint(row.get('volume_master_event'))
+            if norm:
+                return norm
+    return ''
+
+
 def _normalize_sub_arcs(raw: Any) -> list[dict[str, str]]:
     if not isinstance(raw, list):
         return []
+    from nw.major_event_specs import normalize_subplot_category
+
     out: list[dict[str, str]] = []
     for idx, item in enumerate(raw[:8], 1):
         if isinstance(item, str) and item.strip():
@@ -886,9 +904,21 @@ def _normalize_sub_arcs(raw: Any) -> list[dict[str, str]]:
             row: dict[str, str] = {
                 'title': _nonempty(item.get('title') or item.get('name'))[:120],
             }
-            for fk in ('id', 'trigger_and_person', 'protagonist_benefit', 'foreshadow_and_conflict', 'main_line_return', 'drift_check', 'status'):
+            for fk in (
+                'id',
+                # Book-level & volume-level concrete subplot schema
+                'volume_span', 'chapter_span', 'subplot_category', 'origin_type', 'exit_mode', 'axis_type',
+                'root_and_cast', 'source_and_cast', 'concrete_steps',
+                'protagonist_gain_and_shift', 'closure_static_changes', 'mainline_handoff',
+                # Legacy subplot schema compatibility
+                'start_chapters', 'turning_points', 'convergence_stage', 'volume_outcome',
+                'trigger_and_person', 'protagonist_benefit', 'foreshadow_and_conflict',
+                'main_line_return', 'drift_check', 'status',
+            ):
                 if val := _nonempty(item.get(fk)):
                     row[fk] = val[:600]
+            if norm_cat := normalize_subplot_category(item.get('subplot_category'), item.get('axis_type')):
+                row['subplot_category'] = norm_cat[:40]
             if 'id' not in row:
                 row['id'] = f'sub_arc_{idx}'
             out.append(row)
@@ -1262,13 +1292,17 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
     from nw.substep_pipeline import (
         SUB1A_CONTRACT_PROMPT,
         SUB1B_OUTLINE_SYSTEM_PROMPT,
+        SUB1W_WORLD_ATLAS_PROMPT,
         compile_sub1a_briefing,
+        compile_sub1w_briefing,
         format_contract_for_sub1b,
         merge_book_outline_with_contract,
         should_use_substeps,
         validate_sub1a_contract,
+        validate_sub1w_world_atlas,
     )
     use_substeps = should_use_substeps(plan_calls.provider.name, plan_calls.config, store=j.store, request=j.request)
+    step1_toolbox = _build_step1_adaptive_toolbox(j, prefs, job_paradigm, limit=4)
     if use_substeps:
         mats_1a = _merge_explicit_materials(
             j, 'book_outline', get_explicit_material_specs('1A'),
@@ -1277,13 +1311,14 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
                 functional_hint='题材类型与读者承诺',
                 exclude_filenames=('多类型组合与冲突.jsonl',) if single_genre else (),
             ),
-            limit=6,
+            limit=10,
         )
         payload_1a = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
             'approved_direction': approved_direction,
             **({'wizard_preferences': prefs} if prefs else {}),
             **({'craft_specs_summary': craft_summary} if craft_summary else {}),
+            **({'adaptive_craft_toolbox': step1_toolbox} if step1_toolbox else {}),
             **_studio_signals(j, 'book_outline'),
             **({'step_usage_rules': usage_rules} if usage_rules else {}),
             **({'step_materials': mats_1a} if mats_1a else {}),
@@ -1292,6 +1327,38 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
             plan_calls, 'sixstep:book_outline:sub1_contract', SUB1A_CONTRACT_PROMPT, payload_1a,
             validate_sub1a_contract, 'sixstep-book-outline-1a-v1', step_id='book_outline',
             max_kb_lookups=1, briefing_compiler=compile_sub1a_briefing, include_corpus_refs=False,
+        )
+        # Sub-step 1W: Full-Book Macro World Sandbox (map tiers, factions, hierarchy, scarce resources, world status quo)
+        # MUST run BEFORE 1B so book-level major events are grounded in a complete world map & backward-engineered from finale!
+        _1w_keys = {'20.2_自动运转事件', '34.3_自动运转事件表', '114.1_类型必备元素'}
+        _1w_specs = [
+            sp for sp in (*get_explicit_material_specs('1B'), *get_explicit_material_specs('2A'))
+            if sp[0] in _1w_keys
+        ]
+        mats_1w = _merge_explicit_materials(
+            j, 'story_cards', _1w_specs,
+            _step_materials(
+                j, 'story_cards', q_terms + ' 世界地图 势力分布 社会体系 阶级划分 稀缺资源 世界现状 自动运转事件',
+                limit=4, functional_hint='世界规则与资源权限',
+            ),
+            limit=8,
+        )
+        payload_1w = {
+            'brief': {'text': brief.text, 'constraints': brief.constraints},
+            'approved_direction': approved_direction,
+            'substep_1a_contract': sub1a,
+            **({'wizard_preferences': prefs} if prefs else {}),
+            **({'length_context': length_context} if length_context else {}),
+            **({'craft_specs_summary': craft_summary} if craft_summary else {}),
+            **_studio_signals(j, 'book_outline'),
+            **({'step_materials': mats_1w} if mats_1w else {}),
+        }
+        _is_multi_vol_1w = int(prefs.get('target_words') or 0) >= 120_000 or prefs.get('length_mode') == 'tiered'
+        sub1w = _run_json_step(
+            plan_calls, 'sixstep:book_outline:sub1w_world_atlas', SUB1W_WORLD_ATLAS_PROMPT, payload_1w,
+            lambda d, _mv=_is_multi_vol_1w: validate_sub1w_world_atlas(d, multi_volume=_mv),
+            'sixstep-book-outline-1w-v1', step_id='book_outline',
+            max_kb_lookups=0, briefing_compiler=compile_sub1w_briefing, include_corpus_refs=False,
         )
         mats_1b = _merge_explicit_materials(
             j, 'book_outline', _step1_pinned,
@@ -1302,16 +1369,18 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
                 functional_hint='主线结构与开篇承诺',
                 exclude_filenames=('多类型组合与冲突.jsonl',),
             ),
-            limit=8,
+            limit=22,
         )
         payload = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
             'approved_direction': approved_direction,
             'substep_1a_contract': sub1a,
+            'world_macro_atlas': sub1w,
             **({'wizard_preferences': prefs} if prefs else {}),
             **({'length_context': length_context} if length_context else {}),
             **({'craft_specs_summary': craft_summary} if craft_summary else {}),
             **({'craft_plot_pacing_spec': craft_plot} if craft_plot else {}),
+            **({'adaptive_craft_toolbox': step1_toolbox} if step1_toolbox else {}),
             **_studio_signals(j, 'book_outline'),
             **({'step_usage_rules': usage_rules} if usage_rules else {}),
             **({'step_materials': mats_1b} if mats_1b else {}),
@@ -1323,9 +1392,9 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
         parsed_1b = _run_json_step(
             plan_calls, 'sixstep:book_outline', _prompt_1b, payload,
             _validate_book_outline, 'sixstep-book-outline-1b-v1', step_id='book_outline',
-            briefing_prefix=format_contract_for_sub1b(sub1a, payload),
+            briefing_prefix=format_contract_for_sub1b(sub1a, payload, world_macro_atlas=sub1w),
         )
-        parsed = merge_book_outline_with_contract(sub1a, parsed_1b)
+        parsed = merge_book_outline_with_contract(sub1a, parsed_1b, world_macro_atlas=sub1w)
         # Step 1.5: zero-token substance check + optional editorial stress-test gate (1 surgical repair if weak)
         from nw.substep_pipeline import check_book_outline_substance
         _gov1 = j.request.get('governance_inputs') if isinstance(j.request.get('governance_inputs'), dict) else {}
@@ -1351,7 +1420,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
                     _upgrade_notes_1.append(_su1)
         if _upgrade_notes_1 and (not j.store.test_mode):
             _repair_prefix_1 = (
-                format_contract_for_sub1b(sub1a, payload)
+                format_contract_for_sub1b(sub1a, payload, world_macro_atlas=sub1w)
                 + '\n\n## 【第 1.5 步书纲体检定点补强指令（只修以下具体漏洞，保留其余精华）】\n'
                 + '\n'.join(f'- {x}' for x in _upgrade_notes_1[:8])
             )
@@ -1361,7 +1430,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
                 _validate_book_outline, 'sixstep-book-outline-1b-upgrade-v1', step_id='book_outline',
                 briefing_prefix=_repair_prefix_1,
             )
-            parsed = merge_book_outline_with_contract(sub1a, _repaired_1b)
+            parsed = merge_book_outline_with_contract(sub1a, _repaired_1b, world_macro_atlas=sub1w)
     else:
         payload = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
@@ -1370,6 +1439,7 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
             **({'length_context': length_context} if length_context else {}),
             **({'craft_specs_summary': craft_summary} if craft_summary else {}),
             **({'craft_plot_pacing_spec': craft_plot} if craft_plot else {}),
+            **({'adaptive_craft_toolbox': step1_toolbox} if step1_toolbox else {}),
             **_studio_signals(j, 'book_outline'),
             **({'step_usage_rules': usage_rules} if usage_rules else {}),
             **({'step_materials': mats} if mats else {}),
@@ -1470,10 +1540,11 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
 
     body = {'title': _nonempty(parsed.get('title') or nested_title, j.store.project().name),
             'single_volume': parsed.get('single_volume') is True, 'visibility': 'public'}
-    for field in ('text', 'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'conflict', 'resistance', 'choice', 'key_turns',
+    for field in ('text', 'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'protagonist_arc_spine', 'protagonist_emotional_anchor',
+                  'conflict', 'resistance', 'choice', 'key_turns',
                   'cost', 'consequence', 'ending_direction', 'ending_echo', 'core_selling_point',
                   'story_drive_mode', 'ending_tone', 'dual_climax_plan', 'combo_design_blueprint',
-                  'no_easy_exit', 'first_30_payoff_ladder',
+                  'no_easy_exit', 'escalation_ladder', 'first_30_payoff_ladder',
                   'world_factions_and_stakes', 'protagonist_daily_life_base', 'macro_events_and_schemes',
                   'core_mystery_and_symbol', 'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger',
                   'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise'):
@@ -1497,8 +1568,34 @@ def run_book_outline(calls: JobCalls, decide: Callable, *, direction_review: boo
                 body[field] = flat_v
         elif _nonempty(raw_val):
             body[field] = _nonempty(raw_val)
+    from nw.major_event_specs import (
+        normalize_book_major_events,
+        normalize_macro_landmarks_and_bosses,
+        normalize_major_event_blueprint,
+        normalize_world_macro_atlas,
+    )
+
+    if wma := normalize_world_macro_atlas(parsed.get('world_macro_atlas')):
+        body['world_macro_atlas'] = wma
+    if fme := normalize_major_event_blueprint(parsed.get('finale_master_event')):
+        body['finale_master_event'] = fme
+    if bme := normalize_book_major_events(parsed.get('book_major_events')):
+        body['book_major_events'] = bme
+    if mlb := normalize_macro_landmarks_and_bosses(parsed.get('macro_landmarks_and_bosses')):
+        body['macro_landmarks_and_bosses'] = mlb
+    if isinstance(ll := parsed.get('long_lines'), list) and ll:
+        clean_ll = [row for row in ll[:8] if isinstance(row, dict)]
+        if clean_ll:
+            body['long_lines'] = clean_ll
     if isinstance(vr := (parsed.get('volume_roadmap') or parsed.get('volume_structure')), list) and vr:
-        clean_vr = [row for row in vr[:12] if isinstance(row, dict)]
+        clean_vr = []
+        for row in vr[:12]:
+            if isinstance(row, dict):
+                rc = dict(row)
+                if 'volume_master_event' in rc:
+                    if norm_vme := normalize_major_event_blueprint(rc.get('volume_master_event')):
+                        rc['volume_master_event'] = norm_vme
+                clean_vr.append(rc)
         if clean_vr:
             body['volume_roadmap'] = clean_vr
     if not {'conflict', 'consequence'} <= body.keys():
@@ -1612,17 +1709,23 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
         SUB2A_WORLD_PROMPT,
         SUB2B_CAST_PROMPT,
         SUB2C_RELATIONS_PROMPT,
+        SUB2D_MAJOR_EVENTS_PROMPT,
+        apply_sub2d_book_outline_calibration,
         check_story_cards_consistency,
         compile_sub2a_briefing,
         compile_sub2b_briefing,
         compile_sub2c_briefing,
+        compile_sub2d_briefing,
+        independent_storylines,
         merge_story_cards_substeps,
         should_use_substeps,
         validate_sub2a_world,
         validate_sub2b_cast,
         validate_sub2c_relations,
+        validate_sub2d_major_events,
     )
     use_substeps = should_use_substeps(plan_calls.provider.name, plan_calls.config, store=j.store, request=j.request)
+    calibrated_book_outline: dict[str, Any] | None = None
     if use_substeps:
         from nw.narrative_paradigms import get_explicit_material_specs
         existing_ser = [{'card_id': c['card_id'], 'kind': c['kind'], 'body': c['body']} for c in existing]
@@ -1635,7 +1738,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                 limit=5,
                 functional_hint='世界规则与资源权限',
             ),
-            limit=7,
+            limit=9,
         )
         payload_2a = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
@@ -1661,7 +1764,7 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                 j, 'story_cards', q_terms + ' 121.4_配角的登场时机 121.15_配角工具化检查 欲望 认知偏差 习惯 弧光', limit=4,
                 functional_hint='人物动机能力与习惯',
             ),
-            limit=11,
+            limit=14,
         )
         payload_2b = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
@@ -1697,12 +1800,13 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                 j, 'story_cards', q_terms + ' 人物关系 权力不对称 信任 情感债务 势力互动 对立关系 人性博弈', limit=4,
                 functional_hint='人物非对称关系与势力',
             ),
-            limit=7,
+            limit=11,
         )
         payload_2c = {
             'book_outline': book_outline['body'],
             'world_cards_2a': worlds_2a,
             'character_cards_2b': chars_2b,
+            **({'wizard_preferences': prefs} if prefs else {}),
             **({'craft_relations_spec': craft['relationships']} if 'relationships' in craft else {}),
             **({'character_atlas_references': atlas_refs} if atlas_refs else {}),
             **_studio_signals(j, 'story_cards'),
@@ -1717,6 +1821,55 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
         )
         parsed = merge_story_cards_substeps(sub2a, sub2b, sub2c)
         _validate_story_cards(parsed)
+
+        # Sub-step 2D: Real-Card Major-Event & Subplot Matrix Calibration onto book_outline
+        # (Fixes Step 1B -> Step 2 chicken-and-egg gap: now that 2A/2B/2C cards exist, anchor every
+        # 6-element major event and book-level subplot onto real locations, rules, antagonists & 2C schemes!)
+        _2d_major_keys = {
+            '20.2_自动运转事件', '1.6_反派_对立角色', '板块73 决策规则#决策责任冲突',
+            '118.6_代价与成长关系', '板块82 命运运用#命运反转设计', '154_主线支线与任务目标',
+            '123.20_反派设计', '112.9_结尾的不可逆性',
+        }
+        _2d_specs = [sp for sp in get_explicit_material_specs('1B') if sp[0] in _2d_major_keys]
+        mats_2d = _merge_explicit_materials(j, 'book_outline', _2d_specs, [], limit=10)
+        tb_2d = _build_step1_adaptive_toolbox(
+            j, prefs, _resolve_job_paradigm(j, prefs, book_outline['body']), limit=4
+        )
+        merged_worlds_2d = list(parsed.get('world_cards') or worlds_2a)
+        merged_chars_2d = list(parsed.get('character_cards') or chars_2b)
+        payload_2d = {
+            'book_outline': book_outline['body'],
+            'world_cards_2a': merged_worlds_2d,
+            'character_cards_2b': merged_chars_2d,
+            'substep_2c_clocks': {
+                'villain_schemes': list(sub2c.get('villain_schemes') or sub2c.get('antagonist_schemes') or []),
+                'npc_autonomous_events': independent_storylines(sub2c),
+            },
+            **({'adaptive_craft_toolbox': tb_2d} if tb_2d else {}),
+            **({'wizard_preferences': prefs} if prefs else {}),
+            **_studio_signals(j, 'book_outline'),
+            **({'step_materials': mats_2d} if mats_2d else {}),
+        }
+        from nw.major_event_specs import collect_known_story_entities
+
+        atlas_2d = book_outline['body'].get('world_macro_atlas')
+        known_ents_2d = collect_known_story_entities(
+            merged_worlds_2d,
+            merged_chars_2d,
+            book_outline['body'].get('macro_landmarks_and_bosses'),
+            world_macro_atlas=atlas_2d,
+        )
+        sub2d = _run_json_step(
+            plan_calls, 'sixstep:story_cards:sub4_major_events', SUB2D_MAJOR_EVENTS_PROMPT, payload_2d,
+            lambda d, _ke=known_ents_2d, _wa=atlas_2d: validate_sub2d_major_events(d, known_entities=_ke, world_macro_atlas=_wa),
+            'sixstep-story-cards-2d-v1', step_id='book_outline',
+            max_kb_lookups=0,
+            briefing_compiler=lambda p, _w=merged_worlds_2d, _c=merged_chars_2d, _s2c=sub2c: compile_sub2d_briefing(p, _w, _c, _s2c),
+            include_corpus_refs=False,
+        )
+        calibrated_book_outline = apply_sub2d_book_outline_calibration(
+            book_outline['body'], sub2d, normalize_sub_arcs_fn=_normalize_sub_arcs,
+        )
     else:
         payload = {
             'brief': {'text': brief.text, 'constraints': brief.constraints},
@@ -1757,6 +1910,10 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                     'time_and_terminology', 'structural_tension', 'cost', 'history', 'lifecycle_status'):
             if _nonempty(w.get(opt)):
                 body[opt] = _nonempty(w.get(opt))
+        if isinstance(raw_sec := (w.get('secrets') or w.get('world_secrets')), list) and raw_sec:
+            clean_sec = [s for s in raw_sec[:8] if isinstance(s, dict) and (_nonempty(s.get('truth')) or _nonempty(s.get('visible_signs')))]
+            if clean_sec:
+                body['secrets'] = clean_sec
         if not {'rule', 'limits'} <= body.keys():
             body['text'] = _model_text(w, 'rule', 'limits', 'locations', 'professions_and_classes', 'physics_and_power_engine', 'advancement_paths', 'scene_visuals', 'resources', 'permissions', 'structural_tension')
         specs.append((cid, 'world', body))
@@ -1900,9 +2057,13 @@ def run_story_cards(calls: JobCalls, book_outline: dict) -> list[dict]:
                 body['asymmetric_relations'] = cleaned_rels
         specs.append((cid, 'character', body))
 
+    if calibrated_book_outline and book_outline.get('card_id'):
+        specs.append((book_outline['card_id'], 'plot', calibrated_book_outline))
+        book_outline['body'] = calibrated_book_outline
+
     saved, _ = _commit_cards_to_branch(
         j, 'story_cards', specs,
-        '六步流程 · 步骤2：世界卡与人物卡定稿', proposal_tag='sixstep-cards',
+        '六步流程 · 步骤2：世界卡、人物卡与大事件实卡定稿', proposal_tag='sixstep-cards',
     )
     # Auto-register explicit world terminology (skip verbose descriptive titles without time_and_terminology).
     try:
@@ -1966,38 +2127,526 @@ def _validate_volume_outline(data: dict) -> None:
 
 
 def _volume_cast_character(row: dict, volume_index: int) -> dict:
-    """Materialize a volume cast note in the character card's existing schema."""
+    """Materialize a T2 volume/unit cast note with full playable living fields."""
+    from nw.substep_pipeline import normalize_character_card
+
+    norm = normalize_character_card(row) if isinstance(row, dict) else {}
     try:
-        first_chapter = max(1, int(row.get('first_appear_chapter') or 1))
+        first_chapter = max(1, int(norm.get('first_appear_chapter') or row.get('first_appear_chapter') or 1))
     except (TypeError, ValueError):
         first_chapter = 1
-    body = {
-        'name': _nonempty(row.get('name')),
-        'role': _nonempty(row.get('role'), f'第{volume_index}卷阶段性人物'),
-        'character_tier': 'L2',
+    body: dict[str, Any] = {
+        'name': _nonempty(norm.get('name') or row.get('name')),
+        'role': _nonempty(norm.get('role') or row.get('role'), f'第{volume_index}卷阶段性人物'),
+        'character_tier': _nonempty(norm.get('character_tier'), 'L2'),
+        'appear_stage': _nonempty(norm.get('appear_stage') or row.get('appear_stage'), f'第{volume_index}卷'),
         'first_appear_chapter': first_chapter,
-        'lifecycle_status': 'active' if first_chapter == 1 else 'unintroduced',
+        'lifecycle_status': _nonempty(norm.get('lifecycle_status'), 'active' if first_chapter == 1 else 'unintroduced'),
     }
     for field, value in (
-        ('want', row.get('want') or row.get('own_errand')),
-        ('ongoing_affairs', row.get('own_errand')),
-        ('story_function', row.get('story_connection') or row.get('purpose')),
-        ('public_persona', row.get('public_persona')),
+        ('want', norm.get('want') or row.get('want') or row.get('own_errand')),
+        ('ongoing_affairs', norm.get('ongoing_affairs') or row.get('own_errand')),
+        ('situation', norm.get('situation') or row.get('situation')),
+        ('story_function', norm.get('story_function') or row.get('story_connection') or row.get('purpose')),
+        ('public_persona', norm.get('public_persona') or row.get('public_persona')),
+        ('speech_and_habits', norm.get('speech_and_habits') or row.get('speech_and_habits')),
+        ('voice', norm.get('voice') or norm.get('speech_and_habits') or row.get('speech_and_habits')),
+        ('knowledge_scope', norm.get('knowledge_scope') or row.get('knowledge_scope')),
+        ('ability_limits', norm.get('ability_limits') or row.get('ability_limits')),
+        ('fear_and_bottom_line', norm.get('fear_and_bottom_line') or row.get('fear_and_bottom_line')),
+        ('ooc_redline', norm.get('ooc_redline') or row.get('ooc_redline')),
+        ('decision_and_bias', norm.get('decision_and_bias') or row.get('decision_and_bias')),
+        ('memory_anchor', norm.get('memory_anchor') or row.get('memory_anchor')),
+        ('last_known_location', norm.get('last_known_location') or row.get('last_known_location')),
         ('change_conditions', row.get('exit_condition') or row.get('exit_or_reappear')),
-        ('text', row.get('text') or row.get('surface_and_hidden')),
+        ('text', norm.get('text') or row.get('text') or row.get('surface_and_hidden')),
     ):
         if content := _nonempty(value):
             body[field] = content
+    if isinstance(rels := norm.get('asymmetric_relations'), list) and rels:
+        body['asymmetric_relations'] = rels
     if 'want' not in body and 'text' not in body:
         body['text'] = body.get('story_function') or body['role']
     return body
+
+
+def _build_step1_adaptive_toolbox(
+    j: Journal,
+    prefs: dict[str, Any],
+    paradigm: dict[str, Any] | None,
+    *,
+    limit: int = 4,
+) -> list[dict[str, str]]:
+    """Dynamically fetch combo/genre-matched macro-event & book-outline craft cards from library.db (read-only)."""
+    try:
+        from nw.narrative_paradigms import CRAFT_MODULES
+        from nw.project_card import project_card_reference, reference_combo_id
+        from nw.project_paths import resolve_library_db_path
+        from nw.substep_pipeline import build_adaptive_craft_toolbox
+
+        db_dims: list[str] = []
+        for mid in ((paradigm or {}).get('core_craft_modules') or ()):
+            for dm in (CRAFT_MODULES.get(mid, {}).get('db_dimensions') or ()):
+                if dm not in db_dims:
+                    db_dims.append(dm)
+        ref = project_card_reference(j.store)
+        combo_id = reference_combo_id(ref) or str((prefs or {}).get('combo_id') or '').strip()
+        lib_db = resolve_library_db_path(j.store) or (j.store.directory.parent / 'library' / 'library.db')
+        return build_adaptive_craft_toolbox(
+            lib_db,
+            (prefs or {}).get('genre_ids') or (),
+            limit=limit,
+            dimensions=db_dims,
+            combo_id=combo_id or None,
+            paradigm_id=(paradigm or {}).get('id'),
+            target_step='book_outline',
+        )
+    except Exception:
+        return []
+
+
+def _build_step3_adaptive_toolbox(
+    j: Journal,
+    prefs: dict[str, Any],
+    paradigm: dict[str, Any] | None,
+    *,
+    limit: int = 4,
+) -> list[dict[str, str]]:
+    """Dynamically fetch combo/genre-matched deconstructed plot/conflict/twist craft cards from library.db (read-only)."""
+    try:
+        from nw.narrative_paradigms import CRAFT_MODULES
+        from nw.project_card import project_card_reference, reference_combo_id
+        from nw.project_paths import resolve_library_db_path
+        from nw.substep_pipeline import build_adaptive_craft_toolbox
+
+        vol_db_dims: list[str] = []
+        for mid in ((paradigm or {}).get('core_craft_modules') or ()):
+            for dm in (CRAFT_MODULES.get(mid, {}).get('db_dimensions') or ()):
+                if dm not in vol_db_dims:
+                    vol_db_dims.append(dm)
+        ref = project_card_reference(j.store)
+        combo_id = reference_combo_id(ref) or str((prefs or {}).get('combo_id') or '').strip()
+        lib_db = resolve_library_db_path(j.store) or (j.store.directory.parent / 'library' / 'library.db')
+        return build_adaptive_craft_toolbox(
+            lib_db,
+            (prefs or {}).get('genre_ids') or (),
+            limit=limit,
+            dimensions=vol_db_dims,
+            combo_id=combo_id or None,
+            paradigm_id=(paradigm or {}).get('id'),
+        )
+    except Exception:
+        return []
+
+
+def run_volume_unlock_cards(
+    calls: JobCalls,
+    book_outline: dict,
+    *,
+    volume_index: int,
+) -> dict[str, Any]:
+    """Step 2V: Cross-volume on-demand unlock of new-region world cards, full character cards, and old-map dormancy.
+
+    Triggered automatically before Step 3A when advancing to Volume 2+ under substep mode:
+      - Reads 1W `world_macro_atlas` & `core_cast_roster` + prior volume summaries.
+      - Upgrades dormant 1W strategic characters slated for `volume_index` into full 2B-grade living cards.
+      - Expands newly entered 1W regions into tactical world cards (preserving secrets layer).
+      - Transitions non-accompanying old-map characters to `lifecycle_status='dormant'` (full state intact, auto-wakeable).
+    """
+    j = calls.journal
+    phase_tag = f'volume_unlock_v{volume_index}'
+    if saved := _saved_design(j, phase_tag):
+        return {'volume_index': volume_index, 'cards': saved[0], 'reused': True}
+
+    plan_calls = calls.for_stage('plan')
+    active = _active_cards(j.store, j.head)
+    latest_plot = _latest_card_by_kind(active, 'plot')
+    book_body = (
+        latest_plot['body']
+        if isinstance(latest_plot, dict) and isinstance(latest_plot.get('body'), dict)
+        else (book_outline.get('body') if isinstance(book_outline, dict) else {})
+    )
+    existing_worlds = [c for c in active if c['kind'] == 'world']
+    existing_chars = [c for c in active if c['kind'] == 'character']
+
+    total_vols: int | None = None
+    if isinstance(book_body.get('volume_roadmap'), list) and book_body['volume_roadmap']:
+        total_vols = len(book_body['volume_roadmap'])
+    elif isinstance(book_body.get('length_plan'), dict) and book_body['length_plan'].get('target_volumes'):
+        try:
+            total_vols = int(book_body['length_plan']['target_volumes'])
+        except (TypeError, ValueError):
+            total_vols = None
+
+    from nw.major_event_specs import extract_volume_unlock_targets
+    from nw.substep_pipeline import (
+        SUB2V_VOLUME_UNLOCK_PROMPT,
+        compile_sub2v_briefing,
+        independent_storylines,
+        normalize_character_card,
+        normalize_world_card,
+        validate_sub2v_unlock,
+    )
+
+    unlock_targets = extract_volume_unlock_targets(
+        book_body.get('world_macro_atlas'),
+        volume_index,
+        existing_worlds,
+        existing_chars,
+        total_volumes=total_vols,
+    )
+    req_cast_names = tuple(
+        str(c.get('name') or '').strip()
+        for c in (unlock_targets.get('unlock_cast') or ())
+        if isinstance(c, dict) and str(c.get('name') or '').strip()
+    )
+    forb_cast_names = tuple(
+        str(c.get('name') or '').strip()
+        for c in (unlock_targets.get('future_locked_cast') or ())
+        if isinstance(c, dict) and str(c.get('name') or '').strip()
+    )
+
+    protagonist_id = 'char_1'
+    for c in existing_chars:
+        cb = c.get('body') or {}
+        if str(cb.get('character_tier') or '').strip().lower() == 'protagonist':
+            protagonist_id = str(c.get('card_id') or 'char_1')
+            break
+
+    vol_summaries: list[Any] = []
+    try:
+        from nw.context.memory_orchestrator import list_volume_summaries
+        vol_summaries = list_volume_summaries(
+            j.store, branch_id=j.head.branch_id, before_chapter=max(1, _next_chapter_index(j.store, j.head)), limit=8,
+        )
+    except Exception:
+        vol_summaries = []
+
+    existing_char_roster = [
+        {
+            'id': c['card_id'],
+            'name': _nonempty(c['body'].get('name')),
+            'character_tier': _nonempty(c['body'].get('character_tier')),
+            'role': _nonempty(c['body'].get('role')),
+            'lifecycle_status': _nonempty(c['body'].get('lifecycle_status'), 'active'),
+            'last_known_location': _nonempty(c['body'].get('last_known_location')),
+            'current_state': _nonempty(c['body'].get('current_state')),
+            'situation': _nonempty(c['body'].get('situation')),
+        }
+        for c in existing_chars
+    ]
+    existing_world_summaries = [
+        f"{c['card_id']}《{_nonempty(c['body'].get('title'))}》"
+        for c in existing_worlds
+        if c['card_id'] not in ('world_villain_schemes', 'world_independent_subplots')
+    ]
+
+    prev_vol_map_unlock: Any = None
+    prev_vol_card = next(
+        (c for c in active if c['kind'] == 'volume' and c['card_id'] == f'volume_{volume_index - 1}'),
+        None,
+    )
+    if isinstance(prev_vol_card, dict) and isinstance(prev_vol_card.get('body'), dict):
+        pvb = prev_vol_card['body']
+        for st_prev in reversed(pvb.get('volume_stages') or ()):
+            if isinstance(st_prev, dict) and st_prev.get('map_unlock_trigger'):
+                prev_vol_map_unlock = st_prev['map_unlock_trigger']
+                break
+
+    prefs = _wizard_prefs(j)
+    payload_2v = {
+        'volume_index': volume_index,
+        'book_outline': book_body,
+        'unlock_targets': unlock_targets,
+        'volume_summaries': vol_summaries,
+        **({'prev_volume_map_unlock': prev_vol_map_unlock} if prev_vol_map_unlock else {}),
+        'existing_character_roster': existing_char_roster,
+        'existing_world_summaries': existing_world_summaries,
+        **({'wizard_preferences': prefs} if prefs else {}),
+    }
+
+    parsed = _run_json_step(
+        plan_calls,
+        f'sixstep:volume_unlock:{volume_index}:v1',
+        SUB2V_VOLUME_UNLOCK_PROMPT,
+        payload_2v,
+        lambda d: validate_sub2v_unlock(
+            d,
+            required_unlock_cast_names=req_cast_names,
+            forbidden_future_cast_names=forb_cast_names,
+            protagonist_id=protagonist_id,
+            require_any_unlock=bool(req_cast_names or unlock_targets.get('unlock_regions')),
+        ),
+        'sixstep-volume-unlock-2v-v1',
+        step_id='story_cards',
+        max_kb_lookups=0,
+        briefing_compiler=compile_sub2v_briefing,
+        include_corpus_refs=False,
+    )
+
+    specs: list[tuple[str, str, dict]] = []
+    cur_ch_mark = max(0, _next_chapter_index(j.store, j.head) - 1)
+    existing_world_by_id = {c['card_id']: c for c in existing_worlds}
+    existing_world_titles = {_nonempty(c['body'].get('title')) for c in existing_worlds}
+    existing_char_by_id = {c['card_id']: c for c in existing_chars}
+    existing_char_id_by_name = {
+        _nonempty(c['body'].get('name')): c['card_id']
+        for c in existing_chars
+        if _nonempty(c['body'].get('name'))
+    }
+
+    # 1. Persist newly unlocked tactical world cards for this volume's new 1W regions
+    for idx, raw_w in enumerate(parsed.get('new_world_cards') or [], 1):
+        if not isinstance(raw_w, dict):
+            continue
+        w = normalize_world_card(raw_w)
+        ttl = _nonempty(w.get('title'), f'第{volume_index}卷新域规则 {idx}')
+        wid = _nonempty(w.get('id'), f'world_v{volume_index}_{idx}')
+        if wid in existing_world_by_id or ttl in existing_world_titles:
+            continue
+        wbody: dict[str, Any] = {'title': ttl, 'visibility': 'public', 'updated_at_chapter': cur_ch_mark}
+        for opt in ('text', 'rule', 'limits', 'locations', 'travel_and_connections', 'exploration_hooks',
+                    'professions_and_classes', 'physics_and_power_engine', 'advancement_paths',
+                    'world_autonomous_events', 'opening_and_scene_world_anchors',
+                    'lore_exposition_seeds', 'scene_visuals', 'resources', 'permissions', 'factions_and_hierarchy',
+                    'time_and_terminology', 'structural_tension', 'cost', 'history', 'lifecycle_status'):
+            if _nonempty(w.get(opt)):
+                wbody[opt] = _nonempty(w.get(opt))
+        if isinstance(raw_sec := (w.get('secrets') or w.get('world_secrets')), list) and raw_sec:
+            clean_sec = [s for s in raw_sec[:8] if isinstance(s, dict) and (_nonempty(s.get('truth')) or _nonempty(s.get('visible_signs')))]
+            if clean_sec:
+                wbody['secrets'] = clean_sec
+        if not {'rule', 'limits'} <= wbody.keys():
+            wbody['text'] = _model_text(
+                w, 'rule', 'limits', 'locations', 'professions_and_classes',
+                'physics_and_power_engine', 'advancement_paths', 'scene_visuals',
+                'resources', 'permissions', 'structural_tension',
+            )
+        existing_world_by_id[wid] = {'card_id': wid, 'kind': 'world', 'body': wbody}
+        existing_world_titles.add(ttl)
+        specs.append((wid, 'world', wbody))
+
+    # 2. Persist newly unlocked / upgraded full living character cards (2B-grade depth)
+    raw_unlocked_chars = [c for c in (parsed.get('unlocked_character_cards') or []) if isinstance(c, dict)]
+    name_map_2v = {
+        **{cid: _nonempty(c['body'].get('name')) for cid, c in existing_char_by_id.items()},
+        **{
+            _nonempty(c.get('id') or c.get('card_id') or c.get('character_id'), f'char_v{volume_index}_{i}'): _nonempty(c.get('name') or c.get('character_name'))
+            for i, c in enumerate(raw_unlocked_chars, 1)
+        },
+    }
+    touched_char_ids: set[str] = set()
+    for idx, raw_c in enumerate(raw_unlocked_chars, 1):
+        c = normalize_character_card(raw_c, name_by_id=name_map_2v)
+        cname = _nonempty(c.get('name'))
+        if not cname:
+            continue
+        # If an existing thin/L2 card already has this exact name, upgrade it in-place rather than duplicating!
+        matched_cid = existing_char_id_by_name.get(cname)
+        cid = matched_cid or _nonempty(c.get('id'), f'char_v{volume_index}_{idx}')
+        if not matched_cid and cid in existing_char_by_id:
+            cid = f'char_v{volume_index}_{idx}'
+        base_body = dict(existing_char_by_id[matched_cid]['body']) if matched_cid and matched_cid in existing_char_by_id else {}
+        cbody: dict[str, Any] = {
+            **base_body,
+            'name': cname,
+            'visibility': base_body.get('visibility') or 'public',
+            'updated_at_chapter': cur_ch_mark,
+        }
+        for opt in ('text', 'role', 'want', 'character_tier', 'arc_type', 'golden_finger', 'identity_and_appearance',
+                    'public_persona', 'appellations', 'fear_and_bottom_line', 'personal_secret',
+                    'life_background', 'daily_life_and_routine', 'personal_key_events',
+                    'character_depth', 'world_binding', 'story_function',
+                    'decision_and_bias', 'moral_stance', 'physical_state',
+                    'personality', 'emotional_traits', 'situation', 'knowledge_scope', 'ability_limits',
+                    'world_cognition', 'advancement_cognition', 'resource_cognition', 'goal_cognition', 'identity_expertise',
+                    'values_and_worldview_scale', 'high_value_pursuit', 'disdained_and_despised', 'obsession_or_distortion',
+                    'initial_distance_to_protagonist', 'interaction_etiquette_and_tactics',
+                    'cognitive_ceiling', 'cognitive_baseline', 'public_knowledge_scope', 'ongoing_affairs',
+                    'operating_code', 'bound_atlas_id',
+                    'speech_and_habits', 'memory_anchor', 'ooc_redline',
+                    'arc_start', 'arc_direction', 'current_state', 'current_mood',
+                    'appear_stage', 'first_appear_stage', 'last_known_location', 'attitudes_by_tier',
+                    'voice', 'behavior', 'boundaries'):
+            if _nonempty(c.get(opt)):
+                cbody[opt] = _nonempty(c.get(opt))
+        cbody.setdefault('appear_stage', f'第{volume_index}卷')
+        if c.get('first_appear_chapter') not in (None, ''):
+            try:
+                fac = int(c['first_appear_chapter'])
+                if fac >= 0:
+                    cbody['first_appear_chapter'] = fac
+            except (TypeError, ValueError):
+                pass
+        # Newly unlocked volume characters default to `unintroduced` until 3A/3B syncs their debut chapter or prose activates them.
+        if not matched_cid:
+            cbody['lifecycle_status'] = _nonempty(c.get('lifecycle_status'), 'unintroduced')
+        elif cbody.get('lifecycle_status') == 'dormant':
+            cbody['lifecycle_status'] = 'active'
+        if not {'role', 'want'} <= cbody.keys():
+            cbody['text'] = _model_text(c, 'want', 'situation', 'personality', 'role', 'knowledge_scope', 'speech_and_habits')
+        if _nonempty(c.get('speech_and_habits')) and 'voice' not in cbody:
+            cbody['voice'] = _nonempty(c.get('speech_and_habits'))
+        if arcs := _normalize_arc_milestones(c.get('arc_milestones')):
+            cbody['arc_milestones'] = arcs
+        if isinstance(rels := c.get('asymmetric_relations'), list) and rels:
+            existing_rels = [dict(r) for r in (base_body.get('asymmetric_relations') or ()) if isinstance(r, dict)]
+            by_tgt = {str(r.get('target_id') or r.get('target_name') or ''): r for r in existing_rels}
+            for r in rels:
+                if isinstance(r, dict) and (_nonempty(r.get('target_id')) or _nonempty(r.get('target_name'))):
+                    rk = _nonempty(r.get('target_id'), r.get('target_name'))
+                    by_tgt[rk] = {
+                        'target_id': rk,
+                        'target_name': _nonempty(r.get('target_name'), rk),
+                        **({'counterparty_camp': _nonempty(r.get('counterparty_camp'))} if _nonempty(r.get('counterparty_camp')) else {}),
+                        **({'initial_status': _nonempty(r.get('initial_status'))} if _nonempty(r.get('initial_status')) else {}),
+                        **({'connection_event': _nonempty(r.get('connection_event'))} if _nonempty(r.get('connection_event')) else {}),
+                        **({'perceived_tier': _nonempty(r.get('perceived_tier'))} if _nonempty(r.get('perceived_tier')) else {}),
+                        **({'surface_attitude': _nonempty(r.get('surface_attitude'))} if _nonempty(r.get('surface_attitude')) else {}),
+                        **({'true_attitude': _nonempty(r.get('true_attitude'))} if _nonempty(r.get('true_attitude')) else {}),
+                        'attitude': _nonempty(r.get('attitude'), r.get('surface_attitude')),
+                        'trust': _nonempty(r.get('trust')),
+                        **({'shared_history': _nonempty(r.get('shared_history'))} if _nonempty(r.get('shared_history')) else {}),
+                        'knows_about_target': _nonempty(r.get('knows_about_target')),
+                        'updated_at_chapter': cur_ch_mark,
+                    }
+            if by_tgt:
+                cbody['asymmetric_relations'] = list(by_tgt.values())
+        touched_char_ids.add(cid)
+        existing_char_id_by_name[cname] = cid
+        specs.append((cid, 'character', cbody))
+
+    # 3. Park non-accompanying old-map characters into `dormant` (full state intact, auto-wakeable later)
+    for raw_did in (parsed.get('dormant_character_ids') or []):
+        did = str(raw_did or '').strip()
+        if not did:
+            continue
+        if did not in existing_char_by_id and did in existing_char_id_by_name:
+            did = existing_char_id_by_name[did]
+        if did == protagonist_id or did not in existing_char_by_id or did in touched_char_ids:
+            continue
+        old_b = dict(existing_char_by_id[did]['body'])
+        old_lc = str(old_b.get('lifecycle_status') or 'active').strip().lower()
+        if old_lc in ('dead', 'retired', 'dormant'):
+            continue
+        old_b['lifecycle_status'] = 'dormant'
+        hist = list(old_b.get('state_history') or [])
+        hist.append({
+            'chapter': cur_ch_mark,
+            'summary': f'进入第{volume_index}卷：暂留旧域转入休眠 dormant（保留全部最新状态，重逢/传信时自动唤醒）',
+            'change': 'lifecycle_status=dormant',
+        })
+        old_b['state_history'] = hist[-30:]
+        touched_char_ids.add(did)
+        specs.append((did, 'character', old_b))
+
+    # 4. Reactivate dormant characters returning to the spotlight in this volume
+    for raw_rid in (parsed.get('reactivated_character_ids') or []):
+        rid = str(raw_rid or '').strip()
+        if not rid:
+            continue
+        if rid not in existing_char_by_id and rid in existing_char_id_by_name:
+            rid = existing_char_id_by_name[rid]
+        if rid not in existing_char_by_id or rid in touched_char_ids:
+            continue
+        old_b = dict(existing_char_by_id[rid]['body'])
+        old_lc = str(old_b.get('lifecycle_status') or 'active').strip().lower()
+        if old_lc != 'dormant':
+            continue
+        old_b['lifecycle_status'] = 'active'
+        hist = list(old_b.get('state_history') or [])
+        hist.append({
+            'chapter': cur_ch_mark,
+            'summary': f'进入第{volume_index}卷：从异地休眠唤醒回 active',
+            'change': 'lifecycle_status=active',
+        })
+        old_b['state_history'] = hist[-30:]
+        touched_char_ids.add(rid)
+        specs.append((rid, 'character', old_b))
+
+    # 5. Append Vol-N villain schemes & NPC autonomous clocks into dedicated clock cards
+    raw_schemes = parsed.get('villain_schemes')
+    if isinstance(raw_schemes, list) and raw_schemes:
+        sch_lines = []
+        for sc in raw_schemes[:6]:
+            if isinstance(sc, dict) and _nonempty(sc.get('title')):
+                sch_lines.append(
+                    f"【第{volume_index}卷阴谋·{_nonempty(sc['title'])}】"
+                    f"主谋：{_nonempty(sc.get('mastermind_name') or sc.get('mastermind_id'))}"
+                    f"｜动机执念：{_nonempty(sc.get('motive_and_obsession'))}"
+                    f"｜图谋：{_nonempty(sc.get('target_and_stakes'))}"
+                    f"｜步骤：{_nonempty(sc.get('stages'))}"
+                    f"｜破绽：{_nonempty(sc.get('exposure_weakness'))}"
+                    f"｜窗口：{_nonempty(sc.get('trigger_window'))}"
+                )
+        if sch_lines:
+            prev_vs = existing_world_by_id.get('world_villain_schemes', {}).get('body') or {}
+            prev_txt = _nonempty(prev_vs.get('text'))
+            merged_txt = (prev_txt + '\n' + '\n'.join(sch_lines)).strip()[-3600:] if prev_txt else '\n'.join(sch_lines)[:3600]
+            specs.append((
+                'world_villain_schemes',
+                'world',
+                {
+                    **prev_vs,
+                    'title': prev_vs.get('title') or '反派阴谋链与暗流推进时钟',
+                    'structural_tension': '；'.join(sch_lines)[:2400],
+                    'text': merged_txt,
+                    'visibility': 'author_only',
+                    'updated_at_chapter': cur_ch_mark,
+                },
+            ))
+
+    raw_auto = independent_storylines(parsed)
+    if isinstance(raw_auto, list) and raw_auto:
+        sp_lines = []
+        for sp in raw_auto[:6]:
+            if isinstance(sp, dict) and _nonempty(sp.get('title')):
+                sp_lines.append(
+                    f"【第{volume_index}卷暗流·{_nonempty(sp['title'])}】"
+                    + (f"｜触发：{_nonempty(sp.get('trigger_window') or sp.get('trigger_event'))}" if _nonempty(sp.get('trigger_window') or sp.get('trigger_event')) else '')
+                    + (f"｜自主行动：{_nonempty(sp.get('offscreen_actions') or sp.get('autonomous_actions'))}" if _nonempty(sp.get('offscreen_actions') or sp.get('autonomous_actions')) else '')
+                    + (f"｜撞线冲击：{_nonempty(sp.get('convergence_impact') or sp.get('plot_turning_impact'))}" if _nonempty(sp.get('convergence_impact') or sp.get('plot_turning_impact')) else '')
+                )
+        if sp_lines:
+            prev_sp = existing_world_by_id.get('world_independent_subplots', {}).get('body') or {}
+            prev_txt = _nonempty(prev_sp.get('text'))
+            merged_txt = (prev_txt + '\n' + '\n'.join(sp_lines)).strip()[-3600:] if prev_txt else '\n'.join(sp_lines)[:3600]
+            specs.append((
+                'world_independent_subplots',
+                'world',
+                {
+                    **prev_sp,
+                    'title': prev_sp.get('title') or 'NPC自主事件与势力暗线时钟',
+                    'world_autonomous_events': '；'.join(sp_lines)[:2400],
+                    'structural_tension': '；'.join(sp_lines)[:2400],
+                    'text': merged_txt,
+                    'visibility': 'author_only',
+                    'updated_at_chapter': cur_ch_mark,
+                },
+            ))
+
+    saved_cards: list[dict] = []
+    if specs:
+        saved_cards, _ = _commit_cards_to_branch(
+            j, phase_tag, specs,
+            f'六步流程 · 步骤2V：第{volume_index}卷按需解锁世界卡与人物卡',
+            proposal_tag=f'sixstep-unlock-v{volume_index}',
+        )
+    return {
+        'volume_index': volume_index,
+        'cards': saved_cards,
+        'unlock_targets': unlock_targets,
+        'dormant_ids': list(parsed.get('dormant_character_ids') or ()),
+        'reactivated_ids': list(parsed.get('reactivated_character_ids') or ()),
+    }
 
 
 def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int = 1) -> dict:
     j = calls.journal
     if saved := _saved_design(j, 'volume_outline'):
         return saved[0][0]
-    book_body = book_outline['body']
+    latest_plot = _latest_card_by_kind(_active_cards(j.store, j.head), 'plot')
+    book_body = (latest_plot['body'] if isinstance(latest_plot, dict) and isinstance(latest_plot.get('body'), dict) else book_outline['body'])
     vol_id = f'volume_{volume_index}'
     author_revision = (j.request.get('governance_inputs') or {}).get('author_volume_stage_revision')
 
@@ -2074,6 +2723,22 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
         except Exception:
             pass
     prefs = _wizard_prefs(j)
+    outline_length_vol = book_body.get('length_plan') if isinstance(book_body.get('length_plan'), dict) else {}
+    if prefs.get('length_mode') == 'tiered' and not prefs.get('target_words') and outline_length_vol.get('target_words'):
+        prefs = {**prefs, 'target_words': outline_length_vol['target_words']}
+    vol_words_hint = _target_words_hint(prefs)
+    compact_book_for_step3 = {
+        bk: book_body[bk]
+        for bk in (
+            'title', 'core_selling_point', 'reader_promise', 'protagonist_payoff_dna',
+            'protagonist_emotional_anchor', 'no_easy_exit', 'story_drive_mode',
+            'golden_finger', 'golden_finger_tree', 'escalation_ladder',
+            'long_lines', 'core_mystery_and_symbol', 'length_plan',
+        )
+        if book_body.get(bk)
+    }
+    if cur_vme_3 := _volume_master_event_for(book_body, volume_index):
+        compact_book_for_step3['current_volume_master_event'] = cur_vme_3
     vol_q = str(book_body.get('conflict') or book_body.get('title') or '')
     if volume_index == 1:
         vol_q += ' 黄金三章 开篇'
@@ -2087,14 +2752,18 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
     from nw.substep_pipeline import (
         SUB3A_VOLUME_STORY_PROMPT,
         SUB3B_VOLUME_PACING_PROMPT,
+        SUB3U_UNIT_CRAFT_PROMPT,
         build_adaptive_craft_toolbox,
         chapter_planning_method,
         compile_sub3a_briefing,
         compile_sub3b_briefing,
+        compile_sub3u_unit_briefing,
         merge_volume_outline_substeps,
+        normalize_unit_blueprint,
         should_use_substeps,
         validate_sub3a_volume_story,
         validate_sub3b_volume_pacing,
+        validate_sub3u_unit_craft,
         volume_stage_display_text,
         volume_story_card_reference,
     )
@@ -2103,35 +2772,95 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
     use_substeps = should_use_substeps(plan_calls.provider.name, plan_calls.config, store=j.store, request=j.request)
     if author_revision is not None and not use_substeps:
         raise ValueError('作者修改卷级阶段需要启用分章制作流程')
+    vol_start_ch_sync = 1
     if use_substeps:
+        source_pre = author_revision.get('source') if author_revision is not None else None
+        _skip_unlock = bool((j.request.get('governance_inputs') or {}).get('skip_volume_unlock', False))
+        if volume_index >= 2 and source_pre is None and not _skip_unlock:
+            run_volume_unlock_cards(calls, book_outline, volume_index=volume_index)
+            active = _active_cards(j.store, j.head)
+        step3_toolbox = _build_step3_adaptive_toolbox(j, prefs, vol_paradigm, limit=4)
+        # Load cross-volume real ledgers (prior volume summaries, unclosed promises & confirmed static facts)
+        vol_summaries_3a: list[Any] = []
+        vol_fact_ledger_3a: Any = None
+        vol_accepted_facts_3a: list[dict[str, Any]] = []
+        vol_promises_3a = [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'promise']
+        from nw.outline_refinement import collect_continuing_volume_sub_arcs
+        continuing_subs_3a = collect_continuing_volume_sub_arcs(active, current_volume_index=volume_index)
+        next_ch_3a = _next_chapter_index(j.store, j.head)
+        try:
+            from nw.context.memory_orchestrator import list_volume_summaries
+            vol_summaries_3a = list_volume_summaries(j.store, branch_id=j.head.branch_id, before_chapter=max(1, next_ch_3a), limit=8)
+        except Exception:
+            vol_summaries_3a = []
+        try:
+            snap_3a = revision_state(j.store, j.head)
+            ops_3a = selected_operations(j.store, snap_3a)
+            raw_facts_3a = [asdict(f) for f in replay(baseline_for(j.store, j.head.branch_id), ops_3a)]
+            vol_accepted_facts_3a = [
+                f for f in raw_facts_3a if isinstance(f, dict) and str(f.get('claim') or '') == 'fact'
+            ][-18:]
+        except Exception:
+            vol_accepted_facts_3a = []
+        try:
+            from nw.fact_ledger import build_writer_fact_ledger_packet
+            vol_fact_ledger_3a = build_writer_fact_ledger_packet(
+                j.store, branch_id=j.head.branch_id, chapter_index=max(1, next_ch_3a), max_chars=900
+            )
+        except Exception:
+            vol_fact_ledger_3a = None
         mats_3a = _merge_explicit_materials(
             j, 'volume_outline', get_explicit_material_specs('3A'),
             _step_materials(
                 j, 'volume_outline',
-                vol_q + ' 41.6 多线并行 43.10 冲突类型轮换 123.16 连载节奏 板块155 情节缓冲 122.8 推进与冲突 122.11 推进与情感节奏',
+                vol_q + ' 41.6 多线并行 44.6 大爽点 123.10 名场面 板块45 伏笔与反转 43.10 冲突类型轮换 154 主线支线',
                 limit=4,
                 exclude_opening_only=(volume_index > 1),
             ),
-            limit=14,
+            limit=20,
         )
         from nw.momentum_ledger import build_momentum_advisory_packet
         vol_momentum = build_momentum_advisory_packet(
             j.store,
             branch_id=j.head.branch_id,
-            current_chapter=_next_chapter_index(j.store, j.head),
+            current_chapter=next_ch_3a,
             book_outline=book_body,
             active_cards=active,
             pacing_speed=str(vol_paradigm.get('pacing_speed') or 'standard'),
             paradigm_id=str(vol_paradigm.get('id') or ''),
             stage_engine_id=str(vol_paradigm.get('default_stage_engine_ch1') or ''),
         )
+        vol_active_chars_3a = []
+        vol_dormant_guard_3a = []
+        for c in active:
+            if c['kind'] != 'character':
+                continue
+            lc_3a = str((c.get('body') or {}).get('lifecycle_status') or 'active').strip().lower()
+            if lc_3a in ('dead', 'retired'):
+                continue
+            if lc_3a == 'dormant':
+                nm_d = _nonempty((c.get('body') or {}).get('name'), c['card_id'])
+                loc_d = _nonempty((c.get('body') or {}).get('last_known_location'))
+                vol_dormant_guard_3a.append(
+                    f"{nm_d}（{c['card_id']}，暂留{loc_d or '旧域'}，最新状态:{_nonempty((c.get('body') or {}).get('current_state'))[:70]}）"
+                )
+                continue
+            vol_active_chars_3a.append(volume_story_card_reference({'id': c['card_id'], **c['body']}, character=True))
         payload_3a = {
             'volume_index': volume_index,
             'book_outline': book_body,
             'world_cards': [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'world'],
-            'character_cards': [volume_story_card_reference({'id': c['card_id'], **c['body']}, character=True)
-                                for c in active if c['kind'] == 'character'],
+            'character_cards': vol_active_chars_3a,
+            **({'dormant_cast_guard': vol_dormant_guard_3a} if vol_dormant_guard_3a else {}),
             'chapter_planning_method': chapter_planning_method(craft_specs.get('plot_pacing')),
+            **({'wizard_preferences': prefs} if prefs else {}),
+            **({'target_words_hint': vol_words_hint} if vol_words_hint else {}),
+            **({'volume_summaries': vol_summaries_3a} if vol_summaries_3a else {}),
+            **({'continuing_prev_volume_sub_arcs': continuing_subs_3a} if continuing_subs_3a else {}),
+            **({'active_promises': vol_promises_3a} if vol_promises_3a else {}),
+            **({'accepted_facts': vol_accepted_facts_3a} if vol_accepted_facts_3a else {}),
+            **({'fact_ledger': vol_fact_ledger_3a} if vol_fact_ledger_3a else {}),
+            **({'adaptive_craft_toolbox': step3_toolbox} if step3_toolbox else {}),
             **({'momentum_advisory': {'recent_history': vol_momentum['recent_history']}}
                if vol_momentum.get('recent_history') else {}),
             **{k: v for k, v in _studio_signals(j, 'volume_outline').items()
@@ -2144,9 +2873,18 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
 
             sub3a = read_volume_revision_source(j, volume_index, source)
         else:
+            from nw.major_event_specs import collect_known_story_entities
+
+            known_ents_3a = collect_known_story_entities(
+                payload_3a.get('world_cards'),
+                payload_3a.get('character_cards'),
+                book_body.get('macro_landmarks_and_bosses'),
+                world_macro_atlas=book_body.get('world_macro_atlas'),
+            )
             sub3a = _run_json_step(
                 plan_calls, f'sixstep:volume_outline:{volume_index}:sub1_story', SUB3A_VOLUME_STORY_PROMPT, payload_3a,
-                validate_sub3a_volume_story, 'sixstep-volume-outline-3a-v1', step_id='volume_outline',
+                lambda d, _ke=known_ents_3a: validate_sub3a_volume_story(d, known_entities=_ke),
+                'sixstep-volume-outline-3a-v1', step_id='volume_outline',
                 max_kb_lookups=1, briefing_compiler=compile_sub3a_briefing,
             )
         volume_key = f'sixstep:volume_outline:{volume_index}'
@@ -2159,7 +2897,15 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             if isinstance(stage, dict) and isinstance(stage.get('protagonist_journey'), str) and stage['protagonist_journey'].strip()
         ]
         # Resuming a volume with a previously frozen chapter plan keeps its original handoff.
-        if source is None and stage_rows and plan_calls.provider.name != 'fake' and (j.latest(edit_key) or not j.latest(volume_key)):
+        # Stage-edit review is opt-in (avoids an extra rewrite pass on every volume by default).
+        _gov3_edit = j.request.get('governance_inputs') if isinstance(j.request.get('governance_inputs'), dict) else {}
+        _enable_stage_edit = _gov3_edit.get('enable_volume_stage_edit', False) is True
+        if (
+            source is None
+            and stage_rows
+            and plan_calls.provider.name != 'fake'
+            and (j.latest(edit_key) or (_enable_stage_edit and not j.latest(volume_key)))
+        ):
             from nw.context.stage_briefings import format_project_card_prose
             from nw.volume_editing import VOLUME_EDITOR_PROMPT, apply_volume_edits
 
@@ -2218,6 +2964,71 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             }
             for c in active if c['kind'] == 'character'
         ]
+        # Resolve true volume starting chapter (Vol 1 starts at 1; Vol 2+ starts at next_ch_3a or roadmap/stage span!)
+        vol_start_ch = max(1, int(next_ch_3a or 1))
+        if volume_index > 1 and vol_start_ch == 1:
+            if isinstance(sub3a.get('volume_stages'), list) and sub3a['volume_stages'] and isinstance(sub3a['volume_stages'][0], dict):
+                st0_lo, _ = _parse_chapter_bounds(sub3a['volume_stages'][0], 1)
+                if st0_lo > 1:
+                    vol_start_ch = st0_lo
+            if vol_start_ch == 1 and isinstance(book_body.get('volume_roadmap'), list):
+                for _vr_item in book_body['volume_roadmap']:
+                    if isinstance(_vr_item, dict) and str(_vr_item.get('volume_index') or '') == str(volume_index):
+                        _rm_nums = [int(m) for m in re.findall(r'\d+', str(_vr_item.get('chapter_span') or _vr_item.get('chapter_range') or ''))]
+                        if _rm_nums and _rm_nums[0] > 1:
+                            vol_start_ch = _rm_nums[0]
+                        break
+        vol_start_ch_sync = vol_start_ch
+        vol_end_ch = vol_start_ch + 4
+
+        # ── Step 3U (Unit 1 Plot & Subplot Craft): focus deeply on the first 5-chapter unit BEFORE chapter splitting! ──
+        unit_1_bp: dict[str, Any] | None = None
+        if not j.store.test_mode:
+            mats_3u = _merge_explicit_materials(
+                j,
+                'volume_outline',
+                get_explicit_material_specs('3U'),
+                _step_materials(
+                    j,
+                    'volume_outline',
+                    vol_q + ' 44.1 爽点三压抑 43.2 信息博弈 43.6 时间压力 42.7 配角发起转折 42.8 失败设计 123.20 反派设计',
+                    limit=3,
+                    exclude_opening_only=(volume_index > 1),
+                ),
+                limit=15,
+            )
+            payload_3u = {
+                'volume_index': volume_index,
+                'start_chapter': vol_start_ch,
+                'end_chapter': vol_end_ch,
+                **({'book_outline': compact_book_for_step3} if compact_book_for_step3 else {}),
+                'world_cards': [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'world'],
+                'character_cards': vol_active_chars_3a,
+                **({'dormant_cast_guard': vol_dormant_guard_3a} if vol_dormant_guard_3a else {}),
+                **({'volume_sub_arcs': sub3a['sub_arcs']} if isinstance(sub3a.get('sub_arcs'), list) and sub3a['sub_arcs'] else {}),
+                **({'volume_summaries': vol_summaries_3a} if vol_summaries_3a else {}),
+                **({'active_promises': vol_promises_3a} if vol_promises_3a else {}),
+                **({'accepted_facts': vol_accepted_facts_3a} if vol_accepted_facts_3a else {}),
+                **({'fact_ledger': vol_fact_ledger_3a} if vol_fact_ledger_3a else {}),
+                **({'adaptive_craft_toolbox': step3_toolbox} if step3_toolbox else {}),
+                **({'wizard_preferences': prefs} if prefs else {}),
+                **({'target_words_hint': vol_words_hint} if vol_words_hint else {}),
+                **({'step_materials': mats_3u} if mats_3u else {}),
+            }
+            raw_unit_1 = _run_json_step(
+                plan_calls,
+                f'sixstep:volume_outline:{volume_index}:unit_1',
+                SUB3U_UNIT_CRAFT_PROMPT,
+                payload_3u,
+                validate_sub3u_unit_craft,
+                'sixstep-volume-unit-3u-v1',
+                step_id='volume_outline',
+                max_kb_lookups=0,
+                briefing_compiler=lambda p, _vs=sub3a: compile_sub3u_unit_briefing(p, _vs),
+                include_corpus_refs=True,
+            )
+            unit_1_bp = normalize_unit_blueprint(raw_unit_1, start_chapter=vol_start_ch, end_chapter=vol_end_ch)
+
         mats_3b = _merge_explicit_materials(
             j,
             'volume_outline',
@@ -2225,22 +3036,35 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             _step_materials(
                 j,
                 'volume_outline',
-                '板块61 节奏类型 板块62 呼吸曲线 章节节奏轮换 122.10 推进速度控制 122.11 推进与情感节奏 44.3 爽点-代价 板块155 情节缓冲',
-                limit=4,
+                '板块62 呼吸曲线 44.4 小爽点 44.5 中爽点 44.3 爽点-代价 43.8 预期反转 板块48 钩子设计 122.15 推迟满足感',
+                limit=3,
                 exclude_opening_only=(volume_index > 1),
             ),
-            limit=12,
+            limit=14,
         )
         payload_3b = {
             'volume_index': volume_index,
+            'start_chapter': vol_start_ch,
+            'end_chapter': vol_end_ch,
             'volume_story_3a': sub3a,
+            **({'volume_sub_arcs': sub3a['sub_arcs']} if isinstance(sub3a.get('sub_arcs'), list) and sub3a['sub_arcs'] else {}),
+            **({'active_promises': vol_promises_3a} if vol_promises_3a else {}),
+            **({'current_unit_blueprint': unit_1_bp} if unit_1_bp else {}),
+            **({'book_outline': compact_book_for_step3} if compact_book_for_step3 else {}),
             **({'author_volume_stage_receipt': {
                 'base_sha256': author_revision['base_sha256'], 'adopted_sha256': content_sha256(sub3a),
                 'reason': author_revision['reason'], 'source': source,
             }} if author_revision is not None else {}),
             'world_cards': [{'id': c['card_id'], **c['body']} for c in active if c['kind'] == 'world'],
+            'character_cards': vol_active_chars_3a,
+            **({'dormant_cast_guard': vol_dormant_guard_3a} if vol_dormant_guard_3a else {}),
             **({'character_arcs': char_arc_roster} if char_arc_roster else {}),
+            **({'volume_summaries': vol_summaries_3a} if vol_summaries_3a else {}),
+            **({'accepted_facts': vol_accepted_facts_3a} if vol_accepted_facts_3a else {}),
+            **({'fact_ledger': vol_fact_ledger_3a} if vol_fact_ledger_3a else {}),
+            **({'adaptive_craft_toolbox': step3_toolbox} if step3_toolbox else {}),
             **({'wizard_preferences': prefs} if prefs else {}),
+            **({'target_words_hint': vol_words_hint} if vol_words_hint else {}),
             'chapter_planning_method': chapter_planning_method(craft_specs.get('plot_pacing')),
             **({'step_materials': mats_3b} if mats_3b else {}),
         }
@@ -2249,9 +3073,9 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
             validate_sub3b_volume_pacing, 'sixstep-volume-outline-3b-v1', step_id='volume_outline',
             max_kb_lookups=1,
             briefing_compiler=lambda p, _vs=sub3a: compile_sub3b_briefing(p, _vs),
-            include_corpus_refs=False,
+            include_corpus_refs=True,
         )
-        parsed = merge_volume_outline_substeps(sub3a, sub3b)
+        parsed = merge_volume_outline_substeps(sub3a, sub3b, unit_blueprint=unit_1_bp)
         _validate_volume_outline(parsed)
         # Step 3.5: zero-token chapter-blueprint substance check + optional editorial stress-test gate (1 surgical repair)
         from nw.substep_pipeline import check_volume_chapters_substance
@@ -2290,7 +3114,7 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
                 briefing_compiler=lambda p, _vs=sub3a: compile_sub3b_briefing(p, _vs),
                 include_corpus_refs=False,
             )
-            parsed = merge_volume_outline_substeps(sub3a, _repaired_3b)
+            parsed = merge_volume_outline_substeps(sub3a, _repaired_3b, unit_blueprint=unit_1_bp)
             _validate_volume_outline(parsed)
     else:
         from nw.narrative_paradigms import CRAFT_MODULES
@@ -2357,6 +3181,14 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
         clean_l2 = [row for row in l2_cast[:16] if isinstance(row, dict) and _nonempty(row.get('name'))]
         if clean_l2:
             body['volume_l2_cast'] = clean_l2
+    if isinstance(c_slots := parsed.get('chapter_slots'), list) and c_slots:
+        clean_cs = [row for row in c_slots if isinstance(row, dict)]
+        if clean_cs:
+            body['chapter_slots'] = clean_cs
+    if isinstance(u_bps := parsed.get('unit_blueprints'), list) and u_bps:
+        clean_ub = [row for row in u_bps if isinstance(row, dict)]
+        if clean_ub:
+            body['unit_blueprints'] = clean_ub
     if isinstance(det_chs := parsed.get('detailed_chapters'), list) and det_chs:
         clean_dc = [row for row in det_chs if isinstance(row, dict) and row.get('chapter_index') is not None]
         if clean_dc:
@@ -2423,7 +3255,7 @@ def run_volume_outline(calls: JobCalls, book_outline: dict, *, volume_index: int
                 if matched_ch and cbody_old.get('first_appear_chapter') != matched_ch:
                     cbody_sync = dict(cbody_old)
                     cbody_sync['first_appear_chapter'] = matched_ch
-                    if matched_ch <= 1 and cbody_sync.get('lifecycle_status') == 'unintroduced':
+                    if matched_ch <= vol_start_ch_sync and cbody_sync.get('lifecycle_status') == 'unintroduced':
                         cbody_sync['lifecycle_status'] = 'active'
                     vol_specs.append((cid_c, 'character', cbody_sync))
 
@@ -2744,21 +3576,25 @@ def run_chapter_card(
 
     from nw.substep_pipeline import (
         SUB3C_ROLLING_CHAPTERS_PROMPT,
+        SUB3U_UNIT_CRAFT_PROMPT,
         SUB4A_DIRECTOR_PROMPT,
         SUB4B_SYNOPSIS_ADDENDUM,
         compile_sub3c_rolling_briefing,
+        compile_sub3u_unit_briefing,
         compile_sub4a_briefing,
         compile_sub4b_briefing,
         format_director_for_sub4b,
         merge_chapter_card_substeps,
+        normalize_unit_blueprint,
         select_relevant_cards_for_chapter,
         should_use_substeps,
         validate_sub3c_rolling_chapters,
+        validate_sub3u_unit_craft,
         validate_sub4a_director,
     )
     use_substeps = should_use_substeps(plan_calls.provider.name, plan_calls.config, store=j.store, request=j.request)
 
-    # ── Step 3C Rolling Batch Expansion (Loophole L3): auto-expand next 6 detailed chapters when lookahead runs dry ──
+    # ── Step 3U_roll + 3C Rolling Batch Expansion: craft next 5-chapter unit plot FIRST, then split into chapters ──
     raw_det_chapters = [
         r for r in (vol_body.get('detailed_chapters') or ())
         if isinstance(r, dict) and isinstance(r.get('chapter_index'), int)
@@ -2772,7 +3608,7 @@ def run_chapter_card(
         max_planned_ch = max(int(r['chapter_index']) for r in raw_det_chapters)
         if max_planned_ch < ch_idx + 2:
             batch_start = max_planned_ch + 1
-            batch_end = max(ch_idx + 5, batch_start + 5)
+            batch_end = max(ch_idx + 4, batch_start + 4)
             recent_summs = []
             for pc in prev_chapters[-6:]:
                 rhythm_tag = _nonempty(pc['body'].get('chapter_rhythm_type'), '中章')
@@ -2792,8 +3628,92 @@ def run_chapter_card(
                     f"[{_nonempty(c['body'].get('lifecycle_status'), 'active')}]："
                     f"{_nonempty(c['body'].get('role'))}" + (f'｜{loc_part}' if loc_part else '')
                 )
+            from nw.narrative_paradigms import get_explicit_material_specs
             from nw.plot_pacing_specs import load_plot_pacing_spec
             from nw.substep_pipeline import chapter_planning_method
+            roll_paradigm = _resolve_job_paradigm(j, prefs, (book_outline or {}).get('body'))
+            roll_toolbox = _build_step3_adaptive_toolbox(j, prefs, roll_paradigm, limit=4)
+            roll_accepted_facts = [
+                f for f in raw_facts if isinstance(f, dict) and str(f.get('claim') or '') == 'fact'
+            ][-18:]
+            roll_npc_plans = [
+                f"{f.get('holder', '')}·{f.get('entity_id', '')}·{f.get('predicate', '')} = {str(f.get('value') or '')[:120]}"
+                for f in raw_facts if isinstance(f, dict) and str(f.get('claim') or '') == 'plan'
+            ][-10:]
+            roll_promises = [{'id': c['card_id'], **c['body']} for c in promises]
+
+            # Rolling Step 3U: design the upcoming 5-chapter unit main-plot + subplot craft BEFORE splitting!
+            _m_vidx = re.search(r'(\d+)', str((volume_outline or {}).get('card_id') or ''))
+            roll_vidx = int(_m_vidx.group(1)) if _m_vidx else 1
+            _bo_roll_src = (book_outline or {}).get('body') if isinstance((book_outline or {}).get('body'), dict) else {}
+            compact_book_for_roll = {
+                bk: _bo_roll_src[bk]
+                for bk in (
+                    'title', 'core_selling_point', 'reader_promise', 'protagonist_payoff_dna',
+                    'protagonist_emotional_anchor', 'no_easy_exit', 'story_drive_mode',
+                    'golden_finger', 'golden_finger_tree', 'escalation_ladder',
+                    'long_lines', 'core_mystery_and_symbol', 'length_plan',
+                )
+                if _bo_roll_src.get(bk)
+            }
+            if cur_vme_roll := _volume_master_event_for(_bo_roll_src, roll_vidx):
+                compact_book_for_roll['current_volume_master_event'] = cur_vme_roll
+            roll_unit_bp: dict[str, Any] | None = None
+            if not j.store.test_mode:
+                mats_3u_roll = _merge_explicit_materials(
+                    j,
+                    'volume_outline',
+                    get_explicit_material_specs('3U'),
+                    _step_materials(
+                        j,
+                        'volume_outline',
+                        '44.1 爽点三压抑 43.2 信息博弈 43.6 时间压力 42.7 配角发起转折 42.8 失败设计 123.20 反派设计',
+                        limit=3,
+                        exclude_opening_only=True,
+                    ),
+                    limit=15,
+                )
+                roll_unit_payload = {
+                    'volume_index': roll_vidx,
+                    'start_chapter': batch_start,
+                    'end_chapter': batch_end,
+                    **({'book_outline': compact_book_for_roll} if compact_book_for_roll else {}),
+                    'volume_title': _nonempty(vol_body.get('title')),
+                    'volume_goal': _nonempty(vol_body.get('goal')),
+                    'volume_stages': vol_body.get('volume_stages') or vol_body.get('volume_arcs') or [],
+                    **({'volume_sub_arcs': vol_body['sub_arcs']} if isinstance(vol_body.get('sub_arcs'), list) and vol_body['sub_arcs'] else {}),
+                    **({'volume_l2_cast': vol_body['volume_l2_cast']} if isinstance(vol_body.get('volume_l2_cast'), list) and vol_body['volume_l2_cast'] else {}),
+                    **({'previous_unit_blueprints': vol_body['unit_blueprints']} if isinstance(vol_body.get('unit_blueprints'), list) and vol_body['unit_blueprints'] else {}),
+                    'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds],
+                    'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],
+                    'world_cursor_prose': world_cursor_prose,
+                    'accepted_facts': roll_accepted_facts,
+                    **({'fact_ledger': fact_ledger_pkt} if fact_ledger_pkt else {}),
+                    **({'volume_summaries': vol_summaries} if vol_summaries else {}),
+                    'recent_chapter_summaries': recent_summs,
+                    'active_promises': roll_promises,
+                    'active_npc_plans': roll_npc_plans,
+                    **({'adaptive_craft_toolbox': roll_toolbox} if roll_toolbox else {}),
+                    **({'wizard_preferences': prefs} if prefs else {}),
+                    **({'target_words_hint': words_hint} if words_hint else {}),
+                    **({'step_materials': mats_3u_roll} if mats_3u_roll else {}),
+                }
+                raw_roll_unit = _run_json_step(
+                    plan_calls,
+                    f"sixstep:volume_rolling:{volume_outline['card_id']}:{batch_start}_{batch_end}:unit",
+                    SUB3U_UNIT_CRAFT_PROMPT,
+                    roll_unit_payload,
+                    validate_sub3u_unit_craft,
+                    'sixstep-volume-rolling-3u-v1',
+                    step_id='volume_outline',
+                    max_kb_lookups=0,
+                    briefing_compiler=lambda p, _vb=vol_body: compile_sub3u_unit_briefing(p, _vb),
+                    include_corpus_refs=True,
+                )
+                roll_unit_bp = normalize_unit_blueprint(raw_roll_unit, start_chapter=batch_start, end_chapter=batch_end)
+                if roll_unit_bp:
+                    vol_body['unit_blueprints'] = list(vol_body.get('unit_blueprints') or ()) + [roll_unit_bp]
+
             mats_3c = _merge_explicit_materials(
                 j,
                 'volume_outline',
@@ -2801,31 +3721,41 @@ def run_chapter_card(
                 _step_materials(
                     j,
                     'volume_outline',
-                    '板块62 呼吸曲线 章节节奏轮换 122.10 推进速度控制 122.11 推进与情感节奏 43.10 冲突类型轮换',
+                    '板块62 呼吸曲线 44.4 小爽点 44.5 中爽点 43.8 预期反转 板块48 钩子设计 122.15 推迟满足感',
                     limit=3,
                     exclude_opening_only=True,
                 ),
-                limit=11,
+                limit=14,
             )
             roll_payload = {
+                'volume_index': roll_vidx,
                 'start_chapter': batch_start,
                 'end_chapter': batch_end,
+                **({'book_outline': compact_book_for_roll} if compact_book_for_roll else {}),
+                **({'current_unit_blueprint': roll_unit_bp} if roll_unit_bp else {}),
                 'chapter_planning_method': chapter_planning_method(load_plot_pacing_spec(j.store)),
                 'chosen_craft': _nonempty(vol_body.get('chosen_craft')),
                 'volume_title': _nonempty(vol_body.get('title')),
                 'volume_goal': _nonempty(vol_body.get('goal')),
                 'volume_stages': vol_body.get('volume_stages') or vol_body.get('volume_arcs') or [],
+                **({'volume_sub_arcs': vol_body['sub_arcs']} if isinstance(vol_body.get('sub_arcs'), list) and vol_body['sub_arcs'] else {}),
+                **({'chapter_slots': vol_body['chapter_slots']} if isinstance(vol_body.get('chapter_slots'), list) and vol_body['chapter_slots'] else {}),
+                'world_cards': [{'id': c['card_id'], **c['body']} for c in worlds],
+                'character_cards': [{'id': c['card_id'], **c['body']} for c in chars],
                 'world_cursor_prose': world_cursor_prose,
+                'accepted_facts': roll_accepted_facts,
+                **({'fact_ledger': fact_ledger_pkt} if fact_ledger_pkt else {}),
+                **({'volume_summaries': vol_summaries} if vol_summaries else {}),
                 'recent_chapter_summaries': recent_summs,
-                'active_promises': [{'id': c['card_id'], **c['body']} for c in promises],
-                'active_npc_plans': [
-                    f"{f.get('holder', '')}·{f.get('entity_id', '')}·{f.get('predicate', '')} = {str(f.get('value') or '')[:120]}"
-                    for f in raw_facts if isinstance(f, dict) and str(f.get('claim') or '') == 'plan'
-                ][-10:],
+                'active_promises': roll_promises,
+                'active_npc_plans': roll_npc_plans,
                 'remaining_planned_chapters': [
                     row for row in raw_det_chapters if ch_idx <= row['chapter_index'] < batch_start
                 ],
                 'active_cast_lines': cast_lines,
+                **({'adaptive_craft_toolbox': roll_toolbox} if roll_toolbox else {}),
+                **({'wizard_preferences': prefs} if prefs else {}),
+                **({'target_words_hint': words_hint} if words_hint else {}),
                 **({'step_materials': mats_3c} if mats_3c else {}),
             }
             roll_out = _run_json_step(
@@ -2838,7 +3768,7 @@ def run_chapter_card(
                 step_id='volume_outline',
                 max_kb_lookups=0,
                 briefing_compiler=compile_sub3c_rolling_briefing,
-                include_corpus_refs=False,
+                include_corpus_refs=True,
             )
             by_idx = {int(r['chapter_index']): r for r in raw_det_chapters}
             for item in (roll_out.get('detailed_chapters') or ()):
@@ -2849,17 +3779,66 @@ def run_chapter_card(
                 vol_body['secret_unlock_ledger'] = list(vol_body.get('secret_unlock_ledger') or ()) + [
                     x for x in roll_out['new_secret_locks'] if isinstance(x, dict) and _nonempty(x.get('secret'))
                 ]
+            if isinstance(roll_out.get('closed_sub_arc_ids'), list) and roll_out['closed_sub_arc_ids'] and isinstance(vol_body.get('sub_arcs'), list):
+                closed_tokens = {
+                    str(x or '').strip().lower()
+                    for x in roll_out['closed_sub_arc_ids']
+                    if str(x or '').strip()
+                }
+                if closed_tokens:
+                    for sa in vol_body['sub_arcs']:
+                        if not isinstance(sa, dict):
+                            continue
+                        cur_st = str(sa.get('status') or '')
+                        if any(tok in cur_st for tok in ('已收束', '已完结', '已完成', '已关闭', 'closed', 'done')):
+                            continue
+                        sa_id = str(sa.get('id') or '').strip().lower()
+                        sa_ttl = str(sa.get('title') or '').strip().lower()
+                        if (sa_id and sa_id in closed_tokens) or (sa_ttl and sa_ttl in closed_tokens):
+                            sa['status'] = f'已收束（第{batch_end}章批）'
+                            sa['closed_at_chapter'] = int(batch_end)
+            roll_specs: list[tuple[str, str, dict]] = [(volume_outline['card_id'], 'volume', vol_body)]
             if isinstance(roll_out.get('new_l2_cast'), list) and roll_out['new_l2_cast']:
-                vol_body['volume_l2_cast'] = list(vol_body.get('volume_l2_cast') or ()) + [
+                valid_new_l2 = [
                     x for x in roll_out['new_l2_cast'] if isinstance(x, dict) and _nonempty(x.get('name'))
                 ]
+                if valid_new_l2:
+                    vol_body['volume_l2_cast'] = list(vol_body.get('volume_l2_cast') or ()) + valid_new_l2
+                    existing_char_ids = {
+                        str(c.get('card_id') or '').strip()
+                        for c in chars
+                        if isinstance(c, dict)
+                    }
+                    existing_char_names = {
+                        str((c.get('body') or {}).get('name') or '').strip()
+                        for c in chars
+                        if isinstance(c, dict) and isinstance(c.get('body'), dict)
+                    }
+                    base_l2_idx = len(vol_body['volume_l2_cast']) - len(valid_new_l2)
+                    for offset, l2_row in enumerate(valid_new_l2, 1):
+                        l2_id = str(l2_row.get('id') or f'l2_v{roll_vidx}_{base_l2_idx + offset}').strip()
+                        l2_name = str(l2_row.get('name') or '').strip()
+                        if not l2_id or not l2_name or l2_id in existing_char_ids or l2_name in existing_char_names:
+                            continue
+                        row_for_card = dict(l2_row)
+                        if not row_for_card.get('first_appear_chapter'):
+                            row_for_card['first_appear_chapter'] = batch_start
+                        l2_body = _volume_cast_character(row_for_card, roll_vidx)
+                        if int(l2_body.get('first_appear_chapter') or batch_start) <= ch_idx:
+                            l2_body['lifecycle_status'] = 'active'
+                        existing_char_ids.add(l2_id)
+                        existing_char_names.add(l2_name)
+                        roll_specs.append((l2_id, 'character', l2_body))
+                        new_char_card = {'card_id': l2_id, 'kind': 'character', 'body': l2_body}
+                        chars.append(new_char_card)
+                        active.append(new_char_card)
             if isinstance(roll_out.get('pacing_table_additions'), list) and roll_out['pacing_table_additions']:
                 vol_body['pacing_table'] = list(vol_body.get('pacing_table') or ()) + _normalize_pacing_table(
                     roll_out['pacing_table_additions']
                 )
             _commit_cards_to_branch(
                 j, f'volume_rolling_{batch_start}_{batch_end}',
-                [(volume_outline['card_id'], 'volume', vol_body)],
+                roll_specs,
                 f'六步流程 · 步骤3C滚动续批：补齐第{batch_start}-{batch_end}章逐章详纲',
                 proposal_tag=f'sixstep-roll-{batch_start}',
             )
@@ -2911,6 +3890,7 @@ def run_chapter_card(
     routed_worlds = routed['world_cards'] or [{'id': c['card_id'], **c['body']} for c in worlds]
     dead_or_retired_guard = routed['dead_or_retired_names']
     upcoming_unintroduced = routed['upcoming_unintroduced']
+    dormant_cast_guard = routed.get('dormant_names') or []
 
     # Recent 5 chapters anti-repetition digest (Loophole L10)
     recent_chapter_patterns: list[str] = []
@@ -2978,7 +3958,7 @@ def run_chapter_card(
     run_ant_sim, run_arc_bp = should_run_antagonist_engine(ch_paradigm, stage_engine)
     # Keep the arc running offstage. A volume's duelling stage does not make every conversation a duel.
     local_detail = current_detailed_chapter or {}
-    chapter_planned = bool(local_detail.get('event_progression'))
+    chapter_planned = bool(local_detail.get('event_progression') or local_detail.get('event_chain'))
     director_engine = stage_engine
     if local_detail.get('stage_engine'):
         director_engine = infer_stage_engine(local_detail, chapter_index=ch_idx, paradigm=ch_paradigm)
@@ -3104,6 +4084,7 @@ def run_chapter_card(
         **({'secret_locks': secret_locks} if secret_locks.get('active_locks') else {}),
         **({'dead_or_retired_guard': dead_or_retired_guard} if dead_or_retired_guard else {}),
         **({'upcoming_unintroduced': upcoming_unintroduced} if upcoming_unintroduced else {}),
+        **({'dormant_cast_guard': dormant_cast_guard} if dormant_cast_guard else {}),
         **({'recent_chapter_patterns': recent_chapter_patterns} if recent_chapter_patterns else {}),
         **({'step3_chosen_craft': step3_chosen_craft} if step3_chosen_craft else {}),
         **({'channel1_atlas_refs': channel1_atlas} if channel1_atlas else {}),
@@ -3170,12 +4151,8 @@ def run_chapter_card(
         parsed = repair_chapter(candidate, candidate, {'editorial_feedback': receipt}, f'sixstep:chapter_card:{ch_idx}:editorial_repair')
         validate(parsed)
     elif use_substeps:
-        default_adv = (
-            str(plan_calls.provider.name or '').strip().lower() not in ('', 'fake', 'mock')
-            and not bool(getattr(j.store, 'test_mode', False))
-        )
-        enable_arc_engine = gov_in.get('enable_arc_engine', default_adv) is True
-        enable_reader_gate = gov_in.get('enable_reader_gate', default_adv) is True
+        enable_arc_engine = gov_in.get('enable_arc_engine', False) is True
+        enable_reader_gate = gov_in.get('enable_reader_gate', False) is True
 
         # ── Step 3.5: Stage-Engine-Gated Antagonist Sim & Unit Duel Arc Blueprint ──
         # ONLY runs when active stage engine enables it (`SE_ANTAGONIST_DUEL` / `SE_FACTION_CHESS` / `SE_MYSTERY_CASE` sim-only).
@@ -3323,8 +4300,19 @@ def run_chapter_card(
         )
         cast_plan = {**sub4a, 'characters': sub4a.get('characters') or dc_cast_ids}
         _, chosen_ids, new_cast = _chapter_cast(cast_plan, chars, ch_idx)
+        detail_blob_4b = json.dumps(local_detail, ensure_ascii=False) if isinstance(local_detail, dict) else ''
         focused_chars = [c for c in payload['character_cards'] if c.get('id') in chosen_ids]
-        focused_chars.extend({**body, 'id': cid} for cid, body in new_cast if cid in chosen_ids)
+        focused_ids = {c.get('id') for c in focused_chars}
+        # Also keep any active character explicitly referenced by name/id in the approved chapter outline
+        for c in payload['character_cards']:
+            cid_extra = c.get('id')
+            cname_extra = _nonempty(c.get('name'))
+            if cid_extra not in focused_ids and detail_blob_4b and (
+                (cid_extra and str(cid_extra) in detail_blob_4b) or (cname_extra and cname_extra in detail_blob_4b)
+            ):
+                focused_chars.append(c)
+                focused_ids.add(cid_extra)
+        focused_chars.extend({**body, 'id': cid} for cid, body in new_cast if cid in chosen_ids and cid not in focused_ids)
         mats_4b_q = (
             '115.2 地理空间与剧情关系 122.8 推进单位 122.21 推进停滞诊断 121.4 配角的登场时机 117.1 认知错位 42.7 配角发起转折'
             + (' 112.4 开篇承诺 112.3 开篇场景选择' if (ch_idx <= 3 and stage_engine.get('id') not in ('SE_LIFE_ENTRY', 'SE_GROWTH_EXPLORE')) else '')
@@ -3339,7 +4327,7 @@ def run_chapter_card(
                 exclude_opening_only=(ch_idx > 3 or stage_engine.get('id') == 'SE_LIFE_ENTRY'),
                 exclude_ending_only=(not is_ending_chapter),
             ),
-            limit=8,
+            limit=12,
         )
         payload_4b = {
             **payload,
@@ -3575,7 +4563,7 @@ def run_chapter_card(
         clean_pm = [x for x in clean_pm if x.get('mode')]
         if clean_pm:
             ch_body['person_mix_beats'] = clean_pm
-    for opt in ('text', 'consequence', 'inherits_from', 'time_and_span', 'location', 'spatial_anchor', 'core_event', 'chapter_synopsis',
+    for opt in ('text', 'consequence', 'inherits_from', 'opening_static_state', 'time_and_span', 'location', 'spatial_anchor', 'core_event', 'chapter_synopsis',
                 'chapter_causal_spine', 'zoom_mode',
                 'obstacle_and_reversal', 'solo_thinking_and_prep', 'value_contrast_and_setup_chain',
                 'protagonist_inner_shift', 'causal_order_note',
@@ -3584,9 +4572,13 @@ def run_chapter_card(
                 'chapter_rhythm_type', 'tension_level', 'beat_role', 'rhythm_gear_plan',
                 'chosen_craft', 'camera_plan', 'locked_npc_realms',
                 'chapter_payoff', 'knowledge_boundary', 'disclosure_order', 'lookahead_note',
-                'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes', 'promise_plan', 'track_focus', 'pruned_non_essentials'):
+                'reader_gains', 'chapter_hook', 'reader_promise', 'cast_notes', 'promise_plan',
+                'subplot_progress', 'offscreen_clock_tick', 'track_focus', 'pruned_non_essentials'):
         if _nonempty(parsed.get(opt)):
             ch_body[opt] = _nonempty(parsed.get(opt))
+    for _det_k in ('subplot_progress', 'offscreen_clock_tick'):
+        if not ch_body.get(_det_k) and _nonempty(local_detail.get(_det_k)):
+            ch_body[_det_k] = _nonempty(local_detail.get(_det_k))
     if isinstance(sds := parsed.get('state_delta_summary'), list) and sds:
         ch_body['state_delta_summary'] = sds
     if isinstance(cs_list := parsed.get('chapter_script'), list) and cs_list:
@@ -3714,8 +4706,8 @@ def run_chapter_card(
                 sc_body['function'] = f'本章第 {s_idx}/{total_scenes} 场（转场收束场，承接前场并落稳章尾钩子）'
             else:
                 sc_body['function'] = f'本章第 {s_idx}/{total_scenes} 场（中段转场推进场）'
-        for key, chapter_key in (('entering_state', 'inherits_from'), ('conflict', 'core_event'),
-                                 ('choice', 'key_choice_and_cost'), ('planned_result', 'consequence')):
+        for key, chapter_key in (('entering_state', 'inherits_from'), ('opening_static_state', 'opening_static_state'),
+                                 ('conflict', 'core_event'), ('choice', 'key_choice_and_cost'), ('planned_result', 'consequence')):
             if value := ch_body.get(chapter_key):
                 sc_body[key] = value
         if total_scenes > 1 and s_idx > 1:
@@ -3914,6 +4906,7 @@ def run_six_step_design(calls: JobCalls, decide: Callable) -> dict:
                 raise JobPaused('REJECTED', 'sixstep:book_outline:confirm', 'BOOK_OUTLINE_REJECTED: 已退回书纲，可重新生成')
 
         story_cards = run_story_cards(calls, book_card)
+        book_card = _latest_card_by_kind(_active_cards(j.store, j.head), 'plot') or book_card
         if 'story_cards' in confirm_steps and decide is not None:
             choice = j.gate(
                 'sixstep:story_cards:confirm',
