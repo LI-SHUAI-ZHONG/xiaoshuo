@@ -70,6 +70,8 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
             card[_anchor_k] = _av[:260]
     if wizard.get('combo_id'):
         card['combo_id'] = str(wizard['combo_id']).strip()
+    if isinstance(wizard.get('combo'), dict) and wizard['combo'].get('main_type'):
+        card['combo'] = wizard['combo']
     if isinstance(wizard.get('combo_profile'), dict) and wizard['combo_profile']:
         # Strip heavy UI asset listings (`assets` can exceed 15KB+) so downstream Steps 1-5 never
         # starve `attitude_matrix`, `expression_craft`, `voice_spec`, or `verified_excerpts`.
@@ -103,6 +105,12 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
                 if not path.is_file():
                     raise
             saved = _stored_card(path)
+    # Migrating an otherwise unchanged legacy card must preserve its bytes
+    # and receipt. Missing platform already resolves to the default on read.
+    if (saved and 'platform_channel' not in saved
+            and not any(wizard.get(k) for k in ('platform_channel', 'platform', 'target_platform'))
+            and saved == {k: v for k, v in card.items() if k != 'platform_channel'}):
+        card = saved
     if saved != card:
         save_spec_file(store, PROJECT_CARD_RELATIVE_PATH, card)
     project_card_receipt(store, expected=card)
@@ -135,6 +143,15 @@ def project_card_reference(store: Store) -> dict[str, Any] | None:
     if card is None:
         return None
     return {'instruction': REFERENCE_INSTRUCTION, 'card': card}
+
+
+def author_idea_text(store: Store) -> str:
+    """Use the creator's text without wizard-only legacy labels or length settings."""
+    ref = project_card_reference(store) or {}
+    idea = (ref.get('card') or {}).get('author_idea')
+    if idea:
+        return idea
+    return store.briefs()[-1].text.partition(BRIEF_LENGTH)[0].partition('\n\n立项所选类型：')[0]
 
 
 def reference_genre_ids(reference: dict[str, Any]) -> list[str]:

@@ -72,6 +72,9 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
     if isinstance(raw_combo, dict) and raw_combo.get('main_type'):
         from nw.studio.combo_taxonomy import normalize_combo_spec
         norm_combo = normalize_combo_spec(raw_combo)
+        # Keep the author's original order separately from the sorted catalog index.
+        wizard['combo'] = {key: raw_combo[key] for key in ('channel', 'main_type', 'sub_types', 'tropes')
+                           if key in raw_combo}
         wizard['combo_id'] = norm_combo['id']
         wizard['combo_profile'] = norm_combo
         if not wizard['genre_ids']:

@@ -6,7 +6,10 @@ All logic here is genre-adaptive (zero genre bleed across Xuanhuan / Urban / Mys
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from typing import Any
+
+from nw.world_map_data import check_world_map, format_world_map, is_world_map, map_names, volume_targets
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -284,10 +287,13 @@ def _is_placeholder_entity_name(name: str) -> bool:
 
 
 def normalize_world_macro_atlas(raw: Any) -> dict[str, Any]:
-    """Losslessly normalize Step 1W Full-Book Macro World Sandbox + Core Cast Roster."""
+    """Preserve complete maps and adapt older requests with staged regions and cast."""
     if not isinstance(raw, dict) or not raw:
         return {}
     src = raw.get('world_macro_atlas') if isinstance(raw.get('world_macro_atlas'), dict) else raw
+    if is_world_map(src):
+        # The saved design is the source for many volumes. Never cap or rebuild its lists.
+        return deepcopy(src)
     out: dict[str, Any] = {}
 
     raw_map = src.get('world_map_tiers') or src.get('world_map') or src.get('map_tiers') or src.get('regions')
@@ -387,11 +393,14 @@ def format_world_macro_atlas_prose(
     *,
     volume_index: int | None = None,
     compact: bool = False,
+    volume_context: Any = None,
 ) -> list[str]:
-    """Render Step 1W Full-Book Macro World Sandbox & Core Cast Roster into readable lines."""
+    """Render a global map or its relevant regions, retaining the legacy atlas view."""
     norm = normalize_world_macro_atlas(atlas)
     if not norm:
         return []
+    if is_world_map(norm):
+        return format_world_map(norm, volume_context)
     lines: list[str] = []
     if volume_index:
         lines.append(f'### ★ 1W 全书宏观世界沙盘与核心人物总锚定（仅第 {volume_index} 卷所属区域与人物可直接展开，后卷区域、势力与终局对手仅作大局坐标严禁提前抢演）')
@@ -450,7 +459,7 @@ def normalize_book_major_events(raw: Any) -> list[dict[str, str]]:
     if not isinstance(raw, list):
         return []
     out: list[dict[str, str]] = []
-    for idx, item in enumerate(raw[:8], 1):
+    for idx, item in enumerate(raw, 1):
         if not isinstance(item, dict):
             continue
         base = normalize_major_event_blueprint(item)
@@ -461,13 +470,13 @@ def normalize_book_major_events(raw: Any) -> list[dict[str, str]]:
             row['event_index'] = ev_idx
         else:
             row['event_index'] = f'ME{idx}'
-        for fk, aliases, cap in (
-            ('volume_span', ('volume_span', 'volume', 'stage', 'appear_stage'), 60),
-            ('world_atlas_anchor', ('world_atlas_anchor', 'world_anchor', 'atlas_anchor', 'map_and_faction_anchor'), 320),
-            ('feeds_into_finale_chip', ('feeds_into_finale_chip', 'finale_chip', 'backward_link_to_finale', 'handoff_to_next_major_event'), 320),
+        for fk, aliases in (
+            ('volume_span', ('volume_span', 'volume', 'stage', 'appear_stage')),
+            ('world_atlas_anchor', ('world_atlas_anchor', 'world_anchor', 'atlas_anchor', 'map_and_faction_anchor')),
+            ('feeds_into_finale_chip', ('feeds_into_finale_chip', 'finale_chip', 'backward_link_to_finale', 'handoff_to_next_major_event')),
         ):
             for ak in aliases:
-                if val := _txt(item.get(ak), cap):
+                if val := _txt(item.get(ak)):
                     row[fk] = val
                     break
         out.append(row)
@@ -498,10 +507,12 @@ def check_world_macro_atlas_substance(
     multi_volume: bool = True,
     require_cast: bool = True,
 ) -> list[str]:
-    """Deterministic substance gate for Step 1W Full-Book Macro World Sandbox + Core Cast Roster."""
+    """Check map integrity. Only the old atlas model includes a cast requirement."""
     norm = normalize_world_macro_atlas(atlas)
+    if is_world_map(norm):
+        return check_world_map(norm, _is_placeholder_entity_name)
     if not norm:
-        return ['缺少 1W 全书宏观世界沙盘与核心人物锚定表（world_macro_atlas），无法在无完整世界地图与核心人物的前提下设计全书大事件。']
+        return ['缺少 1W 世界地图（world_macro_atlas）。']
     issues: list[str] = []
     rmap = norm.get('world_map_tiers') or []
     if not rmap:
@@ -550,19 +561,22 @@ def check_book_major_events_chain(
     events: Any,
     *,
     atlas: Any = None,
-    min_count: int = 2,
+    min_count: int = 1,
 ) -> list[str]:
     """Deterministic gate for backward-engineered full-book major-event chain (`book_major_events`)."""
     norm = normalize_book_major_events(events)
     if not norm:
-        return ['缺少全书多节点大事件链（book_major_events），不能只有孤零零一个终局大事件，请基于 1W 世界沙盘与核心人物从终局往回倒推全书核心大事件链。']
+        return ['缺少全书多节点大事件链（book_major_events），请结合世界地图和立项设计全书大事件。']
     issues: list[str] = []
     if len(norm) < min_count:
         issues.append(f'全书大事件链数量过少（仅 {len(norm)} 个，多卷长篇至少需 {min_count} 个全书级大事件阶梯）。')
 
     atlas_tokens: set[str] = set()
     cast_tokens: set[str] = set()
-    if norm_atlas := normalize_world_macro_atlas(atlas):
+    norm_atlas = normalize_world_macro_atlas(atlas)
+    if is_world_map(norm_atlas):
+        atlas_tokens = set() if 'text' in norm_atlas else map_names(norm_atlas)
+    elif norm_atlas:
         for r in norm_atlas.get('world_map_tiers', ()):
             if nm := _txt(r.get('region_name'), 40):
                 if len(nm) >= 2 and nm != '全书疆域概览':
@@ -576,28 +590,25 @@ def check_book_major_events_chain(
                 if len(nm) >= 2 and not _is_placeholder_entity_name(nm):
                     cast_tokens.add(nm)
 
-    prev_arch = ''
-    prev_lbl = ''
     grounded_hits = 0
     cast_hits = 0
     for idx, ev in enumerate(norm, 1):
         lbl = f"全书大事件{idx}「{ev.get('event_title') or idx}」"
         issues.extend(check_major_event_blueprint(ev, scope_label=lbl, require_chips=True))
-        if not _txt(ev.get('world_atlas_anchor')):
+        if 'text' not in (norm_atlas or {}) and not _txt(ev.get('world_atlas_anchor')):
             issues.append(f'{lbl}缺少世界沙盘锚点（world_atlas_anchor），须写明源自 1W 的哪块区域、势力、稀缺资源或阶级矛盾。')
         if not _txt(ev.get('feeds_into_finale_chip')):
             issues.append(f'{lbl}缺少终局倒推接口（feeds_into_finale_chip），须写明为下一大事件或 L0 终局递交哪笔具体筹码/强援/真相。')
-        arch = normalize_event_archetype(ev.get('event_archetype'))
-        if arch and prev_arch and arch == prev_arch:
-            issues.append(f'{prev_lbl}与{lbl}连续撞型同为「{arch}」，请轮换大事件舞台形态。')
-        prev_arch, prev_lbl = arch, lbl
         ev_blob = ' '.join(ev.values())
         if atlas_tokens and any(tok in ev_blob for tok in atlas_tokens):
             grounded_hits += 1
         if cast_tokens and any(tok in ev_blob for tok in cast_tokens):
             cast_hits += 1
     if atlas_tokens and grounded_hits == 0:
-        issues.append('全书大事件链未锚定到 1W 世界沙盘中的任何真实区域或势力名，疑似脱离世界地图空想，请落到已建沙盘区域与势力上。')
+        if is_world_map(norm_atlas):
+            issues.append('全书大事件中没有对应世界地图的区域、地点或势力名。')
+        else:
+            issues.append('全书大事件链未锚定到 1W 世界沙盘中的任何真实区域或势力名，疑似脱离世界地图空想，请落到已建沙盘区域与势力上。')
     if cast_tokens and cast_hits == 0:
         issues.append('全书大事件链未出现 1W 核心人物锚定表中的任何实名人物，疑似脱离人物空想事件，请锚定 1W 实名核心人物与反派。')
     return issues
@@ -610,11 +621,11 @@ def check_book_major_events_chain(
 MAJOR_EVENT_SLOTS: tuple[tuple[str, str], ...] = (
     ('event_title', '大事件名称'),
     ('arena_location', '具体舞台地点'),
-    ('participants_and_factions', '实名敌我角色与参战势力'),
-    ('required_chips_and_foreshadows', '前文须攒齐的筹码与伏笔'),
-    ('trigger_choice_and_turn', '外部逼迫、主动选择与反转代价'),
-    ('protagonist_breakthrough_and_gain', '主角具体突破与三维收获'),
-    ('irreversible_world_outcome', '不可逆格局新局与下卷/终局接口'),
+    ('participants_and_factions', '实际参与的人物与势力'),
+    ('required_chips_and_foreshadows', '此前成立的条件或伏笔'),
+    ('trigger_choice_and_turn', '起因、选择和关键经过'),
+    ('protagonist_breakthrough_and_gain', '主角的经历和改变'),
+    ('irreversible_world_outcome', '造成的结果与后续影响'),
 )
 
 MAJOR_EVENT_CORE_REQUIRED_KEYS: tuple[str, ...] = (
@@ -760,7 +771,7 @@ def normalize_conflict_type(raw: Any) -> str:
 def normalize_major_event_blueprint(raw: Any) -> dict[str, str] | str:
     """Losslessly normalize a structured 7-slot major event dict (plus optional event_archetype), or preserve a legacy string."""
     if isinstance(raw, str):
-        return raw.strip()[:600]
+        return raw.strip()
     if not isinstance(raw, dict):
         return ''
     alias_map = {
@@ -776,7 +787,7 @@ def normalize_major_event_blueprint(raw: Any) -> dict[str, str] | str:
     out: dict[str, str] = {}
     for canon, aliases in alias_map.items():
         for ak in aliases:
-            if val := _txt(raw.get(ak), 360):
+            if val := _txt(raw.get(ak)):
                 out[canon] = normalize_event_archetype(val) if canon == 'event_archetype' else val
                 break
     return out
@@ -912,35 +923,11 @@ def render_major_event_and_subplot_craft_block(
     *,
     stage: str = '1b',
 ) -> str:
-    """Render genre-adaptive 5 event stage archetypes + 6-category subplot whitelist + 7-slot concrete major-event rules +
-    restored original core design directives (板块154 / 20.2 / 42.5 / 44.8 / 44.9)."""
-    st = str(stage or '1b').strip().lower()
-    track = detect_genre_track_for_taxonomy(payload)
-    ex_map = _TRACK_SUBPLOT_EXAMPLES.get(track, _TRACK_SUBPLOT_EXAMPLES['urban_modern'])
-    arch_map = _TRACK_ARCHETYPE_EXAMPLES.get(track, _TRACK_ARCHETYPE_EXAMPLES['urban_modern'])
-
-    lines = [
-        '## 大事件七槽蓝图、五大舞台形态轮换与六大支线分类白名单（防空壳、防撞型、防乱编硬规）',
-        '- **【真正的大事件（L0 全书终局 / L1 每卷总大事件）7 槽必填标准】**：严禁写“主角突破打败反派”式空话！每个 L0/L1 大事件必须按 7 项具体写实：① `event_title` 大事件名；② `arena_location` 实名具体舞台地点；③ `participants_and_factions` 实名敌我关键角色与参战势力；④ `required_chips_and_foreshadows` 必须由前文主支线提前攒齐的筹码/伏笔（严禁终局空降）；⑤ `trigger_choice_and_turn` 外部自动运转逼迫（迫不得已）+ 主角主动抉择 + 中段硬反转与真实代价；⑥ `protagonist_breakthrough_and_gain` 主角当场具体突破与三维收获（实力/资源/身份）；⑦ `irreversible_world_outcome` 第一波当场结果与第二波格局余波（不可逆新局及下卷入口/终局新秩序）。',
-        '- **【五大事件舞台形态与防撞轮换（`event_archetype`，相邻两卷 L1 或相邻两段 L2 严禁连续撞同一种舞台形态）】**：',
-    ]
-    for idx, arch in enumerate(EVENT_ARCHETYPES, 1):
-        lines.append(f'  {idx}. `{arch}`：{arch_map[arch]}')
-    lines.extend([
-        '- **【原版核心结构硬规（补全板块154 / 20.2 / 42.5 / 44.8 / 44.9）】**：主线须贯穿全书≥70%且与核心悬念绑定；外部世界大变局在主角不在场时照常推进（20.2）；大事件高潮须叠合“胜负生路破局 + 人物情感/关系质变 + 更大世界格局揭开”三层释放（44.8），且必带第一波结果与第二波格局余波（42.5/44.9），绝不打完归零。',
-        '- **【六大支线分类白名单（严禁随意乱造杂线，每条 `sub_arcs` 必须填 `subplot_category` + `origin_type`）】**：',
-    ])
-    for idx, cat in enumerate(SUBPLOT_CATEGORIES, 1):
-        lines.append(f'  {idx}. `{cat}`：{ex_map[cat]}')
-    if st in ('1b', '2d'):
-        lines.append(
-            '- **【防乱编配额与挂靠铁律】**：全书支线母库控制在 3–6 条（总篇幅不压过主线 1/3），每条必须标注 `subplot_category`（上述 6 选 1）+ `origin_type`（`大事件衍生` 或 `途中人物生发`），严禁与 L2 阶段主关口抄重，且必须写实 `mainline_handoff`（对本卷 L1 或全书 L0 终局大事件交回哪笔具体筹码/强援/反转）；各卷 `volume_master_event` 请标注 `event_archetype` 且相邻两卷错开轮换。'
-        )
-    elif st == '3a':
-        lines.append(
-            '- **【本卷 L2 阶段防撞与 L3 支线防乱编铁律】**：`volume_stages` 每段请标注 `event_archetype`（上述 5 选 1）且相邻两段严禁连撞同形态；本卷 L3 支线控制在 2–4 条（先承接大纲本卷支线母体，再按需由真实 2B 人物私事或世界条件自主生长 1–2 条），须落入上述 6 类白名单、标注 `origin_type`、绑定 2A/2B（或 `volume_l2_cast`）真实人物与地点、严禁与 `volume_stages` 抄重，并写清闭合信号（核心问题解决 / 筹码交回主线 / 关系稳定改变）。'
-        )
-    return '\n'.join(lines)
+    """Names remain stable for saved books. The story decides which conflicts apply."""
+    if stage.lower() == '2d':
+        return '核对已有大事的前提。以实际人物权限、地域条件和时间先后为据，保留能成立的经过和结果。'
+    return ('## 大事与支线\n选出会改变主角处境或后续选择的大事。沿用原来的事件名和编号记录前因、参与者、经过与结果。'
+            '有自己起因和归宿的旁人事务，按它对本书实际产生的影响安排交集或收场。')
 
 
 def render_conflict_rotation_and_pacing_block(
@@ -948,30 +935,9 @@ def render_conflict_rotation_and_pacing_block(
     *,
     stage: str = '3u',
 ) -> str:
-    """Restore truncated original 板块43 (8 conflict types + 43.10 anti-repeat) & 板块61/155 (4 chapter rhythm types)
-    for 3U / 3B / 3C without rigidly classifying individual micro-events."""
-    st = str(stage or '3u').strip().lower()
-    lines = [
-        '## 主导冲突轮换清单与章型呼吸规则（补全原版板块43 / 板块61 / 155.1，防连章同质但不写死单章细碎剧情）',
-        '- **【板块43 八类主导冲突（`43.1–43.8`）】**：',
-    ]
-    for idx, (cname, cdesc) in enumerate(CONFLICT_TYPES_43, 1):
-        lines.append(f'  {idx}. `{cname}`：{cdesc}')
-    if st == '3u':
-        lines.append(
-            '- **【3U 单元遭遇轮换铁律（`43.10`）】**：请为本单元选定 1–2 种核心主导冲突填进 `dominant_conflict_type`，并刻意与上一个单元已演过的主导冲突错开（例如上单元打「资源争夺/截胡」，本单元立刻换挡「信息博弈/拍卖捡漏」或「信任危机/人情救护」），严禁连续两个单元都在半路撞同一种套路；单场细碎做法由真实人物与地点自然长出，**绝不给单个小事件硬套死分类**。'
-        )
-    else:
-        lines.extend([
-            '- **【章纲主导冲突轮换（`43.10`）】**：每章在 `dominant_conflict_type` 标注本章主导冲突（上述 8 选 1；纯缓冲/独修章可留空），**相邻两章严禁连续使用同一种主导冲突**（如第1章`资源争夺`→第2章换`信息博弈`或`时间压力`→第3章再切回或换新类型）；单个章内细碎事件按真实因果自然展开，**不强行设死小事件分类**。',
-            '- **【四档章型呼吸（`61.1–61.4` + `155.1`）】**：`重章`（高强度推进与对抗）→ `中章`（稳步推进与局部摩擦）→ `轻章`（生活缓冲、消化收获与人物情感沉淀，含微型推进）→ `空章`（大高潮后静默蓄力）；连续 2 章重章后必接中章或轻章缓冲，严禁连续 3–4 章无呼吸高压硬拉。',
-        ])
-    return '\n'.join(lines)
+    """Keep pacing a property of the events, independent of batch size."""
+    return '详略随事情走。第一次试出新办法、局势转向或旧事有了结果时可以展开，重做同一件事只取有变化的部分。'
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-# 4. DETERMINISTIC ANTI-HOLLOW-EVENT & ANTI-ROGUE-SUBPLOT GATES
-# ══════════════════════════════════════════════════════════════════════════════
 
 def collect_known_story_entities(
     world_cards: list[dict[str, Any]] | None = None,
@@ -979,9 +945,24 @@ def collect_known_story_entities(
     macro_landmarks_and_bosses: Any = None,
     volume_l2_cast: list[dict[str, Any]] | None = None,
     world_macro_atlas: Any = None,
+    book_major_events: list[dict[str, Any]] | None = None,
+    book_sub_arcs: list[dict[str, Any]] | None = None,
 ) -> set[str]:
-    """Collect grounded character names, world titles, concrete locations, macro atlas regions/factions, and registered macro entities."""
+    """Include approved offstage actors and threads even before their local cards are needed."""
     entities: set[str] = set()
+    for event in book_major_events or ():
+        if not isinstance(event, dict):
+            continue
+        for key in ('participants_and_factions', 'arena_location'):
+            value = event.get(key)
+            if isinstance(value, list):
+                value = '、'.join(s for s in value if isinstance(s, str))
+            if isinstance(value, str):
+                entities.update(part.strip() for part in re.split(r'[、，,；;：:（）()/\n]+', value)
+                                if len(part.strip()) >= 2)
+    for arc in book_sub_arcs or ():
+        if isinstance(arc, dict) and isinstance(arc.get('title'), str) and len(arc['title'].strip()) >= 2:
+            entities.add(arc['title'].strip())
     for c in (character_cards or ()):
         if isinstance(c, dict):
             for k in ('id', 'card_id', 'name', 'character_name'):
@@ -1011,6 +992,8 @@ def collect_known_story_entities(
                 if len(nm) >= 2:
                     entities.add(nm)
     atlas = normalize_world_macro_atlas(world_macro_atlas)
+    if is_world_map(atlas):
+        return entities | map_names(atlas)
     for r in atlas.get('world_map_tiers', ()):
         if nm := _txt(r.get('region_name'), 50):
             if len(nm) >= 2 and nm != '全书疆域概览':
@@ -1036,12 +1019,12 @@ def check_major_event_blueprint(
     issues: list[str] = []
     norm = normalize_major_event_blueprint(ev)
     if not norm:
-        return [f'{scope_label}为空，请按七槽具象大事件格式补齐具体地点、敌我实名角色、筹码伏笔、反转代价、突破收获与不可逆结果。']
+        return [f'{scope_label}为空，请交代具体地点、相关人物、起因、经过与结果。']
 
     if isinstance(norm, str):
         for cl in _HOLLOW_EVENT_CLICHES:
             if cl in norm:
-                issues.append(f'{scope_label}含空壳套话「{cl}」，请改写成有具体地点、实名敌我、具体变化收获与不可逆结果的具象大事件。')
+                issues.append(f'{scope_label}含空壳套话「{cl}」，请改写成有具体地点、相关人物、具体变化收获与不可逆结果的具象大事件。')
                 break
         if len(norm) < 20:
             issues.append(f'{scope_label}过于简略（不足 20 字），缺少具体地点、实名角色、变化收获与不可逆结果。')
@@ -1069,7 +1052,7 @@ def check_major_event_blueprint(
     blob = ' '.join(norm.values())
     for cl in _HOLLOW_EVENT_CLICHES:
         if cl in blob:
-            issues.append(f'{scope_label}含空壳套话「{cl}」，请替换为真实地点、实名对手与具体筹码/结果。')
+            issues.append(f'{scope_label}含空壳套话「{cl}」，请替换为真实地点、相关人物与结果。')
             break
     return issues
 
@@ -1092,7 +1075,7 @@ def check_subplots_governance(
     *,
     stage_titles: list[str] | tuple[str, ...] = (),
     known_entities: set[str] | None = None,
-    max_count: int = 6,
+    max_count: int | None = 6,
     require_whitelist: bool = True,
     require_origin_type: bool = True,
     require_handoff: bool = True,
@@ -1103,7 +1086,7 @@ def check_subplots_governance(
     if not isinstance(sub_arcs, list) or not sub_arcs:
         return issues
 
-    if len(sub_arcs) > max_count:
+    if max_count is not None and len(sub_arcs) > max_count:
         issues.append(f'支线数量过多（当前 {len(sub_arcs)} 条，建议上限 {max_count} 条），防止支线泛滥冲淡主线。')
 
     for idx, arc in enumerate(sub_arcs, 1):
@@ -1112,7 +1095,7 @@ def check_subplots_governance(
         ttl = _txt(arc.get('title') or arc.get('name'), 80) or f'支线{idx}'
         raw_cat = _txt(arc.get('subplot_category'), 40)
         norm_cat = normalize_subplot_category(raw_cat, arc.get('axis_type'))
-        if raw_cat and norm_cat not in SUBPLOT_CATEGORY_SET:
+        if require_whitelist and raw_cat and norm_cat not in SUBPLOT_CATEGORY_SET:
             issues.append(
                 f"支线「{ttl}」的分类「{raw_cat}」不在六大支线白名单内（须为：{'/'.join(SUBPLOT_CATEGORIES)}），请勿随意自造杂类。"
             )
@@ -1122,7 +1105,7 @@ def check_subplots_governance(
             )
 
         orig = _txt(arc.get('origin_type'), 30)
-        if orig and orig not in SUBPLOT_ORIGIN_TYPE_SET:
+        if require_origin_type and orig and orig not in SUBPLOT_ORIGIN_TYPE_SET:
             issues.append(f"支线「{ttl}」的 origin_type「{orig}」非法，须为「大事件衍生」或「途中人物生发」。")
         elif require_origin_type and not orig:
             issues.append(f'支线「{ttl}」缺少来源类型 origin_type（须标注「大事件衍生」或「途中人物生发」）。')
@@ -1149,8 +1132,9 @@ def check_subplots_governance(
                     check_ground = False
             if check_ground:
                 cast_blob = ' '.join(
-                    _txt(arc.get(k), 220)
-                    for k in ('title', 'root_and_cast', 'source_and_cast', 'trigger_and_person', 'concrete_steps')
+                    str(arc.get(k) or '')
+                    for k in ('title', 'root_and_cast', 'source_and_cast', 'trigger_and_person', 'concrete_steps',
+                              'closure_static_changes', 'mainline_handoff')
                 )
                 if cast_blob and not any(ent in cast_blob for ent in known_entities):
                     issues.append(
@@ -1433,24 +1417,9 @@ def render_propulsion_and_map_unlock_block(
     *,
     stage: str = '3a',
 ) -> str:
-    """Render concise propulsion-trigger menu (7 modes), two-tier map-unlock gates & dual-exit subplot rules."""
-    st = (stage or '3a').strip().lower()
-    lines: list[str] = ['## ★ 剧情推进触发方式（七类轮换）、两级新地图解锁口与途中支线双出口']
-    lines.append('- **七大推进触发方式（`propulsion_mode` 7 选 1，全靠世界沙盘与人物真实身份驱动，主角绝非一帆风顺）**：')
-    for idx, (mname, mdesc) in enumerate(PROPULSION_MODES, 1):
-        lines.append(f'  {idx}. 【{mname}】{mdesc}')
-    lines.append('- **信息源按需卡点与 NPC 身份红线（116.6 / 116.7 / 121.11）**：消息来源只在主角最需要做决策前或该反转时经由合理渠道（主动打探 / 交易换情报 / 环境物证痕迹 / 意外撞破）单独出现，不提前倒百科；功能 NPC 严守阶层认知边界（底层人物绝不掌握顶层机密），出于自身生计/利益开价或求助，绝不做站街发任务工具人。')
-    if st == '3a':
-        lines.append('- **轮换与配角驱动硬规（3A）**：相邻两段 `volume_stages` 严禁连续撞同一种 `propulsion_mode`；整卷至少 30%–40% 转折由配角私事或世界自动运转/反派暗线发起（42.7）。')
-        lines.append('- **两级新地图解锁口（`map_unlock_trigger`，挂靠 1W/2A 动线，严禁无因果硬传送）**：')
-        lines.append('  · 卷内子区域解锁：靠筹码缺口、配角/NPC 按身份引路、被追杀逼逃或定期世界事件撬开 `2A` 新地点/险境；')
-        lines.append('  · 跨卷大地图解锁（卷末阶段必填）：由本卷 L1 总大事件不可逆结果 + 前文通行钥匙撬开下一卷 `1W` 大地图，写清进新图后的**阶层软重置压力 + 保留的核心看家资产**（直接交接给下卷 `2V` 解锁）。')
-        lines.append('- **推进途中支线双出口（`exit_mode`）**：每条支线可按剧情需要选择 **「当段收口换筹码」**（当场落袋钱/资源/盟友/通行令反哺主线），或 **「途中留痕埋伏笔」**（推进主线/换图途中只留物理载体或人情梁子，登记回收窗口到后段或新地图再引爆）。')
-    elif st == '3u':
-        lines.append('- **单元做局推进轮换（3U）**：本单元明确选定 1 种主 `propulsion_mode` 并与上一单元错开；写清触发消息源/NPC 凭什么真实身份与利益在此刻出现（`info_source_and_entry`）；若本单元撬开卷内新子区域，补填 `map_unlock_trigger`；途中遇支线可当单元收口换筹码，也可只留载体/人情伏笔留给后单元或新地图引爆。')
-    else:
-        lines.append('- **逐章推进防单调（3B / 3C，122.4）**：严禁连续 3 章只靠同一种 `propulsion_mode` 推动（如连着 3 章全是主角单打独斗或全是路人送情报）；允许主角在推进主线与换图途中顺手做完一条支线拿实利，或只埋下物理/人情伏笔留给后章回收。')
-    return '\n'.join(lines)
+    if stage.lower() != '3a':
+        return ''
+    return '涉及换地方时，依照已有条件写清前往的原因、怎样抵达，以及前段哪些成果仍能派上用场。'
 
 
 _CN_DIGIT_MAP: dict[str, int] = {
@@ -1565,15 +1534,13 @@ def extract_volume_unlock_targets(
     existing_char_cards: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
     *,
     total_volumes: int | None = None,
+    volume_context: Any = None,
 ) -> dict[str, Any]:
-    """Deterministically compute what Step 1W regions, factions, and core cast unlock on `volume_index`.
-
-    Used by Step 2V (`run_volume_unlock_cards`) when entering Volume 2+ so dormant 1W strategic
-    anchors automatically graduate into full playable character & tactical world cards on demand,
-    while strictly future-volume bosses/regions remain locked against premature spoilers.
-    """
+    """Match this volume's places in 2V. Only legacy atlases assign an appearance stage."""
     atlas = normalize_world_macro_atlas(world_macro_atlas)
     vidx = max(1, int(volume_index))
+    if is_world_map(atlas):
+        return volume_targets(atlas, vidx, volume_context, existing_world_cards)
     existing_char_names: set[str] = set()
     for c in (existing_char_cards or ()):
         if not isinstance(c, dict):

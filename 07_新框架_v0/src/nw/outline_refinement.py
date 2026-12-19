@@ -162,29 +162,46 @@ def render_project_intent_block(payload: dict[str, Any], *, include_idea: bool =
     """Render a clean, single-source author-intent header without duplicating brief/constraints."""
     intent = resolve_author_intent(payload)
     lines: list[str] = ['## 本书立项口径（唯一权威依据）']
-    if intent['title']:
+    if intent['title'] and intent['title'] != '未命名小说':
         lines.append(f"- 暂定书名：{intent['title']}")
     tags = [x for x in (
-        intent['channel'],
+        intent['channel'] if not (intent['combo_label'] or '').startswith(intent['channel'] or '') else '',
         intent['combo_label'] or (' / '.join(intent['genre_names']) if intent['genre_names'] else ''),
         ('流派：' + '、'.join(intent['trope_names'])) if intent['trope_names'] else '',
         intent['length_label'],
     ) if x]
+    if include_idea:
+        from nw.world_map_materials import render_world_map_selection, world_map_selection
+        ref = payload.get('project_card_reference') or {}
+        card = ref.get('card') or ref
+        prefs = payload.get('wizard_preferences') or {}
+        selection = render_world_map_selection(world_map_selection(card, prefs))
+        if selection:
+            tags = [item for item in (selection, intent['length_label']) if item]
     if tags:
         lines.append('- 题材与体量：' + '｜'.join(tags))
     if include_idea and intent['idea']:
-        lines.append(f"- 作者构想：{intent['idea'][:1200]}")
+        lines.append(f"- 作者构想：{intent['idea']}")
     if intent['constraints']:
-        lines.append(f"- 作者硬约束：{intent['constraints'][:600]}")
+        limits = intent['constraints'] if include_idea else intent['constraints'][:600]
+        lines.append(f"- 作者硬约束：{limits}")
+    if include_idea:
+        for key, label in (('story_drive_mode', '作者选定的推进重心'), ('ending_tone', '作者选定的结局基调')):
+            if choice := card.get(key) or prefs.get(key):
+                lines.append(f'- {label}：{choice}')
+        for row in card.get('preferences') or prefs.get('chosen_options') or ():
+            if isinstance(row, dict) and (name := row.get('name') or row.get('id')):
+                meaning = f"（{row['meaning']}）" if row.get('meaning') else ''
+                lines.append(f'- 作者偏好：{name}{meaning}')
     if intent['narrative_person']:
         lines.append(f"- 锁定视角人称：{intent['narrative_person']}")
     if intent['no_golden_finger']:
         lines.append('- 能力口径：作者明确无外挂/无金手指，写实本领与成长路径。')
     elif intent['golden_finger_hint']:
         lines.append(f"- 能力提示：{intent['golden_finger_hint'][:260]}")
-    if not intent['has_system_trope']:
+    if not include_idea and not intent['has_system_trope']:
         lines.append('- 题材隔离：未选系统流，严禁强行套用系统面板/签到/积分任务。')
-    if intent['is_modern']:
+    if not include_idea and intent['is_modern']:
         lines.append('- 时代口径：现代/都市语境，严禁混入宗门/丹药/银钱/古代地支时辰等错位词。')
     return '\n'.join(lines) if len(lines) > 1 else ''
 
@@ -201,7 +218,7 @@ def split_world_public_and_secrets(
         if not isinstance(w, dict):
             continue
         cid = _text(w.get('id') or w.get('card_id'))
-        title = _text(w.get('title'))
+        title = _text(w.get('title') or w.get('name'))
         vis = _text(w.get('visibility')).lower()
         if cid in _CLOCK_CARD_IDS or any(tok in title for tok in ('反派阴谋', '幕后自主事件', '独立支线暗流', '暗线时钟')):
             clock_cards.append(w)
@@ -261,20 +278,25 @@ def render_scoped_worlds_for_stage(
     chapter_index: int | None = None,
     focus_text: str = '',
     max_worlds: int = 6,
+    chapter_detail: bool = False,
+    clue_window_end: int | None = None,
 ) -> str:
     """Render public world rules + chapter-safe visible signs (never leaking locked secret truth)."""
     public_worlds, _, secrets = split_world_public_and_secrets(world_cards)
     if not public_worlds and not secrets:
         return ''
 
-    # Rank worlds touching focus_text first
+    # Rank by names and distinctive phrases in the assigned events. Public
+    # condition text is useful for cards whose title is thematic.
     if focus_text and len(public_worlds) > max_worlds:
         def _score(w: dict[str, Any]) -> int:
             s = 0
-            for key in ('id', 'card_id', 'title', 'locations', 'factions_and_hierarchy'):
+            for key in ('id', 'card_id', 'title', 'name', 'locations', 'factions_and_hierarchy', 'rule'):
                 tok = _text(w.get(key))
                 if tok and len(tok) >= 2 and tok in focus_text:
-                    s += 3
+                    s += 30
+                elif len(tok) > 2:
+                    s += sum(1 for term in set(re.findall(r'(?=([一-龥]{3}))',tok)) if term in focus_text)
             return -s
         public_worlds = sorted(public_worlds, key=_score)[:max_worlds]
     else:
@@ -293,7 +315,29 @@ def render_scoped_worlds_for_stage(
     )
     for w in public_worlds:
         cid = _text(w.get('id') or w.get('card_id'))
-        title = _text(w.get('title')) or cid or '世界规则'
+        title = _text(w.get('title') or w.get('name')) or cid or '世界规则'
+        if chapter_detail:
+            # Chapter plans already carry the event conditions. Surface the related
+            # rule and keep the other public fields addressable without dumping the card.
+            head = f'- 【{title}】' + (f'（{cid}）' if cid and cid != title else '')
+            places = re.split(r'[,，、；。/\s]', _text(w.get('locations')))
+            match = any(len(v) >= 2 and v in focus_text for v in (title, cid, _text(w.get('name')), *places))
+            # A card can name a district while the chapter names a specific
+            # stop in it, possibly without the owner's name or district prefix.
+            stop = any(len(v) >= 2 and (v in focus_text or (len(v) > 3 and v[-3:] in focus_text)) for v in places)
+            local = {'rule','public_rule','limits','cost'} if (match or stop) else set()
+            if stop:
+                local.update(('scene_visuals', 'travel_and_connections'))
+            rule = '；'.join(f'{lbl}：{_text(w[k])}' for k,lbl in (*fields,('public_rule','公开条款'))
+                            if k in local and _text(w.get(k)))
+            cols = [k for k, _ in fields if w.get(k) and k not in local]
+            if w.get('physics_and_power_engine'):
+                cols.append('physics_and_power_engine')
+            if w.get('text') and not cols and not rule:
+                cols.append('text')
+            if rule or cols:
+                lines.append(head + (f'：{rule}' if rule else '') + (f'（可查：{"、".join(cols)}）' if cols else ''))
+            continue
         bits: list[str] = []
         for k, lbl in fields:
             if val := _text(w.get(k), 360):
@@ -307,15 +351,27 @@ def render_scoped_worlds_for_stage(
     # For secrets: if chapter_index is given, show ONLY `visible_signs` before unlock_chapter (never `truth`!)
     if secrets and chapter_index is not None:
         visible_lines: list[str] = []
-        for sec in secrets[:6]:
+        for sec in secrets:
             unlock_ch = _parse_chapter_num(sec.get('unlock_chapter'))
+            due_now = unlock_ch is not None and chapter_index <= unlock_ch <= (clue_window_end or chapter_index)
+            if (chapter_detail or clue_window_end is not None) and focus_text and not due_now:
+                # Being observable in this world doesn't put a clue in this
+                # chapter. Require a reference to the clue or its assigned card.
+                names = [_text(sec.get(k)) for k in ('world_id', 'world_title', 'title')]
+                signs = _text(sec.get('visible_signs'))
+                if not (any(len(n) >= 2 and re.search(rf'(?<![A-Za-z0-9_]){re.escape(n)}(?![A-Za-z0-9_])', focus_text) for n in names)
+                        or any(part in focus_text for part in re.findall(r'(?=([一-龥]{4}))', signs))
+                        or (len(signs) >= 2 and signs in focus_text)):
+                    continue
             title = _text(sec.get('title') or sec.get('world_title') or '暗线')
             if unlock_ch is not None and int(chapter_index) >= unlock_ch:
                 if truth := _text(sec.get('truth'), 220):
                     visible_lines.append(f'- 【{title}·本章可揭晓】{truth}')
             else:
                 signs = _text(sec.get('visible_signs'), 180)
-                knowers = _text(sec.get('initial_knowers'), 100)
+                knowers = '' if chapter_detail else _text(sec.get('initial_knowers'), 100)
+                if chapter_detail:
+                    title = '当前线索'
                 if signs:
                     visible_lines.append(
                         f'- 【{title}·当前仅见表象，底牌未揭】可见征兆：{signs}'
@@ -323,9 +379,15 @@ def render_scoped_worlds_for_stage(
                     )
         if visible_lines:
             lines.append('### 当前章节可见表象（未到揭晓章的底层真相已隔离）')
-            lines.extend(visible_lines)
+            lines.extend(visible_lines if chapter_detail else visible_lines[:6])
 
     return '\n'.join(lines) if len(lines) > 1 else ''
+
+
+def is_offscreen_milestone(row: Any) -> bool:
+    """Recognize references copied into character cards by older 2C merges."""
+    value = row.get('stage') if isinstance(row, dict) else row
+    return _text(value).startswith(('独立暗线·', '暗线阴谋·'))
 
 
 def render_scoped_characters_for_stage(
@@ -336,6 +398,7 @@ def render_scoped_characters_for_stage(
     focus_text: str = '',
     include_relations: bool = True,
     max_chars: int = 12,
+    assigned_only: bool = False,
 ) -> str:
     """Render concrete, non-truncated character profiles, errands, static state & relations for 3A/3B/3C/4A/4B."""
     cards = [c for c in (character_cards or ()) if isinstance(c, dict) and _text(c.get('name'))]
@@ -353,8 +416,11 @@ def render_scoped_characters_for_stage(
             continue
         if lc == 'dormant' and not is_explicit:
             continue
+        first_ch = _parse_chapter_num(c.get('first_appear_chapter'))
+        if (focus_text or focus_set) and not is_explicit and first_ch and first_ch > chapter_index:
+            continue
         live_cards.append(c)
-    cards = live_cards or cards
+    cards = live_cards
     if focus_set or focus_text:
         prioritized = [
             c for c in cards
@@ -366,7 +432,12 @@ def render_scoped_characters_for_stage(
         # Keep prioritized first, then fill remaining slots up to max_chars so related offscreen cast stay readable
         seen_ids = {_text(c.get('id') or c.get('card_id') or c.get('name')) for c in prioritized}
         rest = [c for c in cards if _text(c.get('id') or c.get('card_id') or c.get('name')) not in seen_ids]
-        cards = (prioritized + rest)[:max_chars] if prioritized else cards[:max_chars]
+        if assigned_only:
+            cards = prioritized
+            if not cards:
+                return ''
+        else:
+            cards = (prioritized + rest)[:max_chars] if prioritized else cards[:max_chars]
     else:
         cards = cards[:max_chars]
     allowed_targets = {
@@ -411,11 +482,21 @@ def render_scoped_characters_for_stage(
         ]
         if live:
             bits.append('当前实况[' + '｜'.join(live) + ']')
-        # Preserve growth direction & milestones when present
+        # Volume planners can see the trajectory. In a chapter the current
+        # position takes precedence over future milestones and offstage plans.
+        milestones = c.get('arc_milestones')
+        if isinstance(milestones, list):
+            milestones = [row for row in milestones if not is_offscreen_milestone(row)]
+            if focus_ids or focus_text:
+                milestones = [
+                    row for row in milestones if isinstance(row, dict)
+                    and row.get('status') in ('active', 'done')
+                    and (_parse_chapter_num(row.get('chapter')) or 0) <= chapter_index
+                ]
         arc_bits = [x for x in (
             f"起点:{_text(c.get('arc_start'), 80)}" if _text(c.get('arc_start')) else '',
             f"方向:{_text(c.get('arc_direction'), 120)}" if _text(c.get('arc_direction')) else '',
-            f"阶段节点:{_text(c.get('arc_milestones'), 200)}" if _text(c.get('arc_milestones')) else '',
+            f"阶段节点:{_text(milestones, 200)}" if milestones else '',
         ) if x]
         if arc_bits:
             bits.append('个人演变[' + '｜'.join(arc_bits) + ']')
@@ -457,6 +538,20 @@ def _parse_chapter_span_bounds(raw: Any) -> tuple[int | None, int | None]:
         return nums[0], nums[0]
     lo, hi = nums[0], nums[1]
     return (min(lo, hi), max(lo, hi))
+
+
+def note_planned_subplot_closures(arcs: Any, identifiers: Any, batch_end: int) -> None:
+    """Only post-acceptance updates can set an actual closing chapter or outcome."""
+    if not isinstance(arcs, list) or not isinstance(identifiers, list):
+        return
+    keys = {_text(x).casefold() for x in identifiers if _text(x)}
+    for arc in arcs:
+        if not isinstance(arc, dict) or arc.get('closed_at_chapter') or arc.get('actual_outcome'):
+            continue
+        if _text(arc.get('status')).lower().startswith(_CLOSED_SUB_ARC_MARKERS):
+            continue
+        if any(_text(arc.get(k)).casefold() in keys for k in ('id', 'title')):
+            arc['planned_closure_by'] = batch_end
 
 
 def render_static_facts_and_subplots_block(
@@ -507,8 +602,21 @@ def render_static_facts_and_subplots_block(
             sections.append('### 前文已成立具体事实\n' + '\n'.join(acc_lines))
 
     # 3. Active character arcs & prior volume summaries
+    assigned = payload.get('current_detailed_chapter')
+    people = assigned.get('present_cast_ids') if isinstance(assigned, dict) else None
+    local_cast = {_text(person) for person in people} if isinstance(people, (list, tuple)) else set()
     if isinstance(arcs := payload.get('active_character_arcs'), list) and arcs:
-        arc_lines = [f'- {_text(a, 180)}' for a in arcs[:8] if _text(a, 180)]
+        arc_lines = []
+        for arc in arcs:
+            if isinstance(arc, dict):
+                if local_cast and _text(arc.get('id') or arc.get('character_id')) not in local_cast:
+                    continue
+                if chapter_index and (_parse_chapter_num(arc.get('chapter')) or 0) > chapter_index:
+                    continue
+                if is_offscreen_milestone(arc.get('current_stage')) or arc.get('status') == 'planned':
+                    continue
+            if summary := _text(arc, 180):
+                arc_lines.append(f'- {summary}')
         if arc_lines:
             sections.append('### 人物已推进到的状态\n' + '\n'.join(arc_lines))
     if isinstance(vsum := payload.get('volume_summaries'), list) and vsum:
@@ -516,7 +624,7 @@ def render_static_facts_and_subplots_block(
         if vs_lines:
             sections.append('### 前卷已成立格局\n' + '\n'.join(vs_lines))
 
-    # 4. Window-partitioned volume subplots: active in window / future-fenced / already closed!
+    # 4. Keep chapter assignments and accepted outcomes distinct.
     raw_subs = payload.get('volume_sub_arcs')
     if not isinstance(raw_subs, list) or not raw_subs:
         vb = payload.get('volume_outline') if isinstance(payload.get('volume_outline'), dict) else {}
@@ -527,7 +635,20 @@ def render_static_facts_and_subplots_block(
         closed_sub_lines: list[str] = []
         win_start = int(chapter_index) if chapter_index is not None else None
         win_end = int(end_chapter) if end_chapter is not None else win_start
-        for s in raw_subs[:12]:
+        detail = payload.get('current_detailed_chapter')
+        single_chapter = isinstance(detail, dict) and win_start is not None and win_start == win_end
+        assigned_chapter = single_chapter and bool(local_cast) and 'sub_arc_ids' in detail
+        references = ''
+        if single_chapter:
+            references = ' '.join(_text(detail.get(key)) for key in ('sub_arc_ids', 'subplot_progress', 'offscreen_clock_tick'))
+            volume = payload.get('volume_outline') or {}
+            if isinstance(volume, dict):
+                for slot in volume.get('chapter_slots') or ():
+                    if isinstance(slot, dict) and _parse_chapter_num(slot.get('chapter_index')) == win_start:
+                        if local_cast and 'sub_arc_ids' in slot:
+                            assigned_chapter = True
+                        references += ' ' + _text(slot.get('sub_arc_ids')) + ' ' + _text(slot.get('subplot_step'))
+        for s in raw_subs:
             if isinstance(s, dict):
                 ttl = _text(s.get('title') or s.get('name') or s.get('id'), 80)
                 if not ttl:
@@ -535,35 +656,55 @@ def render_static_facts_and_subplots_block(
                 status_txt = _text(s.get('status') or s.get('arc_status'), 60)
                 status_low = status_txt.lower()
                 closed_ch = _parse_chapter_num(s.get('closed_at_chapter'))
-                has_cont = any(tok in status_low for tok in ('跨卷', '延续', '未完', 'ongoing', 'continuing'))
-                is_closed = (
-                    (closed_ch is not None and (win_start is None or closed_ch < win_start))
-                    or (any(tok in status_low for tok in ('已收束', '收束', '已完结', '完结', '已闭合', 'closed', 'completed', 'done')) and not has_cont)
-                )
+                if closed_ch is None and status_low.startswith(_CLOSED_SUB_ARC_MARKERS) and not s.get('actual_outcome'):
+                    closed_ch = _parse_chapter_num(status_txt)
+                # Historical 3C wrote “已收束（第N章批）” for a plan, ahead of drafting.
+                legacy_plan = '章批' in status_txt and not s.get('actual_outcome')
+                has_cont = any(tok in status_low for tok in _CONTINUING_SUB_ARC_MARKERS)
+                if closed_ch is not None:
+                    is_closed = not legacy_plan and not has_cont and (win_start is None or closed_ch < win_start)
+                else:
+                    is_closed = not legacy_plan and not has_cont and status_low.startswith(_CLOSED_SUB_ARC_MARKERS)
                 if is_closed:
                     res = _text(s.get('actual_outcome') or s.get('closure_static_changes') or s.get('volume_outcome'), 140)
                     ctag = f'（第{closed_ch}章已收束）' if closed_ch else (f'（{status_txt}）' if status_txt else '（已收束）')
                     closed_sub_lines.append(f'- 「{ttl}」{ctag}' + (f'：{res}' if res else ''))
                     continue
                 lo_ch, hi_ch = _parse_chapter_span_bounds(s.get('chapter_span') or s.get('start_chapters'))
-                if win_end is not None and lo_ch is not None and lo_ch > win_end + 2:
+                if win_end is not None and lo_ch is not None and lo_ch > win_end:
+                    if assigned_chapter:
+                        continue
                     span_lbl = _text(s.get('chapter_span') or s.get('start_chapters'), 40)
                     future_sub_lines.append(f'- 「{ttl}」（预定 {span_lbl}，本批暂未到窗口，勿提前抢演）')
                     continue
+                aid = _text(s.get('id'))
+                if single_chapter and ttl not in references and not (
+                    aid and re.search(rf'(?<![A-Za-z0-9_]){re.escape(aid)}(?![A-Za-z0-9_])', references)
+                ):
+                    continue
+                if win_start is not None and hi_ch is not None and hi_ch < win_start and not has_cont and not single_chapter:
+                    continue
+                closure_by = closed_ch if legacy_plan else _parse_chapter_num(s.get('planned_closure_by'))
                 bits = [x for x in (
+                    f"编号:{aid}" if aid else '',
                     f"区间:{_text(s.get('chapter_span') or s.get('start_chapters'), 60)}" if _text(s.get('chapter_span') or s.get('start_chapters')) else '',
                     f"支线分类:{_text(s.get('subplot_category'), 30)}" if _text(s.get('subplot_category')) else '',
                     f"来源类型:{_text(s.get('origin_type'), 30)}" if _text(s.get('origin_type')) else '',
                     f"来源与人物:{_text(s.get('source_and_cast') or s.get('trigger_and_person'), 140)}" if _text(s.get('source_and_cast') or s.get('trigger_and_person')) else '',
                     f"推进经过:{_text(s.get('concrete_steps') or s.get('turning_points'), 220)}" if _text(s.get('concrete_steps') or s.get('turning_points')) else '',
-                    f"收口静态改变(主角获得/关系/回主线):{_text(s.get('closure_static_changes') or s.get('protagonist_gain') or s.get('volume_outcome'), 240)}"
+                    f"原定收束批次至第{closure_by}章" if closure_by else '',
+                    f"计划结果:{_text(s.get('closure_static_changes') or s.get('protagonist_gain') or s.get('volume_outcome'), 240)}"
                     if _text(s.get('closure_static_changes') or s.get('protagonist_gain') or s.get('volume_outcome')) else '',
                 ) if x]
-                active_sub_lines.append(f'- 【支线·{ttl}】' + ('｜'.join(bits) if bits else _text(s, 220)))
+                if assigned_chapter:
+                    # The assigned chapter already supplies this turn. A full
+                    # synopsis here would hand the ending to the current POV.
+                    bits = [x for x in bits if not x.startswith(('推进经过:', '计划结果:', '原定收束批次'))]
+                active_sub_lines.append(f'- 【支线·{ttl}】' + '｜'.join(bits))
             elif txt := _text(s, 200):
                 active_sub_lines.append(f'- {txt}')
         if active_sub_lines:
-            sections.append('### 当前窗口活跃支线与约定收口静态改变\n' + '\n'.join(active_sub_lines))
+            sections.append('### 当前窗口活跃支线（卷纲安排，具体进展以本章分配和前文实况为准）\n' + '\n'.join(active_sub_lines))
         if future_sub_lines:
             sections.append('### 后续窗口支线（未到区间，本批勿提前抢演消耗）\n' + '\n'.join(future_sub_lines))
         if closed_sub_lines:
@@ -571,7 +712,7 @@ def render_static_facts_and_subplots_block(
 
     if not sections:
         return ''
-    hdr = f'## 前文已成立的静态事实与活跃支线（截至第{chapter_index}章前）' if chapter_index else '## 前文已成立的静态事实与活跃支线'
+    hdr = f'## 第{chapter_index}章前的实况与支线安排' if chapter_index else '## 前文实况与支线安排'
     return hdr + '\n' + '\n\n'.join(sections)
 
 
@@ -636,12 +777,13 @@ def render_volume_slots_for_batch(
         rhythm = _text(row.get('rhythm_role') or row.get('pacing_role') or row.get('tension_level'))
         head = f'- {tag}' + (f'［{rhythm}］' if rhythm else '')
         bits = [x for x in (
-            f"所属段:{_text(row.get('stage_title') or row.get('stage_id'), 60)}" if _text(row.get('stage_title') or row.get('stage_id')) else '',
-            f"本章实事:{_text(row.get('plot_mission') or row.get('mission'), 260)}" if _text(row.get('plot_mission') or row.get('mission')) else '',
-            f"涉及支线动作:{_text(row.get('subplot_step') or row.get('threads') or row.get('sub_arc_ids'), 200)}" if _text(row.get('subplot_step') or row.get('threads') or row.get('sub_arc_ids')) else '',
-            f"开章静态:{_text(row.get('entry_state'), 160)}" if _text(row.get('entry_state')) else '',
-            f"章末静态改变:{_text(row.get('exit_shift'), 180)}" if _text(row.get('exit_shift')) else '',
-            f"涉及人物:{_text(row.get('present_cast_ids') or row.get('cast_ids'), 120)}" if _text(row.get('present_cast_ids') or row.get('cast_ids')) else '',
+            f"所属段:{_text(row.get('stage_title') or row.get('stage_id'))}" if _text(row.get('stage_title') or row.get('stage_id')) else '',
+            f"本章实事:{_text(row.get('plot_mission') or row.get('mission'))}" if _text(row.get('plot_mission') or row.get('mission')) else '',
+            f"关联支线:{_text(row.get('sub_arc_ids'))}" if row.get('sub_arc_ids') else '',
+            f"涉及支线动作:{_text(row.get('subplot_step') or row.get('threads'))}" if _text(row.get('subplot_step') or row.get('threads')) else '',
+            f"开章静态:{_text(row.get('entry_state'))}" if _text(row.get('entry_state')) else '',
+            f"章末静态改变:{_text(row.get('exit_shift'))}" if _text(row.get('exit_shift')) else '',
+            f"涉及人物:{_text(row.get('present_cast_ids') or row.get('cast_ids'))}" if _text(row.get('present_cast_ids') or row.get('cast_ids')) else '',
         ) if x]
         lines.append(head + ('｜' + '；'.join(bits) if bits else ''))
     return '\n'.join(lines) if matched else ''
@@ -656,58 +798,66 @@ def render_chapter_outline_for_fine_script(
     """Format an approved Chapter Outline (章纲) cleanly for Step 4 Fine Outline (细纲) decomposition."""
     if not isinstance(detail, dict) or not detail:
         return ''
-    title = _text(detail.get('title'), 80) or f'第{chapter_index}章'
+    title = _text(detail.get('title')) or f'第{chapter_index}章'
     lines: list[str] = [f'## 本章已确认《章纲》（第{chapter_index}章《{title}》｜细纲直接把这里的人物、地点、做法与静态改变依次展开，准备写进正文）']
-    if entry := _text(detail.get('entry_state') or detail.get('entry_context') or detail.get('chapter_causal_spine'), 360):
+    if entry := _text(detail.get('entry_state') or detail.get('entry_context') or detail.get('chapter_causal_spine')):
         lines.append(f'- 开章静态起点：{entry}')
-    if task := _text(detail.get('protagonist_active_task') or detail.get('protagonist_drive'), 280):
+    if task := _text(detail.get('protagonist_active_task') or detail.get('protagonist_drive')):
         lines.append(f'- 主角本章要办的正事：{task}')
-    if solo := _text(detail.get('protagonist_solo_space'), 260):
-        lines.append(f'- 主角独自做的事：{solo}')
-    if obs := _text(detail.get('obstacle_and_info_gap'), 320):
+    if solo := _text(detail.get('protagonist_solo_space')):
+        if not _text(detail.get('event_progression')):
+            lines.append(f'- 主角独自做的事：{solo}')
+        elif solo not in _text(detail.get('event_progression')):
+            lines.append(f'- 独处部分的详略参考（与本章经过合用）：{solo}')
+    if obs := _text(detail.get('obstacle_and_info_gap')):
         lines.append(f'- 眼前阻力与各方知情差：{obs}')
 
     # Prefer structured `event_chain` if present (supports both new concrete `{who_and_where, action, static_change}` and legacy keys)
     ev_chain = detail.get('event_chain')
     if isinstance(ev_chain, list) and ev_chain:
-        lines.append('- 本章依次发生的实事与静态改变（全部落进细纲，不漏事、不抢演下章）：')
-        for idx, ev in enumerate(ev_chain[:6], 1):
+        lines.append('- 章纲经过的索引（同一件事合在一起展开）：')
+        for idx, ev in enumerate(ev_chain, 1):
             if isinstance(ev, dict):
-                if ev.get('who_and_where') or ev.get('action') or ev.get('static_change'):
+                if ev.get('who_and_where') or ev.get('action') or ev.get('action_and_response') or ev.get('static_change'):
+                    action = _text(ev.get('action') or ev.get('action_and_response'))
                     bits = [x for x in (
-                        f"人物与地点：{_text(ev.get('who_and_where'), 160)}" if _text(ev.get('who_and_where')) else '',
-                        f"具体做法与应对：{_text(ev.get('action'), 280)}" if _text(ev.get('action')) else '',
-                        f"发生后的静态改变：{_text(ev.get('static_change'), 240)}" if _text(ev.get('static_change')) else '',
+                        f"人物与地点：{_text(ev.get('who_and_where'))}" if _text(ev.get('who_and_where')) else '',
+                        f'具体做法与应对：{action}' if action else '',
+                        f"发生后的静态改变：{_text(ev.get('static_change'))}" if _text(ev.get('static_change')) else '',
                     ) if x]
                     lines.append(f'  {idx}. ' + ' → '.join(bits))
                 else:
-                    ename = _text(ev.get('event') or ev.get('title'), 80) or f'事件{idx}'
+                    ename = _text(ev.get('event') or ev.get('title')) or f'事件{idx}'
                     bits = [x for x in (
-                        f"起因:{_text(ev.get('trigger'), 160)}" if _text(ev.get('trigger')) else '',
-                        f"做法与阻力:{_text(ev.get('action_and_obstacle'), 220)}" if _text(ev.get('action_and_obstacle')) else '',
-                        f"转折:{_text(ev.get('turn'), 180)}" if _text(ev.get('turn')) else '',
-                        f"静态结果:{_text(ev.get('outcome'), 180)}" if _text(ev.get('outcome')) else '',
+                        f"起因:{_text(ev.get('trigger'))}" if _text(ev.get('trigger')) else '',
+                        f"做法与阻力:{_text(ev.get('action_and_obstacle'))}" if _text(ev.get('action_and_obstacle')) else '',
+                        f"转折:{_text(ev.get('turn'))}" if _text(ev.get('turn')) else '',
+                        f"静态结果:{_text(ev.get('outcome'))}" if _text(ev.get('outcome')) else '',
                     ) if x]
-                    lines.append(f"  {idx}. 【{ename}】{'；'.join(bits) if bits else _text(ev, 280)}")
-            elif txt := _text(ev, 280):
+                    lines.append(f"  {idx}. 【{ename}】{'；'.join(bits) if bits else _text(ev)}")
+            elif txt := _text(ev):
                 lines.append(f'  {idx}. {txt}')
-    elif prog := _text(detail.get('event_progression'), 1800):
+    if (prog := _text(detail.get('event_progression'))) and prog not in '\n'.join(lines):
         lines.append(f'- 本章依次经过：{prog}')
 
     if sp := detail.get('subplot_progress'):
-        lines.append(f'- 本章支线推进与静态改变：{_text(sp, 360)}')
+        lines.append(f'- 本章支线推进与静态改变：{_text(sp)}')
 
-    for k, lbl, cap in (
-        ('locations', '具体地点', 180),
-        ('story_time_and_span', '书内时间跨度', 120),
-        ('character_dynamics', '人物互动与认知变动', 320),
-        ('tension_level', '节奏档位', 80),
-        ('stage_engine', '章节引擎', 80),
-        ('offscreen_clock_tick', '主角不在场时别处发生的事', 260),
-        ('chapter_gain_or_shift', '章末最终静态改变（人物位置/物件/状态/关系/知情）', 360),
-        ('chapter_hook', '章末留给下章的具体未了之事', 280),
+    for k, lbl in (
+        ('locations', '具体地点'),
+        ('story_time_and_span', '书内时间跨度'),
+        ('character_dynamics', '人物互动与认知变动'),
+        ('event_conditions', '与本章做法有关的已定条件'),
+        ('narrative_speed_mix', '本章详略'),
+        ('tension_level', '节奏档位'),
+        ('stage_engine', '章节引擎'),
+        ('offscreen_clock_tick', '主角不在场时别处发生的事'),
+        ('chapter_gain_or_shift', '章末结果'),
+        ('chapter_hook', '章末留给下章的具体未了之事'),
     ):
-        if val := _text(detail.get(k), cap):
+        if val := _text(detail.get(k)):
+            if k == 'chapter_gain_or_shift':
+                lines.append('## 下章接续（本章结束时已经发生，供核对收场）')
             lines.append(f'- {lbl}：{val}')
 
     # Non-spoiling lookahead fence so Step 4 doesn't swallow Ch N+1's plot
@@ -825,7 +975,7 @@ def render_length_scale_block(
             scale_bits.append(f'目标总字数约 {target_words:,} 字')
     if volume_count:
         scale_bits.append(f'计划 {volume_count} 卷')
-    elif target_words:
+    elif target_words and st != '1a':
         scale_bits.append(f'建议分卷 {_rec_volumes(target_words)}')
     if est_chapters:
         tag = '约' if not chapter_count else '计划'
@@ -837,15 +987,17 @@ def render_length_scale_block(
         lines.append(f'- 单章字数口径：{ch_label}')
         if target_words and target_words <= 35_000:
             lines.append('- 体量节奏要求：短篇快节拍，核心冲突与大高潮需在有限节数内紧凑兑现，不铺冗余长线。')
+        elif target_words:
+            lines.append('- 体量节奏要求：让开篇的吸引力在中后期有新的发展，给重大转折留下足够的积累。')
         else:
-            lines.append('- 体量节奏要求：中长篇分阶格局，开篇卖点与成长阶梯须支撑全书体量，避免前两卷一次性透支全书上限。')
+            lines.append('- 依据构想可持续发展的空间估计适合的篇幅，在定位中说明。')
         return '\n'.join(lines)
 
     if st == '1b':
         if scale_bits:
             lines.append('- 全书体量与折算规模：' + '｜'.join(scale_bits))
         lines.append(f'- 单章容量口径：{ch_label}')
-        lines.append('- 落纲对齐：`volume_roadmap` 的卷数与每卷章节跨度须贴合上述全书规模，各卷体量与格局跃迁均衡递进。')
+        lines.append('- 落纲对齐：`volume_roadmap` 的卷数与每卷章节跨度须贴合上述全书规模，各卷篇幅依事情的分量确定。')
         return '\n'.join(lines)
 
     if st == '3a':
@@ -863,7 +1015,7 @@ def render_length_scale_block(
         if v_span:
             lines.append(f'- 第 {volume_index} 卷大纲规划跨度：{v_span}')
         lines.append(f'- 单章容量标尺：{ch_label}')
-        lines.append('- 卷级节奏要求：整卷拆成 3–5 个大推进阶段（通常每阶段约 8–15 章），每阶段推进一个完整格局位移，不把一卷压缩成几章快闪，也不注水空转。')
+        lines.append('- 依据本卷各次转折安排阶段。展开真正改变后续走向的经历，主角成长和旁人的事情都按实际需要占用篇幅。')
         return '\n'.join(lines)
 
     if st == '3u':
@@ -872,14 +1024,14 @@ def render_length_scale_block(
         unit_n = max(1, ec - sc + 1)
         est_unit_words = unit_n * avg_words
         lines.append(f'- 本单元体量：第 {sc}–{ec} 章（共 {unit_n} 章｜单章 {ch_label}｜单元总容量约 {est_unit_words:,} 字）')
-        lines.append(f'- 单元事件密度：这 {unit_n} 章专心做透 1 个完整核心事件局 + 1–2 条有明确收口与主角收获的附着支线，不堆砌多个互不相连的副本。')
+        lines.append('- 按本段分到的事件和已有章界补缺。跨批事件保留本段进度。')
         return '\n'.join(lines)
 
     if st in ('3b', '3c'):
         sc = int(start_chapter or 1)
         ec = int(end_chapter or (sc + 4))
         lines.append(f'- 本批逐章篇幅：第 {sc}–{ec} 章｜单章容量 {ch_label}')
-        lines.append('- 颗粒度标尺：轻章/过渡章聚焦 1 件实事与 1 处状态变化；冲突重头章装 1 场完整蓄势与兑现，不把多章大事硬塞进单章，也不把半章能演完的对话拉长水字数。')
+        lines.append('- 批次只决定这次交付哪些章。事情能在本章了结就收场，需要跨章时交代进展到何处。')
         return '\n'.join(lines)
 
     return ''
@@ -977,132 +1129,34 @@ def render_bagu_structure_method(
     volume_index: int = 1,
     start_chapter: int = 1,
 ) -> str:
-    """Render concise, modular, genre-adapted structural engineering methods ONLY for planning steps (1A–3C).
-
-    Strictly excluded from Step 5 prose. Conditionally enables Golden Three Chapters ONLY on Vol 1 Ch 1-3.
-    """
-    st = str(stage or '').strip().lower()
-    if st not in ('1a', '1b', '2c', '3a', '3u', '3b', '3c'):
-        return ''
+    """Choose a craft question for the current decision, keeping the outline open."""
+    st = stage.lower()
     track = _resolve_bagu_genre_track(payload)
-    intent = resolve_author_intent(payload)
-    no_gf = bool(intent.get('no_golden_finger'))
-    vidx = int(volume_index or 1)
-    sch = int(start_chapter or 1)
-    is_opening_golden3 = (vidx == 1 and sch <= 3)
-
-    if st in ('1a', '1b'):
-        lines = ['## 本步结构设计方法（长线期待、错峰成长与活人锚点）']
-        if track == 'romance_emotion':
-            lines.extend([
-                '- 情感长线三钩：① 双方未说破的旧事、秘密或现实阻碍（不一次性摊牌）；② 亲友/圈层/身份落差构成的持续外部牵制；③ 清晰的双向奔赴阶段目标（破冰→试探→互托后背→共破困局）。',
-                '- 三条错峰进度条：「情感信任与亲密度」「现实处境与事业底气」「秘密揭开与立场对齐」错峰推进，单条暂缓时用另两条给实质甜度或反转，避免原地纯误会打转。',
-                '- 活人情感锚点：先铺垫日常烟火与微小具体的双向维护，再让关键抉择中的护短与托底显得可信动人。',
-            ])
-        elif track == 'mystery_case':
-            lines.extend([
-                '- 悬疑长线三钩：① 贯穿全书的核心底层谜团与异常载体（单案落幕不等于底层悬念清零）；② 个案背后牵连的更大利益网/操盘手；③ 主角逼近真相的阶段性权限、筹码或生存倒计时。',
-                '- 三条错峰进度条：「证物与真相拼图」「调查权限与人脉筹码」「自身处境安全度与幕后反扑升级」错峰推进，避免纯盘线索缺乏现实利害。',
-                '- 活人情感锚点：保留主角在追凶中的真实牵挂、旧债或搭档信任演进，避免只剩冰冷工具人推演。',
-            ])
-        elif track == 'slice_build':
-            lines.extend([
-                '- 经营/日常长线三钩：① 核心手艺/改良路线/产业门槛的逐阶解锁（留成长空间）；② 从小处立身到行业/地方格局的竞争与人情网；③ 明确可感的生活与事业阶段目标（还债、立招牌、拿许可、带活生计）。',
-                '- 三条错峰进度条：「手艺/产线能力」「账面资金与稀缺物资」「口碑名声与行业话语权」错峰推进，每一步进步都落成肉眼可见的现实待遇变化。',
-                '- 活人情感反哺线：先写家人/邻里/伙伴低谷时的实打实帮衬，再写日子做起来后的分红、撑腰与身份翻转反哺。',
-            ])
-        else:
-            gf_phrase = '主角核心破局本领的成长瓶颈、进阶路线与高阶门槛' if no_gf else '金手指/核心依仗的隐藏来历、后续演化与稀有资源门槛（不要开篇一次讲透）'
-            lines.extend([
-                f'- 暗线三钩（长线不清零）：① {gf_phrase}；② 势力网络层层嵌套（破一层对手自然牵出背后更大势力）；③ 早期亮明清晰可感知的上升通道与身份目标（名额、段位、席位或话语权）。',
-                '- 三条错峰进度条：「实力/境界」「金钱/资源/筹码」「社会身份与待遇话语权」错峰推进——不堆在同一卷结算，某条卡住时用另两条给回报；升级爽感必须落到现实待遇与旁人态度变化，而非只报等级数字。',
-                '- 活人情感反哺线：先铺垫身边亲近之人的真实付出、隐瞒坏事或扛事恩情，后续再完成「被庇护者 → 扛事主事者」的身份翻转与反哺，避免主角冷血脸谱化或空洞圣母。',
-            ])
-        lines.append('- 主线目标守恒：主角核心目标可随格局逐级升华，但不可中途随意改道或抛弃初始主诉求。')
-        return '\n'.join(lines)
-
+    if st == '1a':
+        angle = {
+            'romance_emotion': '两人的相处怎样改变了他们各自最想过的生活？他们越靠近，什么选择越难做，也越值得做？',
+            'mystery_case': '最初的疑问解开后，哪件理所当然的事反倒变得可疑？追到最后会动摇谁原先的判断？',
+            'slice_build': '从一件日常的事想到主角想亲手经营出的生活。身边谁也会因此过上不同的日子，反过来给他新的可能？',
+        }.get(track, '有了这份本事，主角原来不值得冒的险，哪一次值得了？等他真正掌握它，他能开创怎样的做法，让原本占尽优势的人也得重新考虑如何应对？')
+        return '## 构想开发\n' + angle
+    if st == '1b':
+        return ('## 长篇发展\n从结局回看，哪件前事改变了后来的选择？顺写时交代它的缘由和结果，'
+                '再写这个结果实际促成的下一件事。篇写总区域，卷写区域及相关人物，章才细到地点内的经过。')
     if st == '2c':
-        lines = ['## 关键人物关系升级设计方法（仅限少数 L1/L2 核心人物，绝不套给路人）']
-        if track == 'romance_emotion':
-            lines.append('- 情感/关系多阶升级阶梯：在核心感情对象或关键亲友的 `asymmetric_relations` 中，可用 `attitude_evolution_stages` 写出由具体事件推动的态度推进阶梯（如：戒备疏离 → 意外留意 → 克制在意 → 暗中护短 → 坦诚托底），每阶绑定看得见的行为边界变化。')
-        elif track == 'mystery_case':
-            lines.append('- 信任与博弈多阶演进：在核心搭档、线人或关键对手的 `asymmetric_relations` 中，可用 `attitude_evolution_stages` 写清从戒备隐瞒、利益交换到有限互信或反目摊牌的现实触发阶梯。')
-        else:
-            lines.append('- 人际待遇多阶升级阶梯：仅对师父、上司、关键大人物或核心劲敌等少数 L1/L2 角色，在 `asymmetric_relations` 的 `attitude_evolution_stages` 中写清由主角实绩推动的态度跃迁（如：无视/轻慢 → 留意 → 开始正视 → 欣赏 → 栽培/拉拢 → 倚重/忌惮 → 视为接班人或头号劲敌），每阶对应现实待遇或权限变化；普通熟人与过场路人不写阶梯。')
-        return '\n'.join(lines)
-
+        return '## 人物交集\n人物各有自己的事。哪些真实往来会改变他们今天的决定？尚未发生的相遇留给后续故事。'
     if st == '3a':
-        lines = ['## 本卷结构设计方法（大高潮倒推、跨单元因果咬合与借骨不抄皮）']
-        lines.extend([
-            '- 大高潮倒推本卷：先钉死本卷收尾要打出的决定性战果/局势翻盘（`turn` 与 `ending_shift`），再往前倒推前面各阶段主角必须先拿到什么筹码、技艺、线索或人脉、先啃下哪层阻力，避免卷纲梦游散架。',
-            '- 跨单元因果咬合：上一阶段的收获（资源、情报、名声、新身份或暴露的破绽）必须直接成为下一阶段的入场门票或招来更高层阻力的导火索；绝不凭空空降无关敌人，也不设计后文用不上的闲置奖励。',
-            '- 三条进度条错峰落地：本卷把实力/核心进度、资金资源/筹码、社会身份/人情待遇三条线错峰排进各阶段，确保实力暂缓期仍有看得见的现实回报；严禁照搬「退婚/抽嘴巴/三日之约」等陈旧表层壳子，只借蓄势与咬合骨架。',
-        ])
-        if track == 'mystery_case':
-            lines.append('- 菲希特曲线加压节奏：跳过冗长静态日常，让核心危机/异常直逼眼前并随每次调查步步收紧压力，直至破局同时牵出更深暗线。')
-        return '\n'.join(lines)
-
+        return ('## 本卷经历\n同一条当地常识，普通人为何这样用？主角凭自己的经历或本领，能否有另一种用法？'
+                '考虑此前谁曾因误解做出重要决定，到了揭晓时，写清这次认识的改变如何影响后续。')
     if st == '3u':
-        lines = ['## 本单元做局结构方法（借骨造局，按本书人设与现实条件落地）']
-        if is_opening_golden3:
-            leverage = '主角可望的破局本领与筹码' if no_gf else '充满希望的外挂/核心依仗（含边界）'
-            lines.extend([
-                '- 【首单元开篇铁律（仅第1卷第1–3章生效）】人物弧光即刻启动：开篇第一场就让主角处在一个改变正在发生的瞬间（环境突变 / 身份落差 / 能力异变择一），随后带着这个新变量去行动并冲击周围人的旧认知，靠前后对比打出第一口吸引力。',
-                f'- 【黄金三章骨架】围绕「令人不安的眼下处境 + 急待提升的地位/破局需求 + {leverage} + 能被展望的未来」排布：第1章处境、具体危机与破局依仗齐聚并留钩；第2章直接破掉首道危机，用 1–2 名关键在场者的真实反应与即刻转化的实得收获兑现回报；第3章坐实成长变化、延伸依仗新边界，同时收束首事并引出新地点/新对手。',
-                '- 【开篇做减法】前3章寸土寸金，严禁堆砌多余世界观名词、无关背景和过场杂鱼，确保读者看完前两章一眼看懂本书核心看点。',
-            ])
-        if track == 'romance_emotion':
-            lines.extend([
-                '- 情感单元推拉力学：用具体现实处境或共同难关把双方锁进同一情绪场，按「表层克制与误判 → 实事破防初露在意 → 外部障碍/身份压迫加码 → 关键时刻越界护短或摊牌 → 关系迈上新台阶并带出更深现实考验」推进，杜绝强行降智误会。',
-                '- 克制角色情感渐进释放：压抑/克制型角色的情绪变化须随具体互动事件层层抬升流露，既不长期死水直线也不无铺垫突然失控，始终严守人物卡原设与 ooc_redline，绝不覆写人格根基。',
-                '- 因果咬合自查：本单元双方每一次试探、让步或共同解围留下的信物、把柄与人情债，须直接撬动下一单元的情感或现实推进。',
-            ])
-        elif track == 'mystery_case':
-            lines.extend([
-                '- 探案单元做局力学（菲希特曲线直入麻烦、步步收紧）：按「异常表象与紧迫限制（时限/威胁/信息孤岛） → 初查撞见矛盾物证 → 假象误导或幕后反制加压 → 抓住关键信息差与破绽反咬破局 → 解决表层麻烦却扯出背后更深暗线」推进。',
-                '- 因果咬合自查：本单元拿到的每条核心证物与口供，须在单元内或紧接下一单元直接发挥破局作用。',
-            ])
-        elif track == 'slice_build':
-            lines.extend([
-                '- 经营/日常单元做局力学：按「眼下生计/技术/口碑死结 → 低调摸索试出关键窍门 → 同行刁难或现实成本卡压 → 拿出过硬成品/方案一举立住口碑与现实待遇 → 顺势引出更大单子、新门路或更高层级竞争」推进。',
-                '- 因果咬合自查：本单元赚到的资金、名声、人脉或改进手艺，须立刻投入下一阶段扩局或回馈身边亲近之人。',
-            ])
-        else:
-            lines.extend([
-                '- 单元明线四拍（压 → 忍 → 杀/破局 → 越阶升级）：先用具体利益或人情伤害把压迫与怒气铺足；主角隐忍不是懦弱，要造出「暗中变强/手里藏牌 vs 对手蒙在鼓里」的实力与情绪反差；时机到位完成首轮反击并从对手身上拿走成长养料；破掉小阻力后不急着清零收尾，顺势牵出背后更高层级的对手或势力，升级格局闭合本单元。',
-                '- 重头桥段乾卦六拍蓄势：核心大戏按「潜藏观察 → 初露端倪被注意但不摊牌 → 持续加压反复拉高期待 → 临界动用底牌跃升 → 彻底兑现并带出下轮隐患」铺开；核心爽点依赖信息差（对手不可过早摸透主角底牌）。',
-                '- 因果咬合自查：本单元获得的一切战利品、秘技、资金或人脉，须在接下来几章内实际派上用场，不用上的奖励干脆不写。',
-            ])
-        return '\n'.join(lines)
-
+        return '## 分配经过\n看本段最值得读者跟随的变化在哪里。重复过程可跨过，承接未完事件，按实际进度决定章界。'
     if st in ('3b', '3c'):
-        lines = ['## 本批逐章节奏与蓄势方法（按章型轻重灵活套用，严禁僵化流水线）']
-        if is_opening_golden3:
-            lines.append('- 【第 1–3 章黄金三章逐章对位】第1章让具体危机直逼主角并在破局依仗将动未动处落钩；第2章直破首道危机，用 1–2 名在场关键人的真实反应坐实变化，并立刻把收获转化为现实提升；第3章亮出提升后的实际变化与新限制，章末带出新地点或更高一层新对手。')
-        if track == 'romance_emotion':
-            lines.extend([
-                '- 情绪蓄势与留钩：拉扯高潮前先给足克制、试探与具体障碍再释放心动或护短，克制型角色的情绪随互动事件渐进升温并严守原有人设底线，不突兀转折；章末钩落在关系边界刚被触动或外部新变数处；日常烟火章自然松弛，不硬插狗血吵架。',
-            ])
-        elif track == 'mystery_case':
-            lines.extend([
-                '- 线索节奏与信息差：重头查案章先经一次合情受阻或误导再借关键破绽反转，揭开表层真相时顺带抛出更深疑点作为章末钩；铺垫调查章重节奏紧凑，删掉零信息盘问。',
-            ])
-        elif track == 'slice_build':
-            lines.extend([
-                '- 兑现节奏与待遇变化：卡点与成本先交代清楚，再以成品过硬、真金白银入账或旁人态度翻盘兑现满足感，章末引出下桩新单或新难关；缓冲日常章自然过日子，不硬造无理极品闹事。',
-            ])
-        else:
-            lines.extend([
-                '- 推迟满足与信息差：危机或嘲讽出现后绝不在半章内草草反杀完事——先铺足压迫氛围、可设时限倒计时蓄满读者情绪，再借主角与对手的信息差完成利落反击；眼前麻烦一解，顺势抛出更高一层危机或势力盯上，让故事滚起来。',
-                '- 重轻章区分用拍：重头冲突/大考/比试章可用「潜藏→初露端倪→加压→亮底牌→兑现带新钩」铺满张力；日常过渡与休整缓冲章自然呼吸，绝不强行硬塞打脸桥段；每章所得收获尽量在后续 1–3 章内实际用上。',
-            ])
-        return '\n'.join(lines)
-
+        return ('## 取舍\n把本章分得的事情想到底。读者在为谁担心，又会因为什么松一口气？'
+                '写足决定结果的经过，已解决的事在此交代清楚。')
     return ''
 
 
-_CLOSED_SUB_ARC_MARKERS = ('已收束', '收束', '已完结', '完结', '已闭合', '闭合', 'closed', 'completed', 'done')
-_CONTINUING_SUB_ARC_MARKERS = ('跨卷', '延续', '未完', '待续', '转卷', '下卷', '续接', 'ongoing', 'continuing', 'open')
+_CLOSED_SUB_ARC_MARKERS = ('已收束', '收束', '已完结', '完结', '已闭合', '闭合', '已完成', '已关闭', 'closed', 'completed', 'done')
+_CONTINUING_SUB_ARC_MARKERS = ('跨卷', '延续', '未完', '待续', '未收束', '未闭合', '转卷', '下卷', '续接', 'ongoing', 'continuing', 'open')
 
 
 def collect_continuing_volume_sub_arcs(
@@ -1137,10 +1191,12 @@ def collect_continuing_volume_sub_arcs(
                 continue
             key = aid or title
             status = _text(arc.get('status') or arc.get('arc_status'), 60).lower()
-            outcome = _text(arc.get('volume_outcome') or arc.get('closure_static_changes') or arc.get('resolution'), 240)
+            if '章批' in status and not arc.get('actual_outcome'):
+                status = ''
+            outcome = _text(arc.get('actual_outcome') or arc.get('volume_outcome') or arc.get('closure_static_changes') or arc.get('resolution'), 240)
             blob = f'{status} {outcome}'.lower()
             has_cont = any(tok in blob for tok in _CONTINUING_SUB_ARC_MARKERS)
-            is_closed = (status in _CLOSED_SUB_ARC_MARKERS or any(tok in status for tok in _CLOSED_SUB_ARC_MARKERS)) and not has_cont
+            is_closed = status.startswith(_CLOSED_SUB_ARC_MARKERS) and not any(tok in status for tok in _CONTINUING_SUB_ARC_MARKERS)
             if is_closed:
                 by_key.pop(key, None)
                 continue
@@ -1151,12 +1207,12 @@ def collect_continuing_volume_sub_arcs(
                     'from_volume': vnum,
                     'subplot_category': _text(arc.get('subplot_category'), 30),
                     'origin_type': _text(arc.get('origin_type'), 30),
-                    'status': _text(arc.get('status') or arc.get('arc_status'), 60) or '跨卷延续',
+                    'status': status or '跨卷延续',
                     'source_and_cast': _text(arc.get('source_and_cast') or arc.get('trigger_and_person'), 180),
                     'last_progress': _text(arc.get('concrete_steps') or arc.get('turning_points') or arc.get('progression'), 220),
                     'carry_over_state': outcome,
                 }
-    return list(by_key.values())[:8]
+    return list(by_key.values())
 
 
 def render_continuing_volume_sub_arcs(continuing: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None) -> str:
@@ -1164,8 +1220,8 @@ def render_continuing_volume_sub_arcs(continuing: list[dict[str, Any]] | tuple[d
     rows = [r for r in (continuing or ()) if isinstance(r, dict) and (_text(r.get('title')) or _text(r.get('id')))]
     if not rows:
         return ''
-    lines = ['## 前卷未完续接支线（上卷未收口，本卷须承接推进或收束，绝不凭空遗忘）']
-    for r in rows[:8]:
+    lines = ['## 前卷未完续接支线（按本卷实际影响取用）']
+    for r in rows:
         vtag = f"来自第{r['from_volume']}卷·" if r.get('from_volume') else ''
         ttl = _text(r.get('title') or r.get('id'), 80)
         bits = [x for x in (

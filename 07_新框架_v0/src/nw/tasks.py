@@ -12,8 +12,10 @@ from nw.call_control import check_test_provider, execution_lock, model_settings,
 from nw.config import Config
 from nw.llm.base import LLMProvider
 from nw.store import Store, now
-from nw.task_models import (BOOK_DIRECTION_TEXT_VERSION, TASK_KINDS, InputManifest, TaskRequest, TaskResult, _sha256, canonical,
-                            content_sha256, response_json, validate_task_output)
+from nw.task_models import (
+    BOOK_DIRECTION_TEXT_VERSION, TASK_KINDS, WORLD_TEXT_VERSIONS, InputManifest, TaskRequest,
+    TaskResult, _sha256, canonical, content_sha256, response_json, validate_task_output,
+)
 
 __all__ = [
     'BudgetExceeded', 'create_budget', 'execution_lock', 'finish_reservation', 'freeze_manifest',
@@ -176,7 +178,7 @@ def run_task(store: Store, request: TaskRequest, provider: LLMProvider, config: 
 def _start_task(store: Store, request: TaskRequest, request_json: str, root: str,
                 provider: LLMProvider, config: Config, validate: Callable[[dict], None] | None,
                 before_reserve: Callable[[], None] | None) -> TaskResult:
-    manifest, _ = read_input_manifest(store, request.manifest_id)
+    manifest, package = read_input_manifest(store, request.manifest_id)
     messages = json.loads(request_json)['payload'].get('messages')
     if (not isinstance(messages, list) or not messages or
             any(not isinstance(msg, dict) or set(msg) != {'role', 'content'} or
@@ -207,6 +209,14 @@ def _start_task(store: Store, request: TaskRequest, request_json: str, root: str
     except BudgetExceeded as exc:
         return TaskResult(request.id, 'BUDGET_EXCEEDED', reason=str(exc))
 
+    prompt_version = manifest['settings']['prompt_version']
+    from nw.book_proposal import OUTLINE_REVISION_VERSION, OUTLINE_VERSION, PROPOSAL_VERSION
+    if provider.name == 'openai_compat' and (
+        prompt_version in WORLD_TEXT_VERSIONS
+        or prompt_version in (PROPOSAL_VERSION, OUTLINE_VERSION, OUTLINE_REVISION_VERSION)
+        or (request.kind == 'book_directions' and package.get('short_direction'))
+    ):
+        params = {**params, '_preserve_messages': True}
     result = send_model(
         provider, messages, config.model, params,
         allow_continuation=False,
@@ -216,7 +226,6 @@ def _start_task(store: Store, request: TaskRequest, request_json: str, root: str
     status = outcome_for(result)
     if result.finish_reason == 'complete':
         try:
-            prompt_version = manifest['settings']['prompt_version']
             parsed = validate_task_output(request.kind, result.text, prompt_version=prompt_version)
             if validate is not None:
                 validate(parsed)

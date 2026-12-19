@@ -1228,6 +1228,7 @@ def build_step_genre_kb_packet(
     combo_id: str = '',
     brief_text: str = '',
     substep: str = '',
+    use_book_selection: bool = False,
 ) -> dict[str, Any]:
     """Compile a crisp, precision-routed 35-Genre Knowledge Base packet for the exact workflow step."""
     resolved = resolve_precise_genre_ids(genre_ids, combo_profile, brief_text)
@@ -1272,7 +1273,20 @@ def build_step_genre_kb_packet(
     lines: list[str] = [f'【精准流派知识库路由 · {glabel}】']
     mode = (substep or step_id).strip()
 
-    if mode in ('book_outline', '1A'):
+    if use_book_selection and (combo_profile or {}).get('main_type') and (combo_profile or {}).get('label'):
+        # The caller renders the selected label and the book's treatment. The
+        # extras below describe legacy *parent* categories, not this combination.
+        lines = []
+        tech_lines = []
+        if mode == '2A':
+            from nw.world_design import genre_topics
+            topics = genre_topics({'combo': combo_profile})
+            if topics:
+                lines = ['【题材设定核对，按本卷实际用到的内容选取】',
+                         *(f'{k}：{v}' for k,v in topics.items())]
+    elif use_book_selection and mode in ('2A', '2B', '2C', '3A', '3U', '3B', '3C') and (combo_profile or {}).get('label'):
+        lines = [f"【本书流派组合 · {combo_profile['label']}】", *kb_lines]
+    elif mode in ('book_outline', '1A'):
         lines.extend(kb_lines[:2])
         if pp.get('arc_pattern'):
             lines.append(f"- 本流派核心成长阶梯：{_strip_depressing_prime(pp['arc_pattern'])}")

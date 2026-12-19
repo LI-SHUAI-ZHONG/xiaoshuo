@@ -7,6 +7,16 @@ from typing import Any
 TASK_KINDS = frozenset({'plan', 'rule_extract', 'select', 'state_extract', 'fact_review', 'material_work',
                         'book_directions'})
 BOOK_DIRECTION_TEXT_VERSION = 'book-direction-text-v1'
+WORLD_MAP_TEXT_VERSION = 'world-map-text-v1'
+INITIAL_WORLD_TEXT_VERSION = 'initial-world-text-v1'
+WORLD_SYSTEMS_TEXT_VERSION = 'world-systems-text-v1'
+WORLD_ROSTER_TEXT_VERSION = 'world-roster-text-v1'
+WORLD_TEXT_VERSIONS = {
+    WORLD_MAP_TEXT_VERSION: '世界地图设计',
+    INITIAL_WORLD_TEXT_VERSION: '世界初始设定',
+    WORLD_SYSTEMS_TEXT_VERSION: '题材专属设定',
+    WORLD_ROSTER_TEXT_VERSION: '势力与人物分布',
+}
 CARD_KINDS = frozenset({'world', 'character', 'style', 'taboo', 'plot', 'scene', 'promise',
                         'rule', 'brief', 'volume', 'chapter'})
 
@@ -228,6 +238,11 @@ def _parse_task_json(text: str) -> Any:
 
 def validate_task_output(kind: str, text: str, *, prompt_version: str | None = None) -> dict:
     """Check the transport envelope. Source and story checks belong to its consumers."""
+    if kind == 'material_work' and prompt_version in WORLD_TEXT_VERSIONS:
+        if not _text(text):
+            step = WORLD_TEXT_VERSIONS[prompt_version]
+            raise ValueError(f'MATERIAL_STAGE: {step}未返回内容')
+        return {'text': text}
     if kind == 'book_directions' and prompt_version == BOOK_DIRECTION_TEXT_VERSION:
         if not _text(text):
             raise ValueError('BOOK_DIRECTION: 模型未返回方向制作内容')

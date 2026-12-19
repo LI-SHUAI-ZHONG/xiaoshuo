@@ -56,7 +56,8 @@ _OPTIONAL = {
     'taboo': ('reason',),
     'plot': ('choice', 'resistance', 'ending_direction', 'central_question', 'payoff_window',
              'reader_promise', 'protagonist_want', 'protagonist_payoff_dna', 'protagonist_arc_spine', 'protagonist_emotional_anchor',
-             'cost', 'key_turns', 'ending_echo',
+             'cost', 'key_turns', 'ending_echo', 'contract_summary',
+             'positioning', 'world_concept', 'growth_route', 'ending_concept',
              'core_selling_point', 'world_factions_and_stakes', 'protagonist_daily_life_base', 'macro_events_and_schemes',
              'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger',
              'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise', 'paradigm_id',
@@ -134,7 +135,7 @@ def _body(kind: str, value: object) -> dict:
     extra = {
         'character': {'casting', 'asymmetric_relations', 'arc_milestones', 'state_history', 'updated_at_chapter', 'first_appear_chapter'},
         'world': {'state_history', 'updated_at_chapter', 'secrets'},
-        'plot': {'members', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap', 'long_lines', 'finale_master_event', 'macro_landmarks_and_bosses', 'world_macro_atlas', 'book_major_events'},
+        'plot': {'members', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap', 'long_lines', 'finale_master_event', 'macro_landmarks_and_bosses', 'world_macro_atlas', 'initial_world', 'world_systems', 'world_roster', 'book_major_events'},
         'volume': {'reused_from_book', 'pacing_table', 'sub_arcs', 'volume_arcs', 'volume_stages', 'volume_l2_cast', 'chapter_slots', 'unit_blueprints', 'detailed_chapters', 'secret_unlock_ledger'},
         'chapter': {'updated_at_chapter', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
         'scene': {'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
@@ -168,6 +169,9 @@ def _body(kind: str, value: object) -> dict:
         wma = value['world_macro_atlas']
         if not (isinstance(wma, dict) and bool(wma)):
             raise ValueError('Invalid plot world_macro_atlas')
+    for key in ('initial_world', 'world_systems', 'world_roster'):
+        if key in value and (not isinstance(value[key], dict) or not _text(value[key].get('text'))):
+            raise ValueError(f'Invalid plot {key}')
     if 'book_major_events' in value:
         bme = value['book_major_events']
         if not (isinstance(bme, list) and bool(bme) and all(isinstance(x, dict) for x in bme)):

@@ -252,7 +252,7 @@ def test_concrete_4b_single_segment_and_multi_segment_pov_compile_untruncated_in
     wb_single = compile_writer_briefing(pkg_single)
     assert '开章静态起点' in wb_single
     assert '晚上九点，陈渡在旧港修船铺后院擦洗退役巡海艇铜压舱阀' in wb_single
-    assert '### 本章完整细纲（单场连续推进，直接按顺序写进正文）' in wb_single
+    assert '### 本章完整细纲（单场连续推进，沿用经过与结果）' in wb_single
     assert '#### 场 1' not in wb_single
     assert '#### 场 2' not in wb_single
     # All 6 steps & static changes must survive completely UNTRUNCATED (proves 280-char chop is dead!)
@@ -312,9 +312,9 @@ def test_concrete_4b_single_segment_and_multi_segment_pov_compile_untruncated_in
     }
     wb_multi = compile_writer_briefing(pkg_multi)
     assert '### 本章细纲（共 2 段' in wb_multi
-    assert '#### 第 1 段' in wb_multi
-    assert '#### 第 2 段' in wb_multi
-    assert '本段视角切换' in wb_multi
+    assert '#### 场 1' in wb_multi
+    assert '#### 场 2' in wb_multi
+    assert '本场视角切换' in wb_multi
     assert '巡检队把侦查重点从单纯蹲守冷库外围转向核查退役艇拆解批文与修船铺进货渠道' in wb_multi
 
 
@@ -335,11 +335,11 @@ def test_upstream_entity_facts_and_subplots_reach_3a_to_4b_without_drops():
     specs_3a = {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['3A']}
     specs_3u = {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['3U']}
     specs_3b = {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['3B']}
-    assert '154_主线支线与任务目标' in specs_1b and '42.1_引力中心' in specs_1b
-    assert {'121.10_配角支线与主线交汇', '121.11_配角之间的互动关系', '121.16_配角的情感支线'} <= specs_2c
-    assert {'154_主线支线与任务目标', '44.6_大爽点分布', '44.8_高潮三层情感叠加', '44.9_高潮余波', '123.10_名场面设计', '23.2_暗线循环', '板块45 伏笔与反转', '板块130 核心悬念与核心谜题'} <= specs_3a
-    assert {'44.1_爽点三压抑', '44.7_高潮前奏', '43.2_信息博弈', '43.6_时间压力', '43.9_冲突叠加', '42.5_余波链', '42.7_配角发起转折', '42.8_失败设计', '123.20_反派设计', '154_主线支线与任务目标', '121.9_配角独立行动线', '121.10_配角支线与主线交汇'} <= specs_3u
-    assert {'44.4_小爽点分布', '44.5_中爽点分布', '43.8_预期反转', '122.15_推迟满足感的推进设计', '122.16_推进的反转效应', '板块48 章节结构#钩子设计', '154_主线支线与任务目标'} <= specs_3b
+    assert {'154_主线支线与任务目标', '112.5_终章设计'} <= specs_1b
+    assert {'121.9_配角独立行动线', '121.11_配角之间的互动关系'} <= specs_2c
+    assert {'154_主线支线与任务目标', '44.6_大爽点分布', '44.9_高潮余波', '板块45 伏笔与反转'} <= specs_3a
+    assert '42.5_余波链' in specs_3u and {'44.1_爽点三压抑', '42.8_失败设计', '123.20_反派设计'}.isdisjoint(specs_3u)
+    assert {'122.8_推进单位：章节推进量', '板块48 章节结构#钩子设计', '154_主线支线与任务目标'} <= specs_3b
 
     # 2) volume_story_card_reference preserves rich character & world fields (previously stripped!)
     full_cards = [
@@ -461,7 +461,7 @@ def test_upstream_entity_facts_and_subplots_reach_3a_to_4b_without_drops():
         assert '主角正式拿到公费补剂申购单且气血破0.8' in txt, f'{tag} dropped subplot closure_static_changes'
     # Verify 3A/3U/3B/3C receive cross-volume ledgers, adaptive toolbox, 3U blueprint, book long-lines & deconstruct refs!
     assert '上游拆船批文印章' in b3a and '第1卷《旧港潮声》' in b3a and '信息差反杀套路' in b3a
-    assert '上游拆船批文印章' in b3u and '信息差反杀套路' in b3u and 'DECON_UNIT_1' in b3u
+    assert '上游拆船批文印章' in b3u and '信息差反杀套路' not in b3u and 'DECON_UNIT_1' not in b3u
     assert '铜阀同频异响' in b3u and '铜阀同频异响' in b3b  # chapter-safe visible signs reach 3U & 3B!
     assert '军用淬体残液' not in b3u  # author secret isolated from 3U!
     assert '冷库借棚与复测双压' in b3b and '教导处临时把复测提前三天' in b3b and '听受力回响辨器物与经络暗伤' in b3b and 'DECON_UNIT_1' in b3b
@@ -494,7 +494,7 @@ class _RecordingProvider:
 
     name = 'offline_recorder'
 
-    def __init__(self, responses_by_substr: list[tuple[str, dict[str, Any]]]):
+    def __init__(self, responses_by_substr: list[tuple[str, dict[str, Any] | str]]):
         self.responses_by_substr = responses_by_substr
         self.calls: list[dict[str, Any]] = []
 
@@ -505,7 +505,7 @@ class _RecordingProvider:
         for marker, payload in self.responses_by_substr:
             if marker in sys_txt:
                 return GenResult(
-                    text=json.dumps(payload, ensure_ascii=False),
+                    text=payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False),
                     finish_reason='complete',
                     usage={'prompt_tokens': 500, 'completion_tokens': 400},
                     request_id=f'req-{len(self.calls)}',
@@ -541,6 +541,11 @@ def test_end_to_end_progressive_refinement_pipeline_with_step3c_and_ch2(tmp_path
     )
     cons_txt = '第三人称有限视角；不写无脑降智挑衅；无系统面板；配角按各自利益行事。'
     brief = store.add_brief(idea_txt, cons_txt)
+    from nw.world_map import (
+        DESIGN_STEP, INITIAL_WORLD_PROMPT, INITIAL_WORLD_STEP, MAP_STEP, WORLD_MAP_PROMPT, save_world_map,
+        WORLD_ROSTER_PROMPT, WORLD_ROSTER_STEP, WORLD_SYSTEMS_PROMPT, WORLD_SYSTEMS_STEP,
+    )
+
     wizard_raw = {
         'title': '旧港听潮',
         'idea': idea_txt,
@@ -567,6 +572,10 @@ def test_end_to_end_progressive_refinement_pipeline_with_step3c_and_ch2(tmp_path
     canned = [
         ('子步骤 1A', {
             'title': '旧港听潮',
+            'positioning': '都市高武长篇，普通人靠手艺和实战成长',
+            'world_concept': '武道与航运共生的沿海社会，从港区生活圈拓展到近海防区',
+            'growth_route': '从辨认损伤到自主修炼，最后能独立承担海防作战',
+            'ending_concept': '武备回流民间，陈渡留下自修的传承',
             'core_selling_point': '普通高三生凭听声辨伤省药纠偏，以真手艺打破资源壁垒',
             'reader_promise': '层层升级、因果咬合、普通人靠真本事走通武道正路',
             'no_easy_exit': '武科考核期限与旧港拆迁同时逼近，退路封死',
@@ -585,29 +594,15 @@ def test_end_to_end_progressive_refinement_pipeline_with_step3c_and_ch2(tmp_path
             'golden_finger': '听受力回响辨器物与经络暗伤，连听过久会引发明显生理负荷',
             'contract_summary': '普通高三生陈渡以听声辨伤切入，在旧港、武院与外海防线三级跃迁并掀开退役武备黑幕。',
         }),
-        ('子步骤 1W', {
-            'world_map_tiers': [
-                {'region_name': '滨海旧港区与滨海三中', 'tier_level': '新手底层区', 'appear_stage': '第1卷', 'core_features_and_entry_threshold': '临拆迁老船厂与普通高中武科预审，公费名额稀缺', 'connected_routes': '通过准武者考核获推荐进入主城武院区'},
-                {'region_name': '镇海主城武院区', 'tier_level': '中层核心区', 'appear_stage': '第2卷', 'core_features_and_entry_threshold': '世家垄断高阶武备检修与补剂配额，门槛为准武者推荐', 'connected_routes': '凭正式武者战绩与防务调令赴外海防线'},
-                {'region_name': '外海防线三号主阵区', 'tier_level': '终局高压前线', 'appear_stage': '第3卷', 'core_features_and_entry_threshold': '直面海兽潮的军用主阵群，战时管制森严', 'connected_routes': '全书终局决战与清算舞台'},
-            ],
-            'faction_distribution': [
-                {'faction_name': '镇海武协', 'region': '滨海旧港区与镇海主城', 'tier': '官方规则方', 'core_interest_and_stance': '掌控考核标准与公费补剂配额', 'rival_or_ally': '内部有监查委与批文贪腐派暗斗'},
-                {'faction_name': '港务巡检队', 'region': '滨海旧港区', 'tier': '基层执法方', 'core_interest_and_stance': '追查旧港走私与非法残液针剂', 'rival_or_ally': '受制于冷库上游拆船批文势力'},
-                {'faction_name': '拆船批文与外海武备利益链', 'region': '主城武院区与外海防线', 'tier': '幕后利益集团', 'core_interest_and_stance': '借报废退役艇偷工套利并借战时管制遮账', 'rival_or_ally': '与武协监查委及前线骨干根本对立'},
-            ],
-            'social_system_and_hierarchy': '普通市民→高三武科生→准武者(1.2)→正式武者→高阶武者；世家凭武备检修权与补剂渠道垄断上升通道，寒门唯一公开通道是武协统考与实绩嘉奖。',
-            'scarce_resources_map': '正规淬体补剂（镇海武协限量配发）、退役巡海艇军用残液（流入旧港三号冷库）、高阶武备检修权与真材配额（集中在主城武院与外海防线）。',
-            'world_status_quo_and_crisis': '旧港区半年内强制拆迁断电迫使灰色库存加速转移；外海防线近三年换装的主力武备隐现群体暗伤，海兽潮周期临近随时爆发全面失守危机。',
-            'power_and_economy_rules': '气血提升严格依赖补剂与练法节律，劣质私药必留经脉暗伤；越级超负荷使用听声辨伤必遭生理反噬。',
-            'core_cast_roster': [
-                {'name': '陈渡', 'camp_role': '主角', 'region_and_faction': '滨海旧港区与滨海三中', 'appear_stage': '第1卷', 'core_motive_and_tension': '凭听声辨伤靠手艺立足，不甘寒门被资源暗箱堵死'},
-                {'name': '老周', 'camp_role': '核心情感锚点', 'region_and_faction': '滨海旧港区修船铺', 'appear_stage': '第1卷', 'core_motive_and_tension': '曾帮衬陈家、只盼拆迁前平安过关，却被冷库暗流卷入'},
-                {'name': '沈砚', 'camp_role': '核心盟友', 'region_and_faction': '滨海旧港区·港务巡检队', 'appear_stage': '第1卷', 'core_motive_and_tension': '追查冷库私药与上游拆船批文黑幕，缺实证撬开封条'},
-                {'name': '韩松', 'camp_role': '首卷核心反派', 'region_and_faction': '滨海旧港区·三号冷库', 'appear_stage': '第1卷', 'core_motive_and_tension': '拆迁停电前急于转移灰色针剂套现，与主角和巡检直接对撞'},
-                {'name': '赵明远', 'camp_role': '终局主谋', 'region_and_faction': '外海防线三号主阵区·拆船批文与外海武备利益链', 'appear_stage': '第2-3卷', 'core_motive_and_tension': '借战时管制遮盖报废武备偷工旧账，与陈渡形成全书总对决'},
-            ],
-        }),
+        (WORLD_MAP_PROMPT, (
+            '镇海市由主城、旧港和沿海防线组成。北至内陆货运线，南至外海防线。\n'
+            '滨海旧港区在主城南侧。滨海三中位于码头北侧，三号冷库由滨海旧港区·港务巡检队监管。\n'
+            '镇海主城武院区在旧港以北，镇海主城武院区·镇海武协掌控全市考核与淬体补剂配额。\n'
+            '外海防线三号主阵区位于旧港正南，防线船坞维修巡海艇，防务艇凭调令从旧港往返。'
+        )),
+        (INITIAL_WORLD_PROMPT, '区域：滨海旧港区\n\n【作者隐情】\n实情：检修台账封存于防线船坞。\n'),
+        (WORLD_SYSTEMS_PROMPT, '淬体补剂：镇海武协按考核成绩分配。\n\n【作者隐情】\n实情：旧批次掺有未申报的抑制剂。\n'),
+        (WORLD_ROSTER_PROMPT, '区域：滨海旧港区\n势力：港务巡检队\n\n【作者隐情】\n知情者：巡检队长握有调令副本。\n'),
         ('子步骤 1B', {
             'title': '旧港听潮',
             'text': '全书以陈渡三级阶梯跃迁为主脉：卷一旧港立身并端掉冷库私药线，卷二主城武院破资源壁垒掀开配额黑幕，卷三外海防线化解武备群体暗伤危机并清算主谋。',
@@ -1026,7 +1021,7 @@ def test_end_to_end_progressive_refinement_pipeline_with_step3c_and_ch2(tmp_path
     journal = Journal(store, job_ref.id)
     calls = JobCalls(journal, provider, config, retry_failed=False)
 
-    # Run complete progressive pipeline: 1A -> 1B -> 2A -> 2B -> 2C -> 3A -> 3B -> Ch1(3C+4A+4B) -> Ch2(4A+4B)
+    # Run the world and book design stages through the first two chapter cards.
     book_card = run_book_outline(calls, lambda k, t: {'action': 'approve', 'reason': 'ok'})
     run_story_cards(calls, book_card)
     vol_card = run_volume_outline(calls, book_card, volume_index=1)
@@ -1067,48 +1062,121 @@ def test_end_to_end_progressive_refinement_pipeline_with_step3c_and_ch2(tmp_path
         assert sc0.get('ending_static_state')
 
     # Inspect actual sent prompts across ALL captured calls!
+    world_prompts = (WORLD_MAP_PROMPT, INITIAL_WORLD_PROMPT, WORLD_SYSTEMS_PROMPT, WORLD_ROSTER_PROMPT)
+    assert '子步骤 1A' in provider.calls[0]['system']
+    assert provider.calls[1]['system'].startswith(WORLD_MAP_PROMPT)
+    assert tuple(call['system'] for call in provider.calls[2:5]) == world_prompts[1:]
+    assert '子步骤 1B' in provider.calls[5]['system']
     by_tag: dict[str, list[dict[str, Any]]] = {}
     for call in provider.calls:
         sys_txt = call['system']
-        for tag in ('子步骤 1A', '子步骤 1W', '子步骤 1B', '子步骤 2A', '子步骤 2B', '子步骤 2C', '子步骤 2D', '子步骤 3A', '子步骤 3U', '子步骤 3B', '子步骤 3C', '子步骤 4A', '子步骤 4B'):
+        for tag in (*world_prompts, '子步骤 1A', '子步骤 1B', '子步骤 2A', '子步骤 2B', '子步骤 2C', '子步骤 2D',
+                    '子步骤 3A', '子步骤 3U', '子步骤 3B', '子步骤 3C', '子步骤 4A', '子步骤 4B'):
             if tag in sys_txt:
                 by_tag.setdefault(tag, []).append(call)
                 break
 
-    # Step 1W full-book macro world sandbox + core_cast_roster ran BEFORE 1B and flowed into 1B, 2A, 2B, 2D & 3A!
-    assert len(by_tag['子步骤 1W']) == 1
-    assert book_card['body'].get('world_macro_atlas') and len(book_card['body'].get('book_major_events') or ()) == 3
-    assert len(book_card['body']['world_macro_atlas'].get('core_cast_roster') or ()) == 5
-    u1b_check = by_tag['子步骤 1B'][0]['user']
-    assert '1W 全书宏观世界沙盘与核心人物总锚定' in u1b_check and '外海防线三号主阵区' in u1b_check and '核心人物·赵明远' in u1b_check
-    u2a_check = by_tag['子步骤 2A'][0]['user']
-    assert '1W 全书宏观世界沙盘与核心人物总锚定' in u2a_check and '滨海旧港区与滨海三中' in u2a_check
+    map_request, = by_tag[WORLD_MAP_PROMPT]
+    assert map_request['system'].startswith(WORLD_MAP_PROMPT)
+    assert '【本题材与流派组合专属世界地图知识库】' in map_request['system']
+    for topic in ('主体世界空间骨架（都市）', '叠加【高武】', '流派【升级流】', '流派【凡人流】',
+                  '区域层级、归属掌控与步骤对应', '篇幅与区域规模自主决策法', '主角专属开篇活动区与后续补全机制'):
+        assert topic in map_request['system']
+    for forbidden in ('仙侠', '玄幻', '宫斗', '星际'):
+        assert forbidden not in map_request['system']
+    selection_label = '男频 › 都市 + 高武 › 升级流 / 凡人流'
+    assert map_request['user'].startswith(selection_label)
+    assert '预计篇幅：约 100 万字（标准长篇）' in map_request['user']
+    assert idea_txt in map_request['user']
+    atlas = {'text': dict(canned)[WORLD_MAP_PROMPT]}
+    initial_request, = by_tag[INITIAL_WORLD_PROMPT]
+    assert initial_request['system'] == INITIAL_WORLD_PROMPT
+    assert initial_request['user'].endswith('\n\n' + atlas['text'])
+    systems_request, = by_tag[WORLD_SYSTEMS_PROMPT]
+    roster_request, = by_tag[WORLD_ROSTER_PROMPT]
+    expected = dict(canned)
+    pitch = expected['子步骤 1A']
+    assert idea_txt in provider.calls[0]['user']
+    assert '总区域原名' not in provider.calls[0]['system']
+    for field in ('positioning', 'world_concept', 'growth_route', 'ending_concept'):
+        assert book_card['body'][field] == pitch[field]
+        assert by_tag['子步骤 1B'][0]['user'].count(pitch[field]) == 1
+    # Independent expectations for the actual messages, not the renderer's own definitions.
+    for request, must, omit in (
+        (map_request, ('world_concept', 'growth_route', 'golden_finger'), ('antagonist_force_direction',)),
+        (initial_request, ('world_concept', 'world_factions_and_stakes'), ('growth_route', 'golden_finger')),
+        (systems_request, ('golden_finger', 'growth_route'), ('world_factions_and_stakes',)),
+        (roster_request, ('protagonist_want', 'antagonist_force_direction'), ('golden_finger', 'growth_route')),
+    ):
+        msg = request['user']
+        assert msg.startswith(selection_label) and msg.count(idea_txt) == 1
+        assert all(msg.count(pitch[field]) == 1 for field in must)
+        assert all(pitch[field] not in msg for field in (*omit, 'contract_summary', 'ending_concept'))
+        assert pitch['core_mystery_and_symbol']['hidden_truth'] not in msg
+    foundation = atlas['text'] + '\n\n' + expected[INITIAL_WORLD_PROMPT]
+    assert systems_request['user'].count(foundation) == 1
+    references = systems_request['user'].split(foundation)[1]
+    for topic in ('都市', '高武', '升级流', '凡人流'):
+        assert f'{topic}：' in references
+    assert roster_request['user'].endswith(foundation + '\n\n' + expected[WORLD_SYSTEMS_PROMPT])
+    from nw.tasks import read_task
+    designs = (
+        ('initial_world', INITIAL_WORLD_STEP, INITIAL_WORLD_PROMPT),
+        ('world_systems', WORLD_SYSTEMS_STEP, WORLD_SYSTEMS_PROMPT),
+        ('world_roster', WORLD_ROSTER_STEP, WORLD_ROSTER_PROMPT),
+    )
+    for key, step, prompt in designs:
+        task = read_task(store, journal.latest(step)['output']['task_id'])
+        assert task.output_text == expected[prompt]
+        assert task.parsed == book_card['body'][key] == {'text': expected[prompt]}
+    assert book_card['body']['world_macro_atlas'] == atlas and len(book_card['body']['book_major_events']) == 3
+    assert journal.latest(MAP_STEP)['output'] == {'title': '世界地图', 'world_macro_atlas': atlas}
+    assert save_world_map(Journal(store, job_ref.id), atlas) == atlas
+    steps = [r[0] for r in store.connection.execute(
+        'SELECT step_key FROM novel_steps WHERE job_id = ? ORDER BY rowid', (job_ref.id,))]
+    assert steps.index(DESIGN_STEP) < steps.index(MAP_STEP) < steps.index(INITIAL_WORLD_STEP)
+    assert steps.index(INITIAL_WORLD_STEP) < steps.index(WORLD_SYSTEMS_STEP) < steps.index(WORLD_ROSTER_STEP)
+    assert steps.index('sixstep:book_outline:sub1_contract') < steps.index(DESIGN_STEP)
+    assert steps.index(WORLD_ROSTER_STEP) < steps.index('sixstep:book_outline')
+    assert steps.count(MAP_STEP) == 1
+    assert atlas['text'] not in provider.calls[0]['user']
+    assert all(expected[prompt] not in provider.calls[0]['user'] for _, _, prompt in designs)
+    for tag in ('子步骤 1B', '子步骤 2A'):
+        request, = by_tag[tag]
+        assert request['user'].count(atlas['text']) == 1, (tag, 'world_macro_atlas')
+        for key, _, prompt in designs:
+            assert request['user'].count(expected[prompt]) == 1, (tag, key)
+    for tag in ('子步骤 2B', '子步骤 2C', '子步骤 3A', '子步骤 3U', '子步骤 3B', '子步骤 3C', '子步骤 4A', '子步骤 4B'):
+        for secret in ('检修台账封存于防线船坞', '旧批次掺有未申报的抑制剂', '巡检队长握有调令副本'):
+            assert all(secret not in call['user'] for call in by_tag[tag]), (tag, secret)
     u2b_check = by_tag['子步骤 2B'][0]['user']
-    assert '全书核心人物与反派梯队实名锚定表' in u2b_check and '核心人物·陈渡' in u2b_check and '核心人物·赵明远' in u2b_check
+    assert '陈渡' in u2b_check and '三号冷库' in u2b_check
+    assert 'core_cast_roster' not in by_tag['子步骤 2B'][0]['system']
 
     # Step 2D real-card calibration ran after 2C, received 1W sandbox + real 2A/2B/2C cards + secrets, and fed calibrated outline to 3A!
     assert len(by_tag['子步骤 2D']) == 1
     u2d = by_tag['子步骤 2D'][0]['user']
-    assert '1W 全书宏观世界沙盘与核心人物总锚定' in u2d and '全书核心大事件链' in u2d
+    assert atlas['text'] in u2d and 'book_major_events' in u2d and 'volume_roadmap' in u2d
     assert '镇海武协考核与补剂配额' in u2d and '军用淬体残液' in u2d  # 2D is author-level and sees 2A secrets!
     assert '拆迁前清仓转移私药' in u2d and '林晚教导处争名额' in u2d  # 2D sees 2C villain schemes & offscreen clocks!
     u3a = by_tag['子步骤 3A'][0]['user']
+    assert u3a.count(pitch['growth_route']) == 1
     assert '2D实卡定盘' in u3a and '修船铺同频惊变' in u3a  # 3A reads the 2D-calibrated book_outline!
 
     # Both Unit 1 (3A -> 3U -> 3B) AND Rolling Unit 2 (3U_roll -> 3C) executed cleanly!
     assert len(by_tag['子步骤 3U']) == 2
     assert len(by_tag['子步骤 3C']) == 1
-    # Total calls = 1A + 1W + 1B + 2A + 2B + 2C + 2D + 3A + 3U(u1) + 3B + 3U(roll) + 3C + Ch1(4A+4B) + Ch2(4A+4B) = 16
-    assert len(provider.calls) == 16
+    # Four world requests, 1A/1B, 2A–2D, 3A/3U/3B/3U/3C and two pairs of 4A/4B.
+    assert len(provider.calls) == 19
     # Rolling 3U receives previous unit blueprint so it rotates conflict forms; 3B & 3C receive crafted 3U blueprint!
     u3u_roll = by_tag['子步骤 3U'][1]['user']
     assert '旧港试压与双线暗交' in u3u_roll
     assert '军用淬体残液' not in by_tag['子步骤 3U'][0]['user']
     assert '军用淬体残液' not in u3u_roll
     u3c = by_tag['子步骤 3C'][0]['user']
-    assert '子步骤 3U 已做透的本单元主支线故事局' in u3c and '旧港试压与双线暗交' in u3c
+    assert '既有 3U 事件安排' in u3c and '旧港试压与双线暗交' in u3c
 
-    # 1) ZERO genre contamination anywhere across all 12 prompts!
+    # 1) ZERO genre contamination across all prompts!
     for idx, call in enumerate(provider.calls, 1):
         combined = call['system'] + '\n' + call['user']
         assert '系统杠杆流' not in combined, f'Call #{idx} leaked 系统杠杆流'
@@ -1117,27 +1185,28 @@ def test_end_to_end_progressive_refinement_pipeline_with_step3c_and_ch2(tmp_path
         assert '灵石' not in combined, f'Call #{idx} leaked 灵石'
         assert '丹药/灵材' not in combined, f'Call #{idx} leaked 丹药/灵材'
 
-    # 2) 1B has NO double Xingyue 1B injection, yet DOES receive combo_playbook + genre_kb + operational_cards!
+    # 1B receives the proposal and long-form design guidance only once.
     u1b = by_tag['子步骤 1B'][0]['user']
-    assert u1b.count('【星月写作原版规范 · 第 1 步（1B') == 1
-    assert '【精准流派知识库路由' in u1b
-    assert '本步星月动态操作卡' in u1b
+    assert u1b.count('## 长篇发展') == 1
+    assert '子步骤 1A' in u1b and '本步星月动态操作卡' not in u1b
 
     # 3) 2C stays lean (no 26k-34k blowup) while preserving combo/genre KB + operational cards + roadmap anchors
     u2c = by_tag['子步骤 2C'][0]['user']
     assert len(u2c) < 12000
-    assert '【精准流派知识库路由' in u2c
+    assert '都市 + 高武' in u2c and '凡人流 / 升级流' in u2c
+    assert '资本合伙人' not in u2c and '高武考核与暗伤规则' in u2c
     assert '本步星月动态操作卡' in u2c
-    assert '分卷路线落点' in u2c
+    assert '分卷安排' in u2c
 
     # 4) 3B receives crafted 3U unit blueprint + compact book long-line hooks + public world rules + scoped characters WITH relations + genre_kb + operational_cards
     u3b = by_tag['子步骤 3B'][0]['user']
-    assert '子步骤 3U 已做透的本单元主支线故事局' in u3b and '旧港试压与双线暗交' in u3b
+    assert '既有 3U 事件安排' in u3b and '旧港试压与双线暗交' in u3b
     assert '全书长线期待与核心杠杆对照' in u3b
     assert '本卷 3A 已分配的章节剧情槽位' in u3b
     assert '镇海武协考核与补剂配额' in u3b
     assert '陈渡' in u3b and '去年垫钱帮陈家修屋顶' in u3b
-    assert '【精准流派知识库路由' in u3b
+    assert '都市 + 高武' in u3b and '凡人流 / 升级流' in u3b
+    assert '核心牌桌' not in u3b and '商业合同漏洞' not in u3b
     assert '本步星月动态操作卡' in u3b
     assert '题材术语与过场口径' in u3b
     assert '军用淬体残液' not in u3b  # author secret isolated!
@@ -1150,8 +1219,8 @@ def test_end_to_end_progressive_refinement_pipeline_with_step3c_and_ch2(tmp_path
     assert '陈渡' in u4b_ch1 and '老周' in u4b_ch1
     assert '镇海武协考核与补剂配额' in u4b_ch1
     assert '可见征兆：冷库货箱金属回响与退役巡海艇旧件同频' in u4b_ch1
-    assert '本步星月动态操作卡' in u4b_ch1
-    assert '题材术语与过场口径' in u4b_ch1
+    assert '本段详略与转折参考' in u4b_ch1 and 'OP-S4-' in u4b_ch1
+    assert '可选叙事拍法参考' not in u4b_ch1 and '话锋:' not in u4b_ch1
     assert '军用淬体残液' not in u4b_ch1  # secret truth NEVER leaked!
 
     # 6) Ch2 4A & 4B receive Ch1 handoff + world_cursor_out!
@@ -1258,9 +1327,9 @@ def test_all_seven_material_channels_preserved_without_truncation_or_duplication
     b1a = compile_sub1a_briefing({**base_payload, 'approved_direction': '方向原文', 'step_materials': _mk_mats(4, 'S1A')})
     assert b1a.count('唯一构想锚点_UNIQUE_IDEA_TOKEN') == 1
     assert b1a.count('唯一约束锚点_UNIQUE_CONS_TOKEN') == 1
-    assert '本书类型概念知识与边界参考' in b1a and '现实利益账本' in b1a
-    assert 'COMBO_GUIDE_MARKER' in b1a and 'GENRE_KB_MARKER' in b1a
-    assert 'OP-S1-' in b1a
+    assert '都市 + 高武' in b1a and '升级流' in b1a and '凡人流' in b1a
+    assert '构想开发' in b1a and '方向原文' in b1a
+    assert 'OP-S1-' not in b1a and 'COMBO_GUIDE_MARKER' not in b1a
     for i in range(1, 5):
         assert f'S1A_MAT_{i}' in b1a
 
@@ -1268,9 +1337,9 @@ def test_all_seven_material_channels_preserved_without_truncation_or_duplication
     pref1b = format_contract_for_sub1b({'title': '旧港听潮', 'core_selling_point': '听声辨伤'}, base_payload)
     assert '【星月写作原版规范 · 第 1 步（1B' not in pref1b
     b1b = compile_plan_briefing('book_outline', {**base_payload, 'substep_1a_contract': {'title': '旧港听潮'}, 'step_materials': _mk_mats(4, 'S1B')})
-    assert (pref1b + '\n' + b1b).count('【星月写作原版规范 · 第 1 步（1B') == 1
-    assert 'COMBO_GUIDE_MARKER' in b1b and 'GENRE_KB_MARKER' in b1b and 'OP-S1-' in b1b
-    assert '本书类型概念知识与边界参考' in b1b and 'CORPUS_REF_1' in b1b and 'DECON_REF_1' in b1b
+    assert (pref1b + '\n' + b1b).count('## 长篇发展') == 1
+    assert '旧港听潮' in pref1b and 'OP-S1-' not in b1b and '大事与支线' in b1b
+    assert 'CORPUS_REF_1' in b1b and 'DECON_REF_1' in b1b
     for i in range(1, 5):
         assert f'S1B_MAT_{i}' in b1b
 
@@ -1325,11 +1394,11 @@ def test_all_seven_material_channels_preserved_without_truncation_or_duplication
     for i in range(1, 6):
         assert f'S4A_MAT_{i}' in b4a
 
-    # 4B: ALL 7 pinned materials + corpus/deconstruct + target_words_hint + chosen_craft + recent_patterns + active_arc + kb_query + OP-S4 + 4B craft menu
+    # 4B receives scoped story material, not the prose performance menu.
     b4b = compile_sub4b_briefing({**base_payload, 'chapter_index': 1, 'current_detailed_chapter': detail, 'step_materials': _mk_mats(7, 'S4B')})
     assert 'COMBO_GUIDE_MARKER' in b4b and 'GENRE_KB_MARKER' in b4b and 'OP-S4-' in b4b
-    assert '可选叙事拍法参考' in b4b and '约 3000 字' in b4b and '贴身信息差与快切过渡' in b4b
-    assert '当前单元弧推进位置' in b4b and 'kb_query' in b4b and '题材术语与过场口径' in b4b
+    assert '可选叙事拍法参考' not in b4b and '约 3000 字' in b4b and '贴身信息差与快切过渡' in b4b
+    assert '当前单元弧推进位置' in b4b and 'kb_query' in b4b and '题材术语与过场口径' not in b4b
     assert 'CORPUS_REF_1' in b4b and 'DECON_REF_1' in b4b
     for i in range(1, 8):
         assert f'S4B_MAT_{i}' in b4b
@@ -1361,8 +1430,8 @@ def test_book_outline_protagonist_spine_subplot_matrix_and_volume_targeted_3a_ha
     # 1) 1A & 1B explicit material specs include protagonist, growth cost, core mystery, subplot & ending design
     specs_1a = {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['1A']}
     specs_1b = {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['1B']}
-    assert {'1.1_主角', '板块130 核心悬念与核心谜题', '123.18_类型融合策略', '123.2_爆款标准模型'} <= specs_1a
-    assert {'4.4_成长代价', '154_主线支线与任务目标', '42.1_引力中心', '41.6_多线并行结构', '122.24_长线推进与短线推进的关系', '44.6_大爽点分布', '板块45 伏笔与反转', '112.5_终章设计', '112.9_结尾的不可逆性', '123.20_反派设计'} <= specs_1b
+    assert {'1.1_主角', '112.4_', '123.18_类型融合策略', '24.2_资源价值层级'} <= specs_1a
+    assert {'154_主线支线与任务目标', '122.24_长线推进与短线推进的关系', '板块45 伏笔与反转', '112.5_终章设计'} <= specs_1b
 
     # 2) _normalize_sub_arcs MUST NOT silently strip new book-level OR volume-level concrete subplot fields!
     raw_book_subs = [
@@ -1464,7 +1533,7 @@ def test_book_outline_protagonist_spine_subplot_matrix_and_volume_targeted_3a_ha
     b3a_v1 = compile_sub3a_briefing({'volume_index': 1, 'book_outline': merged_book})
     assert '### ★ 本卷（第 1 卷）大纲硬交接包' in b3a_v1
     assert '全书核心卖点（本卷不可跑偏）：普通高三生凭听声辨伤省药纠偏' in b3a_v1
-    assert '全书格局跃迁阶梯：旧港修船铺立身' in b3a_v1
+    assert '立项的转折与节奏构想：旧港修船铺立身' in b3a_v1
     assert '主角全书弧光蜕变轴' in b3a_v1 and '主角活人情感锚点' in b3a_v1
     assert '实力：晋准武者破1.2' in b3a_v1
     assert '【支线·林晚保观察位与补剂名额线（S1）】' in b3a_v1
@@ -1576,15 +1645,15 @@ def test_length_scale_selling_point_and_genre_adaptive_bagu_pipeline() -> None:
     assert '老周早年垫钱修屋顶' in b3u_open  # compact=False in 3U includes emotional anchor
 
     # 4) Upgrade-payoff Bagu split + conditional Golden Three Chapters (Vol 1 Ch1-3 ONLY!)
-    assert '暗线三钩' in b1a and '三条错峰进度条' in b1a and '活人情感反哺线' in b1b
-    assert '人际待遇多阶升级阶梯' in b2c and 'attitude_evolution_stages' in b2c
-    assert '大高潮倒推本卷' in b3a and '跨单元因果咬合' in b3a
-    assert '人物弧光即刻启动' in b3u_open and '黄金三章骨架' in b3u_open and '开篇做减法' in b3u_open
-    assert '单元明线四拍（压 → 忍 → 杀/破局 → 越阶升级）' in b3u_open and '乾卦六拍' in b3u_open
+    assert '构想开发' in b1a and '长篇发展' in b1b and '三条错峰进度条' not in b1a
+    assert '人物交集' in b2c and '尚未发生的相遇' in b2c
+    assert '本卷经历' in b3a and '认识的改变' in b3a
+    assert '分配经过' in b3u_open and '黄金三章骨架' not in b3u_open
+    assert '单元明线四拍' not in b3u_open and '乾卦六拍' not in b3u_open
     assert '黄金三章骨架' not in b3u_mid and '人物弧光即刻启动' not in b3u_mid
     assert '黄金三章骨架' not in b3u_v2 and '人物弧光即刻启动' not in b3u_v2
-    assert '黄金三章逐章对位' in b3b and '推迟满足与信息差' in b3b
-    assert '黄金三章逐章对位' not in b3c and '推迟满足与信息差' in b3c
+    assert '取舍' in b3b and '黄金三章逐章对位' not in b3b
+    assert '取舍' in b3c and '黄金三章逐章对位' not in b3c
 
     # 2C attitude_evolution_stages surfaces cleanly to downstream character briefings
     char_rendered = render_scoped_characters_for_stage([{
@@ -1609,22 +1678,22 @@ def test_length_scale_selling_point_and_genre_adaptive_bagu_pipeline() -> None:
     }
     rom_1a = render_bagu_structure_method(romance_payload, stage='1a')
     rom_3u = render_bagu_structure_method(romance_payload, stage='3u', volume_index=1, start_chapter=1)
-    assert '情感长线三钩' in rom_1a and '主线目标守恒' in rom_1a and '情感单元推拉力学' in rom_3u
-    assert '克制角色情感渐进释放' in rom_3u and 'ooc_redline' in rom_3u
+    assert '两人的相处' in rom_1a and '分配经过' in rom_3u
+    assert '克制角色情感渐进释放' not in rom_3u
     assert '越阶升级' not in rom_3u and '压 → 忍 → 杀' not in rom_3u and '菲希特曲线' not in rom_3u
 
     mys_1a = render_bagu_structure_method(mystery_payload, stage='1a')
     mys_3a = render_bagu_structure_method(mystery_payload, stage='3a', volume_index=1)
     mys_3u = render_bagu_structure_method(mystery_payload, stage='3u', volume_index=1, start_chapter=6)
-    assert '悬疑长线三钩' in mys_1a and '菲希特曲线' in mys_3a and '菲希特曲线' in mys_3u and '探案单元做局力学' in mys_3u
+    assert '疑问' in mys_1a and '本卷经历' in mys_3a and '分配经过' in mys_3u
     assert '越阶升级' not in mys_3u and '黄金三章' not in mys_3u and '克制角色情感渐进释放' not in mys_3u
 
     slc_1a = render_bagu_structure_method(slice_payload, stage='1a')
     slc_3u = render_bagu_structure_method(slice_payload, stage='3u', volume_index=1, start_chapter=6)
-    assert '经营/日常长线三钩' in slc_1a and '经营/日常单元做局力学' in slc_3u
+    assert '日常的事' in slc_1a and '分配经过' in slc_3u
     assert '越阶升级' not in slc_3u and '克制角色情感渐进释放' not in slc_3u
 
-    # 4A/4B NPC 3-tier gating, deletion test, refusal agency, indirect encounter & solo/gap flexibility
+    # 4A distinguishes attendance from contact. 4B explains the terms and outcome of an exchange.
     from nw.outline_refinement import collect_continuing_volume_sub_arcs
     from nw.substep_pipeline import (
         SUB3B_VOLUME_PACING_PROMPT,
@@ -1633,13 +1702,13 @@ def test_length_scale_selling_point_and_genre_adaptive_bagu_pipeline() -> None:
         SUB4A_DIRECTOR_PROMPT,
         SUB4B_SYNOPSIS_ADDENDUM,
     )
-    assert '删去检验' in SUB4A_DIRECTOR_PROMPT and '三级控戏' in SUB4A_DIRECTOR_PROMPT
+    assert '独处时只有主角' in SUB4A_DIRECTOR_PROMPT and '实际在场的人物ID' in SUB4A_DIRECTOR_PROMPT
     assert '场外/提及' in SUB4A_DIRECTOR_PROMPT
-    assert '可拒绝、推诿或提价' in SUB4B_SYNOPSIS_ADDENDUM
-    assert '间接交集' in SUB3U_UNIT_CRAFT_PROMPT and '在场 / 场外 / 提及' in SUB3U_UNIT_CRAFT_PROMPT
-    assert '独处修炼' in SUB3B_VOLUME_PACING_PROMPT and '隔章接续' in SUB3B_VOLUME_PACING_PROMPT
-    assert '独处修炼' in SUB3C_ROLLING_CHAPTERS_PROMPT and '隔章接续' in SUB3C_ROLLING_CHAPTERS_PROMPT
-    assert '主线目标守恒' in b1a and '克制角色情感渐进释放' not in b3u_open and '菲希特曲线' not in b3a
+    assert '按自身处境作答' in SUB4B_SYNOPSIS_ADDENDUM and '实质内容与回应' in SUB4B_SYNOPSIS_ADDENDUM
+    assert '尚未分配的章号' in SUB3U_UNIT_CRAFT_PROMPT and '事情可以延续到下一批' in SUB3U_UNIT_CRAFT_PROMPT
+    assert '独处时' in SUB3B_VOLUME_PACING_PROMPT and '长事件可以在本章停在半途' in SUB3B_VOLUME_PACING_PROMPT
+    assert '独处时' in SUB3C_ROLLING_CHAPTERS_PROMPT and '长事件可以在本章停在半途' in SUB3C_ROLLING_CHAPTERS_PROMPT
+    assert '原来不值得' in b1a and '克制角色情感渐进释放' not in b3u_open and '菲希特曲线' not in b3a
 
     # Cross-volume continuing subplots auto-carry from Vol 1 -> Vol 2 3A (excluding closed Vol 1 arcs!)
     vol1_cards = [{
@@ -1683,8 +1752,7 @@ def test_length_scale_selling_point_and_genre_adaptive_bagu_pipeline() -> None:
 
 
 def test_static_3b_to_dynamic_4b_to_literary_5b_split_and_untruncated_handoff() -> None:
-    """Verify clean Static(3B) -> Dynamic Rehearsal(4B) -> Literary Prose(5B) boundary,
-    material deduplication, and zero-truncation handoff of stage_snapshot/steps to Step 5."""
+    """Only prose stages a scene. Preserve every event in existing structured outlines."""
     from nw.narrative_paradigms import STEP_EXPLICIT_MATERIAL_SPECS, select_5b_specs_for_scene
     from nw.substep_pipeline import (
         SUB3B_VOLUME_PACING_PROMPT,
@@ -1693,23 +1761,20 @@ def test_static_3b_to_dynamic_4b_to_literary_5b_split_and_untruncated_handoff() 
         validate_chapter_script_valve,
     )
 
-    # 1) 4B owns 10 dynamic staging specs; 5B owns literary/creative leeway without 板块46/板块84/127.9 duplication
     keys_4b = [k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['4B']]
     keys_5b = [k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['5B']]
-    assert len(keys_4b) == 10
-    for req in ('115.1_场景空间结构', '115.2_地理空间与剧情关系', '板块46 场景结构#场景内部因果链', '板块84 资源交互', '127.9_设计转化为对话的操作规则', '板块146 人格外化表现'):
+    for req in ('115.2_地理空间与剧情关系', '板块46 场景结构#场景内部因果链', '116.6_信息释放时机控制'):
         assert req in keys_4b
-    assert '122.8_推进与冲突的绑定' not in keys_4b and '122.9_推进与代价的绑定' not in keys_4b
-    for moved in ('板块46 场景结构#场景内部因果链', '板块84 资源交互', '127.9_设计转化为对话的操作规则'):
-        assert moved not in keys_5b
+    for prose_method in ('127.9_设计转化为对话的操作规则', '板块146 人格外化表现', '145_五节点链条'):
+        assert prose_method not in keys_4b
     for lit in ('127.15_设计应用的创造性发挥规则', '127.10_设计转化为动作描写的操作规则', '127.11_设计转化为环境描写的操作规则'):
         assert lit in keys_5b
 
-    # 2) Clear prompt boundary: 3B static vs 4B dynamic rehearsal (conditional solo/non-upgrade discipline)
-    assert '静态前因后果骨架' in SUB3B_VOLUME_PACING_PROMPT and '留给第 4B 步动态细纲展开' in SUB3B_VOLUME_PACING_PROMPT
+    assert '现场动作、对白、即时心理及环境描写留到正文' in SUB3B_VOLUME_PACING_PROMPT
     assert 'stage_snapshot' in SUB4B_SYNOPSIS_ADDENDUM
     assert 'action_and_dialogue' in SUB4B_SYNOPSIS_ADDENDUM and 'pov_mind_and_reactions' in SUB4B_SYNOPSIS_ADDENDUM
-    assert '独处步不硬凑对话' in SUB4B_SYNOPSIS_ADDENDUM and '铺垫步不硬塞升级' in SUB4B_SYNOPSIS_ADDENDUM
+    assert '只在正文创作' in SUB4B_SYNOPSIS_ADDENDUM and '改判的依据' in SUB4B_SYNOPSIS_ADDENDUM
+    assert '现场动态排演' not in SUB4B_SYNOPSIS_ADDENDUM
 
     # 3) Dynamic 4B card passes validation, normalizes losslessly, routes 5B specs, and compiles untruncated into Step 5
     dyn_card = {
@@ -1754,10 +1819,10 @@ def test_static_3b_to_dynamic_4b_to_literary_5b_split_and_untruncated_handoff() 
             {'source': 'card:character:char_1', 'text': json.dumps({'name': '陈渡', 'role': '高三学生'}, ensure_ascii=False)},
         ],
     })
-    assert '本段现场空间与可用物件：卷闸门半拉挡住斜雨' in wb
+    assert '本段相关条件：卷闸门半拉挡住斜雨' in wb
     assert '1. 【韩松、老周、陈渡】韩松进门先抛翻倍租金试探借用后棚存放周转箱' in wb
-    assert '当场心理与在场表现：陈渡低头递扳手时注意到韩松眼神往后棚门缝扫' in wb
-    assert '发生后的静态改变：陈渡坐实冷库私货与退役艇旧件同源并摸清耳鸣负荷边界' in wb
+    assert '人物判断依据与信息变化：陈渡低头递扳手时注意到韩松眼神往后棚门缝扫' in wb
+    assert '结果：陈渡坐实冷库私货与退役艇旧件同源并摸清耳鸣负荷边界' in wb
 
 
 def test_major_event_design_step1_toolbox_subplot_windowing_and_3c_6b_closure(tmp_path: Path) -> None:
@@ -1784,17 +1849,17 @@ def test_major_event_design_step1_toolbox_subplot_windowing_and_3c_6b_closure(tm
     )
 
     # 1) Expanded explicit material specs for 1B(20)/2A(6)/2B(12)/3A(16) + 6-element major-event rules
-    assert len(STEP_EXPLICIT_MATERIAL_SPECS['1B']) == 20
-    assert len(STEP_EXPLICIT_MATERIAL_SPECS['2A']) == 6
-    assert len(STEP_EXPLICIT_MATERIAL_SPECS['2B']) == 12
-    assert len(STEP_EXPLICIT_MATERIAL_SPECS['3A']) == 16
+    assert '112.5_终章设计' in dict(STEP_EXPLICIT_MATERIAL_SPECS['1B'])
+    assert '31.2_地理结构' in dict(STEP_EXPLICIT_MATERIAL_SPECS['2A'])
+    assert '121.15_配角工具化检查' in dict(STEP_EXPLICIT_MATERIAL_SPECS['2B'])
+    assert '154_主线支线与任务目标' in dict(STEP_EXPLICIT_MATERIAL_SPECS['3A'])
     assert '20.2_自动运转事件' in {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['1B']}
-    assert '34.3_自动运转事件表' in {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['2A']}
+    assert '23.2_暗线循环' in dict(STEP_EXPLICIT_MATERIAL_SPECS['2A'])
     assert '1.6_反派_对立角色' in {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['2B']}
-    assert '158.2_三种认知反转' in {k for k, _ in STEP_EXPLICIT_MATERIAL_SPECS['3A']}
+    assert '板块45 伏笔与反转' in dict(STEP_EXPLICIT_MATERIAL_SPECS['3A'])
     assert 'world_macro_trigger' in SUB1B_OUTLINE_ADDENDUM and '6 要素' in SUB1B_OUTLINE_ADDENDUM
     assert '迫不得已' in SUB1B_OUTLINE_ADDENDUM and '主动选择' in SUB1B_OUTLINE_ADDENDUM
-    assert '6 要素' in SUB3A_VOLUME_STORY_PROMPT and '迫不得已' in SUB3A_VOLUME_STORY_PROMPT and '主动选择' in SUB3A_VOLUME_STORY_PROMPT
+    assert 'chapter_slots' in SUB3A_VOLUME_STORY_PROMPT and '经过分到本卷相应章节' in SUB3A_VOLUME_STORY_PROMPT
     assert 'closed_sub_arc_ids' in SUB3C_ROLLING_CHAPTERS_PROMPT
 
     # 2) Step-1 library.db adaptive craft toolbox (verifying craft_dimension SQL fix) + 1A/1B briefing render
@@ -1812,8 +1877,8 @@ def test_major_event_design_step1_toolbox_subplot_windowing_and_3c_6b_closure(tm
         sample_tb = real_step1_tb
     b1a = compile_sub1a_briefing({'brief': {'text': '旧港少年破局'}, 'adaptive_craft_toolbox': sample_tb})
     b1b = compile_plan_briefing('book_outline', {'brief': {'text': '旧港少年破局'}, 'adaptive_craft_toolbox': sample_tb})
-    assert '同题材全书大事件与长线推进实战技法参考' in b1a and sample_tb[0]['title'] in b1a
-    assert '同题材全书大事件与长线推进实战技法参考' in b1b and sample_tb[0]['title'] in b1b
+    assert sample_tb[0]['title'] not in b1a  # Full-book plotting techniques belong to 1B.
+    assert '长篇发展' in b1b and '大事与支线' in b1b
 
     # 3) _render_book_outline_prose surfaces world_macro_trigger & untruncated 6-element core_events_chain
     long_ev = (
@@ -1870,7 +1935,7 @@ def test_major_event_design_step1_toolbox_subplot_windowing_and_3c_6b_closure(tm
         },
         {'title': '旧港潮声', 'goal': '破冷库线'},
     )
-    assert '钱管事' in b3u_l2 and '本步星月动态操作卡与单元做局规格（3U 单元做局）' in b3u_l2
+    assert '钱管事' in b3u_l2 and '需要补充的章号' in b3u_l2
 
     b3c_clk = compile_sub3c_rolling_briefing({
         'volume_index': 1, 'start_chapter': 6, 'end_chapter': 10,
@@ -1952,7 +2017,7 @@ def test_plan_a_2d_calibration_4b_step5_6a_bridge_vol2_chapter_numbers_and_6b_cl
     3. Vol 2+ 3B uses true start_chapter/end_chapter (e.g. 41-45), fences future subplots, and mounts active_promises.
     4. Step 6B `_compact_delta_context` preserves open sub_arcs & ongoing_affairs; `card_updater` updates
        ongoing_affairs AND auto-ticks 2C villain/NPC clock cards from `offscreen_clock_tick`; clock renderer shows live `current_state`.
-    5. Step 4A/4B fence future subplots (`end_chapter=ch_idx`) and 4B renders channel1 atlas/attitude refs.
+    5. Step 4A/4B fence future subplots (`end_chapter=ch_idx`) and 4B leaves acting details to the writer.
     """
     from nw.card_updater import apply_post_acceptance_card_updates
     from nw.cards import _body, read_card, save_card
@@ -2185,7 +2250,7 @@ def test_plan_a_2d_calibration_4b_step5_6a_bridge_vol2_chapter_numbers_and_6b_cl
         rendered_clk = _render_villain_and_npc_clock_section([{'id': 'world_villain_schemes', **clk_after['body']}], volume_context=True)
         assert '最新推进进度：第3章暗流推进' in rendered_clk
 
-    # 5) Step 4A/4B fence future-window subplots & 4B renders channel1 atlas/attitude references
+    # 5) Step 4A/4B fence future-window subplots and leave physical performance to prose
     detail_ch1 = {'chapter_index': 1, 'title': '回响初现', 'event_progression': '陈渡拆检铜阀。', 'present_cast_ids': ['char_1']}
     sub_arcs_4 = [
         {'id': 'V1_S1', 'title': '开篇试水线', 'chapter_span': '第1-3章'},
@@ -2199,7 +2264,7 @@ def test_plan_a_2d_calibration_4b_step5_6a_bridge_vol2_chapter_numbers_and_6b_cl
     })
     assert '后续窗口支线（未到区间，本批勿提前抢演消耗）' in b4a_f and '远期截货线' in b4a_f
     assert '后续窗口支线（未到区间，本批勿提前抢演消耗）' in b4b_f and '远期截货线' in b4b_f
-    assert '务实老技师' in b4b_f and '客气挡回' in b4b_f and '笑脸提规矩不松口' in b4b_f
+    assert '务实老技师' not in b4b_f and '客气挡回' not in b4b_f and '笑脸提规矩不松口' not in b4b_f
 
 
 def test_four_tier_event_hierarchy_l1_l2_l3_l4_across_1b_2d_3a_3u_and_normalization() -> None:
@@ -2224,13 +2289,13 @@ def test_four_tier_event_hierarchy_l1_l2_l3_l4_across_1b_2d_3a_3u_and_normalizat
     from nw.workflow_v2 import _normalize_sub_arcs, _volume_master_event_for
 
     # 1) Prompt contracts cleanly distinguish L1 / L2 / L3 (origin_type + no duplication with L2) / L4 (3U only)
-    for prompt_txt in (SUB1B_OUTLINE_ADDENDUM, SUB2D_MAJOR_EVENTS_PROMPT):
-        assert 'volume_master_event' in prompt_txt
-        assert 'origin_type' in prompt_txt and '大事件衍生' in prompt_txt and '途中人物生发' in prompt_txt
-        assert 'L1' in prompt_txt and 'L2' in prompt_txt and 'L3' in prompt_txt and 'L4' in prompt_txt
-    assert 'origin_type' in SUB3A_VOLUME_STORY_PROMPT and '大事件衍生' in SUB3A_VOLUME_STORY_PROMPT and '途中人物生发' in SUB3A_VOLUME_STORY_PROMPT
-    assert '严禁与上面 `volume_stages` 主路径重复抄写' in SUB3A_VOLUME_STORY_PROMPT
-    assert 'L4 单元中途遭遇层' in SUB3U_UNIT_CRAFT_PROMPT and '严禁把本单元写成“直奔目标打卡完成任务”' in SUB3U_UNIT_CRAFT_PROMPT
+    assert 'volume_master_event' in SUB1B_OUTLINE_ADDENDUM
+    assert 'origin_type' in SUB1B_OUTLINE_ADDENDUM and '途中人物生发' in SUB1B_OUTLINE_ADDENDUM
+    assert 'calibration_notes' in SUB2D_MAJOR_EVENTS_PROMPT and '沿用原稿' in SUB2D_MAJOR_EVENTS_PROMPT
+    assert 'volume_index' in SUB2D_MAJOR_EVENTS_PROMPT and 'event_index' in SUB2D_MAJOR_EVENTS_PROMPT
+    assert 'origin_type' in SUB3A_VOLUME_STORY_PROMPT and 'concrete_steps' in SUB3A_VOLUME_STORY_PROMPT
+    assert 'volume_stages' in SUB3A_VOLUME_STORY_PROMPT and 'sub_arc_ids' in SUB3A_VOLUME_STORY_PROMPT
+    assert '补足本段分章安排' in SUB3U_UNIT_CRAFT_PROMPT and '已有的章号和结果沿用原稿' in SUB3U_UNIT_CRAFT_PROMPT
 
     # 2) Normalization & strict plot card schema preserve `volume_master_event` and `origin_type`
     raw_arcs = [
@@ -2306,7 +2371,7 @@ def test_four_tier_event_hierarchy_l1_l2_l3_l4_across_1b_2d_3a_3u_and_normalizat
         {'volume_index': 1, 'start_chapter': 11, 'end_chapter': 15, 'book_outline': compact_bo, 'volume_sub_arcs': vol_sub_arcs},
         {'title': '第一卷·三年之约', 'goal': '魔兽山脉历练破境'},
     )
-    assert '本卷总大事件（L1 倒计时锚，当前单元推进须朝此蓄势）：三年之约上云岚宗公开对决' in b3u
+    assert '本卷主要事件：三年之约上云岚宗公开对决' in b3u
     assert '来源类型:途中人物生发' in b3u
 
     # Test roadmap fallback on 3B and compact key on 3C
@@ -2314,7 +2379,7 @@ def test_four_tier_event_hierarchy_l1_l2_l3_l4_across_1b_2d_3a_3u_and_normalizat
         {'volume_index': 1, 'start_chapter': 11, 'end_chapter': 15, 'book_outline': book_body, 'volume_sub_arcs': vol_sub_arcs},
         {'title': '第一卷·三年之约', 'goal': '魔兽山脉历练破境'},
     )
-    assert '本卷总大事件（L1 倒计时锚，逐章推进与钩子须朝此蓄势）：三年之约上云岚宗公开对决' in b3b
+    assert '本卷主要事件：三年之约上云岚宗公开对决' in b3b
     assert '来源类型:途中人物生发' in b3b
 
     b3c = compile_sub3c_rolling_briefing({
@@ -2322,7 +2387,7 @@ def test_four_tier_event_hierarchy_l1_l2_l3_l4_across_1b_2d_3a_3u_and_normalizat
         'volume_title': '第一卷·三年之约', 'volume_goal': '魔兽山脉历练破境',
         'book_outline': compact_bo, 'volume_sub_arcs': vol_sub_arcs,
     })
-    assert '本卷总大事件（L1 倒计时锚，本批续章须朝此蓄势）：三年之约上云岚宗公开对决' in b3c
+    assert '本卷主要事件：三年之约上云岚宗公开对决' in b3c
     assert '来源类型:途中人物生发' in b3c
 
     # 5) Cross-volume carry-over preserves origin_type into Vol 2 3A
@@ -2375,12 +2440,10 @@ def test_structured_7slot_l0_l1_major_events_6cat_subplots_and_anti_rogue_gates(
     myst_blk = render_major_event_and_subplot_craft_block(
         {'project_card_reference': {'card': {'genres': [{'id': 'GENRE_XUANYI', 'name': '悬疑'}]}}}, stage='3a',
     )
-    for cat in SUBPLOT_CATEGORIES:
-        assert cat in xh_blk and cat in urban_blk and cat in myst_blk
-    assert '异火' in xh_blk and '炼药' in xh_blk
-    assert '异火' not in urban_blk and '炼药' not in urban_blk and '行业利益黑幕' in urban_blk
-    assert '异火' not in myst_blk and '嫁妆' not in myst_blk and '犯罪侧写' in myst_blk
-    assert '44.8' in xh_blk and '42.5' in xh_blk and '20.2' in xh_blk
+    for block in (xh_blk, urban_blk, myst_blk):
+        assert block and not any(example in block for example in ('异火', '行业利益黑幕', '犯罪侧写'))
+        assert not all(cat in block for cat in SUBPLOT_CATEGORIES)
+    assert '保留能成立的经过和结果' in urban_blk
 
     # 2) Doupo-grade 7-slot L0 finale + L1 volume master + macro landmarks/bosses pass strict plot schema & render cleanly
     doupo_book = {
@@ -2470,11 +2533,11 @@ def test_structured_7slot_l0_l1_major_events_6cat_subplots_and_anti_rogue_gates(
 
     # Render across 1B, 2D, 3A, 3U, 3B, 3C
     b1b = compile_plan_briefing('book_outline', {'brief': {'text': '废柴退婚逆袭'}, 'project_card_reference': {'card': {'genres': [{'name': '玄幻'}]}}})
-    assert '大事件七槽蓝图' in b1b and '六大支线分类白名单' in b1b and '机缘资源筹码' in b1b
+    assert '大事与支线' in b1b and '六大支线分类白名单' not in b1b
 
     b2d = compile_sub2d_briefing({'book_outline': doupo_book, 'project_card_reference': {'card': {'genres': [{'name': '玄幻'}]}}}, [], [], {})
     assert '双帝之战·古帝洞府突破斗帝灭魂天帝' in b2d and '古帝洞府遗迹' in b2d and '魂天帝' in b2d
-    assert '大事件七槽蓝图' in b2d and '六大支线分类白名单' in b2d
+    assert 'volume_roadmap' in b2d and '六大支线分类白名单' not in b2d
 
     vol1_prose = '\n'.join(_render_book_outline_prose(doupo_book, focus='volume', volume_index=1))
     assert '本卷总大事件(L1):【三年之约·上云岚宗公开对决】' in vol1_prose
@@ -2494,7 +2557,7 @@ def test_structured_7slot_l0_l1_major_events_6cat_subplots_and_anti_rogue_gates(
         assert '【三年之约·上云岚宗公开对决】' in blk and '具体舞台地点:云岚宗山门广场' in blk
 
     b3a = compile_sub3a_briefing({'volume_index': 1, 'book_outline': doupo_book, 'project_card_reference': {'card': {'genres': [{'name': '玄幻'}]}}})
-    assert '大事件七槽蓝图' in b3a and '六大支线分类白名单' in b3a and 'L3 支线防乱编铁律' in b3a
+    assert '大事与支线' in b3a and '六大支线分类白名单' not in b3a
 
     # Cross-volume carry-over preserves subplot_category
     cont_arcs = collect_continuing_volume_sub_arcs(
@@ -2610,10 +2673,9 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
     mys = render_major_event_and_subplot_craft_block(
         {'project_card_reference': {'card': {'genres': [{'id': 'GENRE_XUANYI', 'name': '悬疑'}]}}}, stage='3a',
     )
-    for arch in EVENT_ARCHETYPES:
-        assert arch in xh and arch in urb and arch in mys
-    assert '宗门大比' in xh and '宗门大比' not in urb and '竞标拍卖' in urb
-    assert '宗门大比' not in mys and '庭审质证' in mys
+    for block in (xh, urb, mys):
+        assert block and not all(arch in block for arch in EVENT_ARCHETYPES)
+        assert not any(example in block for example in ('宗门大比', '竞标拍卖', '庭审质证'))
 
     # 2) L1 volume_master_event archetype rotation: consecutive same archetype caught; alternating passes!
     def _mk_vme(title: str, arch: str, loc: str) -> dict[str, str]:
@@ -2631,8 +2693,7 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
         {'volume_index': 2, 'title': '第二卷', 'volume_master_event': _mk_vme('强榜大比', '公开大比考核立威', '迦南演武场'), 'core_events_chain': ['进内院'], 'volume_climax': '夺第一'},
     ]
     assert any('连续撞型同为「公开大比考核立威」' in e for e in check_volume_event_archetype_rotation(same_vols))
-    with pytest.raises(ValueError, match='连续撞型同为「公开大比考核立威」'):
-        validate_sub2d_major_events({'volume_roadmap': same_vols})
+    validate_sub2d_major_events({'volume_roadmap': same_vols})  # Optional diagnosis, not an error.
 
     rotated_vols = [
         same_vols[0],
@@ -2649,7 +2710,7 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
         'finale_master_event': _mk_vme('双帝之战', '限时危局绝境破境', '古帝洞府'),
         'volume_roadmap': same_vols,
     }
-    assert any('连续撞型' in e for e in check_book_outline_substance(book_dup_arch, substep_mode=True))
+    assert not any('连续撞型' in e for e in check_book_outline_substance(book_dup_arch, substep_mode=True))
 
     # 3) L2 stage archetype rotation in 3A: back-to-back duplicate rejected; rotated accepted!
     dup_stages = [
@@ -2657,8 +2718,8 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
         {'title': '塔戈尔沙漠寻火', 'chapter_range': '16-30', 'event_archetype': '险境探索夺取筹码', 'protagonist_journey': '夺青莲地心火'},
     ]
     assert any('连续撞型同为「险境探索夺取筹码」' in e for e in check_stage_archetype_rotation(dup_stages))
-    with pytest.raises(ValueError, match='连续撞型同为「险境探索夺取筹码」'):
-        validate_sub3a_volume_story({'title': '第一卷', 'goal': '赴约', 'turn': '云山出手', 'volume_stages': dup_stages})
+    # Repetition may be diagnosed separately, but it does not invalidate the story.
+    validate_sub3a_volume_story({'title': '第一卷', 'goal': '赴约', 'turn': '云山出手', 'volume_stages': dup_stages})
 
     ok_stages = [
         dup_stages[0],
@@ -2669,10 +2730,9 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
     # 4) Restored original 板块43 8 conflict types + 43.10 anti-repeat in 3U / 3B / 3C (without rigidly classifying micro-events!)
     cr3u = render_conflict_rotation_and_pacing_block(stage='3u')
     cr3b = render_conflict_rotation_and_pacing_block(stage='3b')
-    for cname in CONFLICT_TYPE_NAMES:
-        assert cname in cr3u and cname in cr3b
-    assert '绝不给单个小事件硬套死分类' in cr3u
-    assert '不强行设死小事件分类' in cr3b and '重章' in cr3b and '轻章' in cr3b and '空章' in cr3b
+    assert '详略' in cr3u and '详略' in cr3b
+    assert '轮换' not in cr3u + cr3b
+
 
     bp = normalize_unit_blueprint({
         'unit_title': '青山镇山洞夺宝局',
@@ -2681,13 +2741,13 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
         'climax_and_setpiece': '山洞内借药粉与陷阱反杀狼头佣兵团少团长',
     }, start_chapter=11, end_chapter=15)
     assert bp['dominant_conflict_type'] == '资源争夺'
-    assert '本单元主导冲突类型（请逐章错开轮换）：资源争夺' in format_unit_blueprint_for_chapters(bp)
+    assert '本段主导冲突类型：资源争夺' in format_unit_blueprint_for_chapters(bp)
 
     b3u = compile_sub3u_unit_briefing(
         {'volume_index': 1, 'start_chapter': 16, 'end_chapter': 20, 'previous_unit_blueprints': [bp]},
         {'title': '第一卷', 'goal': '历练', 'volume_stages': ok_stages},
     )
-    assert '主导冲突:资源争夺' in b3u and '板块43 八类主导冲突' in b3u and '大事件舞台形态：公开大比考核立威' in b3u
+    assert '主导冲突:资源争夺' in b3u and '板块43 八类主导冲突' not in b3u and '大事件舞台形态：公开大比考核立威' in b3u
 
     b3b = compile_sub3b_briefing(
         {'volume_index': 1, 'start_chapter': 1, 'end_chapter': 5, 'current_unit_blueprint': bp},
@@ -2697,7 +2757,7 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
         'volume_index': 1, 'start_chapter': 16, 'end_chapter': 20,
         'volume_title': '第一卷', 'volume_goal': '历练',
     })
-    assert '板块43 八类主导冲突' in b3b and '板块43 八类主导冲突' in b3c
+    assert '板块43 八类主导冲突' not in b3b and '板块43 八类主导冲突' not in b3c
 
     # 5) 43.10 consecutive-chapter dominant conflict check in check_volume_chapters_substance & normalize_volume_outline
     norm_vol = normalize_volume_outline({
@@ -2719,7 +2779,7 @@ def test_event_archetype_5types_and_conflict_43_8types_rotation_gates() -> None:
     })
     assert norm_vol['detailed_chapters'][0]['dominant_conflict_type'] == '资源争夺'
     assert any('连续两章主导冲突同为「资源争夺」' in e for e in check_chapter_conflict_rotation(norm_vol['detailed_chapters']))
-    assert any('43.10' in e for e in check_volume_chapters_substance(norm_vol['detailed_chapters']))
+    assert not any('43.10' in e for e in check_volume_chapters_substance(norm_vol['detailed_chapters']))
 
     # Alternating Resource -> Info -> Resource passes cleanly!
     alt_chs = [
@@ -2786,7 +2846,7 @@ def test_sub1w_world_macro_atlas_and_backward_engineered_book_major_events() -> 
         'brief': {'text': '废柴退婚凭异火登顶斗帝'},
         'substep_1a_contract': {'title': '斗破测试', 'core_selling_point': '异火双修破境登帝'},
     })
-    assert '异火双修破境登帝' in b1w
+    assert '异火双修破境登帝' not in b1w and '废柴退婚' not in b1w
 
     # 1W flows directly into 1B prefix, 2A, 2B, 2D, and 3A (with anti-spoiler boundary on 3A!)
     p1b = format_contract_for_sub1b({'title': '斗破测试', 'core_selling_point': '异火双修'}, world_macro_atlas=doupo_atlas)
@@ -2880,7 +2940,7 @@ def test_sub1w_world_macro_atlas_and_backward_engineered_book_major_events() -> 
     b3a = compile_sub3a_briefing({'volume_index': 1, 'book_outline': full_book})
     assert '1W 全书宏观世界沙盘与核心人物总锚定' in b2a and '远古八族与古帝洞府' in b2a
     assert '全书核心人物与反派梯队实名锚定表' in b2b and '核心人物·萧炎' in b2b and '核心人物·魂天帝' in b2b
-    assert '全书核心大事件链' in b2d and '世界沙盘锚点:' in b2d and '反推递给终局/下阶筹码:' in b2d
+    assert 'book_major_events' in b2d and 'world_atlas_anchor' in b2d and 'feeds_into_finale_chip' in b2d
     assert '仅第 1 卷所属区域与人物可直接展开' in b3a and '全书核心大事件链' in b3a
     assert '1W 全书宏观世界沙盘与核心人物总锚定' in '\n'.join(_render_book_outline_prose(full_book, focus='book'))
 
@@ -2927,12 +2987,12 @@ def test_sub1w_world_macro_atlas_and_backward_engineered_book_major_events() -> 
     assert any('未锚定到 1W 世界沙盘中的任何真实区域或势力名' in e for e in bad_chain_errs)
     assert any('未出现 1W 核心人物锚定表中的任何实名人物' in e for e in bad_chain_errs)
 
-    with pytest.raises(ValueError, match='须输出从终局倒推的全书大事件链'):
-        validate_sub2d_major_events(
-            {'finale_master_event': chain[-1], 'volume_roadmap': full_book['volume_roadmap']},
-            known_entities={'萧炎', '加玛帝国'},
-            world_macro_atlas=doupo_atlas,
-        )
+    # A volume correction need not regenerate the already accepted major events.
+    validate_sub2d_major_events(
+        {'volume_roadmap': [{'volume_index': 1, 'core_conflict': '火种失控'}],
+         'calibration_notes': '据第一卷人物能力修正阻力'},
+        known_entities={'萧炎', '加玛帝国'}, world_macro_atlas=doupo_atlas, book_body=full_book,
+    )
 
     cal2d = apply_sub2d_book_outline_calibration(full_book, {'book_major_events': chain})
     assert len(cal2d['book_major_events']) == 4
@@ -3047,7 +3107,7 @@ def test_cross_volume_2v_unlock_five_state_dormancy_and_enriched_l2_cast(tmp_pat
         )
 
     # Confirm 4B prompt explicitly states T3 vs T2 card promotion redline
-    assert '严禁建卡' in SUB4B_SYNOPSIS_ADDENDUM and 'new_character_cards' in SUB4B_SYNOPSIS_ADDENDUM
+    assert '确需后续复用' in SUB4B_SYNOPSIS_ADDENDUM and 'new_character_cards' in SUB4B_SYNOPSIS_ADDENDUM
 
     # 3) Full offline Volume 2 transition: `run_volume_outline(volume_index=2)` auto-runs 2V -> 3A -> 3U -> 3B!
     proj_dir = tmp_path / 'vol2_unlock_test'
@@ -3444,8 +3504,8 @@ def test_propulsion_modes_two_tier_map_unlock_and_dual_exit_subplots() -> None:
         {'title': '码头打探', 'chapter_range': '11-20', 'event_archetype': '公开大比考核立威', 'propulsion_mode': '功能NPC按身份递线', 'protagonist_journey': '再接委托'},
     ]
     assert any('连续撞同一种推进触发方式「功能NPC按身份递线」' in e for e in check_stage_propulsion_rotation(dup_prop_stages))
-    with pytest.raises(ValueError, match='连续撞同一种推进触发方式'):
-        validate_sub3a_volume_story({'title': '第一卷', 'goal': '攒钱破境', 'turn': '黑市遇袭', 'volume_stages': dup_prop_stages})
+    # Repetition may be diagnosed separately, but it does not invalidate the story.
+    validate_sub3a_volume_story({'title': '第一卷', 'goal': '攒钱破境', 'turn': '黑市遇袭', 'volume_stages': dup_prop_stages})
 
     rotated_stages = [
         dup_prop_stages[0],
@@ -3488,7 +3548,7 @@ def test_propulsion_modes_two_tier_map_unlock_and_dual_exit_subplots() -> None:
         _ch_row(3, '主角已知与自主谋划', '时间压力'),
     ]
     assert any('连续 3 章同用一种推进触发方式「主角已知与自主谋划」' in e for e in check_chapter_propulsion_rotation(monotone_3))
-    assert any('122.4' in e for e in check_volume_chapters_substance(monotone_3))
+    assert not any('122.4' in e for e in check_volume_chapters_substance(monotone_3))
 
     varied_3 = [
         _ch_row(1, '主角已知与自主谋划', '资源争夺'),
@@ -3529,12 +3589,10 @@ def test_propulsion_modes_two_tier_map_unlock_and_dual_exit_subplots() -> None:
     assert '本单元主推进触发方式' in bp_txt and '信息来源与功能人物自然入场依据' in bp_txt
     assert '新区域解锁口' in bp_txt and '出口:途中留痕埋伏笔' in bp_txt
 
-    # 5) All 4 briefings (3A / 3U / 3B / 3C) surface the propulsion, map-unlock & dual-exit spec block
-    for st_tag in ('3a', '3u', '3b', '3c'):
-        blk = render_propulsion_and_map_unlock_block(stage=st_tag)
-        for mname in PROPULSION_MODE_NAMES:
-            assert mname in blk
-        assert '121.11' in blk and '116.6' in blk
+    # The chapter plan already contains the assigned travel, when applicable.
+    assert '怎样抵达' in render_propulsion_and_map_unlock_block(stage='3a')
+    for st_tag in ('3u', '3b', '3c'):
+        assert not render_propulsion_and_map_unlock_block(stage=st_tag)
     b3a = compile_sub3a_briefing({'volume_index': 1, 'book_outline': {'title': '测试', 'text': '主线'}})
     b3u = compile_sub3u_unit_briefing(
         {'volume_index': 1, 'start_chapter': 11, 'end_chapter': 15, 'previous_unit_blueprints': [bp_3u]},
@@ -3542,9 +3600,9 @@ def test_propulsion_modes_two_tier_map_unlock_and_dual_exit_subplots() -> None:
     )
     b3b = compile_sub3b_briefing({'volume_index': 1, 'start_chapter': 6, 'end_chapter': 10, 'current_unit_blueprint': bp_3u}, {'title': '第一卷', 'goal': '破境'})
     b3c = compile_sub3c_rolling_briefing({'volume_index': 1, 'start_chapter': 11, 'end_chapter': 15, 'volume_title': '第一卷', 'volume_goal': '破境'})
-    assert '七大推进触发方式' in b3a and '两级新地图解锁口' in b3a and '途中留痕埋伏笔' in b3a
-    assert '推进触发:功能NPC按身份递线' in b3u and '七大推进触发方式' in b3u
-    assert '七大推进触发方式' in b3b and '七大推进触发方式' in b3c
+    assert '怎样抵达' in b3a and '七大推进触发方式' not in b3a
+    assert '推进触发:功能NPC按身份递线' in b3u and '七大推进触发方式' not in b3u
+    assert '七大推进触发方式' not in b3b and '七大推进触发方式' not in b3c
 
 
 

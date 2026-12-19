@@ -20,17 +20,17 @@ def validate_choice(target: dict, choice: dict) -> None:
         raise ValueError('请选择本次生成的一份全书方向')
 
 
-def choose_direction(calls: JobCalls, decide: Callable) -> dict:
+def choose_direction(calls: JobCalls, decide: Callable, *, world: dict | None = None) -> dict:
     from nw.book_directions import (direction_options, prepare_direction_task, text_direction_options,
                                     uses_direction_text, validate_direction_options)
 
     journal = calls.journal
     creative = bool(journal.request.get('creative_workflow'))
     if uses_direction_text(journal):
-        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE), None)
+        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE, world=world), None)
         candidates = text_direction_options(result.parsed['text'])
     else:
-        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE),
+        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE, world=world),
                             lambda raw: validate_direction_options(raw, creative=creative))
         candidates = direction_options(result.parsed, creative=creative)
     target = {'kind': GATE_KIND, 'task_id': result.id, 'candidates': candidates}

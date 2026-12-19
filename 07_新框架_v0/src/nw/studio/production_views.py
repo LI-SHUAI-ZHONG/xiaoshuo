@@ -8,8 +8,8 @@ import re
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from nw.book_direction_flow import (CONFIRM as DIRECTION_CONFIRM, GATE_KIND as DIRECTION_GATE,
-                                    LABEL as DIRECTION_LABEL, PROPOSE as DIRECTION_PROPOSE)
+from nw.book_direction_flow import CONFIRM as DIRECTION_CONFIRM, GATE_KIND as DIRECTION_GATE, PROPOSE as DIRECTION_PROPOSE
+from nw.book_proposal import PROPOSAL_STEP as _CONTRACT_STEP
 from nw.length_plan import count_words
 from nw.length_settings import saved_brief_length
 from nw.materials.phase_routes import POLICY
@@ -21,6 +21,7 @@ from nw.studio.api import STAGE_LABELS
 from nw.studio.production_inputs import SLOTS
 from nw.studio.production_design import next_design
 from nw.workflow_v2 import STEP_LABELS_ZH, six_step_overview
+from nw.world_map import DESIGN_STEP, INITIAL_WORLD_STEP, MAP_STEP, WORLD_ROSTER_STEP, WORLD_SYSTEMS_STEP
 
 
 def _legacy_planning(job: dict) -> bool:
@@ -42,6 +43,101 @@ def _workflow_step(key: str | None) -> str | None:
     if key.startswith('scene:'):
         return 'draft_chapter' if key.split(':')[2:3] in (['freeze'], ['write']) else 'review_and_update'
     return None
+
+
+_DIRECTION_LABEL = '1. 选定全书方向'
+_WORLD_TEXT_PARTS = {
+    INITIAL_WORLD_STEP: ('initial_world', '世界初始设定'),
+    WORLD_SYSTEMS_STEP: ('world_systems', '题材专属设定'),
+    WORLD_ROSTER_STEP: ('world_roster', '势力与人物分布'),
+}
+_BOOK_PARTS = {
+    _CONTRACT_STEP: ('book_contract', '1A 全书立项'),
+    DESIGN_STEP: ('world_map_design', '世界地图设计'),
+    MAP_STEP: ('world_map', '世界地图'),
+    **_WORLD_TEXT_PARTS,
+    'sixstep:book_outline': ('book_outline', '大纲'),
+}
+
+
+def _book_part(key: str | None) -> str:
+    return re.sub(r'(?::(?:upgrade\d+|kb\d+|jsonfix))+$', '', key or '')
+
+
+def _direction_started(job: dict) -> bool:
+    keys = (DIRECTION_PROPOSE, DIRECTION_CONFIRM)
+    return job.get('step') in keys or any(
+        row['step_key'] in keys for row in job.get('outputs', {}).get('steps', ())
+    )
+
+
+def _book_artifact(rows: list[dict], results: dict) -> dict | None:
+    """Use the last completed design or repair, skipping intermediate material queries."""
+    for row in reversed(rows):
+        if row['status'] != 'DONE':
+            continue
+        record = row['output']
+        if row['step_key'] == MAP_STEP:
+            return record if isinstance(record.get('world_macro_atlas'), dict) else None
+        parsed = results.get(record.get('task_id'), record.get('parsed'))
+        if isinstance(parsed, dict) and 'kb_query' not in parsed:
+            return parsed
+    return None
+
+
+def _book_nodes(job: dict, steps: list[dict], results: dict, *, direction: dict | None = None) -> list[dict]:
+    """Separate the model artifacts and the saved map, keeping single-call jobs intact."""
+    grouped = {key: [] for key in _BOOK_PARTS}
+    for step in steps:
+        key = _book_part(step['step_key'])
+        if key in grouped:
+            grouped[key].append(step)
+    outline = 'sixstep:book_outline'
+    if not any(rows for key, rows in grouped.items() if key != outline):
+        return []
+    active = _book_part(job.get('step'))
+    if active.startswith(outline + ':') and active not in grouped:
+        active = outline  # The outline review and confirmation also belong to 1B.
+    artifacts = {key: _book_artifact(rows, results) for key, rows in grouped.items()}
+    atlas = (artifacts[MAP_STEP] or {}).get('world_macro_atlas')
+    plain_map = isinstance(atlas, dict) and isinstance(atlas.get('text'), str)
+    # Older jobs chose a direction and developed 1A only after their world design.
+    first = next((_book_part(row['step_key']) for row in steps
+                  if _book_part(row['step_key']) in (DESIGN_STEP, _CONTRACT_STEP)), None)
+    if first == DESIGN_STEP:
+        order = (DESIGN_STEP, MAP_STEP, *_WORLD_TEXT_PARTS, _CONTRACT_STEP, outline)
+        expect_world_texts = plain_map and not grouped[_CONTRACT_STEP] and not _direction_started(job)
+    else:
+        order = tuple(_BOOK_PARTS)
+        # The new 1A identifies upcoming world steps even before the map is saved.
+        expect_world_texts = plain_map or (atlas is None and 'world_concept' in (artifacts[_CONTRACT_STEP] or {}))
+    expect_world_texts = expect_world_texts and not grouped[outline] and job['status'] not in TERMINAL
+    nodes = []
+    for key in order:
+        if key == _CONTRACT_STEP and direction:
+            nodes.append(direction)
+        stage, label = _BOOK_PARTS[key]
+        rows = grouped[key]
+        # Before maps were saved separately, a completed outline had no saved-map step.
+        if key == MAP_STEP and not rows and (grouped[outline] or job['status'] == 'DONE'):
+            continue
+        if key in _WORLD_TEXT_PARTS and not rows and not expect_world_texts:
+            continue
+        output = artifacts[key]
+        if output is not None and key != MAP_STEP:
+            kind = 'plot' if key == outline else stage
+            output = {'members': [{'kind': kind, 'body': output}]}
+        status = 'done' if output else 'pending'
+        if rows and rows[-1]['status'] == 'STARTED' and job['status'] == 'RUNNING':
+            status = 'running'
+        if key == active and job['status'] in ('BLOCKED', 'WAITING'):
+            status = job['status'].lower()
+        node = {'id': f"{job['id']}:{stage}", 'stage': stage, 'label': label, 'status': status,
+                'scope': 'book', 'output': output, 'children': []}
+        if key == MAP_STEP:
+            node['execution_mode'] = 'programmatic_save'
+        nodes.append(node)
+    return nodes
 
 
 class ProductionViews:
@@ -144,6 +240,8 @@ class ProductionViews:
         selected = choice.get('root') if choice.get('action') == 'approve' else None
         if selected or choice.get('action') == 'reject':
             status = 'done' if selected else 'rejected'
+        elif job['outputs'].get('steps') and not _direction_started(job):
+            status = 'pending'
         elif job['status'] in ('BLOCKED', 'STALE', 'CANCELLED'):
             status = 'blocked'
         elif target:
@@ -151,7 +249,7 @@ class ProductionViews:
         else:
             status = 'running' if job['status'] == 'RUNNING' else 'pending'
         return {'id': f"{job['id']}:book:direction", 'job_id': job['id'], 'scope': 'book',
-                'kind': 'book_direction', 'label': DIRECTION_LABEL, 'status': status,
+                'kind': 'book_direction', 'label': _DIRECTION_LABEL, 'status': status,
                 'output': {'candidates': target.get('candidates', []), 'selected_id': selected}, 'children': []}
 
     def progress(self, ident: str, *, include_logs: bool = True) -> dict:
@@ -253,13 +351,18 @@ class ProductionViews:
                 'volume': ('volume_outline',), 'chapter': ('chapter_card',),
             }.get(scope, ('chapter_card',))
             six_nodes = []
+            dir_node = None
             if scope == 'book' and request.get('direction_review'):
                 dir_node = self._direction_node(job_row, checkpoints.get((job_row['id'], DIRECTION_CONFIRM)))
-                dir_node['label'] = '1. 选定全书方向'
-                six_nodes.append(dir_node)
             for stage in stages:
                 stage_steps = [row for row in job_row['outputs'].get('steps', ())
                                if _workflow_step(row['step_key']) == stage and row['step_key'].startswith('sixstep:')]
+                if stage == 'book_outline':
+                    if parts := _book_nodes(job_row, stage_steps, plan_results, direction=dir_node):
+                        six_nodes.extend(parts)
+                        continue
+                    if dir_node:
+                        six_nodes.append(dir_node)
                 card = job_row['outputs'].get(stage)
                 output = {'members': [card]} if isinstance(card, dict) and 'kind' in card else None
                 if output is None:
@@ -356,6 +459,11 @@ class ProductionViews:
         elif runtime == 'BLOCKED' and not route:
             next_action = {'kind': 'retry', 'label': '重试当前步骤'}
         current_step = STEP_LABELS_ZH.get(active_stage)
+        if job and not route and active_stage == 'book_outline':
+            if active_key in (DIRECTION_PROPOSE, DIRECTION_CONFIRM):
+                current_step = _DIRECTION_LABEL
+            elif part := _BOOK_PARTS.get(_book_part(active_key)):
+                current_step = next((row['label'] for row in leaves if row['id'] == f"{job['id']}:{part[0]}"), current_step)
         logs = self.db.timeline(ident)['events'][-100:] if include_logs else []
         if include_logs:
             logs.extend(model_logs)

@@ -1035,7 +1035,7 @@ def _synthesize_messages(
         '    "channel": "male 或 female（男频与女频写法完全隔离，必须先根据拆解出的受众爽点、主角定位与情感/成长主轴准确判定唯一频道）",\n'
         '    "main_type": "从 combo_taxonomy.atomic_types 中选 1 个核心主类型 ID（如 AT_XIANXIA / AT_XUANHUAN / AT_YANQING / AT_GUDAI）",\n'
         '    "sub_types": ["从 combo_taxonomy.atomic_types 中选 0~2 个与主类型兼容的纯原子子类型 ID（如 AT_GUDIAN_XX / AT_YISHI / AT_CHUANYUE / AT_DUSHI；严禁自造混合词、严禁冲突时代混搭）"],\n'
-        '    "tropes": ["从 combo_taxonomy.fixed_tropes 的 42 个固定标准流派中选 2~3 个最贴合主角核心行为/处境的流派 ID（如 TR_FANREN, TR_NIXI, TR_SHENGJI；严禁自造流派名）"],\n'
+        '    "tropes": ["填写有作品依据的 combo_taxonomy.fixed_tropes 流派 ID，无依据时返回空列表"],\n'
         '    "reason": "结合本次拆解出的世界规则、主角驱动、剧情节奏与人物群像说明判定依据（<=120字）"\n'
         '  }'
     )
@@ -1055,7 +1055,7 @@ def _synthesize_messages(
         '3. 严禁把原作私有原创人名、虚构地名、专有功法/宝物名、具体情节写进方法或概念提示；全部转化为新小说可执行的通用写法或模糊概念提示词！公域历史/神话题材可写入 genre_concepts.public_canon_reusables。\n'
         '4. 每条方法必须通过 obs_ids 引用至少 1 条输入观察编号；若跨轨融合了多项观察，允许引用同一或最相关轨道的 obs_id。\n'
         '5. 方法的 applicability、non_applicability、operation、output_desc、acceptance_check 必须具体可操作、表达简洁。\n'
-        '6. 【五层精准分类判定】：必须依据本次实际拆解出的世界规则、主角行为处境、人物关系与节奏模式，严格从 combo_taxonomy 给出的频道、纯原子类型与 42 个固定标准流派中精准匹配 inferred_combo，绝不允许自造类型名或流派名！\n'
+        '6. 根据本次拆解的世界条件、人物行为和关系，从 combo_taxonomy 中选取有依据的频道、类型与流派，填写 inferred_combo。\n'
         '返回格式：\n'
         '{\n'
         '  "book_overview": {\n'

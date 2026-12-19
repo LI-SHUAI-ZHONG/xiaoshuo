@@ -367,15 +367,15 @@ def infer_chapter_pov_plan(
     se = str(d.get('stage_engine') or '').strip().upper()
     ev = ' '.join(
         str(d.get(k) or '')
-        for k in ('title', 'event_progression', 'obstacle_and_info_gap', 'offscreen_clock_tick', 'chapter_hook', 'character_dynamics')
+        for k in ('title', 'event_progression', 'event_chain', 'obstacle_and_info_gap', 'offscreen_clock_tick', 'chapter_hook', 'character_dynamics')
     )
     atoms = {str(cp.get('main_type') or '').strip(), *(str(x).strip() for x in (cp.get('sub_types') or ()))}
     tropes = {str(x).strip() for x in (cp.get('tropes') or ())}
     gset = {str(g).strip() for g in (genre_ids or ())}
 
-    has_offscreen = bool(str(d.get('offscreen_clock_tick') or '').strip()) or any(
-        k in ev for k in ('暗中', '幕后', '另一边', '与此同时', '暗线', '密令', '盯上', '提审')
-    )
+    offscreen = str(d.get('offscreen_clock_tick') or '').strip()
+    has_offscreen = offscreen not in ('', '无', '暂无', '无变化', '无场外事件', '不涉及')
+    solo = bool(d.get('protagonist_solo_space')) and len(d.get('present_cast_ids') or ()) <= 1
     is_mystery_or_stealth = (
         se == 'SE_MYSTERY_CASE'
         or pid == 'P5'
@@ -384,9 +384,9 @@ def infer_chapter_pov_plan(
         or bool({'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN'}.intersection(tropes))
         or any(k in ev for k in ('潜行', '追杀', '密室', '勘验', '查案', '搜证', '推理', '怪谈', '凶手', '死里逃生', '暗哨', '下井', '验尸', '见尸'))
     )
-    is_grand_crowd_or_ensemble = (
+    is_grand_crowd_or_ensemble = not solo and (
         se in ('SE_ANTAGONIST_DUEL', 'SE_FACTION_CHESS')
-        or any(k in ev for k in ('大比', '族会', '朝堂', '议事', '评标', '拍卖', '群像', '各方势力', '大堂', '正厅', '测力', '武考', '战局'))
+        or any(k in ev for k in ('大比', '族会', '朝堂', '议事', '评标', '拍卖', '群像', '各方势力', '战局'))
         or bool({'TR_QUNXIANG', 'TR_ZHENGBA', 'TR_QUANMOU', 'TR_GONGDOU'}.intersection(tropes))
     )
     is_emotional_pull = (
@@ -453,13 +453,11 @@ def infer_chapter_pov_plan(
     elif is_grand_crowd_or_ensemble and rec_person == 'third_limited':
         switch_bits.append('若本章有公开群像/正厅多方博弈主戏，可按需标 `scene_pov_mode:"third_omniscient"` 兼顾多方局势（仍以话锋与动作演出来）')
     if has_offscreen and chapter_index >= 1:
-        switch_bits.append('本章含幕后暗线/强信息差，可在独立 `***` 短场用 `secondary_pov_beats` + `scene_pov_mode:"secondary_pov_cut"` 切核心配角/他方')
-    if chapter_index >= 1:
-        switch_bits.append('若主角完成核心交锋或离场后，在场关键人物的交流商议、改判、新去向（如拍板定论、上报、转赴某地、追踪布控等）或随之触发的外部动向能立人设、展世界广度或埋后续铺垫，可在章尾主动授权 1 拍独立 `***` 离场余波副视角短场')
+        switch_bits.append('只有场外变化需要读者先知道、主视角又无法交代时，才考虑独立的 secondary_pov_cut。主角仍按自己的所知判断。')
     if is_emotional_pull:
         switch_bits.append('仅当本章确有极强情绪爆发/回忆独白独立节点时，可在独立 `***` 分场显式标 `scene_pov_mode:"first_insert"` 切第一人称')
     if not switch_bits:
-        switch_bits.append('无特殊暗线、信息差或离场余波铺垫需求时，保持单一主视角顺畅演透即可，不为切而切。')
+        switch_bits.append('沿用本章主视角。')
 
     return {
         'recommended_person': rec_person,

@@ -260,21 +260,11 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
             calls.journal.store.directory.parent, 'review_and_update',
             rev_genres, combo_id=rev_combo_id or None, limit=1,
         )
-        if not rev_meth and rev_combo_id and rev_genres:
-            rev_meth = step_method_references(
-                calls.journal.store.directory.parent, 'review_and_update',
-                rev_genres, combo_id=None, limit=1,
-            )
         rev_mats.extend(rev_meth)
         rev_decon = step_deconstruct_references(
             calls.journal.store.directory.parent, 'review_and_update',
             rev_genres, combo_id=rev_combo_id or None, limit=1,
         )
-        if not rev_decon and rev_combo_id and rev_genres:
-            rev_decon = step_deconstruct_references(
-                calls.journal.store.directory.parent, 'review_and_update',
-                rev_genres, combo_id=None, limit=1,
-            )
         rev_mats.extend(rev_decon)
         if rev_mats:
             lines = ['\n【本步审稿参考资料（按需参考，无需交回执）】']
@@ -291,17 +281,13 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
                                        pre_review_note=pre_review_note,
                                        revision_diff_note=revision_diff_note,
                                        use_natural_briefing=use_natural)
-    if purpose == 'review' and stage_calls.provider.name != 'fake' and messages and messages[-1].get('role') == 'user':
+    if (purpose == 'review' and (literary_reading or {}).get('issues') and stage_calls.provider.name != 'fake'
+            and messages and messages[-1].get('role') == 'user'):
         cur_rev_u = str(messages[-1].get('content') or '')
         if not cur_rev_u.lstrip().startswith('{'):
             messages = [dict(m) for m in messages]
             messages[-1]['content'] = (
-                cur_rev_u.rstrip()
-                + '\n\n【严格输出格式要求】你是独立审稿主编，严禁重写、改写、扩写或输出带 [P编号] 的正文段落！'
-                + '请直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾）：'
-                + '{"recommendation":"pass或revise","verdict":"PASS_UNTOUCHED或NEEDS_SURGICAL_FIX","notes":"编辑结论","core_changes":[],"repair_scope":"local或structural或chapter_card","target_paragraphs":[0基段落号],"issues":[{"flaw_type":"","excerpt_anchor":"待改正文原句","reader_evidence":"判重复时引用另一处正文，可省略","diagnosis":""}]}。'
-                + ('如对独立读者的具体意见主张保留，可另加 reading_responses，按该节列出的格式说明。'
-                   if (literary_reading or {}).get('issues') else '')
+                cur_rev_u.rstrip() + '\n如对独立读者的具体意见主张保留，可另加 reading_responses，按该节列出的格式说明。'
             )
     dependencies = [*frozen['manifest']['dependency_refs'], asdict(draft_ref(draft))]
     dependencies.extend(ref for ref in outline_refs if ref not in dependencies)

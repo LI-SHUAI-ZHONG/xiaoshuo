@@ -149,16 +149,16 @@ STEP_ARTIFACT_CONTRACTS: dict[str, dict[str, Any]] = {
     },
     '4a': {
         'title': '单章视角、出场名单与知情边界统筹',
-        'hands_off_to': '4B 视角亲历剧本',
+        'hands_off_to': '4B 单章细纲',
         'must_deliver': ['唯一授权 POV 与真实在场人物 ID', '人物所知与未知盲区边界', '承接上章游标与本场伏笔/暗线'],
         'forbid': ['无来由空降未铺垫人物', '越过 POV 视点泄露未解锁底层谜底'],
         'preferred_cards': ('OP-S4-01', 'OP-S4-04', 'OP-S4-07'),
     },
     '4b': {
-        'title': '单章《视角亲历剧本》与自然分场',
-        'hands_off_to': '5A 精简执笔简报',
-        'must_deliver': ['服从事件完整度的自然分场（一场饱满即演透，不硬切碎）', '写实桌上具体实事、人情互动与自然变化', '按需轻注视角切换与可略过重复流水账'],
-        'forbid': ['把零风险机械流水账写进实时场景', '把世界观百科科普塞进剧本对白', '为凑切换把完整大戏硬切碎'],
+        'title': '单章细纲',
+        'hands_off_to': '正文写作',
+        'must_deliver': ['重点事件的具体经过与结果', '影响人物选择的信息和承接关系', '可略去的过渡'],
+        'forbid': ['提前编排现场动作、逐句对白或即时心理'],
         'preferred_cards': ('OP-S4-02', 'OP-S4-04', 'OP-S4-05', 'OP-S4-07', 'OP-S4-08', 'OP-S4-09', 'OP-S4-10'),
     },
     '5a': {
@@ -355,7 +355,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '规则直接落成“能做什么、不能做什么、越界怎么算账”，正文里等角色撞上它时再自然亮出。',
         'bad_example': '写八百字物理教科书式能量定义或编年史，正文一章都用不上。',
         'boundary': '世界规则只在拦住人物或被人物利用时才显锋芒。',
-        'micro_cue': '只保留此刻影响人物选择与后果的硬规矩，拒绝静止百科。',
+        'micro_cue': '从人物要做的事情看，地点、资格或资源里有什么条件会使办法不同？',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -374,7 +374,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '老匠人凭耳力辨好坏、同行一眼看出门道、外行只看表面热闹，舞台立马有烟火与层次。',
         'bad_example': '地点卡只写“东边是集市，西边是山脉，十分繁华”。',
         'boundary': '只建本卷真要踏进去的 2–4 个活舞台，不堆砌用不上的设定。',
-        'micro_cue': '用资源流向、行当眼光与生活旧痕让舞台自己运转起来。',
+        'micro_cue': '当地人如何利用这里的东西，通常凭什么门路得到它？',
         'corpus_slot': 'confrontation',
     },
     {
@@ -393,7 +393,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '主角所有关键决定都能从他的出身习惯与切身所缺里顺理推出来，读者一眼信服。',
         'bad_example': '性格写“既沉稳腹黑又热血冲动、既善良又杀伐果断”，结果怎么写都像没灵魂。',
         'boundary': '性格与盲区落进具体选择里，不靠堆形容词立人设。',
-        'micro_cue': '人物行动从切身诉求、软肋与经验惯性里自然长出来。',
+        'micro_cue': '人物碰上熟悉的难题时，过去的经验会帮他还是误导他？',
         'corpus_slot': 'opening_hook',
     },
     {
@@ -412,7 +412,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '平日怕事搓手陪笑的老匠人，真见徒弟要被推去送命时仍会红着眼挡前半步。',
         'bad_example': '好人全程脸谱化圣母，坏人从头到尾为了坏而坏。',
         'boundary': '人物卡记录真实性格与旧事，不写僵硬的身体反应次数配额。',
-        'micro_cue': '用真实底线、破例代价与人味反差立住血肉人物。',
+        'micro_cue': '从当下处境判断什么值得他破例，什么他仍会拒绝。',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -431,7 +431,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '熟人因后怕无意嘀咕出半句旧事，同行因利益合作才顺口透露行规，句句有来由。',
         'bad_example': '配角原地站桩，只等主角走过来问一句就一口气背完设定大全。',
         'boundary': '只给本卷反复出场的 3–5 个核心配角建完整动机，路人两笔带过即可；挂靠核心人物或势力的手下、跟班也要写清立场，让他们入场时能按身份起作用。',
-        'micro_cue': '配角带着自己的营生与理由开口行事，行动后关系随之更新。',
+        'micro_cue': '取配角自己正在忙的事里会影响相遇的部分。',
         'corpus_slot': 'confrontation',
     },
     {
@@ -451,7 +451,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '对手这一轮没占到便宜并不气急败坏摔袖骂街，而是冷静止损、记下主角底细或调整牌面。',
         'bad_example': '反派一上来放狠话“小子你找死”，当众被签赌约打脸后脸皮涨紫灰溜溜滚蛋，下章再送一次脸。',
         'boundary': '轻松日常/甜宠互动里可以没有传统反派，阻力来自误会、性格差异或现实条件即可。',
-        'micro_cue': '对手按真实利害与体面行事，吃瘪也能理智调整策略。',
+        'micro_cue': '若有人争同一样东西，考虑他凭手里的条件能怎么做。',
         'corpus_slot': 'confrontation',
     },
     {
@@ -471,7 +471,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': 'A 表面客气提携 B、实则防着 B 查旧账；B 误以为 A 只是抠门掌事；同时 C 与 D 私下另有师门旧怨，不绕着主角打转。',
         'bad_example': '给十个只出场一次的门房和杂役都写了十行复杂心机，全书所有配角彼此零交流、眼里只有主角。',
         'boundary': '亲近家人或直率挚友的表面态度与真实态度可以一致，不必强行人人藏奸。',
-        'micro_cue': '只给主角与核心人物建双向不对称关系，并留出不经主角的配角独立关系。',
+        'micro_cue': '依据各自知道的事，分别判断两个人会怎样对待对方。',
         'corpus_slot': 'confrontation',
     },
     {
@@ -492,7 +492,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '主谋为保住职位暗换供货批次，在交货单与质检留样之间留下可追溯的时间差破绽。',
         'bad_example': '阴谋只写“反派想暗害主角”，既无现实动作也无破绽，全靠主角碰巧偷听。',
         'boundary': '无传统反派的纯甜宠/纯种田故事可把 `villain_schemes` 留空，不硬塞黑幕。',
-        'micro_cue': '对手暗线落清利益根源、实际动作、可查物证破绽与撞线窗口。',
+        'micro_cue': '涉及隐情时，区分本人掌握的情况和他人实际能看见的依据。',
         'corpus_slot': 'confrontation',
     },
     {
@@ -512,7 +512,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '主角在偏院忙差事时，外院商行因加税提前抬价，三章后直接改写主角手里存货的议价筹码。',
         'bad_example': '主角离开一个地点后，那里所有势力和配角瞬间静止冻住，等主角回来才继续说话。',
         'boundary': '单卷自主时钟保持 2–3 条高相关暗线即可，不堆与主线永不相交的背景新闻。',
-        'micro_cue': '排 2–3 条势力/配角离场自主时钟事件，按触发窗口自然改写主线处境。',
+        'micro_cue': '场外的事有了实际影响，记下它通过谁或什么传过来。',
         'corpus_slot': 'confrontation',
     },
 
@@ -533,7 +533,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '每个阶段结果都直接改写下一阶段的入场条件，卷末把下一卷的新地图或新关系推到台前。',
         'bad_example': '每五章写一个完全独立的“出门→遇事→解决→回原地”循环。',
         'boundary': '卷纲定因果台阶与章型节奏，不替单章写琐碎动作分镜。',
-        'micro_cue': '卷内阶段因果咬合，每段都清晰标明章型与不可逆位移。',
+        'micro_cue': '从上一段得到的成果出发，主角现在能做什么从前做不到的事？',
         'corpus_slot': 'emotional_shock',
     },
     {
@@ -552,7 +552,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '露出一手绝活保住眼前，却因此引来上位者点名调令或同行的合作/试探。',
         'bad_example': '每次解决完大事拍拍灰尘零影响，上一章得罪或结交的人从此消失。',
         'boundary': '后果账服务于长出更好看的新戏，不写成纯折磨主角的窝囊债。',
-        'micro_cue': '每次关键出手都伴随可见收获与后续涟漪，数章后自然回响。',
+        'micro_cue': '看这次结果会使谁改变后面的做法。事情已经解决时，可以就此收束。',
         'corpus_slot': 'confrontation',
     },
     {
@@ -571,7 +571,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '2 章暗流紧戏 → 1 章攒够资源完成突破/换装+熟人透半句旧事的缓冲收获 → 2 章深入探索 → 1 章正面掀桌大高潮。',
         'bad_example': '连着十章全员阴森森搞黑幕把读者绷断，或连着十章无休止斗嘴打怪。',
         'boundary': '紧戏和松戏的比例随题材微调（悬疑偏紧、种田/甜宠偏松），但任何题材都要有起伏。',
-        'micro_cue': '卷内轮换紧戏、缓冲收获、探索与高潮爆发，让节奏张弛有度。',
+        'micro_cue': '沿着事情的发展定章界，最值得亲历的尝试可以展开，重复的经过合写。',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -590,7 +590,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '一件当下用来解急或施压的旧物/凭据，几章后翻出另一层来历，直接决定高潮走向。',
         'bad_example': '前文生硬写一句“他总觉得此物日后必有大用”，然后三十章忘得一干二净。',
         'boundary': '单卷主伏笔保持 2–3 条清晰脉络即可，太多支线会搅乱主线。',
-        'micro_cue': '伏笔按“当下顺手埋—中段轻响—关键局回收”三拍排进卷纲。',
+        'micro_cue': '后来才明白的事，在眼下有什么用处？考虑人物当时能看出的部分。',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -608,7 +608,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '打穿外门格局拿到内山资格或更高职位，旧麻烦了结的同时新牌桌的规矩迎面而来。',
         'bad_example': '卷末皆大欢喜彻底清空所有联系，下卷开头不知主角为何还要出门。',
         'boundary': '种田/日常卷的“门槛跃迁”可以是产业扩规模、家庭迁新居或关系定名分，不限于打打杀杀。',
-        'micro_cue': '阶段胜利自然抬高下一轮舞台门槛，无缝开启新卷。',
+        'micro_cue': '到本卷结束，读者长期等待的事情有哪些已有了结果？',
         'corpus_slot': 'emotional_shock',
     },
     {
@@ -628,7 +628,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '第2章：在西市茶仓撞见旧账经手人，凭竹牌逼出漕运欠单去向，拿回半本实录却惊动对方暗哨；位移：手握实录、被西市眼线盯上。',
         'bad_example': '第2章：主角出门查案，和反派唇枪舌剑一番，最终略占上风留悬念。（零具体事件、零真实位移）',
         'boundary': '3B 不写逐句台词、不塞机械微动作，长事件允许自然跨两章并在本章停在有张力的半途。',
-        'micro_cue': '逐章详纲写实遇事、改选与可见位移，交代下章核对锚点，不替正文写台词。',
+        'micro_cue': '从分给本章的事里找出促使人改换办法的关键经过。',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -648,7 +648,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '承接第8章尾实写的右肩旧伤与被截走三台冷链车的缺口，第9章直接从调车破局起笔，并接回第4章离场的修车厂老周。',
         'bad_example': '无视第8章正文里刚写完的伤势与翻脸，第9章照旧提纲写两人高高兴兴喝酒谈合作。',
         'boundary': '已定稿正文事实优先级高于早期粗纲；出现偏差时以实写结果顺势续接。',
-        'micro_cue': '滚动续排严密承接已定稿游标、未完旧账与离场人物，不脱轨也不召回已故角色。',
+        'micro_cue': '接着前文实际结果考虑哪些人和事仍在影响当下。',
         'corpus_slot': 'dialogue_daily',
     },
 
@@ -709,7 +709,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '面对限期封场危机，主角带人直冲事故一线抢取原始证据，撞上阻拦后临场变招掀翻对方算盘。',
         'bad_example': '主角原地不动，先等神秘物件自己撞进来，再等反派卡点敲门嘴炮两句了事。',
         'boundary': '不管场面大小，主视角焦点始终围绕本章最要紧的那件实事推进。',
-        'micro_cue': '让主角主动出击破局，按事件格局演透到局面真正改变即收。',
+        'micro_cue': '展开人物决定采用的办法，交代本段实际结果。',
         'corpus_slot': 'emotional_shock',
     },
     {
@@ -728,7 +728,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '主角只看见对方削竹签的刀尖顿了半息、换了话头，自己便生出警觉，不写对方心理旁白。',
         'bad_example': '主角视角写到一半突然插一句“其实对方心里正盘算着如何暗算他”。',
         'boundary': '默认顺着主视角连贯推进，需要双视角对照时再独立切幕。',
-        'micro_cue': '全程守住视角人物当下所知，他人心思从言行反应透出。',
+        'micro_cue': '以视角人物可以取得的依据安排信息先后，给推断保留余地。',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -765,7 +765,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '略过上车与排队经过，直接从抵达现场遇阻开始写，把篇幅留给真正的实操破局。',
         'bad_example': '洗脸、赶路、签单、闲聊每步平均用力，真正要紧的一拍反而一带而过。',
         'boundary': '详略由人物当下在意的事自然决定，不套固定镜头公式。',
-        'micro_cue': '真正改变局面的段落演透，无变化过场一句带过。',
+        'micro_cue': '细化第一次改变做法的经历，合并没有变化的重复过程。',
         'corpus_slot': 'opening_hook',
     },
     {
@@ -783,7 +783,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '熟人护短急着拦人时脱口说出的旧事，既立体又直接改变主角对全局的判断。',
         'bad_example': '配角出场只负责当捧哏提问，好让主角长篇大论讲设定。',
         'boundary': '配角戏份服务于推高主角处境、人情温度或信息差，不喧宾夺主；无作用的在场者不给台词，随行手下、跟班按立场交流请示、衬托上位者拍板。',
-        'micro_cue': '配角带着私事入场，顺嘴带出真信息或人情变化后自然离场。',
+        'micro_cue': '配角自己的事影响本章时，分清是谁到了场，谁只通过已有消息或结果产生影响。',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -803,7 +803,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '买到急需材料托人捎回家、小破一层瓶颈、和老友喝两口酒，席间对方顺嘴提了一句新门槛。',
         'bad_example': '要么写得像毫无进展的流水账日记，要么明明该喘气却又硬塞一场阴森刺杀把读者绷断。',
         'boundary': '缓冲章允许节奏舒展和人情打趣，同时完成“兑现回报 + 轻推一条新线”两件事。',
-        'micro_cue': '缓冲章给足收获与烟火人情，同时完成一件轻量推进并留新期待。',
+        'micro_cue': '事情告一段落后，保留人物能切身感受到的变化，交代他们的去向。',
         'corpus_slot': 'dialogue_daily',
     },
     {
@@ -823,7 +823,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '前期藏住的杀招或证据在公开验收/死战一刻全盘亮出，正面击溃旧压迫并顺势拿走晋阶筹码。',
         'bad_example': '高潮打到一半草草和解，或反杀完没有任何格局跃迁。',
         'boundary': '高潮章动作节奏干脆凌厉，少废话多实招，情绪和爽感一步到位。',
-        'micro_cue': '高潮章正面亮牌痛快兑现，击穿旧压迫并直接抬高下轮舞台。',
+        'micro_cue': '把读者一直等待的结果交代清楚，原来的误解如何改变，取决于谁在此刻知道了什么。',
         'corpus_slot': 'emotional_shock',
     },
     {
@@ -842,7 +842,7 @@ BUILTIN_OPERATIONAL_CARDS: tuple[dict[str, Any], ...] = (
         'good_example': '嘴上嫌麻烦的搭档默默替对方挡下冷风/补齐漏洞，一句轻描淡写的反驳让两人信任瞬间跨过一条线。',
         'bad_example': '脱离具体事件强行安排壁咚、慢镜头对视或长篇大论表白。',
         'boundary': '不仅适用于言情甜宠，也适用于师徒、战友、挚友的感情升温与和解场。',
-        'micro_cue': '在具体共事里借反应反差推进关系位移，拒绝脱离事件的空洞抒情。',
+        'micro_cue': '同一件事对双方各有什么分量？看他们的做法有没有改变原来的关系。',
         'corpus_slot': 'dialogue_daily',
     },
 

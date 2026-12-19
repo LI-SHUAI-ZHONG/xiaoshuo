@@ -34,12 +34,12 @@ class OpenAICompatProvider:
     def __init__(self, base_url: str, api_key: str, timeout: float = 120) -> None:
         self.base_url, self.api_key, self.timeout = base_url.rstrip('/'), api_key, timeout
 
-    def generate(self, messages: list[dict], **params: Any) -> GenResult:
+    def generate(self, messages: list[dict], *, _preserve_messages: bool = False, **params: Any) -> GenResult:
         clean_params = sanitize_provider_params(self.base_url, params)
         relay_g4 = is_gemini4_relay(self.base_url, clean_params.get('model'))
         send_messages = (
             compact_messages_to_budget(strip_pseudo_tool_hints_for_relay(messages), max_chars=9000)
-            if relay_g4 else messages
+            if relay_g4 and not _preserve_messages else messages
         )
         raw, error = post(self.base_url + '/chat/completions',
                           {**clean_params, 'messages': send_messages, 'stream': False}, self.timeout, self.api_key)
@@ -47,6 +47,7 @@ class OpenAICompatProvider:
         if (
             error
             and relay_g4
+            and not _preserve_messages
             and isinstance(raw, dict)
             and raw.get('http_status') == 400
             and 'invalid_request_error' in str(raw.get('body') or '')
@@ -60,7 +61,7 @@ class OpenAICompatProvider:
                                   self.timeout, self.api_key)
         # Single clean retry if an agent-wrapped Gemini-4 relay emitted phantom tool_calls with empty content.
         if not error and relay_g4 and _returned_phantom_tool_calls(raw):
-            nudge_msgs = [
+            nudge_msgs = send_messages if _preserve_messages else [
                 *send_messages,
                 {'role': 'user', 'content': '禁止调用任何外部工具或命令。请直接以纯文本输出最终完整结果。'},
             ]
@@ -90,7 +91,9 @@ class OpenAICompatProvider:
         # Guard against agent-wrapped Gemini-4 relays leaking untagged English CoT as the entire Chinese chapter!
         if not error and relay_g4 and result.text and is_leaked_english_thinking_only(result.text, send_messages):
             zh_nudge = [dict(m) for m in send_messages]
-            if zh_nudge and zh_nudge[-1].get('role') == 'user':
+            if _preserve_messages:
+                zh_nudge = send_messages
+            elif zh_nudge and zh_nudge[-1].get('role') == 'user':
                 zh_nudge[-1]['content'] = (
                     str(zh_nudge[-1].get('content') or '')
                     + '\n\n【强制中文输出】严禁输出英文思考过程或英文分析！请直接用中文输出最终完整结果。'

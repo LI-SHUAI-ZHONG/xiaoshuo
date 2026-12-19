@@ -10,7 +10,7 @@ Architecture guarantees:
   3. Curated Multi-Trope Combos (流派组合):
      After filtering by `(channel, main_type, sub_types)`, incompatible tropes are hidden.
      Writers pick a recommended complete trope combo (e.g. `升级流 / 天赋觉醒`, `宅斗 / 经商致富`)
-     or combine 2-3 eligible tropes freely. Order-independent canonical hashing ensures
+     or select individual tropes when appropriate. Order-independent canonical hashing ensures
      `(都市, 奇幻)` == `(奇幻, 都市)` and `(升级流, 天赋觉醒)` == `(天赋觉醒, 升级流)`.
   4. Strict Exact-Match Material Isolation (ZERO Borrowing / ZERO Parent Copy):
      All decomposed & reverse-probed assets bind ONLY to their exact `combo_id`.
@@ -26,6 +26,10 @@ import re
 import sqlite3
 from typing import Any
 
+from nw.creation_knowledge import EXTRA_METHODS, describe_choices
+from nw.creation_knowledge.combinations import (
+    additions, combinations, fits_types, match_combination, presets_for,
+)
 from nw.studio.library_util import encode, timestamp
 
 CHANNELS: tuple[dict[str, str], ...] = (
@@ -51,7 +55,7 @@ CHANNEL_MAP: dict[str, dict[str, str]] = {c['id']: c for c in CHANNELS}
 #   as_main: whether selectable as Main Type (主类型)
 #   era: era/world family for mutual-exclusion filtering ('ancient' | 'modern' | 'fantasy' | 'scifi' | 'any')
 #   legacy_genre_id: closest legacy GENRE_* ID (only for legacy validator compatibility, NEVER for material borrowing!)
-ATOMIC_TYPES: tuple[dict[str, Any], ...] = (
+ATOMIC_TYPES = describe_choices((
     # --- Core Fantasy / Eastern Supernatural ---
     {'id': 'AT_XUANHUAN', 'name': '玄幻', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'fantasy', 'legacy_genre_id': 'GENRE_XUANHUAN'},
     {'id': 'AT_XIANXIA', 'name': '仙侠', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'fantasy', 'legacy_genre_id': 'GENRE_XIANXIA'},
@@ -63,7 +67,7 @@ ATOMIC_TYPES: tuple[dict[str, Any], ...] = (
     {'id': 'AT_GUDAI', 'name': '古代', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'ancient', 'legacy_genre_id': 'GENRE_LISHI'},
     {'id': 'AT_LISHI', 'name': '历史', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'ancient', 'legacy_genre_id': 'GENRE_LISHI'},
     {'id': 'AT_ZHANZHENG', 'name': '战争', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'any', 'legacy_genre_id': 'GENRE_JUNSHI'},
-    {'id': 'AT_JUNSHI', 'name': '军事', 'kind': 'genre', 'channels': ('male',), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_JUNSHI'},
+    {'id': 'AT_JUNSHI', 'name': '军事', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_JUNSHI'},
     # --- Sci-Fi / Apocalypse / Mystery / Game ---
     {'id': 'AT_KEHUAN', 'name': '科幻', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'scifi', 'legacy_genre_id': 'GENRE_KEHUAN'},
     {'id': 'AT_MOSHI', 'name': '末世', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'scifi', 'legacy_genre_id': 'GENRE_MOSHI'},
@@ -74,7 +78,7 @@ ATOMIC_TYPES: tuple[dict[str, Any], ...] = (
     {'id': 'AT_KONGBU', 'name': '恐怖', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'any', 'legacy_genre_id': 'GENRE_KONGBU'},
     {'id': 'AT_YOUXI', 'name': '游戏', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_YOUXI'},
     {'id': 'AT_DIANJING', 'name': '电竞', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_DIANJING'},
-    {'id': 'AT_TIYU', 'name': '体育', 'kind': 'genre', 'channels': ('male',), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_TIYU'},
+    {'id': 'AT_TIYU', 'name': '体育', 'kind': 'genre', 'channels': ('male', 'female'), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_TIYU'},
     # --- Youth / Era / Slice-of-Life / Anime ---
     {'id': 'AT_XIAOYUAN', 'name': '青春校园', 'kind': 'genre', 'channels': ('female', 'male'), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_QINGCHUN'},
     {'id': 'AT_NIANDAI', 'name': '年代现实', 'kind': 'genre', 'channels': ('female', 'male'), 'as_main': True, 'era': 'modern', 'legacy_genre_id': 'GENRE_XIANSHI'},
@@ -98,7 +102,7 @@ ATOMIC_TYPES: tuple[dict[str, Any], ...] = (
     {'id': 'AT_HAOMEN', 'name': '豪门', 'kind': 'setting', 'channels': ('female', 'male'), 'as_main': False, 'era': 'modern', 'legacy_genre_id': 'GENRE_DUSHI'},
     {'id': 'AT_YULEQUAN', 'name': '娱乐圈', 'kind': 'setting', 'channels': ('female', 'male'), 'as_main': False, 'era': 'modern', 'legacy_genre_id': 'GENRE_DUSHI'},
     {'id': 'AT_XINGJI', 'name': '星际', 'kind': 'setting', 'channels': ('male', 'female'), 'as_main': False, 'era': 'scifi', 'legacy_genre_id': 'GENRE_KEHUAN'},
-)
+))
 ATOMIC_TYPE_MAP: dict[str, dict[str, Any]] = {t['id']: t for t in ATOMIC_TYPES}
 
 # Explicit mutual exclusions between atomic types (symmetric pairs + era exclusions)
@@ -185,364 +189,320 @@ _SETTING_REQUIRES_ANY: dict[str, tuple[str, ...]] = {
     'AT_XINGJI': ('AT_KEHUAN', 'AT_MOSHI', 'AT_SAIBO', 'AT_ZHUTIAN', 'AT_YANQING', 'AT_CHUANYUE', 'AT_CHONGSHENG'),
 }
 
-# Fixed, industry-standard Chinese web-novel Tropes (固定公认网文流派 — 绝不生造模糊词！)
-# Each trope represents what the protagonist DOES or their core situation/engine, plus concrete
-# `desc` (clear definition) and `cues` (recognition keywords so decomposition accurately classifies books).
-TROPES: tuple[dict[str, Any], ...] = (
-    # --- 1. 成长与处境流派 ---
+# 组合识别沿用持久化编号。展示分组和创作定义直接取自单项知识库。
+TROPES = describe_choices((
     {
-        'id': 'TR_SHENGJI', 'name': '升级流', 'group': '成长与处境',
-        'desc': '以明确等级/境界体系打怪夺宝、逐级突破变强为主线',
+        'id': 'TR_SHENGJI', 'name': '升级流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'scifi', 'modern'),
         'exclude_types': ('AT_NIANDAI', 'AT_XIAOYUAN', 'AT_ZHICHANG', 'AT_LISHI', 'AT_GUDAI'),
         'cues': ('突破', '进阶', '境界', '修炼', '秘境', '战力', '阶位', '升级', '炼气', '筑基', '结丹', '金丹', '元婴', '斗气', '神通'),
     },
     {
-        'id': 'TR_FANREN', 'name': '凡人流', 'group': '成长与处境',
-        'desc': '主角出身微末、资质平庸，在残酷世界靠谨慎利己、精打细算与智斗求存',
-        'channels': ('male',), 'require_any': ('AT_XIANXIA', 'AT_XUANHUAN', 'AT_WUXIA', 'AT_QIHUAN'),
-        'cues': ('伪灵根', '散修', '灵石', '丹药', '法器', '杀人夺宝', '保命', '谨慎', '凡人', '坊市', '储物袋'),
+        'id': 'TR_FANREN', 'name': '凡人流',
+        'channels': ('male', 'female'),
+        'require_any': ('AT_XIANXIA', 'AT_XUANHUAN', 'AT_GUDIAN_XX', 'AT_DONGFANG_XH', 'AT_GAOWU'),
+        'legacy_require_any': ('AT_WUXIA', 'AT_QIHUAN'),
+        'cues': ('凡人流', '凡人修仙', '凡人修真', '伪灵根', '杂灵根', '四灵根', '资质平平的散修'),
     },
     {
-        'id': 'TR_NIXI', 'name': '逆袭流', 'group': '成长与处境',
-        'desc': '主角开局地位低微或遭轻视打压，凭借隐忍与实力一步步翻盘崛起',
+        'id': 'TR_NIXI', 'name': '逆袭流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'ancient', 'modern', 'scifi'),
         'exclude_types': (),
         'cues': ('逆袭', '翻盘', '看不起', '羞辱', '底层', '杂役', '山村', '出身微末', '崛起', '雪耻', '高攀不起', '以弱胜强'),
     },
     {
-        'id': 'TR_FEICHAI', 'name': '废柴流', 'group': '成长与处境',
-        'desc': '主角开局资质受损、修为尽失或被家族判定废材弃置，重获机缘绝地反击',
+        'id': 'TR_FEICHAI', 'name': '废柴流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'ancient', 'modern', 'scifi'),
         'exclude_types': (),
         'cues': ('废柴', '废材', '废物', '丹田', '退婚', '无法修炼', '逐出家门', '血脉枯竭'),
     },
     {
-        'id': 'TR_WUDI', 'name': '无敌流', 'group': '成长与处境',
-        'desc': '主角开局或极早即拥有碾压同阶的绝对实力，一路横推镇压四方',
+        'id': 'TR_WUDI', 'name': '无敌流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'scifi', 'modern'),
         'exclude_types': ('AT_NIANDAI', 'AT_XIAOYUAN', 'AT_ZHICHANG'),
         'cues': ('无敌', '满级', '秒杀', '横推', '一拳', '大帝', '镇压', '举世无敌', '碾压'),
     },
     {
-        'id': 'TR_GOUDAO', 'name': '苟道流', 'group': '成长与处境',
-        'desc': '主角极度稳健怕死，藏拙隐忍、暗中发育长生，绝不轻易暴露底牌',
-        'channels': ('male',), 'require_any': ('AT_XIANXIA', 'AT_XUANHUAN', 'AT_QIHUAN', 'AT_MOSHI', 'AT_ZHUTIAN'),
+        'id': 'TR_GOUDAO', 'name': '苟道流',
+        'channels': ('male',), 'require_any': ('AT_GUDIAN_XX', 'AT_XIANXIA', 'AT_XUANHUAN', 'AT_QIHUAN', 'AT_MOSHI', 'AT_ZHUTIAN'),
         'cues': ('稳健', '苟', '藏拙', '长生', '底牌', '因果', '不出风头', '苟住', '保命'),
     },
     {
-        'id': 'TR_MAJIA', 'name': '马甲流', 'group': '成长与处境',
-        'desc': '主角表面平凡或弱势，暗地身披多重顶尖大佬身份，围绕“掉马”制造震惊反转',
+        'id': 'TR_MAJIA', 'name': '马甲流',
         'channels': ('female', 'male'), 'eras': ('modern', 'ancient', 'fantasy', 'scifi'),
         'exclude_types': (),
         'cues': ('马甲', '掉马', '隐藏身份', '黑客', '幕后老板', '神秘大佬', '真实身份', '暗网'),
     },
     {
-        'id': 'TR_DANVZHU', 'name': '大女主', 'group': '成长与处境',
-        'desc': '以女主独立搞事业、争权力、掌控命运为绝对主线，不依附他人',
+        'id': 'TR_DANVZHU', 'name': '大女主',
         'channels': ('female',), 'eras': ('ancient', 'modern', 'fantasy', 'scifi'),
         'exclude_types': (),
         'cues': ('大女主', '女强', '掌权', '独立', '驯服', '训狗', '掌控', '上位', '独美', '反客为主'),
     },
-    # --- 2. 机制与玩法流派 ---
     {
-        'id': 'TR_TIANFU', 'name': '天赋觉醒', 'group': '机制与玩法',
-        'desc': '主角觉醒稀有/隐藏/异变级天赋、异能或职业词条，借天赋开发与多阶蜕变破局升级',
+        'id': 'TR_TIANFU', 'name': '天赋觉醒',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'scifi', 'modern'),
         'exclude_types': ('AT_NIANDAI', 'AT_XIAOYUAN', 'AT_ZHICHANG', 'AT_LISHI', 'AT_GUDAI', 'AT_JIAKONG', 'AT_GONGTING', 'AT_TIYU'),
         'cues': ('天赋觉醒', '觉醒', 'S级天赋', 'SSS级', '异能觉醒', '词条', '隐藏职业', '第二天赋', '基因觉醒'),
     },
     {
-        'id': 'TR_XUEMAI', 'name': '血脉流', 'group': '机制与玩法',
-        'desc': '主角体内潜藏太古/神兽/皇族或变异血脉，随返祖提纯与机缘解锁阶段性血脉神通与身世秘密',
+        'id': 'TR_XUEMAI', 'name': '血脉流',
         'channels': ('male', 'female'),
         'require_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_YISHI', 'AT_DONGFANG_XH', 'AT_GAOWU', 'AT_KEHUAN', 'AT_XINGJI'),
         'cues': ('血脉', '血脉觉醒', '返祖', '神兽血脉', '皇族血脉', '血脉压制', '提纯血脉', '祖血'),
     },
     {
-        'id': 'TR_XITONG', 'name': '系统流', 'group': '机制与玩法',
-        'desc': '主角绑定数据化任务/属性面板系统，完成任务获得奖励直接变强',
+        'id': 'TR_XITONG', 'name': '系统流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'modern', 'ancient', 'scifi'),
         'exclude_types': (),
         'cues': ('系统', '叮', '属性面板', '宿主', '任务完成', '新手礼包', '积分商城', '加点'),
     },
     {
-        'id': 'TR_QIANDAO', 'name': '签到流', 'group': '机制与玩法',
-        'desc': '主角通过在特定地点或每日签到打卡稳定获取功法、修为或珍稀资源',
+        'id': 'TR_QIANDAO', 'name': '签到流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'modern', 'ancient', 'scifi'),
         'exclude_types': (),
         'cues': ('签到', '打卡', '签到成功', '每日签到', '禁地签到'),
     },
     {
-        'id': 'TR_MONI', 'name': '模拟器流', 'group': '机制与玩法',
-        'desc': '主角借助人生/推演模拟器预演未来走向、规避死局并保留模拟收益',
+        'id': 'TR_MONI', 'name': '模拟器流',
         'channels': ('male',), 'eras': ('fantasy', 'scifi', 'modern', 'ancient'),
         'exclude_types': (),
         'cues': ('模拟器', '开始模拟', '推演', '本次模拟', '模拟结束', '重开'),
     },
     {
-        'id': 'TR_WUXIAN', 'name': '无限流', 'group': '机制与玩法',
-        'desc': '主角被拉入多个独立副本/轮回世界完成生死通关任务并强化自身',
+        'id': 'TR_WUXIAN', 'name': '无限流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'scifi', 'modern', 'ancient'),
         'exclude_types': (),
         'cues': ('副本', '主神', '轮回', '通关', '玩家', '任务世界', '生存游戏', '无限空间'),
     },
     {
-        'id': 'TR_GUITAN', 'name': '规则怪谈', 'group': '机制与玩法',
-        'desc': '主角置身充满致命规则的诡异场景，靠逻辑推理找出规则漏洞求生',
+        'id': 'TR_GUITAN', 'name': '规则怪谈',
         'channels': ('male', 'female'),
-        'require_any': ('AT_LINGYI', 'AT_KONGBU', 'AT_XUANYI', 'AT_MOSHI', 'AT_ZHUTIAN', 'AT_DUSHI'),
+        'require_any': ('AT_TUILI', 'AT_LINGYI', 'AT_KONGBU', 'AT_XUANYI', 'AT_MOSHI', 'AT_ZHUTIAN', 'AT_DUSHI'),
         'cues': ('规则', '怪谈', '守则', '禁忌', '污染', '诡异', '不可直视', '遵守规则'),
     },
     {
-        'id': 'TR_YUSHOU', 'name': '御兽流', 'group': '机制与玩法',
-        'desc': '主角以契约、培育、进化战宠/灵兽协同战斗为主线',
+        'id': 'TR_YUSHOU', 'name': '御兽流',
         'channels': ('male', 'female'),
         'require_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_YOUXI', 'AT_MOSHI', 'AT_YISHI'),
         'cues': ('御兽', '宠兽', '契约兽', '灵兽', '兽宠', '进化路线', '御兽师'),
     },
     {
-        'id': 'TR_TANAN', 'name': '探案流', 'group': '机制与玩法',
-        'desc': '主角以侦破连环悬案、查验物证线索、推理缉凶为主线',
+        'id': 'TR_TANAN', 'name': '探案流',
         'channels': ('male', 'female'), 'eras': ('modern', 'ancient', 'fantasy', 'scifi'),
         'exclude_types': (),
         'cues': ('命案', '凶手', '尸检', '线索', '刑侦', '大理寺', '推理', '查案', '嫌疑人'),
     },
-    # --- 3. 建设与势力流派 ---
     {
-        'id': 'TR_ZHONGTIAN', 'name': '种田流', 'group': '建设与势力',
-        'desc': '主角扎根乡土/领地，开荒耕作、改善家计、踏实积攒家底发家致富',
+        'id': 'TR_ZHONGTIAN', 'name': '种田流',
         'channels': ('male', 'female'), 'eras': ('ancient', 'fantasy', 'scifi', 'modern'),
         'exclude_types': ('AT_DIANJING', 'AT_TIYU', 'AT_XIAOYUAN'),
         'cues': ('种田', '开荒', '庄稼', '分家', '农家', '田地', '粮食', '发家致富', '极品亲戚'),
     },
     {
-        'id': 'TR_JIJIAN', 'name': '基建流', 'group': '建设与势力',
-        'desc': '主角在落后或废土世界修路建城、兴办工坊、攀科技树与提升领地生产力',
+        'id': 'TR_JIJIAN', 'name': '基建流',
         'channels': ('male', 'female'), 'eras': ('ancient', 'fantasy', 'scifi', 'modern'),
         'exclude_types': ('AT_DIANJING', 'AT_TIYU', 'AT_XIAOYUAN'),
         'cues': ('基建', '领地', '水泥', '炼钢', '城池', '工坊', '科技树', '火药', '筑城'),
     },
     {
-        'id': 'TR_JINGSHANG', 'name': '经商流', 'group': '建设与势力',
-        'desc': '主角以做买卖、开商号、打造爆款商品、垄断行业积累财富为主线',
+        'id': 'TR_JINGSHANG', 'name': '经商流',
         'channels': ('male', 'female'), 'eras': ('ancient', 'modern', 'fantasy'),
         'exclude_types': ('AT_KONGBU', 'AT_DIANJING', 'AT_TIYU'),
         'cues': ('经商', '商号', '铺子', '银子', '利润', '掌柜', '账本', '买卖', '垄断'),
     },
     {
-        'id': 'TR_JINGYING', 'name': '经营流', 'group': '建设与势力',
-        'desc': '主角运营店铺、机构、门派或特殊场所，围绕扩建升级与客流口碑壮大基业',
+        'id': 'TR_JINGYING', 'name': '经营流',
         'channels': ('male', 'female'), 'eras': ('ancient', 'modern', 'fantasy', 'scifi'),
         'exclude_types': ('AT_DIANJING', 'AT_TIYU'),
         'cues': ('经营', '开店', '店铺', '营业额', '客流', '扩建', '招牌菜', '开张', '门店'),
     },
     {
-        'id': 'TR_JIAZU', 'name': '家族流', 'group': '建设与势力',
-        'desc': '主角以家主/老祖或核心子弟身份，带领整个家族争夺资源、壮大族运、抗衡外敌',
+        'id': 'TR_JIAZU', 'name': '家族流',
         'channels': ('male', 'female'), 'eras': ('fantasy', 'ancient', 'modern'),
         'exclude_types': ('AT_DIANJING', 'AT_TIYU', 'AT_XIAOYUAN'),
         'cues': ('家族', '族长', '族老', '族人', '宗族', '祠堂', '族运', '支脉', '老祖'),
     },
     {
-        'id': 'TR_ZONGMEN', 'name': '宗门流', 'group': '建设与势力',
-        'desc': '主角依托门派成长、收徒传道或带领宗门从微末晋升顶尖势力',
+        'id': 'TR_ZONGMEN', 'name': '宗门流',
         'channels': ('male', 'female'),
-        'require_any': ('AT_XIANXIA', 'AT_XUANHUAN', 'AT_WUXIA', 'AT_GUDIAN_XX', 'AT_DONGFANG_XH'),
+        'require_any': ('AT_QIHUAN', 'AT_XIANXIA', 'AT_XUANHUAN', 'AT_WUXIA', 'AT_GUDIAN_XX', 'AT_DONGFANG_XH'),
         'cues': ('宗门', '掌门', '长老', '弟子', '外门', '内门', '师门', '收徒', '山门'),
     },
     {
-        'id': 'TR_XUEYUAN', 'name': '学院流', 'group': '建设与势力',
-        'desc': '以武院/魔法学院/异能高校的招生考核、大比排位与派系博弈为舞台',
+        'id': 'TR_XUEYUAN', 'name': '学院流',
         'channels': ('male', 'female'),
         'require_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_KEHUAN', 'AT_ERCIYUAN', 'AT_GAOWU', 'AT_XIAOYUAN'),
         'cues': ('学院', '新生', '导师', '院比', '学分', '考核', '社团', '武院'),
     },
     {
-        'id': 'TR_ZHENGBA', 'name': '争霸流', 'group': '建设与势力',
-        'desc': '主角在乱世招兵买马、攻城略地、逐鹿天下、建立霸业或新朝',
+        'id': 'TR_ZHENGBA', 'name': '争霸流',
         'channels': ('male',),
         'require_any': ('AT_GUDAI', 'AT_LISHI', 'AT_ZHANZHENG', 'AT_JUNSHI', 'AT_XUANHUAN', 'AT_QIHUAN', 'AT_JIAKONG', 'AT_KEHUAN'),
         'cues': ('争霸', '起兵', '大军', '攻城', '粮草', '称帝', '诸侯', '割据', '天下'),
     },
     {
-        'id': 'TR_QUANMOU', 'name': '权谋流', 'group': '建设与势力',
-        'desc': '主角周旋于朝堂官场与高位派系，靠政治博弈、结党反制步步上位',
+        'id': 'TR_QUANMOU', 'name': '权谋流',
         'channels': ('male', 'female'),
         'require_any': ('AT_GUDAI', 'AT_LISHI', 'AT_GONGTING', 'AT_JIAKONG', 'AT_ZHANZHENG', 'AT_XUANHUAN', 'AT_XIANXIA'),
         'cues': ('朝堂', '奏折', '皇子', '丞相', '党争', '政局', '权谋', '上朝', '圣旨'),
     },
     {
-        'id': 'TR_KEJU', 'name': '科举流', 'group': '建设与势力',
-        'desc': '主角寒门苦读，循童生、秀才、举人、进士之路科举入仕并治理地方',
+        'id': 'TR_KEJU', 'name': '科举流',
         'channels': ('male', 'female'), 'require_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'),
         'cues': ('科举', '童生', '秀才', '举人', '进士', '会试', '殿试', '县试', '书院'),
     },
     {
-        'id': 'TR_TUNHUO', 'name': '囤货流', 'group': '建设与势力',
-        'desc': '主角预知末世或天灾，提前变产囤积海量物资并修建安全屋求生',
-        'channels': ('male', 'female'), 'require_any': ('AT_MOSHI', 'AT_KEHUAN', 'AT_LINGYI', 'AT_KONGBU'),
+        'id': 'TR_TUNHUO', 'name': '囤货流',
+        'channels': ('male', 'female'), 'require_any': ('AT_XINGJI', 'AT_MOSHI', 'AT_KEHUAN', 'AT_LINGYI', 'AT_KONGBU'),
         'cues': ('囤货', '物资', '空间', '安全屋', '末世', '天灾', '冷库', '发电机'),
     },
-    # --- 4. 都市身份流派（男频经典固定流派） ---
     {
-        'id': 'TR_SHENHAO', 'name': '神豪流', 'group': '都市身份',
-        'desc': '主角坐拥巨额财富或消费返现能力，以花钱变强、资本碾压为主线',
+        'id': 'TR_SHENHAO', 'name': '神豪流',
         'channels': ('male',), 'require_any': ('AT_DUSHI', 'AT_ZHICHANG', 'AT_HAOMEN', 'AT_YULEQUAN'),
         'cues': ('神豪', '返现', '余额', '消费', '豪车', '全款', '亿万', '黑卡'),
     },
     {
-        'id': 'TR_ZHUIXU', 'name': '赘婿流', 'group': '都市身份',
-        'desc': '主角以入赘低位身份饱受岳家冷眼，后亮出真实身份实力横扫打脸',
+        'id': 'TR_ZHUIXU', 'name': '赘婿流',
         'channels': ('male',), 'require_any': ('AT_DUSHI', 'AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG', 'AT_HAOMEN'),
         'cues': ('赘婿', '上门女婿', '岳母', '离婚协议', '战神', '龙王'),
     },
     {
-        'id': 'TR_SHENYI', 'name': '神医流', 'group': '都市身份',
-        'desc': '主角身怀绝世医术，靠妙手回春救治权贵结交人脉、破局打脸',
+        'id': 'TR_SHENYI', 'name': '神医流',
         'channels': ('male',), 'require_any': ('AT_DUSHI', 'AT_GUDAI', 'AT_LISHI'),
         'cues': ('神医', '银针', '诊脉', '绝症', '医术', '药方', '病危', '回春'),
     },
     {
-        'id': 'TR_JIANBAO', 'name': '鉴宝流', 'group': '都市身份',
-        'desc': '主角凭异能眼力或过人学识在古玩、赌石、拍卖中捡漏暴富、揭穿赝品',
+        'id': 'TR_JIANBAO', 'name': '鉴宝流',
         'channels': ('male',), 'require_any': ('AT_DUSHI', 'AT_NIANDAI'),
         'cues': ('鉴宝', '捡漏', '古玩', '赌石', '原石', '赝品', '青花瓷', '拍卖会'),
     },
     {
-        'id': 'TR_NAIBA', 'name': '奶爸流', 'group': '都市身份',
-        'desc': '大佬/高手主角带着萌娃日常温馨生活，同时护娃打脸、解决外部风波',
+        'id': 'TR_NAIBA', 'name': '奶爸流',
         'channels': ('male',), 'require_any': ('AT_DUSHI', 'AT_NIANDAI', 'AT_ZHICHANG'),
         'cues': ('奶爸', '萌娃', '女儿', '爸爸', '幼儿园', '带娃'),
     },
     {
-        'id': 'TR_SHANGZHAN', 'name': '商战流', 'group': '都市身份',
-        'desc': '主角在现代商界创业融资、资本并购、拆解商业对手阴谋并做大企业',
+        'id': 'TR_SHANGZHAN', 'name': '商战流',
         'channels': ('male', 'female'), 'require_any': ('AT_DUSHI', 'AT_ZHICHANG', 'AT_HAOMEN', 'AT_YULEQUAN', 'AT_NIANDAI'),
         'cues': ('商战', '融资', '股权', '并购', '上市', '公司', '总裁', '项目', '竞标'),
     },
-    # --- 5. 女频核心情感与宅宫流派 ---
     {
-        'id': 'TR_TUANCHONG', 'name': '团宠流', 'group': '女频核心',
-        'desc': '主角集全员/全家/全宗门偏爱于一身，各方长辈兄长与重要角色无条件护短宠爱',
+        'id': 'TR_TUANCHONG', 'name': '团宠流',
         'channels': ('female',), 'eras': ('ancient', 'modern', 'fantasy', 'scifi'),
         'exclude_types': (),
         'cues': ('团宠', '宠爱', '护短', '偏爱', '心尖', '万人迷', '争宠', '哥哥们', '哄'),
     },
     {
-        'id': 'TR_ZHAIDOU', 'name': '宅斗流', 'group': '女频核心',
-        'desc': '女主在古代高门后院应对嫡庶之争、主母掌家、分家夺产与宗族算计',
+        'id': 'TR_ZHAIDOU', 'name': '宅斗流',
         'channels': ('female',), 'require_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG', 'AT_GONGTING', 'AT_YANQING'),
         'cues': ('宅斗', '嫡女', '庶女', '姨娘', '管家权', '老夫人', '主母', '侯府', '后院'),
     },
     {
-        'id': 'TR_GONGDOU', 'name': '宫斗流', 'group': '女频核心',
-        'desc': '女主置身深宫后妃阵营，围绕圣宠、位份晋升、子嗣与派系博弈步步为营',
+        'id': 'TR_GONGDOU', 'name': '宫斗流',
         'channels': ('female',), 'require_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG', 'AT_GONGTING'),
         'cues': ('宫斗', '嫔妃', '皇后', '太后', '位份', '冷宫', '后宫', '陛下', '娘娘'),
     },
     {
-        'id': 'TR_NUEZHA', 'name': '虐渣流', 'group': '女频核心',
-        'desc': '主角对背叛者、渣男、恶亲戚或白莲反派步步反击彻底清算，绝不圣母原谅',
+        'id': 'TR_NUEZHA', 'name': '虐渣流',
         'channels': ('female', 'male'), 'eras': ('modern', 'ancient', 'fantasy', 'scifi'),
         'exclude_types': (),
         'cues': ('虐渣', '渣男', '绿茶', '白莲', '复仇', '清算', '报复', '撕破脸'),
     },
     {
-        'id': 'TR_TIANCHONG', 'name': '甜宠流', 'group': '女频核心',
-        'desc': '以高甜日常互动、双向奔赴、明目张胆偏爱与情绪价值为核心驱动',
+        'id': 'TR_TIANCHONG', 'name': '甜宠流',
         'channels': ('female',), 'eras': ('modern', 'ancient', 'fantasy', 'scifi'),
         'exclude_types': ('AT_KONGBU',),
         'cues': ('甜宠', '宠溺', '撒娇', '娇妻', '双向奔赴', '心动', '宠妻', '暗恋', '上瘾'),
     },
     {
-        'id': 'TR_XIANHUN', 'name': '先婚后爱', 'group': '女频核心',
-        'desc': '男女主因联姻、协议或赐婚先成婚，在同居相处与共同对外中渐生真情',
+        'id': 'TR_XIANHUN', 'name': '先婚后爱',
         'channels': ('female',), 'eras': ('modern', 'ancient', 'fantasy', 'scifi'),
         'exclude_types': ('AT_KONGBU',),
         'cues': ('先婚后爱', '协议结婚', '联姻', '领证', '契约婚姻', '替嫁', '婚约', '老公'),
     },
     {
-        'id': 'TR_HUOZANG', 'name': '追妻火葬场', 'group': '女频核心',
-        'desc': '前期男主冷漠误解或轻视，女主果断抽身离开后男主悔悟疯狂挽回',
+        'id': 'TR_HUOZANG', 'name': '追妻火葬场',
         'channels': ('female',), 'eras': ('modern', 'ancient', 'fantasy'),
         'exclude_types': ('AT_KONGBU', 'AT_MOSHI'),
         'cues': ('火葬场', '追妻', '离婚', '后悔', '求和', '挽回', '冷落', '白月光'),
     },
     {
-        'id': 'TR_POJING', 'name': '破镜重圆', 'group': '女频核心',
-        'desc': '旧爱因误会或现实分离多年后重逢，剥开往事心结重新走到一起',
+        'id': 'TR_POJING', 'name': '破镜重圆',
         'channels': ('female',), 'eras': ('modern', 'ancient', 'fantasy'),
         'exclude_types': ('AT_KONGBU', 'AT_MOSHI'),
         'cues': ('破镜重圆', '久别重逢', '前任', '旧爱', '重逢', '当年'),
     },
     {
-        'id': 'TR_MENGBAO', 'name': '萌宝流', 'group': '女频核心',
-        'desc': '女主带软萌/高智商萌宝独美养娃或回归，萌宝神助攻情感与打脸反派',
+        'id': 'TR_MENGBAO', 'name': '萌宝流',
         'channels': ('female',), 'eras': ('ancient', 'modern', 'fantasy'),
         'exclude_types': ('AT_KONGBU', 'AT_ZHANZHENG'),
         'cues': ('萌宝', '妈咪', '崽崽', '带球跑', '小团子', '养娃', '奶团子'),
     },
     {
-        'id': 'TR_QIANJIN', 'name': '真假千金', 'group': '女频核心',
-        'desc': '围绕豪门/侯府真假千金错换身世展开，女主回归后反击偏心家人与假千金',
+        'id': 'TR_QIANJIN', 'name': '真假千金',
         'channels': ('female',), 'require_any': ('AT_DUSHI', 'AT_HAOMEN', 'AT_YANQING', 'AT_GUDAI', 'AT_JIAKONG', 'AT_YULEQUAN'),
         'cues': ('真千金', '假千金', '抱错', '认亲', '养女', '豪门千金', '亲生女儿'),
     },
-)
+))
 TROPE_MAP: dict[str, dict[str, Any]] = {t['id']: t for t in TROPES}
 
 # Curated Multi-Trope Combo Presets (ALL built strictly from the fixed standard TROPES above!)
-CURATED_TROPE_COMBOS: tuple[dict[str, Any], ...] = (
-    # --- 男频 · 玄幻 / 奇幻 ---
-    {'id': 'P_M_XH_01', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI', 'AT_DONGFANG_XH', 'AT_GAOWU'), 'tropes': ('TR_SHENGJI', 'TR_NIXI'), 'desc': '主角从低谷崛起、打怪突破境界，节奏爽感明确'},
-    {'id': 'P_M_XH_02', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_YISHI', 'AT_DONGFANG_XH'), 'tropes': ('TR_JIAZU', 'TR_SHENGJI'), 'desc': '家族兴衰与主角多阶升级双线并进，资源代价感强'},
-    {'id': 'P_M_XH_03', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU'), 'tropes': ('TR_FEICHAI', 'TR_NIXI', 'TR_SHENGJI'), 'desc': '开局废材退婚或遭弃置，步步逆袭突破打脸翻盘'},
-    {'id': 'P_M_XH_04', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_XITONG'), 'tropes': ('TR_XITONG', 'TR_SHENGJI'), 'desc': '系统任务/加点耦合升级节奏，数据反馈直观'},
-    {'id': 'P_M_XH_05', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN'), 'tropes': ('TR_WUDI', 'TR_ZONGMEN'), 'desc': '绝世强者坐镇宗门收徒传道，一路横推镇压四方'},
-    {'id': 'P_M_XH_06', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI'), 'tropes': ('TR_YUSHOU', 'TR_SHENGJI'), 'desc': '契约培育战宠进化树，与主人协同升级'},
-    {'id': 'P_M_XH_07', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU'), 'tropes': ('TR_XUEYUAN', 'TR_NIXI'), 'desc': '学院考核、排位大比与派系竞争中强势逆袭'},
-    {'id': 'P_M_XH_08', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI'), 'tropes': ('TR_MONI', 'TR_SHENGJI'), 'desc': '借助人生模拟器反复推演避坑，稳健突破升级'},
-    {'id': 'P_M_XH_09', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU', 'AT_MOSHI', 'AT_YOUXI'), 'tropes': ('TR_SHENGJI', 'TR_TIANFU'), 'desc': '觉醒独特/隐藏天赋词条，围绕天赋花式开发与境界升级双线暴涨'},
-    {'id': 'P_M_XH_10', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_YISHI', 'AT_DONGFANG_XH'), 'tropes': ('TR_XUEMAI', 'TR_NIXI'), 'desc': '微末出身激活潜藏血脉返祖蜕变，凭血脉神通与身世暗线一路逆袭'},
-    # --- 男频 · 仙侠 ---
-    {'id': 'P_M_XX_01', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_FANREN', 'TR_NIXI', 'TR_SHENGJI'), 'desc': '伪灵根微末出身，步步为营智斗求存、逆袭破境飞升'},
-    {'id': 'P_M_XX_02', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_FANREN', 'TR_GOUDAO'), 'desc': '底牌深藏、稳健苟道长生、绝不轻易涉险'},
-    {'id': 'P_M_XX_03', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_ZONGMEN', 'TR_JINGYING'), 'desc': '开山立派、经营灵脉丹坊与宗门晋升之路'},
-    {'id': 'P_M_XX_04', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_JIAZU', 'TR_ZHONGTIAN'), 'desc': '修仙家族百代经营、灵田种药与族运博弈'},
-    {'id': 'P_M_XX_05', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_XITONG'), 'tropes': ('TR_QIANDAO', 'TR_WUDI'), 'desc': '洞府/禁地长期签到积攒修为，出山即无敌'},
-    # --- 男频 · 古代 / 历史 / 战争 ---
-    {'id': 'P_M_LS_01', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_ZHANZHENG', 'AT_JIAKONG'), 'tropes': ('TR_ZHENGBA', 'TR_JIJIAN'), 'desc': '乱世起兵结合城池军工基建，逐鹿天下'},
-    {'id': 'P_M_LS_02', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_ZHONGTIAN', 'TR_QUANMOU'), 'desc': '改良农工攒家底，同时周旋朝堂权谋'},
-    {'id': 'P_M_LS_03', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_KEJU', 'TR_QUANMOU'), 'desc': '寒门科举入仕、地方治理与朝局博弈'},
-    {'id': 'P_M_LS_04', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_JINGSHANG', 'TR_ZHONGTIAN'), 'desc': '现代商业与手工业知识降维经商种田致富'},
-    # --- 男频 · 都市 / 科幻 / 末世 / 悬疑 ---
-    {'id': 'P_M_DS_01', 'channel': 'male', 'match_any': ('AT_DUSHI', 'AT_ZHICHANG', 'AT_NIANDAI'), 'tropes': ('TR_SHANGZHAN', 'TR_NIXI'), 'desc': '重生或低谷创业、资本商战与产业逆袭'},
-    {'id': 'P_M_DS_02', 'channel': 'male', 'match_any': ('AT_DUSHI', 'AT_XITONG'), 'tropes': ('TR_XITONG', 'TR_SHENHAO'), 'desc': '神豪返现系统加持，花钱变强与阶层跃升'},
-    {'id': 'P_M_DS_03', 'channel': 'male', 'match_any': ('AT_DUSHI', 'AT_HAOMEN'), 'tropes': ('TR_ZHUIXU', 'TR_NIXI'), 'desc': '入赘受尽冷眼后亮出真实底牌，强势翻盘'},
-    {'id': 'P_M_DS_04', 'channel': 'male', 'match_any': ('AT_DUSHI',), 'tropes': ('TR_SHENYI', 'TR_JIANBAO'), 'desc': '绝世医术叠加古玩鉴宝捡漏，打通人脉财富'},
-    {'id': 'P_M_DS_05', 'channel': 'male', 'match_any': ('AT_DUSHI', 'AT_NIANDAI'), 'tropes': ('TR_NAIBA', 'TR_JINGYING'), 'desc': '温馨带娃日常结合开店经营，反差解压'},
-    {'id': 'P_M_MS_01', 'channel': 'male', 'match_any': ('AT_MOSHI', 'AT_KEHUAN'), 'tropes': ('TR_TUNHUO', 'TR_JIJIAN'), 'desc': '末世提前囤货建安全屋，领地基建求生'},
-    {'id': 'P_M_MS_02', 'channel': 'male', 'match_any': ('AT_MOSHI', 'AT_KEHUAN', 'AT_SAIBO'), 'tropes': ('TR_SHENGJI', 'TR_WUXIAN'), 'desc': '灾变/副本生死试炼，步步升级强化'},
-    {'id': 'P_M_XY_01', 'channel': 'male', 'match_any': ('AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU'), 'tropes': ('TR_TANAN', 'TR_GUITAN'), 'desc': '规则怪谈与逻辑探案双核推进，层层反转'},
-    # --- 女频 · 都市 / 言情 / 奇幻 ---
-    {'id': 'P_F_MD_01', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_QIHUAN', 'AT_YULEQUAN', 'AT_HAOMEN'), 'tropes': ('TR_DANVZHU', 'TR_TUANCHONG'), 'desc': '清醒独立大女主气场全开，全员偏爱护短团宠'},
-    {'id': 'P_F_MD_02', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_HAOMEN'), 'tropes': ('TR_XIANHUN', 'TR_TIANCHONG'), 'desc': '协议/联姻开局，高张力相处与先婚后爱甜宠'},
-    {'id': 'P_F_MD_03', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_HAOMEN', 'AT_YULEQUAN'), 'tropes': ('TR_MAJIA', 'TR_NUEZHA'), 'desc': '女主暗藏多重顶级大佬马甲，掉马反杀狠狠虐渣'},
-    {'id': 'P_F_MD_04', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_HAOMEN'), 'tropes': ('TR_QIANJIN', 'TR_TUANCHONG', 'TR_NUEZHA'), 'desc': '真千金回归被团宠护短，步步反击假千金与偏心家人'},
-    {'id': 'P_F_MD_05', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_XIAOYUAN', 'AT_YULEQUAN'), 'tropes': ('TR_POJING', 'TR_HUOZANG'), 'desc': '旧情重逢叠加男主追妻火葬场，拉扯感极强'},
-    {'id': 'P_F_MD_06', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_NIANDAI', 'AT_DUSHI'), 'tropes': ('TR_JINGSHANG', 'TR_MENGBAO'), 'desc': '年代/现代经商发家致富与软萌萌宝助攻日常'},
-    # --- 女频 · 古代 / 历史 / 穿越 ---
-    {'id': 'P_F_GD_01', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG', 'AT_YANQING'), 'tropes': ('TR_ZHAIDOU', 'TR_JINGSHANG'), 'desc': '高门宅斗立威与掌家经商攒私产双线齐飞'},
-    {'id': 'P_F_GD_02', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_GONGTING', 'AT_JIAKONG'), 'tropes': ('TR_DANVZHU', 'TR_QUANMOU'), 'desc': '女主入局朝堂权谋，智斗布局掌控全局'},
-    {'id': 'P_F_GD_03', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_GONGTING'), 'tropes': ('TR_GONGDOU', 'TR_NUEZHA'), 'desc': '深宫步步为营、借势反杀与位份攀升'},
-    {'id': 'P_F_GD_04', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_ZHONGTIAN', 'TR_JINGSHANG', 'TR_MENGBAO'), 'desc': '穿越古代种田发家、斗极品亲戚与萌宝日常'},
-    {'id': 'P_F_GD_05', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG', 'AT_YANQING'), 'tropes': ('TR_XIANHUN', 'TR_ZHAIDOU'), 'desc': '赐婚/替嫁高门，夫妻联手宅斗渐生情愫'},
-    # --- 女频 · 玄幻 / 仙侠 / 末世 / 悬疑 ---
-    {'id': 'P_F_XX_01', 'channel': 'female', 'match_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_GUDIAN_XX'), 'tropes': ('TR_DANVZHU', 'TR_SHENGJI', 'TR_NIXI'), 'desc': '女强修仙/玄幻打怪升级逆袭，不依附男主独立登峰'},
-    {'id': 'P_F_XX_02', 'channel': 'female', 'match_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN'), 'tropes': ('TR_TUANCHONG', 'TR_ZONGMEN'), 'desc': '全宗门上下护短团宠小师妹，轻松成长与师门羁绊'},
-    {'id': 'P_F_MS_01', 'channel': 'female', 'match_any': ('AT_MOSHI', 'AT_KEHUAN', 'AT_XINGJI'), 'tropes': ('TR_TUNHUO', 'TR_DANVZHU', 'TR_JIJIAN'), 'desc': '女频末世空间囤货、清醒建基地生存'},
-    {'id': 'P_F_XY_01', 'channel': 'female', 'match_any': ('AT_XUANYI', 'AT_TUILI', 'AT_LINGYI'), 'tropes': ('TR_TANAN', 'TR_TIANCHONG'), 'desc': '悬疑探案单元剧叠加男女主并肩查案甜宠'},
+# Preserve the identities shared with the world map. Descriptions come from the same
+# editorial source as the stage-specific material.
+CURATED_TROPE_COMBOS: tuple[dict[str, Any], ...] = tuple(
+    dict(row, desc=combinations()[row['id']].summary)
+    for row in (
+        # --- 男频 · 玄幻 / 奇幻 ---
+        {'id': 'P_M_XH_01', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI', 'AT_DONGFANG_XH', 'AT_GAOWU'), 'tropes': ('TR_SHENGJI', 'TR_NIXI')},
+        {'id': 'P_M_XH_02', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_YISHI', 'AT_DONGFANG_XH'), 'tropes': ('TR_JIAZU', 'TR_SHENGJI')},
+        {'id': 'P_M_XH_03', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU'), 'tropes': ('TR_FEICHAI', 'TR_NIXI', 'TR_SHENGJI')},
+        {'id': 'P_M_XH_04', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN'), 'tropes': ('TR_XITONG', 'TR_SHENGJI')},
+        {'id': 'P_M_XH_05', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN'), 'tropes': ('TR_WUDI', 'TR_ZONGMEN')},
+        {'id': 'P_M_XH_06', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI'), 'tropes': ('TR_YUSHOU', 'TR_SHENGJI')},
+        {'id': 'P_M_XH_07', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU'), 'tropes': ('TR_XUEYUAN', 'TR_NIXI')},
+        {'id': 'P_M_XH_08', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_YISHI'), 'tropes': ('TR_MONI', 'TR_SHENGJI')},
+        {'id': 'P_M_XH_09', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_QIHUAN', 'AT_GAOWU', 'AT_MOSHI', 'AT_YOUXI'), 'tropes': ('TR_SHENGJI', 'TR_TIANFU')},
+        {'id': 'P_M_XH_10', 'channel': 'male', 'match_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_YISHI', 'AT_DONGFANG_XH'), 'tropes': ('TR_XUEMAI', 'TR_NIXI')},
+        # --- 男频 · 仙侠 ---
+        {'id': 'P_M_XX_01', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_FANREN', 'TR_NIXI', 'TR_SHENGJI')},
+        {'id': 'P_M_XX_02', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_FANREN', 'TR_GOUDAO')},
+        {'id': 'P_M_XX_03', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_ZONGMEN', 'TR_JINGYING')},
+        {'id': 'P_M_XX_04', 'channel': 'male', 'match_any': ('AT_XIANXIA', 'AT_GUDIAN_XX'), 'tropes': ('TR_JIAZU', 'TR_ZHONGTIAN')},
+        {'id': 'P_M_XX_05', 'channel': 'male', 'match_any': ('AT_XIANXIA',), 'tropes': ('TR_QIANDAO', 'TR_WUDI')},
+        # --- 男频 · 古代 / 历史 / 战争 ---
+        {'id': 'P_M_LS_01', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_ZHANZHENG', 'AT_JIAKONG'), 'tropes': ('TR_ZHENGBA', 'TR_JIJIAN')},
+        {'id': 'P_M_LS_02', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_ZHONGTIAN', 'TR_QUANMOU')},
+        {'id': 'P_M_LS_03', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_KEJU', 'TR_QUANMOU')},
+        {'id': 'P_M_LS_04', 'channel': 'male', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_JINGSHANG', 'TR_ZHONGTIAN')},
+        # --- 男频 · 都市 / 科幻 / 末世 / 悬疑 ---
+        {'id': 'P_M_DS_01', 'channel': 'male', 'match_any': ('AT_DUSHI', 'AT_ZHICHANG', 'AT_NIANDAI'), 'tropes': ('TR_SHANGZHAN', 'TR_NIXI')},
+        {'id': 'P_M_DS_02', 'channel': 'male', 'match_any': ('AT_DUSHI',), 'tropes': ('TR_XITONG', 'TR_SHENHAO')},
+        {'id': 'P_M_DS_03', 'channel': 'male', 'match_any': ('AT_DUSHI', 'AT_HAOMEN'), 'tropes': ('TR_ZHUIXU', 'TR_NIXI')},
+        {'id': 'P_M_DS_04', 'channel': 'male', 'match_any': ('AT_DUSHI',), 'tropes': ('TR_SHENYI', 'TR_JIANBAO')},
+        {'id': 'P_M_DS_05', 'channel': 'male', 'match_any': ('AT_DUSHI', 'AT_NIANDAI'), 'tropes': ('TR_NAIBA', 'TR_JINGYING')},
+        {'id': 'P_M_MS_01', 'channel': 'male', 'match_any': ('AT_MOSHI', 'AT_KEHUAN'), 'tropes': ('TR_TUNHUO', 'TR_JIJIAN')},
+        {'id': 'P_M_MS_02', 'channel': 'male', 'match_any': ('AT_MOSHI', 'AT_KEHUAN', 'AT_SAIBO'), 'tropes': ('TR_SHENGJI', 'TR_WUXIAN')},
+        {'id': 'P_M_XY_01', 'channel': 'male', 'match_any': ('AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU'), 'tropes': ('TR_TANAN', 'TR_GUITAN')},
+        # --- 女频 · 都市 / 言情 / 奇幻 ---
+        {'id': 'P_F_MD_01', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_QIHUAN', 'AT_YULEQUAN', 'AT_HAOMEN'), 'tropes': ('TR_DANVZHU', 'TR_TUANCHONG')},
+        {'id': 'P_F_MD_02', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_HAOMEN'), 'tropes': ('TR_XIANHUN', 'TR_TIANCHONG')},
+        {'id': 'P_F_MD_03', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_HAOMEN', 'AT_YULEQUAN'), 'tropes': ('TR_MAJIA', 'TR_NUEZHA')},
+        {'id': 'P_F_MD_04', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_HAOMEN'), 'tropes': ('TR_QIANJIN', 'TR_TUANCHONG', 'TR_NUEZHA')},
+        {'id': 'P_F_MD_05', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_DUSHI', 'AT_XIAOYUAN', 'AT_YULEQUAN'), 'tropes': ('TR_POJING', 'TR_HUOZANG')},
+        {'id': 'P_F_MD_06', 'channel': 'female', 'match_any': ('AT_YANQING', 'AT_NIANDAI', 'AT_DUSHI'), 'tropes': ('TR_JINGSHANG', 'TR_MENGBAO')},
+        # --- 女频 · 古代 / 历史 / 穿越 ---
+        {'id': 'P_F_GD_01', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG', 'AT_YANQING'), 'tropes': ('TR_ZHAIDOU', 'TR_JINGSHANG')},
+        {'id': 'P_F_GD_02', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_GONGTING', 'AT_JIAKONG'), 'tropes': ('TR_DANVZHU', 'TR_QUANMOU')},
+        {'id': 'P_F_GD_03', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_GONGTING'), 'tropes': ('TR_GONGDOU', 'TR_NUEZHA')},
+        {'id': 'P_F_GD_04', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG'), 'tropes': ('TR_ZHONGTIAN', 'TR_JINGSHANG', 'TR_MENGBAO')},
+        {'id': 'P_F_GD_05', 'channel': 'female', 'match_any': ('AT_GUDAI', 'AT_LISHI', 'AT_JIAKONG', 'AT_YANQING'), 'tropes': ('TR_XIANHUN', 'TR_ZHAIDOU')},
+        # --- 女频 · 玄幻 / 仙侠 / 末世 / 悬疑 ---
+        {'id': 'P_F_XX_01', 'channel': 'female', 'match_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN', 'AT_GUDIAN_XX'), 'tropes': ('TR_DANVZHU', 'TR_SHENGJI', 'TR_NIXI')},
+        {'id': 'P_F_XX_02', 'channel': 'female', 'match_any': ('AT_XUANHUAN', 'AT_XIANXIA', 'AT_QIHUAN'), 'tropes': ('TR_TUANCHONG', 'TR_ZONGMEN')},
+        {'id': 'P_F_MS_01', 'channel': 'female', 'match_any': ('AT_MOSHI', 'AT_KEHUAN', 'AT_XINGJI'), 'tropes': ('TR_TUNHUO', 'TR_DANVZHU', 'TR_JIJIAN')},
+        {'id': 'P_F_XY_01', 'channel': 'female', 'match_any': ('AT_XUANYI', 'AT_TUILI', 'AT_LINGYI'), 'tropes': ('TR_TANAN', 'TR_TIANCHONG')},
+    )
 )
 
 COMBO_SCHEMA = '''
@@ -646,6 +606,8 @@ def filter_tropes_and_combos(
     channel: str,
     main_type: str,
     sub_types: list[str] | tuple[str, ...] = (),
+    *,
+    selected: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Return strictly filtered eligible tropes + recommended multi-trope combos for `(channel, main_type, sub_types)`."""
     ch = 'female' if str(channel).strip().lower() == 'female' else 'male'
@@ -661,7 +623,9 @@ def filter_tropes_and_combos(
             continue
         req_any = tr.get('require_any')
         if req_any:
-            if not (picked_set & set(req_any)):
+            # An explicit older choice remains readable without proposing it to every new book.
+            compatible = tr.get('legacy_require_any', ()) if tr['id'] in selected else ()
+            if picked_set.isdisjoint(req_any) and picked_set.isdisjoint(compatible):
                 continue
         else:
             tr_eras = set(tr.get('eras') or ())
@@ -671,15 +635,25 @@ def filter_tropes_and_combos(
 
     eligible_ids = {tr['id'] for tr in eligible_tropes}
     recommended_combos: list[dict[str, Any]] = []
-    for preset in CURATED_TROPE_COMBOS:
-        if preset['channel'] != ch:
+    # Only offer more specific premises when the author has signalled interest.
+    optional = {
+        'P_M_DS_04': ('TR_SHENYI', 'TR_JIANBAO'), 'P_M_XH_03': ('TR_FEICHAI',),
+        'P_M_XX_01': ('TR_NIXI',), 'P_F_MD_04': ('TR_QIANJIN',),
+        'P_F_MD_05': ('TR_POJING', 'TR_HUOZANG'), 'P_F_GD_03': ('TR_GONGDOU', 'TR_NUEZHA'),
+        'P_F_GD_04': ('TR_MENGBAO',), 'P_M_DS_03': ('TR_ZHUIXU',),
+        'P_M_XX_05': ('TR_QIANDAO',), 'P_M_XY_01': ('TR_GUITAN',),
+    }
+    for preset in presets_for(ch):
+        if preset.get('methods') or not preset['tropes'] or not fits_types(preset, picked_set):
             continue
-        if not all(tid in eligible_ids for tid in preset['tropes']):
+        if preset['id'] in optional and not set(selected).intersection(optional[preset['id']]):
             continue
-        match_set = set(preset['match_any'])
-        overlap = len(picked_set & match_set)
-        if overlap == 0:
+        if not eligible_ids.issuperset(preset['tropes']):
             continue
+        overlap = len(picked_set.intersection(preset['match_any']))
+        specific = len(preset.get('require_all', ()))
+        background = any(ATOMIC_TYPE_MAP[k]['kind'] == 'setting'
+                         for k in picked_set.intersection(preset['match_any']))
         trope_names = [TROPE_MAP[tid]['name'] for tid in preset['tropes']]
         recommended_combos.append({
             'preset_id': preset['id'],
@@ -688,11 +662,24 @@ def filter_tropes_and_combos(
             'title': ' / '.join(trope_names),
             'desc': preset['desc'],
             'match_score': overlap,
+            '_rank': (set(selected) == set(preset['tropes']), specific, background,
+                      len(set(selected).intersection(preset['tropes'])), overlap),
         })
-    recommended_combos.sort(key=lambda x: (-x['match_score'], x['preset_id']))
+    recommended_combos.sort(key=lambda x: x['_rank'], reverse=True)
+    if any(item['_rank'][2] for item in recommended_combos):
+        recommended_combos = [item for item in recommended_combos
+                              if item['_rank'][2] or item['_rank'][3]]
+    seen: set[frozenset[str]] = set()
+    unique = []
+    for item in recommended_combos:
+        key = frozenset(item['tropes'])
+        if key not in seen:
+            seen.add(key)
+            item.pop('_rank')
+            unique.append(item)
     return {
         'eligible_tropes': eligible_tropes,
-        'recommended_combos': recommended_combos,
+        'recommended_combos': unique,
     }
 
 
@@ -760,8 +747,6 @@ def normalize_combo_spec(spec: dict[str, Any]) -> dict[str, Any]:
         tropes.append(tid)
         if len(tropes) >= 4:
             break
-    if not tropes:
-        raise ValueError('请至少选择 1 个流派（推荐选择 2~3 个流派组成完整流派组合）')
 
     # Order-independent canonical key for sub_types & tropes so permutation order never splits the same combo!
     canon_subs = sorted(sub_types)
@@ -772,7 +757,9 @@ def normalize_combo_spec(spec: dict[str, Any]) -> dict[str, Any]:
     ch_name = CHANNEL_MAP[channel]['name']
     type_names = [ATOMIC_TYPE_MAP[main_type]['name'], *(ATOMIC_TYPE_MAP[s]['name'] for s in canon_subs)]
     trope_names = [TROPE_MAP[t]['name'] for t in canon_tropes]
-    label = f"{ch_name} › {' + '.join(type_names)} › {' / '.join(trope_names)}"
+    label = f"{ch_name} › {' + '.join(type_names)}"
+    if trope_names:
+        label += f" › {' / '.join(trope_names)}"
 
     return {
         'id': combo_id,
@@ -1083,20 +1070,9 @@ def _match_curated_desc(
     tropes: list[str] | tuple[str, ...],
 ) -> str:
     """Return a concise human-readable description for a combo from curated presets or trope metadata."""
-    tset = set(tropes or ())
-    picked = {main_type, *(sub_types or ())}
-    best_desc = ''
-    best_score = -1
-    for preset in CURATED_TROPE_COMBOS:
-        if preset['channel'] != channel:
-            continue
-        if set(preset['tropes']) == tset:
-            overlap = len(picked & set(preset['match_any']))
-            if overlap > best_score:
-                best_score = overlap
-                best_desc = str(preset.get('desc') or '')
-    if best_desc:
-        return best_desc
+    match = match_combination(dict(channel=channel, main_type=main_type, sub_types=sub_types, tropes=tropes))
+    if match:
+        return str(match['desc'])
     descs = [str(TROPE_MAP[tid].get('desc') or '').strip() for tid in (tropes or ()) if tid in TROPE_MAP]
     if descs:
         return '；'.join(d for d in descs[:2] if d)[:72]
@@ -1107,12 +1083,14 @@ def curated_catalog_specs(channel: str = '') -> list[dict[str, Any]]:
     """Build normalized standard combo specs from `CURATED_TROPE_COMBOS` for the combo-list catalog."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for idx, preset in enumerate(CURATED_TROPE_COMBOS):
+    extra = (dict(p, channel=ch) for p in additions() if not p['methods']
+             for ch in CHANNEL_MAP if p['channel'] in ('', ch))
+    for idx, preset in enumerate((*CURATED_TROPE_COMBOS, *extra)):
         ch = preset['channel']
         if channel in CHANNEL_MAP and ch != channel:
             continue
         main_type = ''
-        for cand in preset['match_any']:
+        for cand in preset.get('example', preset['match_any']):
             info = ATOMIC_TYPE_MAP.get(cand)
             if info and info.get('as_main') and ch in info.get('channels', ()):
                 main_type = cand
@@ -1123,7 +1101,7 @@ def curated_catalog_specs(channel: str = '') -> list[dict[str, Any]]:
             spec = normalize_combo_spec({
                 'channel': ch,
                 'main_type': main_type,
-                'sub_types': [],
+                'sub_types': list(preset.get('example', ())[1:]),
                 'tropes': list(preset['tropes']),
             })
         except ValueError:
@@ -1230,7 +1208,11 @@ def taxonomy_payload(conn: sqlite3.Connection | None = None) -> dict[str, Any]:
         'channels': list(CHANNELS),
         'atomic_types': list(ATOMIC_TYPES),
         'tropes': list(TROPES),
+        'supplementary_methods': list(describe_choices(
+            {'id': key, 'name': name} for key, name in EXTRA_METHODS.items()
+        )),
         'curated_combos': list(CURATED_TROPE_COMBOS),
+        'additional_combinations': [dict(item) for item in additions()],
         'profiles': profiles,
         'profiles_by_channel': {
             'male': [p for p in profiles if p['channel'] == 'male'],
@@ -1381,7 +1363,7 @@ def combo_taxonomy_prompt_brief() -> dict[str, Any]:
         'rules': (
             '严格按五层固定分类判定：1) 先定唯一频道 male/female；'
             '2) 选 1 个主类型(main_type) + 0~2 个相容纯原子子类型(sub_types)，严禁混搭冲突时代(如古代+都市)，严禁自造组合词；'
-            '3) 从 fixed_tropes 中选 2~3 个最贴合主角核心行为/处境的固定标准流派组成流派组合(tropes)，严禁自造流派名。'
+            '3) 从 fixed_tropes 中选择有作品依据的流派 ID。题材本身不足以推断流派，依据不足时 tropes 留空列表。'
         ),
     }
 
@@ -1574,14 +1556,6 @@ def detect_book_combo(
 
     scored_tropes.sort(key=lambda kv: (-kv[0], kv[1]))
     picked_tropes = [tid for sc, tid in scored_tropes if sc >= 3][:3]
-    if len(picked_tropes) < 2 and scored_tropes:
-        picked_tropes = [tid for _sc, tid in scored_tropes[:2]]
-    if not picked_tropes:
-        recs = tr_data.get('recommended_combos') or []
-        if recs:
-            picked_tropes = list(recs[0]['tropes'])[:2]
-        elif eligible_tropes:
-            picked_tropes = [eligible_tropes[0]['id']]
 
     profile = normalize_combo_spec({
         'channel': channel,
@@ -1684,7 +1658,7 @@ def classify_combo_from_decomposition(
     """Precision 5-layer combo classification grounded in the book's ACTUAL decomposed materials!
     Fuses validated LLM `synthesis['inferred_combo']` with deterministic scoring over decomposed observations,
     world/cast/plot/voice fingerprints, arc modules, and raw text — strictly enforcing channel isolation,
-    3-layer pure atomic type compatibility, and the 42 fixed standard web-novel tropes.
+    3-layer pure atomic type compatibility, and the current trope catalog.
     """
     decomp_text = _collect_decomposed_signal_text(all_obs, synthesis, extracted_batches)
     det = detect_book_combo(title, content, decomposed_text=decomp_text)
@@ -1721,7 +1695,6 @@ def classify_combo_from_decomposition(
         title, content, decomposed_text=decomp_text, force_channel=channel,
     )
     type_scores: dict[str, int] = det_ch['evidence'].get('_type_scores') or {}
-    trope_scores: dict[str, int] = det_ch['evidence'].get('_trope_scores') or {}
 
     # 2. Resolve main_type (must be valid `as_main` atomic type for chosen channel)
     valid_main_ids = {m['id'] for m in list_main_types_for_channel(channel)}
@@ -1758,7 +1731,7 @@ def classify_combo_from_decomposition(
                 if len(picked_subs) >= 2:
                     break
 
-    # 4. Resolve 2~3 fixed standard tropes strictly within eligible tropes for `(channel, main_type, picked_subs)`
+    # 4. Keep the actual classification, including a deliberate empty list.
     tr_data = filter_tropes_and_combos(channel, main_type, picked_subs)
     eligible_trope_ids = {tr['id'] for tr in tr_data['eligible_tropes']}
     raw_llm_tropes = llm_ic.get('tropes') or []
@@ -1772,29 +1745,8 @@ def classify_combo_from_decomposition(
             used_llm = True
             if len(picked_tropes) >= 3:
                 break
-    # Ensure complete multi-trope combo (at least 2 fixed tropes when eligible deterministic signals exist)
-    if len(picked_tropes) < 2:
-        ranked_det_tropes = sorted(
-            [(trope_scores.get(tid, 0), tid) for tid in eligible_trope_ids if tid not in picked_tropes],
-            key=lambda kv: (-kv[0], kv[1]),
-        )
-        for sc, tid in ranked_det_tropes:
-            if sc >= 3 or (not picked_tropes and sc >= 1):
-                picked_tropes.append(tid)
-                if len(picked_tropes) >= 2:
-                    break
-    if not picked_tropes:
-        for tid in det_ch['tropes']:
-            if tid in eligible_trope_ids and tid not in picked_tropes:
-                picked_tropes.append(tid)
-                if len(picked_tropes) >= 2:
-                    break
-    if not picked_tropes:
-        recs = tr_data.get('recommended_combos') or []
-        if recs:
-            picked_tropes = list(recs[0]['tropes'])[:2]
-        elif tr_data['eligible_tropes']:
-            picked_tropes = [tr_data['eligible_tropes'][0]['id']]
+    if "tropes" not in llm_ic or (raw_llm_tropes and not picked_tropes):
+        picked_tropes = [tid for tid in det_ch['tropes'] if tid in eligible_trope_ids]
 
     profile = normalize_combo_spec({
         'channel': channel,
@@ -1809,11 +1761,16 @@ def classify_combo_from_decomposition(
         ev_bits.append(llm_reason)
     if det_ch['evidence'].get('type_hits'):
         ev_bits.append('题材特征:' + '、'.join(list(det_ch['evidence']['type_hits'].keys())[:3]))
-    if det_ch['evidence'].get('trope_hits'):
-        ev_bits.append('流派依据:' + '、'.join(list(det_ch['evidence']['trope_hits'].keys())[:3]))
+    selected_hits = {
+        name: hits for name, hits in det_ch['evidence'].get('trope_hits', {}).items()
+        if name in profile['trope_names']
+    }
+    if selected_hits:
+        ev_bits.append('流派依据:' + '、'.join(selected_hits))
     reason = '；'.join(ev_bits)[:220] or '基于拆解章节观察、世界规则、人物与情节节奏综合判定'
 
     clean_ev = {k: v for k, v in det_ch['evidence'].items() if not k.startswith('_')}
+    clean_ev['trope_hits'] = selected_hits
     return {
         'channel': channel,
         'main_type': main_type,

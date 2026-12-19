@@ -2320,6 +2320,10 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
         sub_types_1 = _filter_sub_types(channel, main_type, []) if main_type else []
         valid_sub1_ids = {s['id'] for s in sub_types_1}
         clean_subs: list[str] = []
+        # A saved profile is sorted by id for hashing. Its dependent setting
+        # can precede the type that makes it available in the selection list.
+        if len(sub_types) == 2 and sub_types[0] not in valid_sub1_ids and sub_types[1] in valid_sub1_ids:
+            sub_types.reverse()
         if sub_types and sub_types[0] in valid_sub1_ids:
             clean_subs.append(sub_types[0])
         sub_types_2 = _filter_sub_types(channel, main_type, clean_subs) if (main_type and clean_subs) else []
@@ -2329,7 +2333,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
         # Layer 4 cascading tropes & curated multi-trope combos
         trope_data = (
-            _filter_tropes_and_combos(channel, main_type, clean_subs)
+            _filter_tropes_and_combos(channel, main_type, clean_subs, selected=tropes)
             if main_type else {'eligible_tropes': [], 'recommended_combos': []}
         )
         eligible_ids = {t['id'] for t in trope_data['eligible_tropes']}
@@ -2360,7 +2364,7 @@ class LibraryService(StagingMixin, KnowledgeMixin, RecommendationMixin, MethodMi
 
             combo_profile = None
             assets = None
-            if main_type and clean_tropes:
+            if main_type and (clean_tropes or not tropes):
                 combo_profile = _normalize_combo_spec({
                     'channel': channel,
                     'main_type': main_type,

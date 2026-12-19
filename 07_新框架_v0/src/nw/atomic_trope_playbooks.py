@@ -6,7 +6,7 @@ Solves two structural gaps without brute-forcing thousands of static combo docum
    and 42 `TROPES` in `nw.studio.combo_taxonomy` has a lean, executable Xingyue craft micro-card
    (~120-160 chars) covering world rules, opening entry, volume ladder, core loop, payoff formula,
    and poison/anti-drift redlines.
-2. All 40 `CURATED_TROPE_COMBOS` have explicit multi-trope synergy rules, while any arbitrary
+2. All original `CURATED_TROPE_COMBOS` have explicit multi-trope synergy rules, while any arbitrary
    free combination among the 4,830+ valid cascading combos dynamically assembles its exact
    `main_type + sub_types/premises + tropes + channel` micro-cards (~450-700 chars total) and
    instructs Step 1A to lock a book-specific `combo_design_blueprint`, `story_drive_mode` (5 axes),
@@ -19,6 +19,8 @@ Strict Step 5A Protection:
 from __future__ import annotations
 
 from typing import Any
+
+from nw.creation_knowledge.combinations import combinations, combination_for_step, match_combination
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -692,59 +694,54 @@ TROPE_PLAYBOOKS: dict[str, dict[str, Any]] = {
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 4. ALL 40 CURATED TROPE COMBO SYNERGY RULES (双/三流派化学反应咬合规则)
-# ══════════════════════════════════════════════════════════════════════════════
-
-CURATED_COMBO_SYNERGY: dict[str, dict[str, str]] = {
-    # 男频 · 玄幻 / 奇幻
-    'P_M_XH_01': {'drive': 'plot_driven', 'synergy': '低谷受压给足升级动机，每次破境立刻对应一次公开翻盘，形成“受阻→破限→换牌桌”紧咬节奏。'},
-    'P_M_XH_02': {'drive': 'plot_driven', 'synergy': '主角个人破境为家族撕开资源口子，家族新地盘/族人成长再反哺主角冲击更高境界，双线互养不脱节。'},
-    'P_M_XH_03': {'drive': 'plot_driven', 'synergy': '废柴低谷定死阶段雪耻节点，用小境界连破垫高期待，绝不在同一批小反派身上反复打脸。'},
-    'P_M_XH_04': {'drive': 'plot_driven', 'synergy': '系统面板把升级反馈可视化，主角靠自主谋略卡规则赚超额点数，绝不沦为系统提线木偶。'},
-    'P_M_XH_05': {'drive': 'emotion_driven', 'synergy': '主角无敌压阵，爽点交给“收特色徒弟外出成长遇险→师尊轻描淡写兜底立宗威”的层次感。'},
-    'P_M_XH_06': {'drive': 'plot_driven', 'synergy': '人兽双轨同步升级：主角眼光决定宠兽进化路线，宠兽新形态与特性反过来帮主角越阶破关。'},
-    'P_M_XH_07': {'drive': 'plot_driven', 'synergy': '以学院考核/院比积分做清晰倒计时，用冷门流派或底牌在同龄天骄群像中打出逆袭高光。'},
-    'P_M_XH_08': {'drive': 'mystery_rule_driven', 'synergy': '模拟器试错探清境界隐患与秘境死局，现实低损稳健破境，每次模拟变量须严格受限于冷却代价。'},
-    'P_M_XH_09': {'drive': 'plot_driven', 'synergy': '每次境界升级解锁天赋的新规则用法，天赋的花式开发反过来让主角跨阶抢下升级稀缺资源。'},
-    'P_M_XH_10': {'drive': 'plot_driven', 'synergy': '低谷受压逼出血脉初醒，每次返祖提纯既是公开逆袭底牌，又把主角推向更大身世棋盘。'},
-    # 男频 · 仙侠
-    'P_M_XX_01': {'drive': 'plot_driven', 'synergy': '凡人精打细算定基调，逆袭不靠嘴炮靠多年攒下的实利与暗手，每次破境都付出可信资源代价。'},
-    'P_M_XX_02': {'drive': 'plot_driven', 'synergy': '凡人求生与苟道藏拙深度合体：绝不主动树敌，每卷用无法回避的资源/寿元危机逼出暗中布局反杀。'},
-    'P_M_XX_03': {'drive': 'slice_living_driven', 'synergy': '宗门传承绑定具体灵脉、丹坊与营收账本，用“收支改善→招奇才→扩山门”的踏实成长替代空洞口号。'},
-    'P_M_XX_04': {'drive': 'slice_living_driven', 'synergy': '灵田灵药种田复利养活修仙家族代际成长，外界坊市/劫修风波检验族人凝聚力。'},
-    'P_M_XX_05': {'drive': 'emotion_driven', 'synergy': '签到攒底蕴的“静”与出山镇压的“动”形成反差，用外界风起云涌衬托主角洞府内的淡定深厚。'},
-    # 男频 · 古代 / 历史 / 战争
-    'P_M_LS_01': {'drive': 'plot_driven', 'synergy': '基建（粮械城防）直接决定战局胜负，攻下新地盘立刻触发新治理与基建难题，军政一体推进。'},
-    'P_M_LS_02': {'drive': 'plot_driven', 'synergy': '种田攒出的粮钱与民心成为朝堂权谋硬筹码，朝局风波反过来倒逼领地升级，双线互为因果。'},
-    'P_M_LS_03': {'drive': 'plot_driven', 'synergy': '科举功名是入场券，每过一关自然接入更高一层的师承、地方实务与朝堂派系博弈。'},
-    'P_M_LS_04': {'drive': 'slice_living_driven', 'synergy': '种田产出独门原料，经商打通渠道溢价，赚钱后反哺田产工艺与改善全村/全族生计。'},
-    # 男频 · 都市 / 科幻 / 末世 / 悬疑
-    'P_M_DS_01': {'drive': 'plot_driven', 'synergy': '低谷现实账本给足压迫，靠真懂行业的商业杠杆与合同底牌打赢每场商战，步步逆袭阶层。'},
-    'P_M_DS_02': {'drive': 'emotion_driven', 'synergy': '系统消费返现提供启动爆点，中后期必须从纯炫消费升级到股权实业与圈层话语权掌控。'},
-    'P_M_DS_03': {'drive': 'emotion_driven', 'synergy': '赘婿隐忍压抑与底牌揭晓的逆袭反差紧咬，减少重复口舌羞辱，把笔墨砸在关键危机一锤定音。'},
-    'P_M_DS_04': {'drive': 'plot_driven', 'synergy': '鉴宝捡漏攒启动资金与稀缺药材，神医出手撬动权贵人脉，双门手艺互相搭桥不割裂。'},
-    'P_M_DS_05': {'drive': 'slice_living_driven', 'synergy': '温馨带娃日常与小店经营彼此烘托烟火气，外部小风波护短点到即止，守住轻松治愈调性。'},
-    'P_M_MS_01': {'drive': 'plot_driven', 'synergy': '前半段倒计时囤货建安全屋，灾变落地后由“守自家物资”自然跃迁为“建避难所秩序与小型基建”。'},
-    'P_M_MS_02': {'drive': 'plot_driven', 'synergy': '每个副本/灾变区提供明确晋阶材料与生存规则，通关收获立刻改写主角下一轮硬实力。'},
-    'P_M_XY_01': {'drive': 'mystery_rule_driven', 'synergy': '用探案的公平物证链去拆解规则怪谈的真假守则，让惊悚诡异感与严谨逻辑爽感双向拉满。'},
-    # 女频 · 都市 / 言情 / 奇幻
-    'P_F_MD_01': {'drive': 'emotion_driven', 'synergy': '女主先凭清醒格局与真本事立住大女主气场，再自然收获各方大佬偏爱护短，团宠绝不削弱女主独立性。'},
-    'P_F_MD_02': {'drive': 'romance_driven', 'synergy': '契约礼貌与婚后亲密制造天然拉扯，在共同对外挡麻烦里一次次打破心理红线，甜而不腻。'},
-    'P_F_MD_03': {'drive': 'emotion_driven', 'synergy': '每次虐渣精准对应掉一层高匹配度马甲，用实打实的行业实力碾碎渣滓与势利眼的轻蔑。'},
-    'P_F_MD_04': {'drive': 'emotion_driven', 'synergy': '真千金果断切割偏心原家，在真正珍惜她的团宠阵营里发光，并借硬实绩层层击穿假千金伪装。'},
-    'P_F_MD_05': {'drive': 'romance_driven', 'synergy': '重逢剥开当年真误会的同时，男主必须为昔日伤人付出真实长线代价，酸涩拉扯与清醒底线并存。'},
-    'P_F_MD_06': {'drive': 'slice_living_driven', 'synergy': '女主专注经商搞钱立业，萌宝用童真视角与暖心细节穿插助攻人情与口碑，烟火与爽感兼得。'},
-    # 女频 · 古代 / 历史 / 穿越
-    'P_F_GD_01': {'drive': 'plot_driven', 'synergy': '经商攒下的私产与人脉成为后院宅斗的硬底气，宅斗赢下的名分与主母权再为商号保驾护航。'},
-    'P_F_GD_02': {'drive': 'plot_driven', 'synergy': '女主以独立政治筹码入局朝堂，情感博弈与权谋落子互为试探，绝不因恋爱放弃大局清醒。'},
-    'P_F_GD_03': {'drive': 'emotion_driven', 'synergy': '在深宫体面礼法下步步借势清算背叛者与劲敌，每场反杀都换来位份与话语权的实质跃迁。'},
-    'P_F_GD_04': {'drive': 'slice_living_driven', 'synergy': '种田打基础→经商扩财路→萌宝添烟火温情，斗极品利落收口不拖泥带水，重心在日子越过越旺。'},
-    'P_F_GD_05': {'drive': 'romance_driven', 'synergy': '夫妻借契约同盟联手应对高门后院算计，每次背靠背挡箭都把两人从试探推向真正交心。'},
-    # 女频 · 玄幻 / 仙侠 / 末世 / 悬疑
-    'P_F_XX_01': {'drive': 'plot_driven', 'synergy': '大女主心性主导修炼与资源争夺，每次逆袭破境靠自身悟性与狠辣决断，不依附男主登峰。'},
-    'P_F_XX_02': {'drive': 'slice_living_driven', 'synergy': '全宗门护短团宠营造鲜活群像温度，女主用灵气与实战成长反哺师门，对外一致护短燃点十足。'},
-    'P_F_MS_01': {'drive': 'plot_driven', 'synergy': '清醒大女主提前精准囤货，灾后建安全基地立硬规矩，拒绝圣母吸血，把生存与基建掌控感拉满。'},
-    'P_F_XY_01': {'drive': 'mystery_rule_driven', 'synergy': '单元探案保持逻辑硬核，男女主在并肩查案、互相托底的生死细节里自然升温甜宠，互不耽误。'},
+# 4. Historical drive preferences. The actual creative text lives with the stage methods.
+_CURATED_DRIVES = {
+    'P_M_XH_01': 'plot_driven',
+    'P_M_XH_02': 'plot_driven',
+    'P_M_XH_03': 'plot_driven',
+    'P_M_XH_04': 'plot_driven',
+    'P_M_XH_05': 'emotion_driven',
+    'P_M_XH_06': 'plot_driven',
+    'P_M_XH_07': 'plot_driven',
+    'P_M_XH_08': 'mystery_rule_driven',
+    'P_M_XH_09': 'plot_driven',
+    'P_M_XH_10': 'plot_driven',
+    'P_M_XX_01': 'plot_driven',
+    'P_M_XX_02': 'plot_driven',
+    'P_M_XX_03': 'slice_living_driven',
+    'P_M_XX_04': 'slice_living_driven',
+    'P_M_XX_05': 'emotion_driven',
+    'P_M_LS_01': 'plot_driven',
+    'P_M_LS_02': 'plot_driven',
+    'P_M_LS_03': 'plot_driven',
+    'P_M_LS_04': 'slice_living_driven',
+    'P_M_DS_01': 'plot_driven',
+    'P_M_DS_02': 'emotion_driven',
+    'P_M_DS_03': 'emotion_driven',
+    'P_M_DS_04': 'plot_driven',
+    'P_M_DS_05': 'slice_living_driven',
+    'P_M_MS_01': 'plot_driven',
+    'P_M_MS_02': 'plot_driven',
+    'P_M_XY_01': 'mystery_rule_driven',
+    'P_F_MD_01': 'emotion_driven',
+    'P_F_MD_02': 'romance_driven',
+    'P_F_MD_03': 'emotion_driven',
+    'P_F_MD_04': 'emotion_driven',
+    'P_F_MD_05': 'romance_driven',
+    'P_F_MD_06': 'slice_living_driven',
+    'P_F_GD_01': 'plot_driven',
+    'P_F_GD_02': 'plot_driven',
+    'P_F_GD_03': 'emotion_driven',
+    'P_F_GD_04': 'slice_living_driven',
+    'P_F_GD_05': 'romance_driven',
+    'P_F_XX_01': 'plot_driven',
+    'P_F_XX_02': 'slice_living_driven',
+    'P_F_MS_01': 'plot_driven',
+    'P_F_XY_01': 'mystery_rule_driven',
+}
+CURATED_COMBO_SYNERGY = {
+    key: {"drive": drive, "synergy": combinations()[key].summary}
+    for key, drive in _CURATED_DRIVES.items()
 }
 
 
@@ -788,36 +785,6 @@ _LEGACY_GENRE_TO_ATOM: dict[str, str] = {
 }
 
 
-def _match_curated_combo(channel: str, atom_ids: list[str], tropes: list[str]) -> dict[str, Any] | None:
-    """Match an exact or strong curated multi-trope preset when >=2 tropes align."""
-    if not tropes:
-        return None
-    try:
-        from nw.studio.combo_taxonomy import CURATED_TROPE_COMBOS
-    except Exception:
-        return None
-    tset = set(tropes)
-    aset = set(atom_ids)
-    ch = str(channel or '').strip().lower()
-    best: tuple[int, dict[str, Any]] | None = None
-    for item in CURATED_TROPE_COMBOS:
-        if ch and item.get('channel') and item['channel'] != ch:
-            continue
-        ct = set(item.get('tropes') or ())
-        if not ct:
-            continue
-        inter = len(ct & tset)
-        if inter < min(2, len(ct)):
-            continue
-        if ct.issubset(tset) or (inter >= 2):
-            score = inter * 10 + (6 if ct == tset else 0)
-            if aset and (aset & set(item.get('match_any') or ())):
-                score += 5
-            if best is None or score > best[0]:
-                best = (score, item)
-    return best[1] if best else None
-
-
 def infer_default_story_drive_mode(
     combo_profile: dict[str, Any] | None = None,
     genre_ids: list[str] | tuple[str, ...] | None = None,
@@ -830,7 +797,7 @@ def infer_default_story_drive_mode(
     tropes = [str(x).strip() for x in (cp.get('tropes') or ()) if str(x).strip()]
     gset = {str(g).strip() for g in (genre_ids or ()) if str(g).strip()}
 
-    curated = _match_curated_combo(ch, atoms, tropes)
+    curated = match_combination(cp)
     if curated and curated['id'] in CURATED_COMBO_SYNERGY:
         dm = CURATED_COMBO_SYNERGY[curated['id']]['drive']
         return STORY_DRIVE_MODES[dm]
@@ -1127,10 +1094,33 @@ def assemble_combo_design_block(
     if not atoms and not tropes:
         return ''
 
+    # A matched combination owns this part of the prompt. Do not append the
+    # former opening, plot ladder and payoff formulas over the authored method.
+    chosen = match_combination(cp)
+    if chosen:
+        stage = sub or {
+            'step1': '1a', '1': '1a', 'book_outline': '1a',
+            'step2': '2a', '2': '2a', 'story_cards': '2a',
+            'step3': '3a', '3': '3a', 'volume_outline': '3a',
+            'step4': '4b', '4': '4b', 'chapter_card': '4b',
+            'step6': '6a', '6': '6a', 'review_and_update': '6a',
+        }.get(st, '')
+        if stage not in ('1a', '1b', '2a', '2b', '2c', '3a', '3u', '3b', '3c', '4a', '4b', '6a'):
+            return ''
+        method = combination_for_step(cp, '审读' if stage == '6a' else stage)
+        if not method:
+            return ''
+        title = combinations()[chosen['id']].title
+        header = f"【{title} · {chosen['id']}】"
+        if stage == '1a' and 'TR_TIANFU' in tropes:
+            gf = detect_golden_finger_archetype(cp, context_text)
+            if gf:
+                header += f" 金手指分型「{gf['name']}」"
+        return f'{header}\n{method}'
+
     primary = ATOMIC_TYPE_PLAYBOOKS.get(atoms[0]) if atoms else None
     secondary_list = [ATOMIC_TYPE_PLAYBOOKS[a] for a in atoms[1:3] if a in ATOMIC_TYPE_PLAYBOOKS]
     trope_cards = [TROPE_PLAYBOOKS[t] for t in tropes[:2]]
-    curated = _match_curated_combo(ch, atoms, tropes)
     drive_rec = infer_default_story_drive_mode(cp, genre_ids)
     gf_card = detect_golden_finger_archetype(cp, context_text)
 
@@ -1147,10 +1137,7 @@ def assemble_combo_design_block(
             lines.append(f"- 流派引擎「{tc['name']}」：循环={tc['core_loop']} 分寸把握={_soften_trope_guard(tc['poison_redline'])}")
         if gf_card:
             lines.append(f"- 金手指分型「{gf_card['name']}」：{gf_card['design_rule']} 边界：{_soften_trope_guard(gf_card['redline'])}")
-        if curated and curated['id'] in CURATED_COMBO_SYNERGY:
-            syn = CURATED_COMBO_SYNERGY[curated['id']]['synergy']
-            lines.append(f"- 组合咬合（{curated['id']}）：{syn}")
-        elif len(atoms) + len(trope_cards) >= 2:
+        if len(atoms) + len(trope_cards) >= 2:
             lines.append(
                 '- 自由组合融合：请在 1A 定清 `combo_design_blueprint`（主类型定世界与语感，副类型/前提供变量，'
                 '多流派分清谁主推主线、谁供情绪/筹码张力，彼此咬合不各写各的）。'
@@ -1176,8 +1163,6 @@ def assemble_combo_design_block(
             lines.append(f"- 流派「{tc['name']}」长线分寸：{_soften_trope_guard(tc['poison_redline'])}")
         if gf_card:
             lines.append(f"- 金手指演进树「{gf_card['name']}」：{gf_card['evolution_tree']}")
-        if curated and curated['id'] in CURATED_COMBO_SYNERGY:
-            lines.append(f"- 组合主线咬合：{CURATED_COMBO_SYNERGY[curated['id']]['synergy']}")
         return '\n'.join(lines)
 
     # --- STEP 2A: World hard rules ---
@@ -1212,9 +1197,7 @@ def assemble_combo_design_block(
     if sub == '2c':
         for tc in trope_cards:
             lines.append(f"- 流派「{tc['name']}」博弈与关系焦点：{tc['core_loop']}")
-        if curated and curated['id'] in CURATED_COMBO_SYNERGY:
-            lines.append(f"- 双线人物关系咬合：{CURATED_COMBO_SYNERGY[curated['id']]['synergy']}")
-        elif primary:
+        if primary:
             lines.append(f"- 「{primary['name']}」势力与阻力基调：{primary['world_rule']}")
         return '\n'.join(lines)
 
@@ -1229,8 +1212,6 @@ def assemble_combo_design_block(
             lines.append(f"- 流派「{tc['name']}」核心循环：{tc['core_loop']} 避坑：{tc['poison_redline']}")
         if gf_card and sub in ('3a', ''):
             lines.append(f"- 本卷金手指节奏「{gf_card['name']}」：{gf_card['evolution_tree']}")
-        if curated and curated['id'] in CURATED_COMBO_SYNERGY:
-            lines.append(f"- 组合咬合：{CURATED_COMBO_SYNERGY[curated['id']]['synergy']}")
         return '\n'.join(lines)
 
     # --- STEP 4 (4A / 4B): Scene payoff formula + gated high-conflict escalation ---

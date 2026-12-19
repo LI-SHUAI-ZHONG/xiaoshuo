@@ -303,8 +303,8 @@ def test_bug4_real_craft_toolbox_and_all_10_substeps_explicit_materials() -> Non
     if (ws / 'materials_by_step').is_dir():
         step_map = {
             '1A': 'book_outline', '1B': 'book_outline',
-            '2A': 'story_cards', '2B': 'story_cards', '2C': 'story_cards',
-            '3A': 'volume_outline', '3B': 'volume_outline',
+            '2A': 'story_cards', '2B': 'story_cards', '2C': 'story_cards', '2D': 'story_cards',
+            '3A': 'volume_outline', '3U': 'volume_outline', '3B': 'volume_outline',
             '4A': 'chapter_card', '4B': 'chapter_card',
             '5B': 'draft_chapter',
         }

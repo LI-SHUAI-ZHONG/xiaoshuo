@@ -690,15 +690,6 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                 limit=2,
                 query_text=_sc_q,
             )
-            if not decon_5b and draft_combo_id and draft_genre_ids:
-                decon_5b = step_deconstruct_references(
-                    store.directory.parent,
-                    'draft_chapter',
-                    draft_genre_ids,
-                    combo_id=None,
-                    limit=2,
-                    query_text=_sc_q,
-                )
             _forbid_5b = [str(x).strip() for x in (card['body'].get('forbidden_spoiler_terms') or ()) if len(str(x or '').strip()) >= 2]
             meth_5b = step_method_references(
                 store.directory.parent,
@@ -707,14 +698,6 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                 combo_id=draft_combo_id or None,
                 limit=1,
             )
-            if not meth_5b and draft_combo_id and draft_genre_ids:
-                meth_5b = step_method_references(
-                    store.directory.parent,
-                    'draft_chapter',
-                    draft_genre_ids,
-                    combo_id=None,
-                    limit=1,
-                )
             for mr in (meth_5b or ())[:1]:
                 mex_s = str(mr.get('excerpt') or '')
                 if _forbid_5b and any(ft in mex_s for ft in _forbid_5b):
@@ -1057,15 +1040,6 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                     limit=vex_lim,
                     forbidden_terms=scene_body_filtered.get('forbidden_spoiler_terms'),
                 )
-                if not vex_packet and draft_combo_id and g_ids:
-                    vex_packet = build_writer_verified_excerpts_packet(
-                        eff_library_conn,
-                        type_tags=g_ids or None,
-                        combo_id=None,
-                        scene_function=sf,
-                        limit=vex_lim,
-                        forbidden_terms=scene_body_filtered.get('forbidden_spoiler_terms'),
-                    )
                 if vex_packet:
                     optional_parts.insert(0, ('verified_excerpts', vex_packet))
             except Exception:

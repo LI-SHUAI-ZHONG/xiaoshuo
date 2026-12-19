@@ -221,6 +221,13 @@ def build_writer_fact_ledger_packet(
         rk = e['reader_known'] or '按正文自然呈现'
         if _hits_forbidden(e) or _is_locked_future_entry(e):
             continue
+        # Old generated character cards defaulted to chapter 1. They describe
+        # possible abilities, not facts already experienced by the reader.
+        if (e['category'] == 'term' and e['name'].endswith('金手指')
+                and not e.get('source_scene_id') and prc is None and fc in (0, 1)):
+            if _entry_relevant_to_scene(e):
+                known_terms.append(f'「{e["name"]}」（能力设定备查，进度以本章经过为准）：{rk}')
+            continue
         if prc is not None and prc == chapter_index:
             truth_hint = f'（到期揭示要点：{e["full_truth"][:120]}）' if e['full_truth'] else ''
             due_reveals.append(f'【第{chapter_index}章到期必兑】{e["name"]}：当前读者已知「{rk}」{truth_hint}')
@@ -232,7 +239,7 @@ def build_writer_fact_ledger_packet(
                 if _entry_relevant_to_scene(e):
                     known_terms.append(f'「{e["name"]}」（本书设定备查，涉及时须保持口径一致）：{rk}')
             elif fc == chapter_index:
-                first_terms.append(f'【本章首现】「{e["name"]}」→ 读者应知：{rk}（首现须带类别与可感特征/角色反应/对话点透三选一，禁空抛黑话）')
+                first_terms.append(f'【本章首现】「{e["name"]}」可从本次用途理解：{rk}')
             elif fc < chapter_index:
                 # A chapter-bound planning note has no scene that witnessed its outcome.
                 # Its opening state cannot override the subsequent accepted scene.

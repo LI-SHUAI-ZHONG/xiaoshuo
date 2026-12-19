@@ -7,6 +7,7 @@ from unicodedata import normalize
 
 from nw.call_budget import prepare_call
 from nw.call_control import model_settings
+from nw.models import Brief
 from nw.novel_calls import JobCalls, call_id
 from nw.novel_store import JobPaused, Journal, job_row
 from nw.story_dependencies import legacy_ref
@@ -44,6 +45,14 @@ PROMPT = (
 TEXT_PROMPT = (
     '根据收到的内容写供作者挑选的小说方向短案。结合其中的设定和作者要求，'
     '自行判断适合的构思和写法，直接返回短案原文。若给出多个短案，可以用单独一行的 --- 分开。'
+)
+
+SHORT_PROMPT = (
+    '立项前，结合作者构想和所选类型与流派，提出两到三个可供作者挑选的原创方向。'
+    '遵守作者硬约束，保留作者指定的金手指或无金手指要求，其他偏好按需取用。'
+    '每案用几句简短的话说清本书独有的卖点和主线前景。主角的处境和追求有什么特别，'
+    '会遇到什么阻力，读者会期待故事怎样发展？让各案在核心看点或主线走向上有实质区别。'
+    '只写到足以供作者选择为止。不展开详细剧情、卷章纲或现场描写，不预定具体胜负和结局，不设计地图。'
 )
 
 
@@ -209,8 +218,64 @@ def _previous_rejection(journal: Journal) -> dict | None:
     return result
 
 
-def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
-    from nw.project_card import project_card_reference
+def _short_direction_messages(j: Journal, brief: Brief, source: str | None) -> tuple[dict, list[dict]]:
+    from nw.project_card import author_idea_text, project_card_reference
+    from nw.world_map_materials import render_world_map_selection, world_map_selection
+
+    reference = project_card_reference(j.store)
+    card = (reference or {}).get('card') or {}
+    idea = card.get('author_idea') or author_idea_text(j.store)
+    constraints = brief.constraints or card.get('author_constraints', '')
+    package = {'short_direction': True, 'branch_head': asdict(j.head), **_creation_input(j),
+               'brief': {**asdict(brief), 'text': idea, 'constraints': constraints}}
+    if reference:
+        package['project_card_reference'] = reference
+    prefs = package.get('wizard_preferences') or {}
+    selection = world_map_selection({'genres': package.get('types'), **card}, prefs)
+    lines = [f'作者构想：{idea}']
+    if constraints:
+        lines.append(f'作者硬约束：{constraints}')
+    if genres := render_world_map_selection(selection):
+        lines.append(f'类型与流派：{genres}')
+    for key, label in (('title', '暂定书名'), ('golden_finger_hint', '金手指设定'),
+                       ('story_drive_mode', '故事主轴'), ('ending_tone', '结局基调'), ('narrative_person', '叙述人称')):
+        if value := card.get(key) or prefs.get(key):
+            lines.append(f'{label}：{value}')
+    if words := (card.get('length_preferences') or {}).get('target_words') or prefs.get('target_words'):
+        lines.append(f'全书目标篇幅：{words} 字')
+    for row in card.get('preferences') or prefs.get('chosen_options') or package.get('preferences') or ():
+        if isinstance(row, dict) and (name := row.get('name') or row.get('id')):
+            lines.append(f'作者偏好：{name}' + (f"（{row['meaning']}）" if row.get('meaning') else ''))
+
+    prompt = SHORT_PROMPT
+    if source is not None:
+        # Studio's default direction request contains catalog labels and serialized length settings.
+        if source in (brief.text, f'{brief.text}\n\n作者硬约束\n{brief.constraints}'):
+            source = idea + source[len(brief.text):]
+        package['text'] = source
+        if source not in (idea, f'{idea}\n\n作者硬约束\n{constraints}'):
+            lines.append(f'作者补充要求：{source}')
+        prompt += '每案一小段，方案之间用单独一行 --- 分隔。只返回短案原文。'
+    else:
+        # Keep the structured API's keys and limits without commissioning an outline.
+        labels = {'premise': '独有卖点', 'long_term_drive': '主线前景', 'opening_hook': '开篇吸引力',
+                  'story_arcs': '可能的发展方向', 'protagonist_arc': '成长潜力', 'design_needs': '必要前提'}
+        creative = bool(j.request.get('creative_workflow'))
+        if creative:
+            package['creative_workflow'] = True
+        fields = _fields_for(creative)
+        package['contract'] = {k: {'name': labels.get(k, name), 'max_chars': limit}
+                               for k, (name, limit) in fields.items()}
+        prompt += '严格返回一个 JSON 对象，唯一字段 candidates 为短案数组。每案按下列字段各填一个短语或短句。'
+        lines.extend(f"{k}（{v['name']}，最多 {v['max_chars']} 字）" for k, v in package['contract'].items())
+    if feedback := _previous_rejection(j):
+        package['previous_rejection'] = feedback
+        lines.append('请根据作者退回上一轮短案的理由重新构思。\n' + canonical(feedback))
+    return package, [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': '\n'.join(lines)}]
+
+
+def prepare_direction_task(calls: JobCalls, key: str, *, world: dict | None = None) -> TaskRequest:
+    from nw.substep_pipeline import should_use_substeps
 
     j = calls.journal
     j.check_active(key)
@@ -220,33 +285,16 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
     pin = Ref(**j.request['brief_ref'])
     if pin != legacy_ref('brief', project, brief):
         raise ValueError('STALE_BRIEF: 方向短案所需的立项版本已经改变')
+    source = None
     if uses_direction_text(j):
         source = j.request['governance_inputs']['direction_input'].get('text')
         if not isinstance(source, str) or not source.strip():
             raise JobPaused('BLOCKED', key, 'DIRECTION_INPUT_REQUIRED: 尚未收到方向制作内容')
-        package = {'text': source, 'branch_head': asdict(j.head)}
-        messages = [{'role': 'system', 'content': TEXT_PROMPT}, {'role': 'user', 'content': source}]
-        if feedback := _previous_rejection(j):
-            package['previous_rejection'] = feedback
-            messages.append({'role': 'user', 'content': '请参考作者退回上一轮短案的理由。\n' + canonical(feedback)})
-        prompt_version = BOOK_DIRECTION_TEXT_VERSION
+    prompt_version = BOOK_DIRECTION_TEXT_VERSION if source is not None else 'book-direction-shortlist-v1'
+    if not world and should_use_substeps(calls.provider.name, calls.config, store=store, request=j.request):
+        package, messages = _short_direction_messages(j, brief, source)
     else:
-        package, messages = _structured_direction_messages(j, asdict(brief))
-        prompt_version = 'book-direction-shortlist-v1'
-    from nw.context.briefing_compiler import should_use_natural_briefing
-    from nw.context.stage_briefings import compile_direction_briefing, format_project_card_prose
-    use_natural = should_use_natural_briefing(calls.provider.name, calls.config, store=store)
-    if reference := project_card_reference(store):
-        package['project_card_reference'] = reference
-        if prompt_version == BOOK_DIRECTION_TEXT_VERSION:
-            from nw.step_materials_reader import step_reading_prompt
-            messages[0]['content'] += step_reading_prompt('book_outline')
-            ref_msg = format_project_card_prose(reference) if use_natural else canonical({'project_card_reference': reference})
-            messages.insert(1, {'role': 'user', 'content': ref_msg})
-        else:
-            messages[-1]['content'] = compile_direction_briefing(package) if use_natural else canonical(package)
-    elif prompt_version != BOOK_DIRECTION_TEXT_VERSION and use_natural:
-        messages[-1]['content'] = compile_direction_briefing(package)
+        package, messages = _legacy_direction_messages(calls, brief, source, world)
     params, _ = prepare_call(store, j.id, calls.provider.name, calls.config.params, messages,
                              context_window_tokens=calls.config.context_window_tokens)
     ident = call_id(j.id, key, 1)
@@ -255,6 +303,61 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
         manifest_id, KIND, model_settings(calls.provider, calls.config.model, params, prompt_version),
         content_sha256(package), brief_ref=pin, novel_job_id=j.id), package)
     return TaskRequest(ident, project, KIND, manifest_id, {'messages': messages}, j.id)
+
+
+def _legacy_direction_messages(calls: JobCalls, brief: Brief, source: str | None,
+                               world: dict | None) -> tuple[dict, list[dict]]:
+    from nw.project_card import project_card_reference
+
+    j = calls.journal
+    store = j.store
+    if source is not None:
+        # Existing jobs may carry a wizard-generated search brief. Respect custom
+        # direction requests, including any author-supplied constraints.
+        if world and source in (brief.text, f'{brief.text}\n\n作者硬约束\n{brief.constraints}'):
+            from nw.project_card import author_idea_text
+            source = author_idea_text(store) + source[len(brief.text):]
+        package = {'text': source, 'branch_head': asdict(j.head)}
+        messages = [{'role': 'system', 'content': TEXT_PROMPT}, {'role': 'user', 'content': source}]
+        if feedback := _previous_rejection(j):
+            package['previous_rejection'] = feedback
+            messages.append({'role': 'user', 'content': '请参考作者退回上一轮短案的理由。\n' + canonical(feedback)})
+    else:
+        package, messages = _structured_direction_messages(j, asdict(brief))
+    from nw.context.briefing_compiler import should_use_natural_briefing
+    from nw.context.stage_briefings import compile_direction_briefing, format_project_card_prose
+    use_natural = should_use_natural_briefing(calls.provider.name, calls.config, store=store)
+    if reference := project_card_reference(store):
+        package['project_card_reference'] = reference
+        if source is not None:
+            from nw.step_materials_reader import step_reading_prompt
+            messages[0]['content'] += step_reading_prompt('book_outline')
+            ref_msg = format_project_card_prose(reference) if (use_natural or world) else canonical({'project_card_reference': reference})
+            if world and source.strip() == reference['card'].get('author_idea'):
+                messages[1]['content'] = ref_msg
+            else:
+                messages.insert(1, {'role': 'user', 'content': ref_msg})
+        else:
+            messages[-1]['content'] = compile_direction_briefing(package) if use_natural else canonical(package)
+    elif source is None and use_natural:
+        messages[-1]['content'] = compile_direction_briefing(package)
+    if world:
+        from nw.world_design import author_world_sections
+        established = '\n'.join(author_world_sections(world, with_map=True))
+        if established:
+            package['established_world'] = world
+            if source is not None:
+                messages[0]['content'] = (
+                    '你要为同一本书提出可供作者比较的故事方向。保留一句话构想、类型流派和已经设计好的世界。'
+                    '每案设想一件牵动总区域和主人公前途的大事。把故事当作已经发生过，用一段连贯的中文追述。'
+                    '先前谁做了什么才有了开篇的遭遇，主角怎样靠本书独有的长处和成长改变了结果，哪些人因此另作选择，后来又发生了什么，最后这件大事怎样结束。'
+                    '各案写出不同的经过和归宿，地方上的具体办事过程留给卷章。方案之间用单独一行 --- 分隔。'
+                )
+            else:
+                messages[0]['content'] = messages[0]['content'].replace(
+                    '所有世界前提和人物处境都是各自独立的提案。', '已有世界和人物处境由各方案共同沿用。')
+            messages.append({'role': 'user', 'content': established})
+    return package, messages
 
 
 def _structured_direction_messages(j: Journal, brief: dict) -> tuple[dict, list[dict]]:

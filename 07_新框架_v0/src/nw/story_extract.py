@@ -282,12 +282,12 @@ def _compact_delta_context(
             # but DO preserve active volume `sub_arcs` so 6B can accurately report subplot closure/advancement!
             compact_body = {
                 k: _clip_str(body[k], 320)
-                for k in ('title', 'goal', 'opening_situation', 'ending_shift')
+                for k in ('title', 'goal', 'opening_situation')
                 if k in body
             }
             if isinstance(raw_sa := body.get('sub_arcs'), list) and raw_sa:
                 open_subs = []
-                for sa in raw_sa[:8]:
+                for sa in raw_sa:
                     if not isinstance(sa, dict):
                         continue
                     st_str = str(sa.get('status') or '')
@@ -295,7 +295,7 @@ def _compact_delta_context(
                         continue
                     sub_row = {
                         k: _clip_str(sa[k], 140)
-                        for k in ('id', 'title', 'chapter_span', 'status', 'closure_static_changes')
+                        for k in ('id', 'title', 'chapter_span', 'status')
                         if sa.get(k)
                     }
                     if sub_row:
@@ -331,7 +331,7 @@ def _compact_delta_context(
                 if isinstance(ams := body.get('arc_milestones'), list) and ams:
                     active_ams = [
                         {k: _clip_str(m[k], 100) for k in ('stage', 'trigger', 'status') if m.get(k)}
-                        for m in ams if isinstance(m, dict) and str(m.get('status') or '') != 'done'
+                        for m in ams if isinstance(m, dict) and m.get('status') == 'active'
                     ][:3]
                     if active_ams:
                         compact_body['arc_milestones'] = active_ams
@@ -482,9 +482,11 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         ' disclosure_order 须为三元数组且前两位与输入 disclosure_order 一致。'
         ' 伏笔/承诺与事件后续铺垫须遵守（星月法 17）：顺口提及不等于实质推进（可写 action_kind="mention"）；'
         '仅新增线索、升级风险或改变结论才算实质推进（action_kind="advance"），并在 new_value 中标明状态（已兑现 / 只答一半 / 待兑现）及正文载体证据；'
-        '若正文事件收尾或离场余波中出现配角/势力商议改判后的新去向、新决定或后续方案（如拍板定论、上报请示、动身前往某地、追踪布控等），须登记为 `introduce_promise`（标明发起人、触发依据与待展开后续方向）及对应角色的 `plan`/`location` 变更，供后文续排展开。'
+        '确有待兑现的线索、约定或承诺时，才用 introduce_promise，已存在的用 advance_promise。'
+        '角色决定下一步去做某事，只能证明他有此打算。把尚未实施的安排留在个人计划中，'
+        '人物位置、能力、物品和关系只随实际发生的变化更新。'
         '数值资源变更须确保期初+正文增减=期末平账。'
-        ' 定稿交接概要（星月法 21）：若正文推动了关键决定、局面变化或信息知情变动，请顺手提取一条 entity_id="__CHAPTER_SUMMARY__"、predicate="chapter_summary"、holder="WORLD"、claim="fact"、expected_old=null 的简明连续事实概要（含本章实际决定、改变后的局面、被谁获知的新事实及待接续后续动向），供下一章直接承接。'
+        ' 定稿交接概要（星月法 21）：若正文推动了关键决定、局面变化或信息知情变动，请顺手提取一条 entity_id="__CHAPTER_SUMMARY__"、predicate="chapter_summary"、holder="WORLD"、claim="fact"、expected_old=null 的简明连续事实概要（写明什么做法造成什么结果、谁获知了什么、事情实际停在哪里，略过现场描写），供下一章直接承接。'
         ' 若正文明确写出主要人物经历事件后的情绪/心境显著转变或章末情绪余波，请额外提取一条 '
         'predicate="mood"、entity_id 与 holder 均为该人物 ID、claim="fact" 的操作'
         '（若 context.facts 尚无该人物 mood 记录，expected_old 必须为 null），'
@@ -500,7 +502,7 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     fact_cfg, fact_prov = resolve_stage_runtime(config, provider, 'fact_review')
     live_extract_tail = (
         '\n\n【严格输出格式要求】你是状态与事实账本提取器，严禁续写、改写或输出小说正文！'
-        '请严格根据 `draft.text` 已发生的事实，按实际变动提取 3–8 条核心变化（包含章末概要、游标及正文确已发生的支线收束/人物私事/关系变化），直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），扁平结构示例如下：\n'
+        '请严格根据 `draft.text` 已发生的事实，按实际变动提取核心变化（章末概要、游标以及正文确已发生的事件结果、知情或关系变化），直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），扁平结构示例如下：\n'
         f'{{"operations":[{{"op":"set","entity_id":"实体ID","predicate":"状态或关系键","holder":"WORLD","claim":"fact",'
         f'"story_order":{manifest["story_order"]},"disclosure_order":{json.dumps(list(manifest["disclosure_order"]))},'
         f'"expected_old":null,"new_value":"简短明确事实","evidence":{json.dumps(evidence_format, ensure_ascii=False)}}}]}}'
