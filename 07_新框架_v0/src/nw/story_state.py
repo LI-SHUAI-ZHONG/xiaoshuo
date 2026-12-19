@@ -327,6 +327,17 @@ def state_at(store: Store, branch_id: str, revision: int, story_order: int, hold
         body = card['body']
         if (holder == 'AUTHOR' or body['visibility'] == 'public' or
                 body['visibility'] == 'holders' and holder in body.get('holders', [])):
+            if holder != 'AUTHOR':
+                from nw.context.world_visibility import public_design
+                from nw.world_handoff import public_worlds
+                if card.get('kind') == 'world':
+                    worlds = public_worlds([body], holder=holder)
+                    if not worlds:
+                        omissions.append({'reason': 'VISIBILITY_RESTRICTED'})
+                        continue
+                    card = {**card, 'body': worlds[0]}
+                else:
+                    card = {**card, 'body': public_design(body)}
             card['status'] = 'approved'
             settings.append(card)
         else:

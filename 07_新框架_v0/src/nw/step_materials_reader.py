@@ -104,6 +104,11 @@ _POISONED_MATERIAL_KEYS = frozenset({
     '板块48 章节结构#场景分配规则', '板块48#场景分配规则',
     '板块61 节奏类型#节奏类型选择规则', '板块61#节奏类型选择规则',
 })
+# A source lookup may inspect these checks. They are not instructions for an
+# author and must never be suggested by keyword scoring or a file-level hint.
+_ARCHIVED_SCENE_CHECKS = frozenset({
+    '板块91 场景结构检查#场景内部因果', '板块91 场景结构检查#场景结局不可逆',
+})
 _HOLLOW_STUB_RE = re.compile(r'^(?:列表|规则|方式|时机|(?:优先|限制|推荐|禁止)使用的[^。；，]+列表)。$')
 _SUPERNATURAL_DOMAIN_IDS = frozenset({
     'GENRE_XUANHUAN', 'GENRE_XIANXIA', 'GENRE_QIHUAN', 'GENRE_WUXIA', 'GENRE_LINGYI',
@@ -150,6 +155,7 @@ def _is_purified_noise(
     *,
     genre_ids: list[str] | tuple[str, ...] | None = None,
     combo_profile: dict[str, Any] | None = None,
+    source_query: str | None = None,
 ) -> bool:
     """Filter out legacy machine-graph edges, anchor code labels, old combo placeholders,
     and out-of-domain supernatural/sci-fi entries while keeping genuine writing principles."""
@@ -163,9 +169,17 @@ def _is_purified_noise(
     excerpt = str(row.get('excerpt') or row.get('meaning') or '').strip()
     from nw.operational_cards import is_quarantined_material_key
     from nw.whitelist_pack import is_cold_storage_material_key
+    if is_cold_storage_material_key(key):
+        # None tests the source itself. Retrieval supplies an exact title for
+        # catalog inspection, or '' for automatic and author-facing requests.
+        if source_query is not None and key != source_query:
+            return True
+        camera_definition = (key.startswith('板块60 镜头类型#')
+                             and row.get('excerpt_basis') == 'source_definition_only')
+        if not camera_definition and key not in _ARCHIVED_SCENE_CHECKS:
+            return True
     if (
-        is_cold_storage_material_key(key)
-        or is_quarantined_material_key(key)
+        is_quarantined_material_key(key)
         or key in _POISONED_EXACT_KEYS
         or key in _POISONED_MATERIAL_KEYS
         or any(key.startswith(pk + '#') for pk in _POISONED_MATERIAL_KEYS)
@@ -178,7 +192,10 @@ def _is_purified_noise(
         return True
     if _LEGACY_ANCHOR_CODE_RE.match(key):
         if key.startswith('C') and key[1:].isdigit():
-            return True
+            # A requested, readable reference is distinct from automatic recall
+            # of a graph edge. Keep the source and domain filters on both paths.
+            if key != source_query or row.get('profile') != 'dynamic_relation':
+                return True
         if len(excerpt) <= 32 and '_' in excerpt:
             return True
     if len(excerpt) <= 24 and _HOLLOW_STUB_RE.fullmatch(excerpt):
@@ -584,6 +601,13 @@ def retrieve_step_materials(
     q_fold = q_clean.casefold()
     named_request = limit > 0 and bool(re.fullmatch(
         r'(?:板块\d+\s+[^#]+(?:#[^#]+)?|\d+(?:\.\d+)?_[^#]+)', q_clean))
+    relationship = bool(re.fullmatch(r'C\d{4,}', q_clean))
+    if relationship:
+        from nw.materials.world_prerequisites import SPECS
+        if step_id != 'review_and_update' or limit < 1 or for_author or q_clean not in SPECS:
+            return []
+        named_request = True
+    source_query = q_clean if named_request and not for_author else ''
     words = _keywords([q_clean, functional_hint]) if (q_clean or functional_hint) else set()
     hint_fold = (functional_hint or '').strip().casefold()
     excluded_fnames = set(exclude_filenames or ())
@@ -633,6 +657,8 @@ def retrieve_step_materials(
             for row in _read_jsonl(step_dir / fname):
                 r_prof = str(row.get('profile') or '')
                 r_key = str(row.get('key') or '')
+                if relationship and (r_prof != 'dynamic_relation' or r_key != q_clean):
+                    continue
                 if r_prof not in f_profiles:
                     continue
                 if r_prof in blocked and not is_allowed_writing_conversion(step_id, r_prof, r_key, conv_allow):
@@ -642,7 +668,7 @@ def retrieve_step_materials(
                     continue
                 if purify:
                     row = _hydrate_colon_stub_row(row, raw_src_file)
-                    if _is_purified_noise(row, genre_ids=genre_ids, combo_profile=combo_profile):
+                    if _is_purified_noise(row, genre_ids=genre_ids, combo_profile=combo_profile, source_query=source_query):
                         continue
                 sc = _score_row(row, q_fold, words, boost=hint_boost, purify=purify)
                 if sc > 0 or (not q_clean and hint_boost > 0):
@@ -714,6 +740,9 @@ def retrieve_step_materials(
                 break
             _try_pick(ident, ftitle, row)
 
+    if relationship and picked:
+        return picked
+
     # ── Stage 2A: General cross-step fallback pool (anti-omission, never leaks blocked profiles) ──
     seek_named_in_general = named_request and q_fold not in seen_keys
     if root is not None and (len(picked) < limit or seek_named_in_general):
@@ -723,6 +752,8 @@ def retrieve_step_materials(
             ident = str(row.get('id') or row.get('key') or '')
             r_key = str(row.get('key') or ident)
             pr = str(row.get('profile') or '')
+            if relationship and (pr != 'dynamic_relation' or r_key != q_clean):
+                continue
             if len(picked) >= limit and r_key.strip().casefold() != q_fold:
                 continue
             if (ident in seen_ids or r_key.strip().casefold() in seen_keys
@@ -732,7 +763,7 @@ def retrieve_step_materials(
                 continue
             if purify:
                 row = _hydrate_colon_stub_row(row, raw_src_file)
-                if _is_purified_noise(row, genre_ids=genre_ids, combo_profile=combo_profile):
+                if _is_purified_noise(row, genre_ids=genre_ids, combo_profile=combo_profile, source_query=source_query):
                     continue
             sc = _score_row(row, q_fold, words, purify=purify)
             if sc > 0:
@@ -766,6 +797,9 @@ def retrieve_step_materials(
             else:
                 picked.append(entry)
 
+    if relationship:
+        return picked
+
     # ── Stage 2B: Direct SourceDesk fallback with step profile filtering ──
     if len(picked) < limit and q_clean and root is not None and allowed_profiles and (workspace / 'materials' / 'catalog.db').is_file():
         try:
@@ -791,7 +825,7 @@ def retrieve_step_materials(
                 if purify:
                     source = {**row, 'path': (full.get('source') or {}).get('path') or ''}
                     candidate = _hydrate_colon_stub_row(source, raw_src_file)
-                    if _is_purified_noise(candidate, genre_ids=genre_ids, combo_profile=combo_profile):
+                    if _is_purified_noise(candidate, genre_ids=genre_ids, combo_profile=combo_profile, source_query=source_query):
                         continue
                     raw_text = candidate.get('excerpt') or raw_text
                 excerpt = _clean_text(raw_text, max_chars, purify=purify)
@@ -899,7 +933,7 @@ def retrieve_explicit_materials(
             if row.get('key') != exact:
                 continue
             cand = _hydrate_colon_stub_row(row, raw_src_file) if purify else row
-            if not _is_purified_noise(cand):
+            if not _is_purified_noise(cand, source_query='' if for_author else exact):
                 return cand
         return None
 

@@ -441,8 +441,9 @@ def compress_memory_layers_if_overflow(
     # Pass 1: optional low-temperature (0.1) semantic compression of distant volume summaries only
     if provider is not None and vols:
         from nw.call_control import send_model
+        from nw.materials.phase_routes import NON_PROSE_ONLY
         sys_p = (
-            '你是记忆压缩器。请将下列前卷摘要压缩到更精炼的要点，总字数不超过 '
+            NON_PROSE_ONLY + '\n你是记忆压缩器。请将下列前卷摘要压缩到更精炼的要点，总字数不超过 '
             f'{max(160, int(char_budget * 0.55))} 字。必须原样保留所有实体名、未兑现伏笔与关键因果，不得编造新事实。'
         )
         gen = send_model(

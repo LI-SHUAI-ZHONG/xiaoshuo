@@ -158,9 +158,10 @@ def test_review_revises_an_in_range_chapter_with_an_unfinished_paragraph(tmp_pat
     class ParagraphRevision(ClosingModel):
         def generate(self, messages, **params):
             payload = json.loads(messages[-1]['content'])
-            if 'draft' in payload and 'review' in payload:
+            # A second review also carries the previous verdict. Only the repair asks for a new ending.
+            if 'chapter_break_revision' in payload:
                 self.calls.append(messages)
-                assert payload['chapter_break_revision']
+                assert payload['chapter_break_revision'] and 'review' in payload
                 return GenResult(payload['draft']['text'].removesuffix(unfinished) + complete,
                                  'complete', {}, 'test', {})
             if '章末状态：' in messages[0]['content']:

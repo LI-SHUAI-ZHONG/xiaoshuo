@@ -136,8 +136,10 @@ def test_entry_default_fanqie_propagates_across_steps_0_to_6_and_switches(tmp_pa
         Draft(id='d1', scene_id='sc_1', version=1, text='正文试写', status='draft', run_id='r1', created_at='2026-12-14T00:00:00Z'),
         None, None, '', (),
     )
-    assert '番茄通道 · 第 6 步审稿底层体检' in msgs6[0]['content']
-    assert '逐场清点谁在扛事' in msgs6[0]['content']
+    # Review the directed scene against the same platform brief that reached its writer.
+    cue = next(line for line in b5.splitlines() if '平台通道（番茄小说）' in line).lstrip('- ')
+    assert cue in msgs6[0]['content']
+    assert '逐场清点谁在扛事' not in msgs6[0]['content']
     # Ensure no rigid single-template / numeric-quota lock-ins slipped into Fanqie channel
     fq_blob = json.dumps(PLATFORM_CHANNELS['fanqie'], ensure_ascii=False)
     for rigid in ('1–3 行', '不超过一两章', '十章左右', '新手破局 → 进阶放大', '第 1 章直接抛出', '第 2 章借底牌'):
@@ -152,6 +154,7 @@ def test_restored_historical_depth_fields_in_steps_2_to_4_with_zero_bans() -> No
     from nw.substep_pipeline import (
         SUB2A_WORLD_PROMPT,
         SUB2B_CAST_PROMPT,
+        SUB3A_VOLUME_STORY_PROMPT,
         SUB3B_VOLUME_PACING_PROMPT,
         SUB4B_SYNOPSIS_ADDENDUM,
     )
@@ -166,7 +169,8 @@ def test_restored_historical_depth_fields_in_steps_2_to_4_with_zero_bans() -> No
     ):
         assert tok in SUB2B_CAST_PROMPT
     for tok in ('chapter_range', 'beat_role', 'promise_slot', 'hook_direction'):
-        assert tok in SUB3B_VOLUME_PACING_PROMPT
+        assert tok in SUB3A_VOLUME_STORY_PROMPT
+    assert 'pacing_table' not in SUB3B_VOLUME_PACING_PROMPT
     for tok in ('chapter_payoff', 'emotional_arc', 'character_initial_moods', 'chapter_hook', 'arc_beat', 'disclosure_order', 'spatial_anchor'):
         assert tok in SUB4B_SYNOPSIS_ADDENDUM
 

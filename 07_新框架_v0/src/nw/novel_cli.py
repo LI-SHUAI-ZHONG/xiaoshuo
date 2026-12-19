@@ -104,6 +104,12 @@ def register_commands(subparsers: Any) -> None:
     extract.add_argument('--budget', type=Path, required=True)
     extract.add_argument('--provider', choices=['ollama', 'openai_compat'])
     cards = subparsers.add_parser('cards', help='import and review candidate cards').add_subparsers(dest='action', required=True)
+    event = cards.add_parser('event', help='按编号查看人物事件的关联和卷章安排')
+    event.add_argument('--id', required=True, help='主角事件 M-、个人事件 P-、交集 X- 或故事时期 T- 的编号')
+    event.add_argument('--branch', default='main')
+    timeline = cards.add_parser('timeline', help='按人物查看本分支的人物大纲、卷章安排和定稿记录')
+    timeline.add_argument('--id', required=True, help='人物卡编号或唯一的姓名')
+    timeline.add_argument('--branch', default='main')
     importer = cards.add_parser('import')
     importer.add_argument('--file', type=Path, required=True)
     importer.add_argument('--root', type=Path)
@@ -202,6 +208,20 @@ def dispatch(store: Store, args: argparse.Namespace) -> Any:
         batch = [_shape(AcceptanceRequest, item) for item in _load(args.batch, list)]
         return accept_batch(store, batch, StateHead(args.branch, args.expected_head), args.commit_id)
     if args.command == 'cards':
+        if args.action in ('timeline', 'event'):
+            from nw.cast_events import character_timeline, event_schedule
+            from nw.materials.cast_appearances import accepted_presence_history
+            head = current_head(store, args.branch)
+            refs = revision_state(store, head)['settings']
+            active = [read_card(store, CardRef(ref['card_id'], ref['version'])) for ref in refs]
+            if args.action == 'event':
+                return {'head': asdict(head), **event_schedule(active, args.id)}
+            people = {c['card_id']: c['body']['name'] for c in active if c['kind'] == 'character'}
+            matches = [cid for cid, name in people.items() if name == args.id]
+            if args.id not in people and len(matches) != 1:
+                raise ValueError('本分支未找到唯一人物，请使用人物卡编号')
+            cid = args.id if args.id in people else matches[0]
+            return {'head': asdict(head), **character_timeline(active, cid, accepted_presence_history(store, head))}
         if args.action == 'import':
             return import_seed_cards(store, args.file, root=args.root)
         ref = CardRef(args.id, args.version)

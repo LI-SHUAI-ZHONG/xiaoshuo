@@ -22,6 +22,7 @@ from nw.call_control import send_model
 from nw.cards import read_card
 from nw.craft_specs import load_all_craft_specs
 from nw.llm.base import LLMProvider
+from nw.materials.phase_routes import NON_PROSE_BOUNDARY
 from nw.serial_health import build_serial_health_board
 from nw.store import Store, now
 from nw.story_models import CardRef, StateHead
@@ -254,7 +255,7 @@ def create_narrative_forecast(
     used_mode = 'offline'
     if provider is not None and not offline_preview:
         sys_prompt = (
-            '你是长篇小说剧情沙盘推演顾问。基于当前正史状态、连载健康盘面与人物底色，'
+            NON_PROSE_BOUNDARY + '\n你是长篇小说剧情沙盘推演顾问。基于当前正史状态、连载健康盘面与人物底色，'
             f'围绕指定剧情分歧点，推演 {b_count} 条彼此截然不同、各自延伸未来 {hor} 章的候选走向。'
             '本推演为非正史沙盘，严禁捏造已违背现有世界规则的设定。'
             '只输出严格 JSON：{"branches":[{"label":"方案名","premise":"核心走法",'

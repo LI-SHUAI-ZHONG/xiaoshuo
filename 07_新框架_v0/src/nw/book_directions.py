@@ -2,15 +2,16 @@
 from dataclasses import asdict
 from difflib import SequenceMatcher
 from itertools import combinations
-import re
 from unicodedata import normalize
 
+from nw.book_proposal import PROPOSAL_PROMPT, SINGLE_PROPOSAL_PROMPT, proposal_parts
 from nw.call_budget import prepare_call
 from nw.call_control import model_settings
+from nw.materials.phase_routes import NON_PROSE_ONLY
 from nw.novel_calls import JobCalls, call_id
 from nw.novel_store import JobPaused, Journal, job_row
 from nw.story_dependencies import legacy_ref
-from nw.task_models import BOOK_DIRECTION_TEXT_VERSION, InputManifest, Ref, TaskRequest, canonical, content_sha256
+from nw.task_models import BOOK_DIRECTION_TEXT_VERSION, BOOK_PROPOSAL_TEXT_VERSION, InputManifest, Ref, TaskRequest, canonical, content_sha256
 from nw.tasks import freeze_manifest
 
 KIND = 'book_directions'
@@ -30,11 +31,9 @@ DRIVING_FIELDS = ('goal', 'conflict', 'long_term_drive')
 PLACEHOLDERS = frozenset({'待定', '未知', '略', '空', '同上', '见前案', '照前案', '沿用上案', '占位', '无', 'tbd', 'placeholder'})
 
 PROMPT = (
-    '[BOOK_DIRECTIONS] 你在小说立项后提出供作者比较的全书故事短案。返回两个或三个相互独立的原创候选，'
-    '每个自成一体，约 200 到 350 字。每个候选都从同一份立项构想、类型主次和硬约束出发。'
-    '普通偏好按候选的实际需要使用。每案让主角的起始处境产生明确目标，说明哪些人或力量阻止他，'
-    '首轮行动会引发什么变化，以及这些后果怎样积累成后续长篇推进。让候选在目标、对抗方式或推进路径上有实质差异。'
-    '所有世界前提和人物处境都是各自独立的提案。选定一个方向后，制作步骤再核证规则、设计具体卡片和细化剧情。'
+    '[BOOK_DIRECTIONS] 你是小说作者。为同一份作者构想和类型组合设计两到三个可供选择的全书立项方案。'
+    '各案自行说明题材和流派分工、核心设定及其局限、主角身份与长远追求、利益冲突和与篇幅相称的主线。'
+    '让各案的阅读乐趣和长期矛盾有实质差异。人物具体行动和剧情经过留给大纲。'
     '若 production_methods.method_summaries 给出了作者已选或系统冻结的拆解方法抽象摘要，请让候选方向与这些方法的目标步骤和适用条件相容，但严禁照搬任何参考作品的人名、设定或情节。'
     '已发生的故事事实与作者约束以 Brief 为准。若有 previous_rejection，回应作者退回理由并提出新的方向。'
     '严格返回一个 JSON 对象，唯一字段为 candidates。每个候选的字段和字数上限由 contract 给出，'
@@ -42,9 +41,11 @@ PROMPT = (
 )
 
 TEXT_PROMPT = (
-    '根据收到的内容写供作者挑选的小说方向短案。结合其中的设定和作者要求，'
-    '自行判断适合的构思和写法，直接返回短案原文。若给出多个短案，可以用单独一行的 --- 分开。'
+    '你是小说作者。根据收到的资料拟定小说立项方向，写清作品定位、核心设定、所选流派分工、人物需求、长期矛盾与篇幅依据。'
+    '具体事件留给大纲。直接返回原文，多个方案用单独一行的 --- 分开。'
 )
+
+STORY_DIRECTION_PROMPT = PROPOSAL_PROMPT
 
 
 def _comparison_key(value: str) -> str:
@@ -95,7 +96,7 @@ def uses_direction_text(journal: Journal) -> bool:
 
 
 def text_direction_options(text: str) -> list[dict]:
-    parts = re.split(r'\r?\n[ \t]*---[ \t]*\r?\n', text)
+    parts = proposal_parts(text)
     if any(not part.strip() for part in parts):
         parts = [text]
     return [{'id': 'direction-' + content_sha256([index, part])[:20], 'text': part}
@@ -209,6 +210,66 @@ def _previous_rejection(journal: Journal) -> dict | None:
     return result
 
 
+def validate_studio_proposal(calls: JobCalls, key: str, reply: dict) -> None:
+    """Check the selection in the frozen request, even if the project card has since changed."""
+    from nw.book_proposal import validate_proposal
+    from nw.project_intent import selected_tropes
+    from nw.tasks import read_input_manifest
+
+    request = calls.journal.latest(key)['input']['request']
+    manifest, package = read_input_manifest(calls.journal.store, request['manifest_id'])
+    if manifest['settings']['prompt_version'] != BOOK_PROPOSAL_TEXT_VERSION:
+        return  # Shortlist or earlier plain-text protocol.
+    reference = package.get('project_card_reference')
+    names = tuple(name for _, name in selected_tropes(reference))
+    if not names:
+        return
+    for index, part in enumerate(proposal_parts(reply['text']), 1):
+        try:
+            validate_proposal(part, trope_names=names)
+        except ValueError as exc:
+            raise ValueError(f'BOOK_DIRECTION: 第{index}份立项书，{exc}') from exc
+
+
+def _studio_direction_messages(package: dict, brief_text: str, constraints: str) -> list[dict]:
+    from nw.project_intent import author_brief_text, render_project_intent
+
+    reference = package['project_card_reference']
+    source = package['text']
+    # Studio appends the wizard choices and serialized length fields to the stored brief.
+    # Keep that exact input in the manifest. The card already holds the author's original.
+    suffix = f'\n\n作者硬约束\n{constraints}' if constraints.strip() else ''
+    if source == brief_text + suffix:
+        source = author_brief_text(reference, brief_text) + suffix
+    messages = [{'role': 'system', 'content': STORY_DIRECTION_PROMPT}]
+    if intent := render_project_intent(reference, supplied_text=source, stage='proposal'):
+        messages.append({'role': 'user', 'content': intent})
+    if source.strip():
+        messages.append({'role': 'user', 'content': source})
+    if feedback := package.get('previous_rejection'):
+        old = [candidate.get('text') or '\n'.join(filter(None, (candidate.get('title'), candidate.get('premise'))))
+               for candidate in feedback['candidates']]
+        note = '作者已退回以下方案，请按退回意见重新立项。\n' + '\n---\n'.join(old)
+        if feedback['reason']:
+            note += '\n\n作者退回意见\n' + feedback['reason']
+        messages.append({'role': 'user', 'content': note})
+    return messages
+
+
+AUTO_PROPOSAL = 'direction:book:auto_proposal'
+
+
+def automatic_proposal(calls: JobCalls) -> str:
+    """Use the same five-section proposal in unattended Studio jobs, with no author decision."""
+    def validate_one(reply: dict) -> None:
+        validate_studio_proposal(calls, AUTO_PROPOSAL, reply)
+        if len(proposal_parts(reply['text'])) != 1:
+            raise ValueError('BOOK_DIRECTION: 自动立项需要一份完整的立项书。')
+
+    task = calls.task(AUTO_PROPOSAL, lambda: prepare_direction_task(calls, AUTO_PROPOSAL), validate_one)
+    return task.parsed['text']
+
+
 def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
     from nw.project_card import project_card_reference
 
@@ -220,13 +281,17 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
     pin = Ref(**j.request['brief_ref'])
     if pin != legacy_ref('brief', project, brief):
         raise ValueError('STALE_BRIEF: 方向短案所需的立项版本已经改变')
-    if uses_direction_text(j):
-        source = j.request['governance_inputs']['direction_input'].get('text')
-        if not isinstance(source, str) or not source.strip():
-            raise JobPaused('BLOCKED', key, 'DIRECTION_INPUT_REQUIRED: 尚未收到方向制作内容')
+    auto = key == AUTO_PROPOSAL
+    if auto or uses_direction_text(j):
+        if auto:
+            source = brief.text + (f'\n\n作者硬约束\n{brief.constraints}' if brief.constraints.strip() else '')
+        else:
+            source = j.request['governance_inputs']['direction_input'].get('text')
+            if not isinstance(source, str) or not source.strip():
+                raise JobPaused('BLOCKED', key, 'DIRECTION_INPUT_REQUIRED: 尚未收到方向制作内容')
         package = {'text': source, 'branch_head': asdict(j.head)}
         messages = [{'role': 'system', 'content': TEXT_PROMPT}, {'role': 'user', 'content': source}]
-        if feedback := _previous_rejection(j):
+        if not auto and (feedback := _previous_rejection(j)):
             package['previous_rejection'] = feedback
             messages.append({'role': 'user', 'content': '请参考作者退回上一轮短案的理由。\n' + canonical(feedback)})
         prompt_version = BOOK_DIRECTION_TEXT_VERSION
@@ -236,9 +301,19 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
     from nw.context.briefing_compiler import should_use_natural_briefing
     from nw.context.stage_briefings import compile_direction_briefing, format_project_card_prose
     use_natural = should_use_natural_briefing(calls.provider.name, calls.config, store=store)
-    if reference := project_card_reference(store):
+    reference = project_card_reference(store)
+    if auto and not reference:
+        raise ValueError('BOOK_DIRECTION: 自动立项未读取到项目卡。')
+    if reference:
         package['project_card_reference'] = reference
-        if prompt_version == BOOK_DIRECTION_TEXT_VERSION:
+        from nw.substep_pipeline import should_use_substeps
+        staged = should_use_substeps(calls.provider.name, calls.config, store=store, request=j.request)
+        if prompt_version == BOOK_DIRECTION_TEXT_VERSION and (use_natural or staged or auto) and store.require_project_card:
+            prompt_version = BOOK_PROPOSAL_TEXT_VERSION
+            messages = _studio_direction_messages(package, brief.text, brief.constraints)
+            if auto:
+                messages[0]['content'] = SINGLE_PROPOSAL_PROMPT
+        elif prompt_version == BOOK_DIRECTION_TEXT_VERSION:
             from nw.step_materials_reader import step_reading_prompt
             messages[0]['content'] += step_reading_prompt('book_outline')
             ref_msg = format_project_card_prose(reference) if use_natural else canonical({'project_card_reference': reference})
@@ -247,6 +322,7 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
             messages[-1]['content'] = compile_direction_briefing(package) if use_natural else canonical(package)
     elif prompt_version != BOOK_DIRECTION_TEXT_VERSION and use_natural:
         messages[-1]['content'] = compile_direction_briefing(package)
+    messages[0]['content'] += '\n' + NON_PROSE_ONLY
     params, _ = prepare_call(store, j.id, calls.provider.name, calls.config.params, messages,
                              context_window_tokens=calls.config.context_window_tokens)
     ident = call_id(j.id, key, 1)
@@ -258,23 +334,18 @@ def prepare_direction_task(calls: JobCalls, key: str) -> TaskRequest:
 
 
 def _structured_direction_messages(j: Journal, brief: dict) -> tuple[dict, list[dict]]:
-    from nw.craft_specs import build_direction_specs_summary, load_all_craft_specs
-
     creative = bool(j.request.get('creative_workflow'))
     active_fields = _fields_for(creative)
     package = {'brief': brief, 'branch_head': asdict(j.head), **_creation_input(j),
                'contract': {field: {'name': label, 'max_chars': limit} for field, (label, limit) in active_fields.items()}}
     if creative:
         package['creative_workflow'] = True
-    specs_summary = build_direction_specs_summary(load_all_craft_specs(j.store))
-    if specs_summary:
-        package['craft_specs_summary'] = specs_summary
     if feedback := _previous_rejection(j):
         package['previous_rejection'] = feedback
     prompt = PROMPT + (
-        '\n[CREATIVE_WORKFLOW] 本次采用实际创作工作流：每个方向大纲除核心矛盾外，须一并写清'
+        '\n[CREATIVE_WORKFLOW] 本次采用实际创作工作流：每个立项方向除核心矛盾外，须一并写清'
         '开篇切入瞬间与黄金三章钩子（opening_hook）、从开端到结局的阶段因果路线（story_arcs）、'
         '主角起点盲点→选择→代价→蜕变弧光（protagonist_arc），以及后续世界与人物步骤必须落实的设计条件（design_needs）。'
         if creative else ''
-    ) + ('\n' + specs_summary if specs_summary else '')
+    )
     return package, [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': canonical(package)}]

@@ -10,6 +10,7 @@ from nw.cards import card_input_ref, read_card, read_links
 from nw.chapter_records import resolve_chapter_title
 from nw.context.base import ContextItem, ContextPackage, package
 from nw.context.prior_prose import prior_prose
+from nw.context.world_visibility import public_design, writer_character, writer_design, writer_ledger, writer_world
 from nw.materials.binding import verify_materials
 from nw.materials.evidence import comparison_draft, scene_checks, scene_materials, verify_preconditions, writer_checks
 from nw.materials.phase_routes import POLICY, REFERENCE_READING
@@ -74,7 +75,29 @@ class StoryWork:
 
 
 def _pov_goals(body: dict, pov: str) -> dict:
-    result = dict(body)
+    from nw.context.chapter_handoff import has_scene_story, onstage
+    body = writer_design(body, scene=True)
+    private = {'sub_arcs', 'sub_arc_ids', 'offscreen_clock_tick', 'author_only', 'sub_arc_history'}
+    result = {key: value for key, value in body.items() if key not in private}
+    single_holder = body.get('narrative_person') in ('first', 'second')
+    if single_holder:
+        result.pop('secondary_pov_beats', None)
+        result.pop('person_mix_beats', None)
+    if has_scene_story(body):
+        # Both the JSON request and the prose briefing must use the same final script.
+        for key in ('approved_event', 'chapter_synopsis', 'plot_beats', 'scenes', 'scene_script'):
+            result.pop(key, None)
+        if isinstance(spine := body.get('story_spine'), dict):
+            result['story_spine'] = {k: v for k, v in spine.items() if k != 'chapter_roadmap_slot'}
+    if isinstance(outcome := result.get('planned_result'), str):
+        result['planned_result'] = onstage(outcome, result.get('forbidden_spoiler_terms') or ())
+    # A setup can be visible now even when the author has already planned the
+    # answer. Only pass the approved surface, not the payoff as a fallback.
+    if isinstance(body.get('new_promises'), list):
+        result['new_promises'] = [
+            {'setup': onstage(p.get('setup'))} if isinstance(p, dict) else p
+            for p in body['new_promises'] if isinstance(p, str) or (isinstance(p, dict) and p.get('setup'))
+        ]
     if isinstance(goals := body.get('character_goals'), dict):
         result['character_goals'] = {actor: goal for actor, goal in goals.items() if actor == pov}
     # A labelled backstage paragraph is a note for the director. Retain the
@@ -82,31 +105,55 @@ def _pov_goals(body: dict, pov: str) -> dict:
     if isinstance(script := body.get('chapter_script'), list):
         scenes = []
         for scene in script:
-            if isinstance(scene, dict) and isinstance(event := scene.get('action_and_natural_turn'), str):
-                onstage = [line for line in event.splitlines() if not line.lstrip().startswith('【幕后】')]
-                if len(onstage) < len(event.splitlines()):
-                    scene = {**scene, 'action_and_natural_turn': '\n'.join(onstage).strip()}
+            if isinstance(scene, dict):
+                scene = {k: onstage(v) if isinstance(v, str) and '【' in v else v
+                         for k, v in scene.items() if k not in private}
+                if scene.get('action_and_natural_turn'):
+                    for alias in ('action_and_drama_flow', 'drama_flow', 'events', 'action_flow', 'story_flow', 'plot'):
+                        scene.pop(alias, None)
+                if single_holder:
+                    for key in ('scene_pov', 'pov_char', 'viewpoint_char', 'scene_pov_id',
+                                'scene_pov_mode', 'pov_mode', 'perspective_mode', 'scene_narrative_person'):
+                        scene.pop(key, None)
             scenes.append(scene)
         result['chapter_script'] = scenes
+    if result.get('cast_events') or 'main_event_ids' in result or 'time_id' in result:
+        from nw.cast_scene import project_writer_scene
+        result = project_writer_scene(result, pov)
     return result
 
 
 def _filter_settings_for_pov(settings: list[dict], scene_body: dict, pov: str) -> list[dict]:
     from nw.length_plan import model_approved_cards
+    from nw.cast_profiles import writer_actor
+    from nw.context.chapter_handoff import is_opening_scene
+    opening = is_opening_scene(scene_body)
     present_set = {pov, *(str(x).strip() for x in (scene_body.get('characters') or ()) if str(x or '').strip())}
+    names = {c['card_id']: c['body'].get('name', '') for c in settings if c.get('kind') == 'character'}
     filtered: list[dict] = []
     for card in model_approved_cards(settings):
-        if card['kind'] == 'promise':
+        if (card['kind'] == 'promise' or card['body'].get('visibility') == 'author_only'
+                or card['body'].get('author_only') is True):
             # Planned setups and payoffs reach prose through the authorized scene checks.
             continue
-        body = card['body']
+        if card['kind'] == 'world':
+            body = writer_world(card['card_id'], card['body'], opening=opening, holder=pov)
+            if not body:
+                continue
+        else:
+            body = public_design(card['body'])
         if card['kind'] == 'character' and card['card_id'] not in present_set:
+            if scene_body.get('cast_events'):
+                continue
             lc = str(body.get('lifecycle_status') or 'active').strip().lower()
             if lc in ('dead', 'retired', 'unintroduced'):
                 continue
         if card['kind'] == 'character' and 'casting' in body:
             from nw.materials.cast_design import writer_card
             body = writer_card(body, own=card['card_id'] == pov)
+        elif card['kind'] == 'character' and (scene_body.get('cast_events') or body.get('character_details')
+                                            or body.get('character_outline')):
+            body = writer_actor(body, card['card_id'], scene_body, pov, names)
         elif card['kind'] == 'character' and card['card_id'] != pov and (
                 body.get('visibility') == 'public' or scene_body.get('narrative_person') and body.get('visibility') == 'holders'):
             # Non-POV characters expose their observable traits, life background, faction/moral stance,
@@ -140,7 +187,7 @@ def _filter_settings_for_pov(settings: list[dict], scene_body: dict, pov: str) -
                     if not isinstance(rel, dict):
                         continue
                     obs = {
-                        k: rel[k] for k in ('target_id', 'target_name', 'counterparty_camp', 'initial_status', 'perceived_tier', 'surface_attitude', 'attitude')
+                        k: rel[k] for k in ('target_id', 'target_name', 'counterparty_camp', 'initial_status', 'perceived_tier', 'surface_attitude')
                         if rel.get(k)
                     }
                     init_st = str(rel.get('initial_status') or '').strip().lower()
@@ -160,9 +207,10 @@ def _filter_settings_for_pov(settings: list[dict], scene_body: dict, pov: str) -
                     body['asymmetric_relations'] = obs_rels
         elif card['kind'] == 'scene':
             body = _pov_goals(body, pov)
-        elif card['kind'] == 'world' and scene_body.get('narrative_person') and 'history' in body:
-            # Only a chosen disclosure beat may bring this history into today's scene.
-            body = {key: value for key, value in body.items() if key != 'history'}
+        if card['kind'] == 'character':
+            body = writer_character(body, own=card['card_id'] == pov)
+        else:
+            body = writer_design(body)
         filtered.append({**card, 'body': body})
     return filtered
 
@@ -175,15 +223,25 @@ class StoryProvider:
         if project['brief'] is not None:
             items.append(ContextItem('brief', canonical(project['brief']), '作者需求与硬约束'))
         if reference := project.get('project_card_reference'):
-            items.append(ContextItem('project_card_reference', canonical(reference), '本书项目卡参考'))
-        if spine := project.get('story_spine'):
-            items.append(ContextItem('story-spine', canonical(spine), '全书主线、本卷局面与本章推进定位（严格POV安全）'))
+            items.append(ContextItem('project_card_reference', canonical(writer_design(reference)), '本书项目卡参考'))
         pov = project['holder']
-        scene_body = _pov_goals(scene['body'], pov)
+        scene_body = dict(scene['body'])
         if title := project.get('resolved_scene_title'):
-            scene_body = {**scene_body, 'title': title}
+            scene_body['title'] = title
         if chapter_fields := project.get('approved_chapter_fields'):
-            scene_body = {**scene_body, **chapter_fields}
+            scene_body.update(chapter_fields)
+        # Resolve approved titles before removing planning references. They can
+        # carry the same event labels as the scene itself.
+        spine = project.get('story_spine')
+        if spine and (scene_body.get('cast_events') or any(
+                c.get('kind') == 'character' and (c['body'].get('character_outline') or c['body'].get('character_details'))
+                for c in project['settings'])):
+            from nw.cast_profiles import writer_spine
+            spine = writer_spine(spine)
+        scene_body['story_spine'] = spine
+        scene_body = _pov_goals(scene_body, pov)
+        if spine := scene_body.pop('story_spine'):
+            items.append(ContextItem('story-spine', canonical(spine), '全书主线、本卷局面与本章推进定位（严格POV安全）'))
         if 'chapter_word_budget' in scene_body or 'length_policy' in scene_body or 'lookahead_note' in scene_body:
             # Strip author-only chapter rationale and Step-4-only lookahead notes so Step 5 never sees future plot!
             scene_body = {
@@ -227,7 +285,7 @@ class StoryProvider:
             items.append(ContextItem('calibration-anchor', canonical(project['calibration_anchor']),
                                      '本书第1章文风自校准锚段（保持全书自身叙事声线不漂移）'))
         if project.get('fact_ledger'):
-            items.append(ContextItem('fact-ledger', canonical(project['fact_ledger']),
+            items.append(ContextItem('fact-ledger', canonical(writer_ledger(project['fact_ledger'])),
                                      '设定名词与硬数字事实词典（先登记后引用、新名词首现给线索、到期必兑）'))
         if project.get('author_memory'):
             items.append(ContextItem('author-memory', canonical(project['author_memory']),
@@ -410,12 +468,25 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     scene_title = resolve_chapter_title(card['body'].get('title'), chapter.index, chapter_title)
     if scene_title != card['body'].get('title'):
         inputs['resolved_scene_title'] = scene_title
+    from nw.context.chapter_handoff import approved_experience, chapter_scene_indices, has_scene_story
+    directed = has_scene_story(card['body'])
     chapter_field_sources = []
-    for source_key, field in (('chapter_gain_or_shift', 'planned_result'), ('narrative_speed_mix', 'narrative_speed_mix')):
-        values = [(vol, row[source_key]) for vol, row in chapter_rows if row.get(source_key)]
-        if values and all(value == values[0][1] for _, value in values):
-            inputs.setdefault('approved_chapter_fields', {})[field] = values[0][1]
-            chapter_field_sources.extend(vol for vol, _ in values)
+    ch_scene_indices = chapter_scene_indices(store, scene, snapshot['settings'])
+    if card['body'].get('chapter_script'):
+        inputs['approved_chapter_fields'] = {'chapter_index': chapter.index}
+    if chapter_rows and scene.index == max(ch_scene_indices):
+        projections = [approved_experience(card['body'], row) for _, row in chapter_rows]
+        if len(ch_scene_indices) > 1:
+            # Older materialized split cards may have lost the result during cast selection.
+            projections = [{'planned_result': p['planned_result']} if p.get('planned_result') else {}
+                           for p in projections]
+        elif not card['body'].get('chapter_script'):
+            projections = [{k: v for k, v in p.items() if k in ('planned_result', 'narrative_speed_mix')}
+                           for p in projections]
+        for key, value in projections[0].items():
+            if all(row.get(key) == value for row in projections):
+                inputs.setdefault('approved_chapter_fields', {})[key] = value
+                chapter_field_sources.extend(vol for vol, _ in chapter_rows)
     # Surface POV-safe Book Mainline (Step 1 plot) & Current Volume Stage (Step 3 volume) to Step 5 writer
     # U4 fix: strictly strip clauses colliding with locked `forbidden_spoiler_terms` so early chapters NEVER
     # get fed late-book artifacts/mentors/realms (e.g. `青石药臼`, `百草园`, `孙老药师`) with one hand while banning them!
@@ -446,9 +517,10 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     try:
         plot_cards = [c for c in view.settings if c.get('kind') == 'plot']
         vol_cards = [c for c in view.settings if c.get('kind') == 'volume']
+        timed_book = bool(plot_cards and plot_cards[-1]['body'].get('protagonist_events'))
         spine: dict[str, object] = {'chapter_index': chapter.index, 'chapter_title': chapter_title}
         if plot_cards:
-            pb = plot_cards[-1].get('body') or {}
+            pb = writer_design(plot_cards[-1].get('body') or {})
             if pb.get('protagonist_want'):
                 if pw_clean := _scrub_spine_text(str(pb['protagonist_want']).strip()[:320]):
                     spine['protagonist_predicament'] = pw_clean
@@ -461,12 +533,20 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                     spine['protagonist_payoff_dna'] = dna_clean
             book_bits = [
                 f"核心诉求：{pw_b}" if (pw_b := _scrub_spine_text(str(pb.get('protagonist_want') or '').strip()[:200])) else '',
-                f"核心矛盾：{cf_b}" if (cf_b := _scrub_spine_text(str(pb.get('conflict') or '').strip()[:220])) else '',
+                f"核心矛盾：{cf_b}" if (cf_b := _scrub_spine_text(str(pb.get('conflict') or pb.get('core_conflict_direction') or '').strip()[:220])) else '',
                 f"核心卖点：{sp_b}" if (sp_b := _scrub_spine_text(str(pb.get('core_selling_point') or '').strip()[:180])) else '',
             ]
-            book_line = '；'.join(b for b in book_bits if b) or _scrub_spine_text(' '.join(str(pb.get('text') or '').split())[:360])
+            book_line = '；'.join(b for b in book_bits if b)
+            # With a timeline, the approved scene already supplies today's action.
+            # A synopsis (also copied to short volumes) can reveal the ending.
+            if not book_line and not timed_book and not directed_chapter:
+                book_line = _scrub_spine_text(' '.join(str(pb.get('text') or '').split())[:360])
             if book_line:
                 spine['book_mainline'] = book_line
+            if sp_only := _scrub_spine_text(str(pb.get('core_selling_point') or '').strip()[:180]):
+                spine['core_selling_point'] = sp_only
+            if gf_only := _scrub_spine_text(str(pb.get('golden_finger') or '').strip()[:200]):
+                spine['golden_finger'] = gf_only
             # POV-safe surface mystery question + unlocked core plot-item symbols (strictly strip endgame hidden_truth & locked items!)
             raw_ms = pb.get('core_mystery_and_symbol')
             if isinstance(raw_ms, dict):
@@ -524,18 +604,22 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                 if safe_ms:
                     spine['core_mystery_hook'] = safe_ms[:220]
         if vol_cards:
-            vb = vol_cards[-1].get('body') or {}
+            source_volume = chapter_rows[-1][0] if chapter_rows else vol_cards[-1]
+            vb = source_volume.get('body') or {}
             if vb.get('title'):
                 spine['volume_title'] = str(vb['title']).strip()[:60]
             vol_bits = [
                 f"开局处境：{vs_o}" if (vs_o := _scrub_spine_text(str(vb.get('opening_situation') or '').strip()[:110])) else '',
                 f"本卷目标：{vs_g}" if (vs_g := _scrub_spine_text(str(vb.get('goal') or '').strip()[:110])) else '',
             ]
-            vol_line = '；'.join(b for b in vol_bits if b) or _scrub_spine_text(' '.join(str(vb.get('text') or '').split())[:220])
+            vol_line = '；'.join(b for b in vol_bits if b)
+            if not vol_line and not timed_book and not card['body'].get('chapter_script'):
+                vol_line = _scrub_spine_text(' '.join(str(vb.get('text') or '').split())[:220])
             if vol_line:
                 spine['volume_stage'] = vol_line
             roadmap = vb.get('chapter_roadmap')
-            if isinstance(roadmap, list) and 1 <= chapter.index <= len(roadmap):
+            if (not card['body'].get('chapter_script') and not card['body'].get('cast_events')
+                    and isinstance(roadmap, list) and 1 <= chapter.index <= len(roadmap)):
                 cur_rm = _scrub_spine_text(str(roadmap[chapter.index - 1] or '').strip()[:160])
                 if cur_rm:
                     spine['chapter_roadmap_slot'] = cur_rm
@@ -546,7 +630,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
     from nw.project_card import project_card_reference, reference_combo_id, reference_combo_playbook, reference_genre_ids
     reference = project_card_reference(store)
     draft_playbook = reference_combo_playbook(reference)
-    if not draft_playbook and reference:
+    if not directed and not draft_playbook and reference:
         from nw.studio.combo_playbooks import resolve_runtime_combo_playbook
         draft_playbook = resolve_runtime_combo_playbook(reference, brief_text=brief.text if brief else '')
     if reference:
@@ -576,19 +660,20 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         else:
             reference_for_inputs = reference
         inputs['project_card_reference'] = reference_for_inputs
-    if draft_playbook:
+    scene_body_filtered = _pov_goals({**card['body'], **inputs.get('approved_chapter_fields', {})}, view.holder)
+    if draft_playbook and not (directed and str(draft_playbook.get('combo_id') or '').startswith('auto:')):
         from nw.narrative_paradigms import STAGE_ENGINES
         from nw.studio.combo_playbooks import format_playbook_for_step
         _sc_se_id = str(card['body'].get('stage_engine') or '').strip().upper()
         _sc_se = STAGE_ENGINES.get(_sc_se_id) if _sc_se_id else None
         _sc_ch_idx = int(getattr(chapter, 'index', 1) or 1)
         _sc_ctx_parts: list[str] = [
-            str(card['body'].get(k) or '')[:320]
+            str(scene_body_filtered.get(k) or '')[:320]
             for k in ('title', 'chapter_causal_spine', 'chapter_synopsis', 'core_event', 'chapter_hook', 'emotional_arc')
-            if card['body'].get(k)
+            if scene_body_filtered.get(k)
         ]
-        if isinstance(card['body'].get('chapter_script'), list):
-            for _sc_item in card['body']['chapter_script'][:5]:
+        if isinstance(scene_body_filtered.get('chapter_script'), list):
+            for _sc_item in scene_body_filtered['chapter_script'][:5]:
                 if isinstance(_sc_item, dict):
                     _sc_scene_bits = [
                         str(_sc_item.get(fk) or '')
@@ -638,7 +723,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             pinned_5b = retrieve_explicit_materials(
                 store.directory.parent,
                 'draft_chapter',
-                select_5b_specs_for_scene(card['body'], limit=4),
+                select_5b_specs_for_scene(scene_body_filtered, limit=3),
                 max_chars=180,
                 test_mode=store.test_mode,
                 purify=True, for_author=True,
@@ -648,11 +733,11 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             pass
         try:
             _sc_q_bits = [
-                str(card['body'].get(k) or '')[:120]
+                str(scene_body_filtered.get(k) or '')[:120]
                 for k in ('title', 'chapter_payoff', 'chapter_causal_spine', 'camera_plan')
-                if card['body'].get(k)
+                if scene_body_filtered.get(k)
             ]
-            for _sc_row in (card['body'].get('chapter_script') or ())[:3]:
+            for _sc_row in (scene_body_filtered.get('chapter_script') or ())[:3]:
                 if isinstance(_sc_row, dict):
                     _sc_q_bits.append(str(_sc_row.get('action_and_natural_turn') or _sc_row.get('action_and_drama_flow') or '')[:120])
             _sc_q = ' '.join(_sc_q_bits).strip()
@@ -798,7 +883,6 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         resolve_style_reference_item,
     )
 
-    scene_body_filtered = _pov_goals(card['body'], view.holder)
     filtered_settings = _filter_settings_for_pov(model_cards, scene_body_filtered, view.holder)
     from nw.director_lens import scene_performer_refs
     performer_refs = scene_performer_refs(scene_body_filtered)
@@ -827,12 +911,18 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
         )
         if book_voice_spec else None
     )
-    book_plot_spec = load_plot_pacing_spec(store)
+    if directed and voice_packet:
+        # Share the author's voice and a matching example without turning the
+        # default genre's example sentences into forbidden wording for this scene.
+        voice_packet = {key: voice_packet[key] for key in (
+            'voice_name', 'author_voice_notes', 'micro_contrasts', 'decomposed_voice_fingerprints',
+        ) if voice_packet.get(key)}
+    # The script has already chosen what to expand and where to stop. Automatic
+    # genre pacing guesses would prescribe a second opening or a new chapter hook.
+    book_plot_spec = None if directed else load_plot_pacing_spec(store)
     is_ch_end = bool((inputs.get('chapter_length_progress') or {}).get('chapter_end'))
-    if not is_ch_end:
-        ch_scene_indices = [s.index for s in store.list('scene') if s.chapter_id == chapter.id]
-        if ch_scene_indices:
-            is_ch_end = (scene.index == max(ch_scene_indices))
+    if not is_ch_end and ch_scene_indices:
+        is_ch_end = scene.index == max(ch_scene_indices)
     scene_beat_hint = (
         build_writer_scene_beat_hint(
             book_plot_spec, scene_body_filtered,
@@ -866,7 +956,7 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
                 from nw.materials.step_guard import build_continuity_ledger, format_writing_continuity_prompt
                 products_map = {row['stage']: row for row in session_stages if isinstance(row, dict) and row.get('stage')}
                 ledger = build_continuity_ledger('writing', products_map, [], {
-                    'approved_cards': list(view.settings),
+                    'approved_cards': filtered_settings,
                     'current_scene': design.get('material_key') or '',
                     'accepted_state': [asdict(f) for f in view.facts],
                 })
@@ -1018,10 +1108,10 @@ def build_story_context(store: Store, scene_id: str, scope: StoryScope, char_lim
             except Exception:
                 auto_lib_conn = None
     try:
-        _single_or_legacy = (not has_chapter_script) or len(performance_scene.get('chapter_script') or ()) <= 1
+        # Don't pick a conversation example just because there is a script.
         _eff_vex_sf = voice_scene_function or (
-            'opening_hook' if (chapter.index == 1 and scene.index == 1)
-            else ('dialogue_daily' if (_single_or_legacy or has_chapter_script) else '')
+            'opening_hook' if (chapter.index == 1 and scene.index == 1) else
+            ('' if has_chapter_script else 'dialogue_daily')
         )
         if eff_library_conn is not None and _eff_vex_sf:
             try:

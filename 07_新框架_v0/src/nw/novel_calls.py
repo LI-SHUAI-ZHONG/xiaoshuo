@@ -5,8 +5,9 @@ import json
 from typing import Callable
 from uuid import NAMESPACE_URL, uuid5
 
-from nw.call_budget import BudgetExceeded, reservation
+from nw.call_budget import BudgetExceeded, read_budget, reservation
 from nw.config import Config, resolve_stage_runtime
+from nw.context.world_visibility import writer_inputs
 from nw.generation import call_model
 from nw.llm.base import LLMProvider
 from nw.models import Draft, Run
@@ -43,7 +44,13 @@ class JobCalls:
         if step['status'] == 'FAILED':
             if not self.retry_failed:
                 raise self._blocked(key, step['output']['reason'], run_id=step['output']['run_id'])
-            step = j.reserve(key, step['input'], attempt=step['attempt'] + 1)
+            previous = step['input']
+            if previous['manifest']['purpose'] in ('write', 'revise'):
+                try:
+                    previous = writer_inputs(previous, read_budget(j.store, j.id).context_char_limit)
+                except ValueError as exc:
+                    raise self._blocked(key, str(exc), run_id=step['output']['run_id']) from exc
+            step = j.reserve(key, previous, attempt=step['attempt'] + 1)
         frozen = step['input']
         ident = call_id(j.id, key, step['attempt'])
         manifest = replace(InputManifest(**frozen['manifest']), id=f'run:{ident}')

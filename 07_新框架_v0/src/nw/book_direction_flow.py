@@ -22,12 +22,13 @@ def validate_choice(target: dict, choice: dict) -> None:
 
 def choose_direction(calls: JobCalls, decide: Callable) -> dict:
     from nw.book_directions import (direction_options, prepare_direction_task, text_direction_options,
-                                    uses_direction_text, validate_direction_options)
+                                    uses_direction_text, validate_direction_options, validate_studio_proposal)
 
     journal = calls.journal
     creative = bool(journal.request.get('creative_workflow'))
     if uses_direction_text(journal):
-        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE), None)
+        result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE),
+                            lambda raw: validate_studio_proposal(calls, PROPOSE, raw))
         candidates = text_direction_options(result.parsed['text'])
     else:
         result = calls.task(PROPOSE, lambda: prepare_direction_task(calls, PROPOSE),

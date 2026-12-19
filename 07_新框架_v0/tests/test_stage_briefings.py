@@ -99,7 +99,7 @@ def test_step6_review_and_revise_briefings_eliminate_double_encoded_json() -> No
 
 def test_full_six_step_workflow_with_natural_briefing_enabled(tmp_path: Path) -> None:
     from nw.studio.production import ProductionService
-    from six_step_fixture import desktop_config
+    from six_step_fixture import BOOK_OUTLINE, CHAPTER, DRAFT, STORY_CARDS, VOLUME, desktop_config
 
     model = RecordingModel(book_replies() + chapter_replies())
     book = DesktopBook(tmp_path / 'nat', model)
@@ -130,16 +130,25 @@ def test_full_six_step_workflow_with_natural_briefing_enabled(tmp_path: Path) ->
     step2 = model.calls[2][-1]['content']
     step3 = model.calls[3][-1]['content']
     step4 = model.calls[4][-1]['content']
-    assert step1.startswith('## 一、立项核心与已选定方向')
-    assert '符箓与法宝须耗灵石与神识催动' in step1
-    assert step2.startswith('## 一、书纲建卡指令摘要')
-    assert '## 三、世界规则、人物群像与关系张力基座' in step2
-    assert step3.startswith('## 一、第 1 卷规划任务与全书主线承诺')
-    assert '## 二、已定稿世界规则与人物动力棋盘' in step3
-    assert step4.startswith('## 一、第 1 章定位与卷节奏坐标')
-    assert '## 五、本章节奏标尺、世界代价门槛与信号边界' in step4
     for txt in (step1, step2, step3, step4):
+        assert txt.startswith('## ')
+        assert '符箓与法宝须耗灵石与神识催动' in txt
         assert '\\n' not in txt
+    for txt in (step1, step2):
+        assert '年轻的值夜员在意公平，老船户更看重一家人的生计。' in txt
+    for txt in (step2, step3):
+        assert BOOK_OUTLINE['title'] in txt
+        assert BOOK_OUTLINE['text'] in txt
+    world_rule = STORY_CARDS['world_cards'][0]['text']
+    ren, qiao = STORY_CARDS['character_cards']
+    for txt in (step3, step4):
+        assert world_rule in txt
+        assert ren['knowledge_scope'] in txt
+        assert qiao['text'] in txt
+    assert '第 1 卷' in step3
+    assert '第 1 章' in step4
+    assert VOLUME['text'] in step4
+    assert '2,000–2,500 字' in step4 and '2,200–3,500 字' not in step4
 
     # Call 5: Step 5 writer briefing receives readable project card prose (zero raw JSON card!)
     step5 = model.calls[5][-1]['content']
@@ -149,9 +158,13 @@ def test_full_six_step_workflow_with_natural_briefing_enabled(tmp_path: Path) ->
 
     # Call 6: Step 6 review receives numbered prose paragraphs without double-encoded JSON
     step6 = model.calls[6][-1]['content']
-    assert '## 一、本场核验基准' in step6
-    assert '[P0]' in step6
+    assert f'[P0] {DRAFT}' in step6
     assert '\\"' not in step6
+    for txt in (step5, step6):
+        assert CHAPTER['text'] in txt
+        assert world_rule in txt
+        assert ren['knowledge_scope'] in txt
+        assert '未公开的远湾口令' not in txt
 
 
 def test_direction_structured_briefing_renderer() -> None:
@@ -258,10 +271,6 @@ def test_chapter_payoff_initial_mood_and_cross_chapter_mood_inheritance(tmp_path
     from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE, build_situation_card
     from six_step_fixture import CHAPTER, FINAL_GATE, desktop_config, draft_operations
 
-    assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
-    assert '活在人物里面去经历' in PRE_WRITE_CRAFT_GUIDE
-    assert '人话内心戏' in PRE_WRITE_CRAFT_GUIDE
-
     ch1_card = {
         **CHAPTER,
         'chapter_payoff': '小任当众亮出旧账底单，反将老乔一军，老乔手抖差点打翻灯盏',
@@ -315,20 +324,20 @@ def test_chapter_payoff_initial_mood_and_cross_chapter_mood_inheritance(tmp_path
     extract_sys = model.calls[7][0]['content']
 
     # 1. Step 4 -> Step 5 carries chapter_payoff, reader_gains, chapter_hook, character_initial_moods
-    assert '本章爽点与看点兑现' in step5_user
-    assert '反将老乔一军' in step5_user
-    assert '读者本场收获' in step5_user
-    assert '章尾追读钩子目标' in step5_user
-    assert '远湾暗记的铜牌' in step5_user
-    assert '本场入场初始心情' in step5_user
-    assert '强压怒火、高度戒备' in step5_user
-    assert '表面稳如老狗' in step5_user
+    assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
+    assert PRE_WRITE_CRAFT_GUIDE in model.calls[5][0]['content']
+    for key in ('chapter_payoff', 'reader_gains', 'chapter_hook'):
+        assert ch1_card[key] in step5_user
+        assert ch1_card[key] in step6_user
+    for cid, name, key in [('ren', '小任', '小任'), ('qiao', '老乔', 'qiao')]:
+        mood = ch1_card['character_initial_moods'][key]
+        assert any(name in line and mood in line for line in step5_user.splitlines())
+        assert f'{cid}={mood}' in step6_user
 
     # 2. Step 6 review checks chapter_payoff & interactive emotional reactivity
     assert 'chapter_payoff' in step6_sys
-    assert '情绪波动、活人内心戏' in step6_sys
-    assert '本章爽点落点' in step6_user
-    assert '人物本场入场初始心情' in step6_user
+    assert 'chapter_hook' in step6_sys
+    assert 'protagonist_inner_shift' in step6_sys
 
     # 3. Approve Chapter 1 -> Step 6 state_extract mood op updates character card current_mood
     #    and auto-advances into Chapter 2!
@@ -353,7 +362,11 @@ def test_chapter_payoff_initial_mood_and_cross_chapter_mood_inheritance(tmp_path
 
     # 4. Verify Chapter 1's carried-over mood reached Chapter 2's Step 4 planning briefing!
     ch2_step4_user = model.calls[ch2_start_idx][-1]['content']
-    assert '最新心情/情绪余波：第1章末：拿到账簿后短暂解气' in ch2_step4_user
+    assert any(
+        'ren「小任」' in line and ren_card['body']['current_mood'] in line
+        for line in ch2_step4_user.splitlines()
+    )
+    assert ch2_card['character_initial_moods']['ren'] in model.calls[ch2_start_idx + 1][-1]['content']
 
     # 5. Also verify build_situation_card carries initial_mood, chapter_payoff, chapter_hook
     sit = build_situation_card(
@@ -385,14 +398,9 @@ def test_character_memory_anchor_ooc_redline_and_non_pov_preservation(tmp_path: 
     """Verify natural memory_anchor + ooc_redline + non-POV public trait preservation without catchphrase gimmicks."""
     from copy import deepcopy
     from nw.context.story import _filter_settings_for_pov
-    from nw.scene_messages import REVIEW_PROMPT
     from nw.studio.production import ProductionService
-    from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE, build_situation_card
+    from nw.writing_craft import build_situation_card
     from six_step_fixture import STORY_CARDS, desktop_config
-
-    assert '身份、地位与日常生活' in PRE_WRITE_CRAFT_GUIDE
-    assert '拉扯博弈' in PRE_WRITE_CRAFT_GUIDE
-    assert 'OOC 红线' in REVIEW_PROMPT
 
     # 1. Verify _filter_settings_for_pov preserves observable memory_anchor/ooc_redline/current_mood
     #    for non-POV characters while still stripping private text/want/knowledge_scope.
@@ -482,15 +490,17 @@ def test_character_memory_anchor_ooc_redline_and_non_pov_preservation(tmp_path: 
     step6_user = model.calls[6][-1]['content']
 
     # Both POV ('ren') and non-POV ('qiao') memory_anchor & ooc_redline reach Step 5 & Step 6!
-    assert '核心辨识与内外反差' in step5_user
-    assert '绝不OOC红线' in step5_user
-    assert '暗地记下每个受损船工的去向' in step5_user
-    assert '一提旧账就眼神发冷' in step5_user
-    assert '总先留一条退路' in step5_user
-    assert '心虚试探、随时准备推责' in step5_user
+    for person in cards['character_cards']:
+        for txt in (step5_user, step6_user):
+            section = txt.split(f"人物「{person['name']}」", 1)[1].split('\n- ', 1)[0]
+            assert person['memory_anchor'] in section
+            assert person['ooc_redline'] in section
+            if person['id'] == 'qiao':
+                assert person['speech_and_habits'] in section
+                assert person['current_mood'] in section
+                assert '未公开的远湾口令' not in txt
     assert 'ooc_redline' in step6_sys
-    assert '生活前置' in step6_sys
-    assert '总先留一条退路' in step6_user
+    assert 'pov_or_sensory_leak' in step6_sys
 
 
 def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp_path: Path) -> None:
@@ -501,7 +511,8 @@ def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp
     from nw.story_models import CardRef
     from nw.story_state import current_head, revision_state
     from nw.studio.production import ProductionService
-    from nw.workflow_v2 import CHAPTER_CARD_PROMPT, STORY_CARDS_PROMPT
+    from nw.substep_pipeline import SUB4B_SYNOPSIS_ADDENDUM
+    from nw.workflow_v2 import STORY_CARDS_PROMPT
     from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE
     from six_step_fixture import CHAPTER, FINAL_GATE, STORY_CARDS, desktop_config
 
@@ -510,7 +521,7 @@ def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp
     assert '主线紧跟主角' in PRE_WRITE_CRAFT_GUIDE
     assert '活在人物里面去经历' in PRE_WRITE_CRAFT_GUIDE
     assert 'arc_milestones' in STORY_CARDS_PROMPT
-    assert 'arc_beat' in CHAPTER_CARD_PROMPT
+    assert 'arc_beat' in SUB4B_SYNOPSIS_ADDENDUM
     assert '主角推进线' in REVIEW_PROMPT
     assert '亲身经历感' in REVIEW_PROMPT
 
@@ -536,9 +547,16 @@ def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp
         'arc_beat': '从被动核账升级为主动设局拿捏对手软肋',
     }
 
+    quote = '小任把账目底单推到老乔面前：“明明是你签的停航令，凭什么要我认？”'
+    first = chapter_replies(text='[FAKE] ' + quote)
+    first[-1] = {'findings': [], 'cast_presence': [
+        {'actor': 'ren', 'mode': 'speech', 'quote': quote,
+         'reason': '小任拿出证据当面反驳', 'completed_stage': cards['character_cards'][0]['arc_milestones'][0]['stage']},
+        {'actor': 'qiao', 'mode': 'visible', 'quote': quote, 'reason': '老乔就在小任面前'},
+    ]}
     model = RecordingModel(
         book_replies(cards=cards, chapter=ch1_card)
-        + chapter_replies()
+        + first
         + [ch2_card]
         + chapter_replies()
     )
@@ -552,7 +570,7 @@ def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp
     book.app = ProductionService(book.studio, book.library, test_mode=True, runtime_factory=nat_runtime)
     book.start(genre_ids=['GENRE_XIANXIA'], length_mode='tiered', target_words=500000)
 
-    # Approve Chapter 1 -> POV fallback advances arc_milestones[0] to done & activates [1], then runs Ch2!
+    # The independently checked sentence supports this step even though the plan omitted the actor ID.
     ch2_start_idx = len(model.calls)
     res = book.decide(FINAL_GATE, 'accept')
     assert res['status'] == 'WAITING' and res['job']['step'] == FINAL_GATE, res
@@ -574,17 +592,8 @@ def test_protagonist_agency_visible_growth_and_pov_arc_milestone_progression(tmp
 
 def test_camera_imagery_rules_and_multi_scene_transition_anchoring(tmp_path: Path) -> None:
     """Verify visual framing/transition rules and multi-scene split continuity in Step 4 -> Step 5 -> Step 6."""
-    from nw.scene_messages import REVIEW_PROMPT
     from nw.studio.production import ProductionService
-    from nw.writing_craft import PRE_WRITE_CRAFT_GUIDE
-    from six_step_fixture import CHAPTER, desktop_config
-
-    assert '16 步' not in PRE_WRITE_CRAFT_GUIDE
-    assert '两三笔点活' in PRE_WRITE_CRAFT_GUIDE
-    assert '木偶微动作' in PRE_WRITE_CRAFT_GUIDE
-    assert '拉远看全局' in PRE_WRITE_CRAFT_GUIDE
-    assert '空间瞬移' in REVIEW_PROMPT
-    assert '镜头主次' in REVIEW_PROMPT
+    from six_step_fixture import CHAPTER, DRAFT, desktop_config
 
     ch_multi = {
         **CHAPTER,
@@ -595,7 +604,8 @@ def test_camera_imagery_rules_and_multi_scene_transition_anchoring(tmp_path: Pat
         ],
     }
     # 2 scenes inside chapter 1 -> 2x chapter_replies()!
-    model = RecordingModel(book_replies(chapter=ch_multi) + chapter_replies() + chapter_replies())
+    second_draft = '[FAKE] 小任将铜牌翻了个面。窗纸被两盏禁航红灯照亮了。'
+    model = RecordingModel(book_replies(chapter=ch_multi) + chapter_replies() + chapter_replies(text=second_draft))
     book = DesktopBook(tmp_path / 'multi_scene_transition', model)
 
     def nat_runtime():
@@ -612,15 +622,31 @@ def test_camera_imagery_rules_and_multi_scene_transition_anchoring(tmp_path: Pat
     sc1_user = model.calls[5][-1]['content']
     sc2_user = model.calls[9][-1]['content']
 
-    # Scene 1 is opening split and does NOT prematurely consume chapter_hook
-    assert '本场在章内定位：本章第 1/2 场（开篇承接场' in sc1_user
-    assert '客栈窗外骤然亮起两盏禁航红灯' not in sc1_user
+    first, second = ch_multi['scene_splits']
+    for n, prompt, review_index, plan, draft in (
+        (1, sc1_user, 6, first, DRAFT),
+        (2, sc2_user, 10, second, second_draft),
+    ):
+        assert f'第 {n}/2 场' in prompt
+        assert f'本场目标：{plan}' in prompt
+        review_sys = model.calls[review_index][0]['content']
+        assert 'scene_pov_mode' in review_sys
+        assert 'camera_direction' in review_sys
+        assert '空间瞬移' in review_sys
+        review = model.calls[review_index][-1]['content']
+        assert f'[P0] {draft}' in review
+        assert f'本场目标：{plan}' in review
+        for txt in (prompt, review):
+            if n == 1:
+                assert second not in txt
+                assert ch_multi['chapter_hook'] not in txt
+            else:
+                assert ch_multi['chapter_hook'] in txt
 
-    # Scene 2 carries explicit transition entering_state referencing Scene 1 + chapter_hook!
-    assert '本场在章内定位：本章第 2/2 场（转场收束场' in sc2_user
-    assert '开场承接与转场锚点：承接前一场（场1：「清晨码头账房' in sc2_user
-    assert '前两句自然落稳新时间跨度、新地点与人物站位' in sc2_user
-    assert '章尾追读钩子目标：客栈窗外骤然亮起两盏禁航红灯' in sc2_user
+    # The new location follows both the previous plan and what was actually written.
+    assert sc2_user.index(first) < sc2_user.index(second)
+    assert DRAFT in sc2_user
+    assert '前两句自然落稳' not in sc2_user
 
 
 

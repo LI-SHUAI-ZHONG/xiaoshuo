@@ -20,8 +20,12 @@ def test_cli_three_scene_story_roundtrip(tmp_path, server):
     first = '门边的铁钩上挂着一把小钥匙'
     facts = draft_operations({'quote': first, 'holder': 'ren', 'entity_id': 'key',
                               'predicate': 'location', 'new_value': '小钥匙在门边铁钩上'})
-    model = RecordingModel(book_replies(chapter=split) + chapter_replies(text=f'[FAKE] {first}。', extract=facts)
-                           + chapter_replies() * 3)
+    def recorded_scene(**kwargs):
+        draft, review, extract, facts_review = chapter_replies(**kwargs)
+        return [draft, 'PASS_UNTOUCHED', {'issues': []}, review, extract, facts_review]
+
+    model = RecordingModel(book_replies(chapter=split) + recorded_scene(text=f'[FAKE] {first}。', extract=facts)
+                           + recorded_scene() * 3)
 
     def respond(body):
         reply = model.generate(body['messages'])
@@ -56,20 +60,26 @@ def test_cli_three_scene_story_roundtrip(tmp_path, server):
     assert delivered['status'] == 'DONE'
     scenes = [item['scene_id'] for item in delivered['outputs']['chapters'][0]['scenes']]
 
-    job = start('write', 12, scene_ids=scenes[:3])
+    # Each scene has five budgeted calls and a direct blind edit between drafting and first reading.
+    job = start('write', 15, scene_ids=scenes[:3])
     waiting = cli('resume', '--job', job)
     assert waiting['status'] == 'WAITING' and waiting['step'] == FINAL_GATE
-    assert len(model.calls) == 17
-    assert '小钥匙在门边铁钩上' in model.calls[9][-1]['content']
+    assert len(model.calls) == 23
+    for start_index in (5, 11, 17):
+        assert '【待做减法削赘的初稿正文】' in model.calls[start_index + 1][-1]['content']
+        assert '【本章】' in model.calls[start_index + 2][-1]['content']
+    assert '小钥匙在门边铁钩上' in model.calls[11][-1]['content']
     with Store(tmp_path / 'book') as store:
         assert not store.list('accepted')
     assert choose(waiting, 'accept')['status'] == 'DONE'
     assert cli('show', '--job', job)['status'] == 'DONE'
-    assert len(model.calls) == 17
+    assert len(model.calls) == 23
     with Store(tmp_path / 'book') as store:
         assert len(store.list('accepted')) == 3
     assert len(list((tmp_path / 'book' / '正文').glob('*.md'))) == 3
 
-    continued = cli('resume', '--job', start('continue', 4))
+    continued = cli('resume', '--job', start('continue', 5))
+    assert continued['status'] == 'WAITING' and continued['step'] == FINAL_GATE
     assert continued['outputs']['scope']['scene_ids'] == [scenes[3]]
-    assert '小钥匙在门边铁钩上' in model.calls[17][-1]['content']
+    assert '小钥匙在门边铁钩上' in model.calls[23][-1]['content']
+    assert len(model.calls) == 29 and not model.replies

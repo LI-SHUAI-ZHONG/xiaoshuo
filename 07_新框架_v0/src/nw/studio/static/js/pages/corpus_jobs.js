@@ -10,7 +10,7 @@ export const phaseName={
 const DEFAULT_TRACKS=[
   {id:'genre_world_rules',name:'题材特色世界机制与代价边界（自动收录同题材世界规则指纹）',steps:'世界卡与人物卡 / 章节卡 · 世界基座库'},
   {id:'character_conflict',name:'核心人物弧光、反派阻力与关系张力（自动收录同题材人物群像指纹）',steps:'世界卡与人物卡 / 审稿与更新 · 人物基座库'},
-  {id:'opening_plot_hooks',name:'开篇承诺、主线推进与钩子伏笔（自动收录同题材剧情节奏指纹）',steps:'书纲 / 卷纲 / 章节卡 · 剧情节奏库'},
+  {id:'opening_plot_hooks',name:'开篇承诺、主线推进与钩子伏笔（自动收录同题材剧情节奏指纹）',steps:'大纲 / 卷纲 / 章节卡 · 剧情节奏库'},
   {id:'scene_prose_craft',name:'受限视角、动作节拍与段落文风（自动收录同题材语感指纹）',steps:'写正文 / 审稿与更新 · 语感规范库'},
 ];
 

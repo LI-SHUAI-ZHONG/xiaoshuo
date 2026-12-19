@@ -10,6 +10,7 @@ from nw.cards import eligible_rule_refs
 from nw.context.registry import build_context
 from nw.context.story import StoryScope, build_story_context, scene_scope
 from nw.materials.stage_input import step_material_prompt
+from nw.materials.phase_routes import NON_PROSE_ONLY
 from nw.materials.steps.review import MATERIAL as REVIEW_MATERIAL
 from nw.story_delta import draft_ref, story_write_manifest
 from nw.story_dependencies import add_dependency, check_inputs_current
@@ -41,7 +42,7 @@ def review_draft(store: Store, draft_id: str, provider: LLMProvider,
         frozen = story_write_manifest(store, draft)
         if frozen is None:
             raise ValueError('CONTEXT_PROVIDER_REQUIRED: review requires a frozen story draft')
-    prompt = '审查草稿与需求、设定和场景卡的一致性，列出具体修订意见；不要输出替代正文。'
+    prompt = '审查草稿与需求、设定和场景卡的一致性，列出具体修订意见。不要输出替代正文。\n' + NON_PROSE_ONLY
     if frozen is not None:
         # This entry reviews the already frozen scene context. Formal material
         # checks with dedicated source contracts are handled in the novel job.

@@ -179,7 +179,8 @@ def scene_performer_refs(scene: dict[str, Any]) -> set[str]:
     # The latest scene may explicitly introduce a new participant or a speaking pair.
     for row in (scene.get('transient_l3_cast') or ()):
         if isinstance(row, dict):
-            refs.update(value.strip() for value in (row.get('char_id'), row.get('name'))
+            refs.update(value.strip() for value in (row.get('id'), row.get('cast_id'), row.get('char_id'),
+                                                     row.get('name') or row.get('role'))
                         if isinstance(value, str) and value.strip())
     for entry in (scene.get('scene_attitude_plan') or ()):
         if isinstance(entry, dict):
@@ -340,6 +341,39 @@ def build_person_step5_label(narrative_person: str, pov_name: str) -> str:
     return f'贴身亲历（以「{pov_name}」为主视角，自然推进剧情）'
 
 
+def normalize_narrative_person(raw: Any) -> str:
+    if isinstance(raw, dict):
+        raw = raw.get('person') or raw.get('narrative_person') or raw.get('name') or raw.get('id')
+    text = str(raw or '').strip().lower()
+    if text in ('first', 'second', 'third_limited', 'third_omniscient'):
+        return text
+    if any(tok in text for tok in ('第一人称', '我视角', '主视角「我」')):
+        return 'first'
+    if '第二人称' in text:
+        return 'second'
+    if any(tok in text for tok in ('弹性', '多机位', '全知', '上帝视角')):
+        return 'third_omniscient'
+    if '第三人称' in text or '限知' in text or '有限视角' in text:
+        return 'third_limited'
+    return ''
+
+
+def project_narrative_person(reference: dict, prefs: dict) -> str:
+    """Read the same author choice for the director, the script and the persisted chapter."""
+    card = reference.get('card') or reference
+    for source in (card, prefs):
+        if person := normalize_narrative_person(source.get('narrative_person') or source.get('narrative_pov')):
+            return person
+    for source in (card, prefs):
+        for key in ('preferences', 'narration_ids'):
+            for item in source.get(key) or ():
+                if isinstance(item, dict) and item.get('slot') not in (None, 'narration'):
+                    continue
+                if person := normalize_narrative_person(item):
+                    return person
+    return ''
+
+
 def infer_chapter_pov_plan(
     detail: dict[str, Any] | None,
     *,
@@ -352,7 +386,7 @@ def infer_chapter_pov_plan(
     """Zero-token Stage 4A POV & narrative-person auto-planner driven by book person + genre + chapter plot signals."""
     d = detail if isinstance(detail, dict) else {}
     cp = combo_profile if isinstance(combo_profile, dict) else {}
-    book_np = str(book_narrative_person or '').strip().lower()
+    book_np = normalize_narrative_person(book_narrative_person)
     pid = str(paradigm_id or '').strip().upper()
     se = str(d.get('stage_engine') or '').strip().upper()
     ev = ' '.join(
@@ -415,12 +449,18 @@ def infer_chapter_pov_plan(
             'guardrails': guardrails,
         }
 
-    # Case 3: Third-person dynamic planning (respecting book preference while allowing per-scene switching!)
+    # A plot beat about a private motive does not authorize showing that person's thoughts.
     if book_np == 'third_limited':
-        rec_person = 'third_limited'
-        mode_lbl = '第三人称限知为主（节点可授权切换）'
-        rationale = '本书定调第三人称限知：主戏紧跟主角视野与成长代入感。'
-    elif book_np == 'third_omniscient':
+        return {
+            'recommended_person': book_np,
+            'mode_label': '第三人称限知',
+            'rationale': '从这一场的见证人出发，分清亲见、听说、推测和仍不了解的事。',
+            'scene_switching_hint': '章纲中他人的盘算可以影响言行。视角人物当场凭什么看出多少，读者就跟他看到多少。',
+            'allow_secondary_pov': True,
+            'allow_explicit_person_mix': False,
+            'guardrails': '确有独立副视角时，在另一场跟随那个人的见闻，双方各自保留盲区。',
+        }
+    if book_np == 'third_omniscient':
         rec_person = 'third_omniscient'
         mode_lbl = '第三人称全知 / 弹性视角为主'
         rationale = '本书定调第三人称弹性视角：以主角为主轴铺开多方交锋，对手算盘借话锋与实事透出，仅关键反差处极简点破。'
@@ -444,8 +484,6 @@ def infer_chapter_pov_plan(
         switch_bits.append('若本章有公开群像/正厅多方博弈主戏，可按需标 `scene_pov_mode:"third_omniscient"` 兼顾多方局势（仍以话锋与动作演出来）')
     if has_offscreen and chapter_index >= 1:
         switch_bits.append('本章含幕后暗线/强信息差，可在独立 `***` 短场用 `secondary_pov_beats` + `scene_pov_mode:"secondary_pov_cut"` 切核心配角/他方')
-    if chapter_index >= 1:
-        switch_bits.append('若主角完成核心交锋或离场后，在场关键人物的交流商议、改判、新去向（如拍板定论、上报、转赴某地、追踪布控等）或随之触发的外部动向能立人设、展世界广度或埋后续铺垫，可在章尾主动授权 1 拍独立 `***` 离场余波副视角短场')
     if is_emotional_pull:
         switch_bits.append('仅当本章确有极强情绪爆发/回忆独白独立节点时，可在独立 `***` 分场显式标 `scene_pov_mode:"first_insert"` 切第一人称')
     if not switch_bits:

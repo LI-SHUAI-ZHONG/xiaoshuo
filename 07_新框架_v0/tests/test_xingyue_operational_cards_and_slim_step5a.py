@@ -215,7 +215,8 @@ def test_steps_1_to_4_and_6_receive_xingyue_operational_cards() -> None:
     )
 
     b1a = compile_sub1a_briefing({'brief': {'text': '石匠少年凭听石辨脉求存'}})
-    assert 'OP-S1-' in b1a
+    # Plot techniques are supplied only once 1B starts telling the story.
+    assert '石匠少年凭听石辨脉求存' in b1a and 'OP-S1-' not in b1a
 
     b1b = format_contract_for_sub1b({
         'title': '青瓦朱门',
@@ -384,7 +385,8 @@ def test_step5a_prompt_stays_slim_under_3000_chars_with_zero_ban_words() -> None
     user_brief = compile_writer_briefing(pkg)
     total_len = len(CHANNEL2_VALVE_WRITER_PROMPT) + len(user_brief)
     assert total_len <= 3000, f'Step 5A prompt bloated: sys={len(CHANNEL2_VALVE_WRITER_PROMPT)} usr={len(user_brief)} total={total_len}'
-    assert '【本书题材制法·' in user_brief
+    assert '古典修仙' in user_brief and '保留听石辨脉的凡人巧劲' in user_brief
+    assert '【本书题材制法·' not in user_brief
     assert 'OP-S5-' not in user_brief
     assert '反杂碎红线' not in user_brief
     assert '题材用字' not in user_brief
@@ -512,7 +514,11 @@ def test_exhaustive_all_35_genres_40_atoms_42_tropes_40_presets_and_cascading_co
                 {'source': 'card:c2', 'text': json.dumps({'name': '周衡', 'want': '试探'}, ensure_ascii=False)},
             ]
         })
-        assert len(s5) <= 2600 and '【本书题材制法·' in s5 and 'OP-S5-' not in s5 and '题材用字' not in s5 and '周衡' in s5 and lbl in s5
+        assert len(s5) <= 2600 and 'OP-S5-' not in s5 and '题材用字' not in s5 and '周衡' in s5 and lbl in s5
+        if mt in ('AT_DUSHI', 'AT_ZHICHANG') and 'TR_SHANGZHAN' in tropes:
+            assert '都市职场 / 商战' in s5
+        elif 'AT_ZHICHANG' not in [mt, *sub] and 'TR_SHANGZHAN' not in tropes:
+            assert '都市职场 / 商战' not in s5
 
     # Ancient war (AT_LISHI + AT_ZHANZHENG) keeps ancient interaction profile, NOT modern squad!
     cp_ancient_war = {'channel': 'male', 'main_type': 'AT_LISHI', 'sub_types': ['AT_ZHANZHENG'], 'tropes': ['TR_ZHENGBA', 'TR_JIJIAN']}
@@ -575,7 +581,8 @@ def test_full_chained_upstream_downstream_handoff_1a_to_6b_to_ch2(tmp_path: Path
 
         # 1A -> 1B -> merged book_outline
         b1a = compile_sub1a_briefing({'project_card_reference': proj_ref, 'brief': {'text': '庶女凭旧契破嫡母夺产局'}})
-        assert 'OP-S1-' in b1a and '电竞' not in b1a
+        assert '宅斗流' in b1a and '权谋流' in b1a and '雅致克制' in b1a
+        assert 'OP-S1-' not in b1a and '电竞' not in b1a
         sub1a = {
             'title': '青瓦朱门', 'core_selling_point': '骑缝票反杀嫡母夺产', 'genre_fusion_plan': '古言礼制+宅斗账本',
             'core_mystery_and_symbol': {'surface_mystery': '税票来路', 'hidden_truth': '漕运欠单', 'core_plot_items': '双斜纹暗纹竹牌'},
@@ -971,26 +978,45 @@ def test_prewrite_persistence_anti_fluff_gates_and_step0_anchors(tmp_path: Path)
     }, substep_mode=True)
     assert good_outline_issues == []
 
-    # 5. Zero-token chapter-blueprint gate catches hollow summary phrases & 4-chapter monotone tension
-    hollow_issues = check_volume_chapters_substance([
+    # 5. A tense sequence may span chapters. Structural checks catch missing
+    # or copied events. Send the actual vague passage to the story editor.
+    sequence = [
         {'chapter_index': 1, 'tension_level': '重章高潮', 'protagonist_active_task': '查案', 'event_progression': '主角出门查案，与反派展开激烈交锋，一番试探后略占上风，发现关键线索留悬念。', 'chapter_gain_or_shift': '占上风', 'chapter_hook': '风暴才刚刚开始'},
         {'chapter_index': 2, 'tension_level': '重章高潮', 'protagonist_active_task': '对峙', 'event_progression': '主角来到茶楼与管事谈妥三百两银子的契约条款，当场验明印鉴并扣留押金收据。', 'chapter_gain_or_shift': '拿收据'},
         {'chapter_index': 3, 'tension_level': '重章高潮', 'protagonist_active_task': '截货', 'event_progression': '主角在码头拦下三车假茶，当众撬开木箱露出夹层里的私盐账册，掌柜脸色大变。', 'chapter_gain_or_shift': '截私盐'},
         {'chapter_index': 4, 'tension_level': '重章高潮', 'protagonist_active_task': '摊牌', 'event_progression': '主角在祠堂当众合对两半骑缝票，戳穿二房侵吞祭田的旧账，族老拍案逐人出祠。', 'chapter_gain_or_shift': '夺祭田'},
-    ])
-    assert any('空心抽象总结词' in x for x in hollow_issues)
-    assert any('连续 4 章同为高压紧戏' in x for x in hollow_issues)
+    ]
+    from nw.plot_review import volume_review_briefing, revision_notes
+    issues = check_volume_chapters_substance(sequence)
+    assert not any('连续 4 章' in issue for issue in issues)
+    assert any('第1章' in text for text in check_volume_chapters_substance([
+        {**sequence[0], 'event_progression': '查案'},
+    ]))
+    assert any('第4章' in text for text in check_volume_chapters_substance([
+        *sequence[:3], {**sequence[3], 'event_progression': sequence[2]['event_progression']},
+    ]))
+    review = volume_review_briefing({'candidate_volume_outline': {'detailed_chapters': sequence},
+                                    'substance_issues': issues})
+    assert all(row['event_progression'] in review for row in sequence)
+    feedback = '第1章发现的线索是什么，凭什么据此找上茶楼管事？'
+    assert feedback in revision_notes({'verdict': 'rework_volume', 'weaknesses': [feedback]})
     assert check_volume_chapters_substance(norm_vol['detailed_chapters']) == []
 
     # 6. Step 1.5 & 3.5 editorial stress-test prompt builders
     p15 = build_outline_stress_test_prompt()
     p35 = build_volume_blueprint_stress_test_prompt()
     assert 'high_concept_hook' in p15 and 'deadlock_solidity' in p15 and 'rework_outline' in p15
-    assert 'five_beat_arc' in p35 and 'concrete_chapter_events' in p35 and 'rework_volume' in p35
+    assert '发现了什么' in p35 and '改变了局面' in p35 and 'rework_volume' in p35
+    assert '重要的一场戏可以跨章' in p35 and '具体章号' in p35
 
     # 7. Verify workflow_v2 persistence whitelists actually include all newly added fields
-    wf_src = Path(r'D:\搭建\07_新框架_v0\src\nw\workflow_v2.py').read_text(encoding='utf-8')
-    for required_field in ("'story_drive_mode'", "'ending_tone'", "'dual_climax_plan'", "'combo_design_blueprint'", "'no_easy_exit'", "'first_30_payoff_ladder'", "'personal_secret'", "'secondary_pov_beats'"):
+    from nw import workflow_v2
+    from nw.cards import CHARACTER_TEXT_FIELDS
+    assert 'personal_secret' in CHARACTER_TEXT_FIELDS
+    private = {'name':'赵安', 'role':'班长', 'want':'保住全班名额', 'personal_secret':'自己已经退学'}
+    assert workflow_v2._character_card_body(private, 0)['personal_secret'] == private['personal_secret']
+    wf_src = Path(workflow_v2.__file__).read_text(encoding='utf-8')
+    for required_field in ("'story_drive_mode'", "'ending_tone'", "'dual_climax_plan'", "'combo_design_blueprint'", "'no_easy_exit'", "'first_30_payoff_ladder'", "'secondary_pov_beats'"):
         assert required_field in wf_src, f'Missing persistence whitelist field in workflow_v2.py: {required_field}'
 
 

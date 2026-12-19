@@ -208,9 +208,9 @@ def test_chapter1_calibration_anchor_and_prose_last_briefing(tmp_path: Path) -> 
     }
     compiled = compile_writer_briefing(pkg)
     pos_rules = compiled.find('本场适用的写法检验要点')
-    pos_anchor = compiled.find('本书第1章文风自校准锚段')
+    pos_anchor = compiled.find('本书第1章文风与分段自校准锚段')
     pos_prev = compiled.find('紧邻前文尾段')
-    assert pos_rules < pos_anchor < pos_prev
+    assert 0 <= pos_rules < pos_anchor < pos_prev
     assert '鉴伪印' in compiled
 
 

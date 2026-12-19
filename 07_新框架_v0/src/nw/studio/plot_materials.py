@@ -44,7 +44,7 @@ PLOT_STEP_BOUNDARY: dict[str, Any] = {
     ],
     'allowed_outputs': [
         {'field': 'directions', 'kind': 'list[object]', 'description': '全书 2–3 个候选方向（或已选方向/卷章细化时的唯一深化方向）'},
-        {'field': 'members', 'kind': 'plot/promise/chapter/volume', 'description': '按当前范围生成的剧情卡、伏笔承诺卡、卷卡或章卡'},
+        {'field': 'members', 'kind': 'plot/promise/chapter/volume', 'description': '按当前范围生成的大纲、伏笔承诺卡、卷卡或章卡'},
         {'field': 'event_nodes', 'kind': 'list[object]', 'description': '含 actors、goal、setting、obstacle、completion_condition 的计划事件节点'},
         {'field': 'reader_plan', 'kind': 'list[object]', 'description': '面向读者的信息披露次序与前后情绪变化（不以人物情绪替代读者体验）'},
         {'field': 'promise_plan', 'kind': 'list[object]', 'description': '伏笔埋设、预期含义、回收节点与窗口（远期未定时填 null，不编造）'},
@@ -54,7 +54,7 @@ PLOT_STEP_BOUNDARY: dict[str, Any] = {
         '叙事结构骨架（线性/非线性/多视角/单元/篇章/升级/任务/群像/循环等）与三幕/起承转合/闭环安排',
         '开篇黄金三章承诺、引力中心、进度脉动、失败代价设计与终章不可逆收束',
         '推进动力、重/中/轻/空章节奏轮换、冲突类型轮换与篇幅字数档位配比',
-        '配角发起转折（30%–40%）、配角支线与主线交汇、资源作为冲突与伏笔工具',
+        '配角凭自身立场作出选择、支线的独立发展与交汇、资源如何改变局面或埋下伏笔',
         '伏笔埋设、休眠期、延迟解码、80% 回收率、深层掩体、反转前奏/余响与可回溯合理性',
         '信息差设计、优先回应上章钩子、延迟信息释放与认知错位悬念',
     ],
@@ -396,11 +396,11 @@ GENRE_PLOT_PROFILES: dict[str, dict[str, Any]] = {
         preferred_structures=('NARRATIVE_STRUCTURE_LINEAR', 'NARRATIVE_STRUCTURE_SERIAL', 'NARRATIVE_STRUCTURE_ARC', 'NARRATIVE_STRUCTURE_SINGLE_POV'),
         preferred_mechanisms=('PLOT_MECHANISM_TRADE', 'PLOT_MECHANISM_MANAGEMENT', 'PLOT_MECHANISM_GROWTH', 'PLOT_MECHANISM_UNDERDOG', 'PLOT_MECHANISM_REVENGE'),
         optional_mechanisms=('PLOT_MECHANISM_ROMANCE', 'PLOT_MECHANISM_COMPETITION', 'PLOT_MECHANISM_INVESTIGATION', 'PLOT_MECHANISM_MYSTERY'),
-        arc_pattern='现实困境切入→阶段性事业/人生跃迁→更大阶层博弈，靠现实资源与信息差层层破局。',
-        pacing_profile='节奏明快、黄金三章直给现实痛点与破局契机，每 5–10 章完成一次可见收益或反击兑现。',
-        hook_foreshadow_pattern='用商业合同漏洞、隐秘人脉、竞争对手暗手制造贴近生活的追读钩子与反转。',
-        event_trigger_pattern='资本变动、舆情爆发、行业监管与合作伙伴变卦触发连锁后继事件；严禁超自然危机机制。',
-        decomposition_focus='重点拆解都市题材如何用现实困境制造高密度爽点/冲突轮换，以及资源积累与阶段升级的衔接。',
+        arc_pattern='从人物在城市里想过的生活出发，追踪哪件事改变了他的处境和选择。',
+        pacing_profile='熟悉的办事经过可以略写，给真正需要人物拿主意的地方留篇幅。',
+        hook_foreshadow_pattern='熟人如何看待主角、他能得到谁的信任，都可以随亲历的事情发生变化。',
+        event_trigger_pattern='从已定的职业权限、人情关系或生活条件，推想人物决定的实际影响。',
+        decomposition_focus='看主人公的本事如何改变他在现实中的处境，以及身边的人怎样回应。',
     ),
     'GENRE_LISHI': _pprofile(
         primary=('narrative_structure', 'arc_conflict', 'opening_ending', 'chapter_rhythm', 'subplot_resource', 'multi_viewpoint',
@@ -793,6 +793,121 @@ GENRE_PLOT_PROFILES: dict[str, dict[str, Any]] = {
         decomposition_focus='重点拆解案件线如何自然牵引出社会结构纵深、群像视角如何拼接真相全貌。',
     ),
 }
+
+
+def modern_martial(profile: dict | None) -> bool:
+    """A modern martial setting may share progression mechanics with fantasy."""
+    p = profile or {}
+    atoms = {p.get('main_type'), *(p.get('sub_types') or ())}
+    return 'AT_GAOWU' in atoms and not atoms.intersection(
+        {'AT_XIANXIA', 'AT_XUANHUAN', 'AT_DONGFANG_XH', 'AT_YISHI', 'AT_GUDIAN_XX'})
+
+
+# Volume and chapter applications of selected tropes. A method answers a question
+# about the existing story. It never supplies the next event, institution or power.
+_SETTING_APPLICATIONS = {
+    'AT_XUANHUAN': ('原有的境界差距怎样限制主角争取的事？', '眼下的手段面对强敌，哪些有效，哪些仍不够？'),
+    'AT_XIANXIA': ('求道所需的时间和机缘如何改变人物原有的追求？', '依人物修行经历，看他能认出什么机缘，又会误判什么。'),
+    'AT_XUANYI': ('哪两种解释都说得通，直到哪件事使其中一种无法成立？', '分清读者已经见过的线索和人物对它的解释。'),
+    'AT_TUILI': ('从最后能排除的解释倒推，人物此前遗漏了哪一条证据？', '对照叙述与物证，判断这一处矛盾能证明什么。'),
+    'AT_KEHUAN': ('如果改变一项技术前提，原先合理的选择里哪些会失效？', '让人物用这项技术解决眼前的问题时显出它的实际边界。'),
+    'AT_YANQING': ('两人各自想过的生活在哪里相合，哪里难以兼得？', '经历这件事后，什么话两人现在愿意相互说了？'),
+    'AT_WUXIA': ('看人物在旧恩与当下道义之间会护住谁。', '江湖身份和私下交情各允许他做到哪一步？'),
+    'AT_LISHI': ('谁能左右这件事，有意愿的人又受什么制度牵制？', '按当时的身份、消息传递和行程判断他眼下能做什么。'),
+    'AT_NIANDAI': ('当时有哪些生计和机会，错过后还能不能回来？', '依当时的物价和人情看一件寻常东西对这家人的分量。'),
+    'AT_XITONG': ('系统给的机会中，哪一种要靠人物自己的本事才能把握？', '只取眼下影响人物决定的那项规则。'),
+}
+_SETTING_APPLICATIONS['AT_GUDIAN_XX'] = _SETTING_APPLICATIONS['AT_XIANXIA']
+
+_PLOT_APPLICATIONS = {
+    'TR_NIXI': ('当初什么判断让主角失去了机会？找出他凭自己扭转这种处境的关键决定。',
+                '若写到翻身的一刻，对照先前被拒的事，如今谁愿意把什么交给他？'),
+    'TR_SHENGJI': ('找出原先的本事办不到的那件事。成长的分量，看后来能否换一种办法解决它。',
+                   '写到进步时，用同一难处对照前后的应对，重复练习可以略过。'),
+    'TR_TIANFU': ('在已定天赋的边界内，哪种被忽略的用法能改变人物原来的打算？',
+                  '若本章用到天赋，区别旁人能看到的效果与主角自己摸到的用法。'),
+    'TR_MAJIA': ('辨清谁信任哪一重身份。若两边的承诺相撞，主角保住哪一边，又会影响谁？',
+                 '按在场者见过的那一重身份安排反应。一个熟悉的细节可能引起怀疑，未必足够认出本人。'),
+    'TR_XITONG': ('系统能给的选择中，什么仍要凭主角的判断才能办成？',
+                  '若本章触发系统，交代影响当下选择的条件和主角如何使用它。'),
+    'TR_TANAN': ('哪条先前可信的推断会被新证据推翻？回看原来的证据为何能支持两种解释。',
+                 '按目击者所处的位置分开亲见、转述和猜测，看新证据能排除什么。'),
+    'TR_GOUDAO': ('衡量什么时候继续隐忍反而会失去主角真正在乎的东西。',
+                  '若有人试探，依据对方所知判断主角愿意让他看到多少。'),
+    'TR_FANREN': ('一个没有背景的人凭什么得到下一次机会，又为什么值得他长久投入？',
+                  '依主角当下的见识判断他会看重什么、错过什么。'),
+    'TR_TIANCHONG': ('比较两人从试探到愿意把生活中的哪件事托付给对方。',
+                    '熟悉之后，人物还记得并主动照顾哪一处只有两人懂的偏好？'),
+    'TR_ZHONGTIAN': ('看一种生计从勉强维持走到有余力选择时，家庭的打算会怎样改变。',
+                    '重复劳作简写，若办法或收成有变化，写最懂这件事的人如何辨认。'),
+    'TR_JINGYING': ('从谁愿意回来、谁愿意留下看经营办法能否长久。',
+                    '若要做取舍，看人物愿意保住哪位客人或合作者，以及原因。'),
+}
+
+
+_DISCLOSURE_QUESTIONS = {
+    'TR_NIXI': '谁见过他先前的处境，谁仍在按旧印象判断？',
+    'TR_SHENGJI': '谁见过他前后的应对，能据此看出进步？',
+    'TR_TIANFU': '谁只看见结果，谁了解这份天赋的用法？',
+    'TR_MAJIA': '各人认得的是哪一重身份，手里的证据够确认到哪一步？',
+    'TR_XITONG': '系统给本人的消息，旁人凭外在结果能推断到哪一步？',
+}
+
+
+def combination_plot_method(profile: dict | None, substep: str) -> str:
+    """Select a setting and the author's first two complementary story mechanisms."""
+    from nw.atomic_trope_playbooks import ATOMIC_TYPE_PLAYBOOKS, TROPE_PLAYBOOKS
+    from nw.book_methods import DEVELOPMENT
+
+    if not profile or substep not in ('3A', '3B', '3C', '4A', '4B'):
+        return ''
+    volume = substep == '3A'
+    main = profile.get('main_type')
+    types = [main, *(profile.get('sub_types') or ())]
+    names = [ATOMIC_TYPE_PLAYBOOKS[t]['name'] for t in types if t in ATOMIC_TYPE_PLAYBOOKS]
+    if substep == '4A':
+        # This pass already has an approved chapter. Use the selected genre to
+        # distinguish evidence, inference and what only the reader has learned.
+        chosen = [t for t in dict.fromkeys(profile.get('tropes') or ()) if t in TROPE_PLAYBOOKS]
+        label = ' + '.join(dict.fromkeys([*names, *(TROPE_PLAYBOOKS[t]['name'] for t in chosen)]))
+        if not label:
+            return ''
+        questions = [_DISCLOSURE_QUESTIONS[t] for t in chosen if t in _DISCLOSURE_QUESTIONS]
+        cue = ('旁人凭什么判断实力，哪些本事只有本人清楚？' if modern_martial(profile)
+               else '哪些是当地常识，哪些得凭亲历或证据才能判断？')
+        return (f'【{label} · 本章视角】沿章纲核对消息传递到哪一步。'
+                + (''.join(questions[:2]) or cue) + '读者比当前视角多知道或少知道什么？')
+    if modern_martial(profile):
+        setting = ('武力的差距怎样影响人能争取的机会，反过来谁又有条件磨练这份本事？' if volume else
+                   '若实力在本章起作用，看在场的人凭什么判断强弱，以及这会怎样影响眼下的决定。')
+    elif main == 'AT_DUSHI':
+        setting = GENRE_PLOT_PROFILES['GENRE_DUSHI']['plot_profile']['arc_pattern' if volume else 'event_trigger_pattern']
+    else:
+        setting = _SETTING_APPLICATIONS.get(main, ('', ''))[0 if volume else 1]
+    related = next((t for t in types[1:] if t in _SETTING_APPLICATIONS and t != main), None)
+    if related and not (related == 'AT_XITONG' and 'TR_XITONG' in (profile.get('tropes') or ())):
+        setting += _SETTING_APPLICATIONS[related][0 if volume else 1]
+    methods = []
+    for tid in dict.fromkeys(profile.get('tropes') or ()):
+        trope = TROPE_PLAYBOOKS.get(tid)
+        if not trope:
+            continue
+        choices = _PLOT_APPLICATIONS.get(tid)
+        if choices:
+            cue = choices[0 if volume else 1]
+        else:
+            # The same development question can inform an existing event at either
+            # scale. A preset plot sequence or dialogue direction cannot.
+            cue = DEVELOPMENT.get(tid)
+        if cue:
+            methods.append(f"「{trope['name']}」{cue}")
+        if len(methods) == 2:
+            break
+    if not methods and not setting:
+        return ''
+    label = ' + '.join(dict.fromkeys(names)) or '已选流派'
+    return '\n'.join([f'【{label} · 本卷取材】' if volume else f'【{label} · 本章取材】',
+                      *([setting] if setting else []), *methods])
 
 
 def _resolve_main_genres(types: list[str] | tuple[str, ...] | None) -> tuple[list[str], list[str]]:

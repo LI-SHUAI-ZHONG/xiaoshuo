@@ -26,7 +26,7 @@ from nw.studio.catalog import canonical_types, type_map
 from nw.studio.library_util import encode, timestamp
 
 SIX_STEPS: tuple[tuple[str, str], ...] = (
-    ('book_outline', '第1步·书纲'),
+    ('book_outline', '第1步·大纲'),
     ('story_cards', '第2步·世界与人物卡'),
     ('volume_outline', '第3步·卷纲'),
     ('chapter_card', '第4步·章节卡'),

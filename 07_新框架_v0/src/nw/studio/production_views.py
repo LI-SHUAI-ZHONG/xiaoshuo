@@ -8,6 +8,8 @@ import re
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from nw import story_order
+from nw.book_directions import AUTO_PROPOSAL
 from nw.book_direction_flow import (CONFIRM as DIRECTION_CONFIRM, GATE_KIND as DIRECTION_GATE,
                                     LABEL as DIRECTION_LABEL, PROPOSE as DIRECTION_PROPOSE)
 from nw.length_plan import count_words
@@ -20,6 +22,9 @@ from nw.project_paths import BOOK_EXPORT_DIRECTORY
 from nw.studio.api import STAGE_LABELS
 from nw.studio.production_inputs import SLOTS
 from nw.studio.production_design import next_design
+from nw.studio.production_plans import (
+    design_gate_name, design_label, opening_nodes, opening_step, saved_cards, volume_nodes, volume_part,
+)
 from nw.workflow_v2 import STEP_LABELS_ZH, six_step_overview
 
 
@@ -30,7 +35,7 @@ def _legacy_planning(job: dict) -> bool:
 
 
 def _workflow_step(key: str | None) -> str | None:
-    if key in (DIRECTION_PROPOSE, DIRECTION_CONFIRM):
+    if key in (DIRECTION_PROPOSE, DIRECTION_CONFIRM, AUTO_PROPOSAL):
         return 'book_outline'
     if not key:
         return None
@@ -47,6 +52,14 @@ def _workflow_step(key: str | None) -> str | None:
 class ProductionViews:
     @staticmethod
     def call_logs(store: Any, *, limit: int = 100) -> list[dict]:
+        labels = {row['task_id']: design_label(row['step_key']) or STEP_LABELS_ZH.get(_workflow_step(row['step_key']))
+                  for row in store.connection.execute('''
+                      SELECT step_key, COALESCE(json_extract(output_json,'$.task_id'),
+                              json_extract(input_json,'$.request.id')) AS task_id
+                      FROM novel_steps WHERE step_key LIKE 'sixstep:book_outline%'
+                          OR step_key LIKE 'sixstep:story_cards%'
+                          OR step_key LIKE 'sixstep:volume_outline%'
+                  ''') if row['task_id']}
         calls = [dict(row) for row in store.connection.execute('''SELECT t.id,t.kind,t.status,t.validation,
             t.started_at,t.ended_at,t.usage_json,t.reason,json_extract(t.manifest_json,'$.settings.model') AS model,
             json_extract(m.package_json,'$.study_input.stage') AS stage FROM task_calls t
@@ -61,8 +74,10 @@ class ProductionViews:
             end = datetime.fromisoformat(row['ended_at']) if row['ended_at'] else datetime.now(timezone.utc)
             elapsed = max(0, round((end - datetime.fromisoformat(row['started_at'])).total_seconds(), 1))
             row['elapsed_seconds'] = elapsed
-            label = ('全书方向短案' if row['kind'] == 'book_directions' else
-                     STAGE_LABELS.get(row.get('stage'), {}).get('zh', row['kind']))
+            label = labels.get(row['id']) or (
+                '小说立项书' if row['kind'] == 'book_directions'
+                else STAGE_LABELS.get(row.get('stage'), {}).get('zh', row['kind']))
+            row['label'] = label
             tokens = {key: usage[key] for key in ('total_tokens', 'input_tokens', 'output_tokens', 'prompt_tokens',
                                                  'completion_tokens', 'eval_count', 'prompt_eval_count') if key in usage}
             summary = f"{label} · {row['model'] or '模型未记录'} · {elapsed}s · {row['status']}"
@@ -125,13 +140,20 @@ class ProductionViews:
                 job = show_job(store, row['id'])
                 gate = job.outputs.get('gate')
                 if gate and not _legacy_planning(asdict(job)):
-                    summary = ('全书方向待选择' if gate.get('kind') == DIRECTION_GATE else
+                    design = design_gate_name(gate, job.outputs.get('steps', []))
+                    summary = (f'{design}待确认' if design else
+                               '立项书待确认' if gate.get('kind') == DIRECTION_GATE else
                                '章节卡待确认' if gate.get('kind') == 'chapter_card_approval' else
                                '卷纲待确认' if gate.get('scope') == 'volume' else
                                '核心设定变化需确认' if 'core' in str(job.step) else '本章定稿与卡片更新待确认')
                     if type(index := gate.get('chapter_index')) is int:
                         summary = f'第 {index} 章 · {summary}'
+                    # The original token is tied to the exact gate payload. Attach previews separately.
+                    cards = (saved_cards(store, job.id, 'story_cards')
+                             if gate.get('kind') == 'story_cards_approval' else [])
                     result.append({'id': gate['token'], 'job_id': job.id, 'step': job.step, 'token': gate['token'],
+                                   **({'artifacts': {'members': cards}} if cards else {}),
+                                   **({'design': design} if design else {}),
                                    'branch_id': row['branch_id'],
                                    'actions': gate['actions'], 'target': gate,
                                    'summary': summary})
@@ -229,10 +251,20 @@ class ProductionViews:
             design_jobs = [jobs_by_id.get(row['id']) or asdict(show_job(store, row['id']))
                            for row in reversed(rows)
                            if job_requests.get(row['id'], {}).get('mode') == 'design']
+            snapshots = {(row['id'], stage): saved_cards(store, row['id'], stage)
+                         for row in design_jobs if job_requests[row['id']].get('design_scope') == 'book'
+                         for stage in ('book_outline', 'story_cards')}
+            # During confirmation the job may contain only a gate. The final volume
+            # preserves the disclosure plan that a later chapter batch doesn't repeat.
+            for row in design_jobs:
+                if (job_requests[row['id']].get('design_scope') in ('book', 'volume')
+                        and not row['outputs'].get('volume_outline')):
+                    snapshots[row['id'], 'volume_outline'] = [
+                        c for c in saved_cards(store, row['id'], 'volume_outline') if c['kind'] == 'volume']
             plan_results = {
                 row['id']: json.loads(row['result_json']) for row in store.connection.execute('''
                     SELECT t.id,t.result_json FROM task_calls t JOIN input_manifests m ON m.id=t.manifest_id
-                    WHERE t.validation='VALID' AND m.id LIKE 'sixstep:%'
+                    WHERE t.validation='VALID' AND (m.id LIKE 'sixstep:%' OR t.kind='book_directions')
                 ''')
             }
         tree = []
@@ -252,36 +284,72 @@ class ProductionViews:
                 'book': ('book_outline', 'story_cards', 'volume_outline', 'chapter_card'),
                 'volume': ('volume_outline',), 'chapter': ('chapter_card',),
             }.get(scope, ('chapter_card',))
+            retry = request.get('governance_inputs', {}).get('resume_approved_outline', {})
+            if scope == 'book' and retry.get('enabled') is True:
+                stages = stages[1:]
+                group['book'] = '重做人物大纲与世界发展'
             six_nodes = []
+            if scope == 'chapter':
+                # A later chapter batch can need a new allocation from the approved volume.
+                six_nodes.extend(volume_nodes(job_row, job_row['outputs'].get('steps', []), plan_results))
             if scope == 'book' and request.get('direction_review'):
                 dir_node = self._direction_node(job_row, checkpoints.get((job_row['id'], DIRECTION_CONFIRM)))
-                dir_node['label'] = '1. 选定全书方向'
+                dir_node['label'] = '立项书 · 选定全书方向'
                 six_nodes.append(dir_node)
+            elif scope == 'book':
+                auto = next((row for row in reversed(job_row['outputs'].get('steps', ()))
+                             if row['step_key'] == AUTO_PROPOSAL), None)
+                if auto:
+                    proposal = (plan_results.get(auto['output'].get('task_id')) or {}).get('text')
+                    six_nodes.append({'id': f"{job_row['id']}:book:proposal", 'stage': 'book_outline',
+                                      'label': design_label(AUTO_PROPOSAL), 'scope': scope, 'children': [],
+                                      'status': 'done' if proposal else job_row['status'].lower(),
+                                      'output': {'proposal': proposal} if proposal else None})
             for stage in stages:
                 stage_steps = [row for row in job_row['outputs'].get('steps', ())
                                if _workflow_step(row['step_key']) == stage and row['step_key'].startswith('sixstep:')]
                 card = job_row['outputs'].get(stage)
-                output = {'members': [card]} if isinstance(card, dict) and 'kind' in card else None
-                if output is None:
+                members = snapshots.get((job_row['id'], stage)) or (
+                    [card] if isinstance(card, dict) and 'kind' in card else [])
+                if stage == 'book_outline':
+                    book = next((m for m in members if m['kind'] == 'plot'), None)
+                    six_nodes.extend(opening_nodes(job_row, stage_steps, book, plan_results))
+                    stage_steps = [row for row in stage_steps if not opening_step(row['step_key'])]
+                if stage == 'volume_outline':
+                    six_nodes.extend(volume_nodes(job_row, stage_steps, plan_results))
+                    stage_steps = [row for row in stage_steps if not volume_part(row['step_key'])]
+                output = {'members': members} if members else None
+                # The first batch, a review or an allocation alone is never a completed volume.
+                if output is None and stage != 'volume_outline':
                     for row in reversed(stage_steps):
                         parsed = plan_results.get(row['output'].get('task_id'))
                         if not isinstance(parsed, dict) or 'kb_query' in parsed:
                             continue
                         if stage == 'story_cards':
+                            if row['step_key'].startswith(story_order.DEVELOPMENT):
+                                # Wait for the update to be merged with the original cards.
+                                continue
                             output = {'members': [{'kind': kind, 'body': body}
                                                   for kind in ('world', 'character')
                                                   for body in parsed.get(f'{kind}_cards', ())]}
                         else:
-                            kind = {'book_outline': 'plot', 'volume_outline': 'volume', 'chapter_card': 'chapter'}[stage]
+                            kind = {'book_outline': 'plot', 'chapter_card': 'chapter'}[stage]
                             output = {'members': [{'kind': kind, 'body': parsed}]}
                         break
                 job_status = job_row['status']
                 state = 'done' if job_status == 'DONE' or output else 'pending'
-                if stage_steps and _workflow_step(job_row.get('step')) == stage and job_status in ('BLOCKED', 'WAITING'):
+                current = job_row.get('step') or ''
+                if (current.startswith('sixstep:') and _workflow_step(current) == stage
+                        and not opening_step(current) and not volume_part(current)
+                        and job_status in ('BLOCKED', 'WAITING', 'REJECTED')):
                     state = job_status.lower()
                 elif stage_steps and stage_steps[-1]['status'] == 'STARTED' and job_status == 'RUNNING':
                     state = 'running'
-                six_nodes.append({'id': f"{job_row['id']}:{stage}", 'stage': stage, 'label': STEP_LABELS_ZH[stage],
+                stage_label = STEP_LABELS_ZH[stage]
+                if stage == 'story_cards' and stage_steps and not any(
+                        row['step_key'].startswith(story_order.DEVELOPMENT) for row in stage_steps):
+                    stage_label = '2. 世界卡和人物卡'
+                six_nodes.append({'id': f"{job_row['id']}:{stage}", 'stage': stage, 'label': stage_label,
                                   'status': state, 'scope': scope, 'output': output, 'children': []})
             tree.append({'id': f"{job_row['id']}:{scope}", 'label': group.get(scope, '章节卡设计'),
                          'scope': scope, 'status': job_row['status'].lower(), 'children': six_nodes})
@@ -335,6 +403,8 @@ class ProductionViews:
             label = upcoming['label'] if upcoming else (
                 '开始写正文' if route['mode'] == 'write' else '继续审稿'
             )
+            if upcoming and upcoming.get('stage'):
+                active_stage = upcoming['stage']
             next_action['label'] = label
         if job and _legacy_planning(job):
             next_action['label'] = '按六步流程继续'
@@ -348,14 +418,17 @@ class ProductionViews:
             next_action = {'kind': 'none', 'label': '正在制作' if runtime == 'RUNNING' else '正在暂停'}
         elif active_gate and runtime == 'WAITING':
             kind = active_gate['target'].get('kind')
-            label = ('选择全书方向' if kind == DIRECTION_GATE else
+            label = ('确认' + active_gate['design'] if active_gate.get('design') else
+                     '选择全书方向' if kind == DIRECTION_GATE else
                      '确认章节卡' if kind == 'chapter_card_approval' else '确认定稿并更新卡片')
             next_action = {'kind': 'confirm', 'label': label, 'gate_id': active_gate['id']}
         elif runtime == 'CONFIG_REQUIRED':
             next_action = {'kind': 'configure', 'label': '配置模型'}
         elif runtime == 'BLOCKED' and not route:
             next_action = {'kind': 'retry', 'label': '重试当前步骤'}
-        current_step = STEP_LABELS_ZH.get(active_stage)
+        current_step = (None if route else design_label(active_key)) or STEP_LABELS_ZH.get(active_stage)
+        if not route and active_key in (DIRECTION_PROPOSE, DIRECTION_CONFIRM):
+            current_step = DIRECTION_LABEL
         logs = self.db.timeline(ident)['events'][-100:] if include_logs else []
         if include_logs:
             logs.extend(model_logs)
@@ -402,13 +475,15 @@ class ProductionViews:
     def sync_history(self, ident: str) -> None:
         novel = self.db.get(ident)
         with self.open_store(novel) as store:
+            call_labels = {}
             for log in self.call_logs(store, limit=10000):
                 row = log['ref']
+                call_labels[row['id']] = row['label']
                 self.db.event(ident, log['kind'], log['summary'], row,
                               dedup=f"{ident}:call:{row['id']}:{row['status']}:{row['validation']}", timestamp=log['ts'])
             for row in store.connection.execute('SELECT id,kind,status,validation,started_at,ended_at,reason FROM task_calls'):
                 self.db.event(ident, 'design' if row['kind'] in ('plan', 'material_work') else row['kind'],
-                              f"{row['kind']} · {row['status']} · {row['validation']}", dict(row),
+                              f"{call_labels.get(row['id'], row['kind'])} · {row['status']} · {row['validation']}", dict(row),
                               dedup=f"{ident}:task:{row['id']}:{row['status']}:{row['validation']}",
                               timestamp=row['ended_at'] or row['started_at'])
             for draft in store.list('draft'):

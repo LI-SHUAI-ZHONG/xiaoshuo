@@ -42,7 +42,7 @@ class StepAgentSpec:
 
 
 STEP_AGENTS: dict[str, StepAgentSpec] = {
-    'step1': StepAgentSpec('step1', 'step01_outline', '立项总编 Agent', '按本书题材制法定方向、立主角成长弧总轨、写因果书纲与第2步建卡清单'),
+    'step1': StepAgentSpec('step1', 'step01_outline', '立项总编 Agent', '按本书题材制法定方向、立主角成长弧总轨、写因果大纲与第2步建卡清单'),
     'step2': StepAgentSpec('step2', 'step02_world_cast', '世界与人物架构师 Agent', '按本书题材制法建行动导向世界规则卡、含旧经验底本与弧光的活人档案与真实关系网'),
     'step3': StepAgentSpec('step3', 'step03_volume', '卷纲导演 Agent', '按本书题材制法排本卷主角弧光递进、多样章型节奏与聚焦实事详纲'),
     'step4': StepAgentSpec('step4', 'step04_chapter_card', '单章编剧 Agent', '定视角知情边界、突出主角戏眼与弧光微进、裁剪废戏交干净分场剧本', supports_pov_addon=True, supports_situational_addons=True),
@@ -368,9 +368,9 @@ def audit_story_pipeline_readiness(
         signals['step1_has_selling_point_and_mainline'] = has_hook
         signals['step1_has_gold_finger_or_core_leverage'] = has_leverage
         if not has_hook:
-            advisories.append('第1步书纲缺少清晰的核心卖点/切身死局或主线方向，开篇可能偏平淡。')
+            advisories.append('第1步大纲缺少清晰的核心卖点/切身死局或主线方向，开篇可能偏平淡。')
         if not has_leverage:
-            advisories.append('第1步书纲未见金手指或主角核心破局底牌（若为无金手指写实题材可忽略，否则建议补清触发与爽感）。')
+            advisories.append('第1步大纲未见金手指或主角核心破局底牌（若为无金手指写实题材可忽略，否则建议补清触发与爽感）。')
 
     if isinstance(step4_scene, dict) and step4_scene:
         s4_blob = json.dumps(step4_scene, ensure_ascii=False)

@@ -8,7 +8,7 @@ from nw.call_control import model_settings
 from nw.config import Config, resolve_stage_runtime
 from nw.llm.base import LLMProvider
 from nw.materials.steps.state_extract import MATERIAL as STATE_EXTRACT_MATERIAL
-from nw.materials.phase_routes import REFERENCE_READING
+from nw.materials.phase_routes import NON_PROSE_BOUNDARY, REFERENCE_READING
 from nw.step_materials_reader import step_reading_prompt
 from nw.materials.narration_review import check_state_audience
 
@@ -175,6 +175,9 @@ def _compact_delta_context(
     every entity_id, active fact, on-screen character state, world rule, and current
     chapter/scene scope so `state_extract` never overflows MODEL_CONTEXT_WINDOW.
     """
+    from nw.context.transient_cast import mentioned_transients
+    from nw.context.world_visibility import writer_design, writer_world
+
     compacted = dict(context)
     if 'project_card_reference' in compacted:
         compacted['project_card_reference'] = _compact_project_card_ref(compacted['project_card_reference'])
@@ -239,7 +242,10 @@ def _compact_delta_context(
                 on_screen_names.add(name)
 
     volume_cards = [s for s in raw_settings if isinstance(s, dict) and s.get('kind') == 'volume']
-    active_volume = volume_cards[-1] if volume_cards else None
+    active_volume = next((s for s in volume_cards if any(
+        isinstance(ch, dict) and str(ch.get('chapter_index')) == str(chapter_index)
+        for ch in (s.get('body') or {}).get('detailed_chapters') or ()
+    )), volume_cards[-1] if volume_cards else None)
 
     compact_settings: list[dict[str, Any]] = []
     for s in raw_settings:
@@ -255,24 +261,26 @@ def _compact_delta_context(
             compact_body = {
                 k: _clip_str(body[k], 500) if isinstance(body[k], str) else body[k]
                 for k in ('title', 'pov', 'characters', 'location', 'story_time', 'time_and_span',
-                          'goal', 'conflict', 'choice', 'planned_result', 'entering_state',
-                          'allowed_disclosure', 'disclosure_order', 'character_initial_moods',
-                          'consequence', 'chapter_hook', 'world_cursor_in', 'world_cursor_out')
+                          'entering_state', 'character_initial_moods', 'world_cursor_in')
                 if k in body
             }
-            compact_settings.append({**base, 'body': compact_body or body})
+            if (not scene_card_id or s.get('card_id') == scene_card_id) and body.get('transient_l3_cast'):
+                if names := mentioned_transients(body, draft_text):
+                    compact_body['transient_mentions'] = names
+            compact_settings.append({**base, 'body': compact_body})
 
         elif kind == 'chapter':
             if active_chapter is not None and s is not active_chapter:
                 continue
             compact_body = {
                 k: _clip_str(body[k], 500)
-                for k in ('title', 'pov', 'characters', 'location', 'time_and_span', 'goal',
-                          'core_event', 'consequence', 'key_choice_and_cost',
-                          'knowledge_boundary', 'character_initial_moods', 'chapter_hook')
+                for k in ('title', 'pov', 'characters', 'location', 'time_and_span', 'character_initial_moods')
                 if k in body
             }
-            compact_settings.append({**base, 'body': compact_body or body})
+            if not active_scene and body.get('transient_l3_cast'):
+                if names := mentioned_transients(body, draft_text):
+                    compact_body['transient_mentions'] = names
+            compact_settings.append({**base, 'body': compact_body})
 
         elif kind == 'volume':
             if active_volume is not None and s is not active_volume:
@@ -280,7 +288,7 @@ def _compact_delta_context(
             # Never feed future chapter_roadmap / pacing_table into state_extract (avoids token bloat & spoilers).
             compact_body = {
                 k: _clip_str(body[k], 320)
-                for k in ('title', 'goal', 'opening_situation', 'ending_shift')
+                for k in ('title', 'opening_situation')
                 if k in body
             }
             compact_settings.append({**base, 'body': compact_body or {}})
@@ -292,8 +300,6 @@ def _compact_delta_context(
                           'antagonist_force', 'opening_hook')
                 if k in body
             }
-            if not compact_body and body.get('text'):
-                compact_body = {'text': _clip_str(body['text'], 360)}
             compact_settings.append({**base, 'body': compact_body})
 
         elif kind == 'character':
@@ -302,9 +308,11 @@ def _compact_delta_context(
             is_on_screen = (cid in on_screen_ids) or (name in on_screen_names)
             if is_on_screen:
                 compact_body = {
-                    k: _clip_str(body[k], 260)
+                    k: body[k] if k in ('current_state', 'knowledge_scope', 'ongoing_affairs')
+                    else _clip_str(body[k], 260)
                     for k in ('name', 'role', 'character_tier', 'situation', 'current_mood',
                               'physical_state', 'knowledge_scope', 'want', 'secret', 'resources',
+                              'current_state', 'ongoing_affairs', 'high_value_pursuit', 'resources_held',
                               'assets', 'ability_limits', 'world_binding', 'updated_at_chapter')
                     if k in body
                 }
@@ -343,6 +351,9 @@ def _compact_delta_context(
                 compact_settings.append({**base, 'body': compact_body})
 
         elif kind == 'world':
+            body = writer_world(s.get('card_id', ''), body, opening=False)
+            if not body:
+                continue
             compact_body = {k: _clip_str(v, 220) for k, v in body.items() if k != 'text'}
             if not compact_body and body.get('text'):
                 compact_body = {'text': _clip_str(body['text'], 260)}
@@ -352,7 +363,7 @@ def _compact_delta_context(
             compact_body = {k: _clip_str(v, 240) for k, v in body.items()} if isinstance(body, dict) else body
             compact_settings.append({**base, 'body': compact_body})
 
-    compacted['settings'] = compact_settings
+    compacted['settings'] = writer_design(compact_settings)
     return compacted
 
 
@@ -370,33 +381,16 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     evidence_format = {'draft_id': draft.id, 'text_sha256': draft_digest(draft), 'start': 0, 'end': len(draft.text)}
     step_material = package.get('state_extract_material')
     material_prompt = '\n\n' + step_material if step_material else ''
-    from nw.step_materials_reader import retrieve_step_materials
-    update_mats = [
-        item for item in retrieve_step_materials(
-            store.directory.parent,
-            'review_and_update',
-            '代价 追踪 置换 叠加 状态 更新',
-            functional_hint='状态与关系更新规则',
-            limit=3,
-            test_mode=store.test_mode,
-            purify=True, for_author=True,
-            genre_ids=package.get('genre_ids'),
-        )
-        if str(item.get('key') or '').startswith('118.')
-    ]
-    if update_mats:
-        mat_lines = ['\n【本步状态与关系更新参考资料（按需参考）】']
-        for item in update_mats:
-            mat_lines.append(f'- 【{item["key"]}】{item["excerpt"]}')
-        material_prompt += '\n' + '\n'.join(mat_lines)
+    # The frozen extraction material and 6B evidence cards apply here. General
+    # writing examples about inventing costs belong to design, not fact extraction.
     from nw.operational_cards import render_operational_cards_block
     if _op6b := render_operational_cards_block(
         'step6',
         substep='6b',
-        context_text='代价追踪 状态更新 StateDelta 证据区间 说辞隔离',
+        context_text='状态更新 StateDelta 证据区间 说辞隔离',
         limit=2,
         compact=True,
-        heading='\n【星月式定稿状态与代价回写卡（6B 产物红线）】',
+        heading='\n【定稿事实与状态交接】',
         include_library_cards=False,
     ):
         material_prompt += '\n' + _op6b
@@ -406,32 +400,37 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         if g := acceptance_genre_guidance(package['genre_ids']):
             genre_note = ' ' + g
     context = {key: value for key, value in package.items() if key not in ('state_extract_material', 'genre_ids')}
-    if not store.test_mode:
-        scene = store.get('scene', draft.scene_id)
-        chapter = store.get('chapter', scene.chapter_id)
-        scene_card_id: str | None = None
-        try:
-            raw_card = json.loads(scene.card_json or '{}')
-            if isinstance(raw_card, dict):
-                story_meta = raw_card.get('story') if isinstance(raw_card.get('story'), dict) else {}
-                sref = story_meta.get('scene_ref') if isinstance(story_meta.get('scene_ref'), dict) else {}
-                if isinstance(sref.get('card_id'), str) and sref['card_id'].strip():
-                    scene_card_id = sref['card_id'].strip()
-        except ValueError:
-            scene_card_id = None
-        context = _compact_delta_context(
-            context,
-            draft_text=draft.text,
-            chapter_index=chapter.index,
-            chapter_title=chapter.title,
-            scene_card_id=scene_card_id,
-        )
+    scene = store.get('scene', draft.scene_id)
+    scene_card_id: str | None = None
+    try:
+        raw_card = json.loads(scene.card_json or '{}')
+        if isinstance(raw_card, dict):
+            story_meta = raw_card.get('story') if isinstance(raw_card.get('story'), dict) else {}
+            sref = story_meta.get('scene_ref') if isinstance(story_meta.get('scene_ref'), dict) else {}
+            if isinstance(sref.get('card_id'), str) and sref['card_id'].strip():
+                scene_card_id = sref['card_id'].strip()
+    except ValueError:
+        scene_card_id = None
+    chapter = store.get('chapter', scene.chapter_id)
+    context = _compact_delta_context(
+        context,
+        draft_text=draft.text,
+        chapter_index=chapter.index,
+        chapter_title=chapter.title,
+        scene_card_id=scene_card_id,
+    )
+    if store.test_mode and 'project_card_reference' in package:
+        # The offline project-card audit compares its exact frozen reference.
+        # Scene, volume and character scope is identical in both paths.
+        context['project_card_reference'] = package['project_card_reference']
     frozen_input = {'draft': asdict(draft), 'target_ref': asdict(draft_ref(draft)), 'context': context,
                     'evidence_format': evidence_format,
                     'story_order': manifest['story_order'], 'disclosure_order': manifest['disclosure_order']}
     material_note = (' material_hypotheses 是待核对的设计目标。仅提取正文确实支持的变化，'
                      '用目标中的实体 ID、predicate、holder 和前后值定位，缺乏支持时省略。'
                      if package.get('material_hypotheses') else '')
+    if any(s.get('body', {}).get('transient_mentions') for s in context.get('settings') or ()):
+        material_note += ' 临时称谓只供核对原文。按证据记录事情的实际结果、谁听到了什么，建卡由后续人物设计处理。'
     if any('cast_subject' in span for span in package.get('reader_only_spans', [])):
         material_note += (' 身份揭晓有独立凭据且本稿予以证实时，用 cast_subject 作 entity_id，'
                           'identity_status:加本书身份范围作 predicate，各获知者的值为 {"identity":"已确证的身份"}。'
@@ -455,15 +454,18 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         ' disclosure_order 须为三元数组且前两位与输入 disclosure_order 一致。'
         ' 伏笔/承诺与事件后续铺垫须遵守（星月法 17）：顺口提及不等于实质推进（可写 action_kind="mention"）；'
         '仅新增线索、升级风险或改变结论才算实质推进（action_kind="advance"），并在 new_value 中标明状态（已兑现 / 只答一半 / 待兑现）及正文载体证据；'
-        '若正文事件收尾或离场余波中出现配角/势力商议改判后的新去向、新决定或后续方案（如拍板定论、上报请示、动身前往某地、追踪布控等），须登记为 `introduce_promise`（标明发起人、触发依据与待展开后续方向）及对应角色的 `plan`/`location` 变更，供后文续排展开。'
+        '事已办完，记录实际结果和有关人物的去向。仅有计划记作对应人物的 plan，已经动身再按证据记 location。'
+        '正文确实给读者留下待兑现的约定或疑问时，才按是否已有记录引入或推进伏笔。'
+        '主角独处时学会的本领、改变的判断，同样按正文证据和本人所知记录。'
         '数值资源变更须确保期初+正文增减=期末平账。'
         ' 定稿交接概要（星月法 21）：若正文推动了关键决定、局面变化或信息知情变动，请顺手提取一条 entity_id="__CHAPTER_SUMMARY__"、predicate="chapter_summary"、holder="WORLD"、claim="fact"、expected_old=null 的简明连续事实概要（含本章实际决定、改变后的局面、被谁获知的新事实及待接续后续动向），供下一章直接承接。'
         ' 若正文明确写出主要人物经历事件后的情绪/心境显著转变或章末情绪余波，请额外提取一条 '
         'predicate="mood"、entity_id 与 holder 均为该人物 ID、claim="fact" 的操作'
         '（若 context.facts 尚无该人物 mood 记录，expected_old 必须为 null），'
         '用简短中文概括其章末心情并附正文证据区间，供下一章继承初始心情。'
-        ' 若正文明确写出某位人物身亡或永久离场，请额外提取一条 predicate="lifecycle_status"、holder="WORLD"、claim="fact"、new_value="dead"（或 "retired"）的操作；若主要人物发生明确跨地点移动，请提取 predicate="location" 的事实操作。'
-        ' 若本章场景卡带有 world_cursor_in / world_cursor_out 或发生明显时间推移、地点转换、期限倒计时扣减、重要资源/伤势变更，请额外输出一条 '
+        ' 正文确证死亡或全书永久退场时，才用 predicate="lifecycle_status"、holder="WORLD"、claim="fact"、new_value="dead" 或 "retired"。'
+        '暂离、失踪、传闻与回忆保留各自的去向或认知。实际跨地点移动用 predicate="location"。'
+        ' 若正文改变了 world_cursor_in 的条件，或发生明显时间推移、地点转换、期限倒计时扣减、重要资源/伤势变更，请额外输出一条 '
         'entity_id="__WORLD_CURSOR__"、predicate="world_cursor"、holder="WORLD"、claim="fact"、expected_old=null、'
         'new_value 为结构化对象 {"time_cursor":"章末书内时间","protagonist_location":"主角章末位置","location_cursors":{},"countdowns":[],"resources_and_inventory":"","injuries_and_marks":"","domain_trackers":{}} 的操作，严格以正文实写为准，供下一章精确承接《世界游标》。'
     )
@@ -471,7 +473,7 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     fact_cfg, fact_prov = resolve_stage_runtime(config, provider, 'fact_review')
     live_extract_tail = (
         '\n\n【严格输出格式要求】你是状态与事实账本提取器，严禁续写、改写或输出小说正文！'
-        '请严格根据 `draft.text` 已发生的事实，精选最关键的 3–6 条核心变化，直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），扁平结构示例如下：\n'
+        '请严格根据 `draft.text` 已发生的事实，提取有后续影响的变化，无变化时 operations 为空数组，直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾），扁平结构示例如下：\n'
         f'{{"operations":[{{"op":"set","entity_id":"实体ID","predicate":"状态或关系键","holder":"WORLD","claim":"fact",'
         f'"story_order":{manifest["story_order"]},"disclosure_order":{json.dumps(list(manifest["disclosure_order"]))},'
         f'"expected_old":null,"new_value":"简短明确事实","evidence":{json.dumps(evidence_format, ensure_ascii=False)}}}]}}'
@@ -480,7 +482,8 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
     messages = [{'role': 'system', 'content': (
         '只输出 JSON {"operations":[]}。逐项提供 op、entity_id、predicate、holder、claim、story_order、'
         'disclosure_order、expected_old、new_value、evidence。证据用正文 Unicode 半开区间。'
-        '未发生的计划、人物说辞和误信不得写成 WORLD 事实。' + promise_law_note + '\n' + REFERENCE_READING +
+        '未发生的计划、人物说辞和误信不得写成 WORLD 事实。' + promise_law_note + '\n'
+        + NON_PROSE_BOUNDARY + '\n' + REFERENCE_READING +
         ('按 reader_only_spans 给定的受众核对正文原句。听见某人的说法只证明听到了这句话。'
          '私人判断、听者所信与已经证实的事实分别记录。'
          if any('holders' in span for span in package.get('reader_only_spans', [])) else '') +
@@ -508,6 +511,8 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         for s in (package.get('settings') or ())
         if isinstance(s, dict) and s.get('card_id')
     }
+    from nw.context.transient_cast import unregistered_cast_ids
+    local_ids = unregistered_cast_ids(package.get('settings') or ())
 
     def checked_operations(output: dict) -> list[dict]:
         raw_ops = output.get('operations') if isinstance(output, dict) else None
@@ -569,6 +574,8 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
                 coerced_ops.append(clean_op)
             raw_ops = coerced_ops
         operations = _operations(raw_ops, draft, manifest)
+        if any(op['entity_id'] in local_ids or op['holder'] in local_ids for op in operations):
+            raise ValueError('临时编号未关联人物卡，请按正文证据核对实际结果及获知者。')
         if not store.test_mode:
             normalized = []
             for op in operations:
@@ -591,21 +598,21 @@ def prepare_delta(store: Store, draft_id: str, manifest_id: str, provider: LLMPr
         raise ValueError(f'State extraction {result.status}/{result.validation}: {result.id}')
     operations = checked_operations(result.parsed)
     review_package = {**frozen_input, 'candidate_operations': operations, 'extraction_task_id': result.id}
-    live_fact_tail = (
-        '\n\n【严格输出格式要求】你是事实复核器，严禁续写或输出小说正文！'
-        '请直接输出单个合法 JSON 对象（以 `{` 开头、以 `}` 结尾）：无硬性矛盾时直接输出 {"findings":[]}。'
-        if (not store.test_mode and fact_prov.name != 'fake') else ''
-    )
+    from nw.materials.cast_appearances import FACT_REVIEW_PROMPT, review_candidates
+    candidates = review_candidates(package.get('settings') or [], scene_card_id, draft.text)
+    if candidates:
+        review_package['cast_to_check'] = candidates
+    fact_format = FACT_REVIEW_PROMPT if candidates else '只输出 JSON {"findings":[]}。'
     review_messages = [{'role': 'system', 'content': (
-        '独立核对正文与候选变更。只输出 JSON {"findings":[]}（无问题时直接输出 {"findings":[]}）。'
+        '独立核对正文与候选变更。无问题时 findings 为空数组。'
         '每条问题必须严格包含字段：code、severity（hard/soft/info）、target_ref、evidence、explanation、suggested_action、status。'
         '格式铁律：target_ref 必须原样复制输入中的 target_ref 对象（含 kind、id、version、sha256，严禁写成字符串）；'
         'evidence 必须为非空数组且每项遵循输入 evidence_format（含 draft_id、text_sha256、start、end 正文半开区间，严禁写成字符串）；'
         'status 用 "OPEN"；正文未支持的事实用 severity="hard"。'
         '口径铁律：若 context.facts 中尚无同 (entity_id, predicate, holder) 记录，则候选操作填写 expected_old=null 是完全合规的首次建账（即使 settings 卡片已有初始描写，也不得因 expected_old=null 报错）。\n'
-        + REFERENCE_READING
+        + NON_PROSE_BOUNDARY + '\n' + REFERENCE_READING
         + (' 独立核对 material_hypotheses 中的目标和引用。方案、前次意见或标签均不能证明变化发生。'
-           if material_note else '') + genre_note + material_prompt + live_fact_tail)},
+           if material_note else '') + genre_note + material_prompt + '\n' + fact_format)},
         {'role': 'user', 'content': canonical(review_package)}]
     review_manifest_id = f'delta-review-manifest:{manifest_id}{suffix}'
     if invoke is None or not store.connection.execute(

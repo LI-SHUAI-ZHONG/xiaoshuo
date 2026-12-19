@@ -26,6 +26,7 @@ import sqlite3
 from typing import Any
 
 from nw.studio.library_util import encode, timestamp
+from nw.studio.plot_materials import combination_plot_method, modern_martial
 
 COMBO_PLAYBOOK_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS combo_playbooks (
@@ -42,8 +43,8 @@ CREATE TABLE IF NOT EXISTS combo_playbooks (
 '''
 
 SIX_STEP_ORDER: tuple[tuple[str, str], ...] = (
-    ('book_outline', '1. 定方向与书纲'),
-    ('story_cards', '2. 世界卡与人物卡'),
+    ('book_outline', '1. 大纲'),
+    ('story_cards', '2. 人物大纲与世界发展'),
     ('volume_outline', '3. 卷纲与逐章详纲'),
     ('chapter_card', '4. 单章分场剧本'),
     ('draft_chapter', '5. 正文纯演出写作'),
@@ -54,29 +55,29 @@ SIX_STEP_ORDER: tuple[tuple[str, str], ...] = (
 PIPELINE_STEP_COLLAB_MAP: dict[str, dict[str, str]] = {
     'book_outline': {
         'role': '第 1 步 / 共 6 步 · 全书总纲架构师',
-        'inherits': '作者构想、硬约束与《流派 × 总字数篇幅总控蓝图》',
-        'produces': '全书核心卖点、主角经历主脉、核心奇物/杠杆成长树、力量/社会格局标尺、完整分卷路线表与第 2 步建卡需求清单',
-        'handoff': '交由第 2 步落地活地图与立体群像、第 3 步按卷拆解跨章经历链',
+        'inherits': '作者构想、立项书和全书设计，按本步提供的流派与篇幅资料创作',
+        'produces': '先建立世界、核心人物和初始关系，再据此写大纲，安排重大事件、转折、结局与分卷',
+        'handoff': '交由第 2 步依照大纲细化人物经历和世界发展',
         'boundary': '只定全书战略经历、分卷跨度与核心悬念，不写单章流水细节，不提前透支后卷天花板。',
     },
     'story_cards': {
-        'role': '第 2 步 / 共 6 步 · 世界实景与活人生态总设',
-        'inherits': '完整《全书总纲》与《流派 × 篇幅总控蓝图》',
-        'produces': '能长出剧情的实景地图与硬规则、带原生背景与首登场阶段/生命周期的 L1 常驻群像、带触发事件与演变轨迹的动态关系网及独立暗线',
-        'handoff': '交由第 3 步调度卷级经历与人物交锋、第 4 步编排分场剧本',
-        'boundary': '所有设定需要服务于“角色在活世界里摸爬滚打、遇人遇事”，避开改写书纲锁定的主角名/地名/体系词，避开堆百科空词条。',
+        'role': '第 2 步 / 共 6 步 · 人物大纲与世界发展',
+        'inherits': '大纲和建立大纲时使用的世界、人物与初始关系',
+        'produces': '以开篇处境为起点，写各方的经历、与主线的交集、关系变化和去向，以及世界如何随大事发展',
+        'handoff': '交由第 3 步安排本卷事件及人物参与的经过',
+        'boundary': '保留人物最初的处境和认知，把后来的变化记在相应阶段。',
     },
     'volume_outline': {
         'role': '第 3 步 / 共 6 步 · 分卷经历链与逐章详纲总编剧',
         'inherits': '完整《全书总纲》、全套世界/地点/人物/关系卡与《流派 × 篇幅总控蓝图》',
         'produces': '本卷跨章大事件经历链（长事件可自然跨多章/数月探索）、卷级 L2 新人物生态、首批/滚动批次《逐章详纲》及《秘密解锁与禁词台账》',
         'handoff': '交由第 4 步逐章细化为可执行《单章分场剧本》，并向第 5/6 步提供防剧透禁词账本',
-        'boundary': '每章讲清主角在哪里、做什么、局面怎样变化。对话只记事情和结果，具体台词留给正文写手；详略由本卷实际经历决定。',
+        'boundary': '根据卷纲分给各章的剧情创作章纲。设计并写清本章事件如何发生、人物采取的办法遇到什么变化、各方怎样应对和事情如何发展到本章结果。具体台词留给正文写手。',
     },
     'chapter_card': {
         'role': '第 4 步 / 共 6 步 · 单章连续性统筹与《分场剧本》导演',
         'inherits': '本卷《逐章详纲》（含前 1 章实绩尾段 + 本章详纲 + 后 1–2 章前瞻预告）、出场人物/地点完整卡与上章《世界游标》',
-        'produces': '交给正文写手的章卡。按本章的经历，写清主角在哪里做了什么。',
+        'produces': '按章纲安排各场的时空、人物、知情范围和事件经过，标出关键转折、阶段结果和场次之间的衔接。',
         'handoff': '直接交给第 5 步纯文学演出落笔，并作为第 6 步审稿对照基准',
         'boundary': '承接卷纲已定的详略与结果，分清人物经历和幕后进展。谈话只记所谈的事与结果，台词、动作细节与现场节奏由正文写手决定。',
     },
@@ -149,10 +150,9 @@ _ROMANCE_TROPES = frozenset({
 _COURT_SCHEME_TROPES = frozenset({
     'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_QUANMOU', 'TR_QIANJIN', 'TR_NUEZHA', 'TR_DANVZHU',
 })
-_CULTIVATION_TROPES = frozenset({
-    'TR_FANREN', 'TR_SHENGJI', 'TR_GOUDAO', 'TR_WUDI', 'TR_FEICHAI', 'TR_NIXI',
-    'TR_ZONGMEN', 'TR_JIAZU', 'TR_YUSHOU', 'TR_XUEYUAN',
-})
+# A rise in status, a powerful lead or a family enterprise can belong to any setting.
+# Use the selected world for those combinations. Only setting-specific tropes imply one.
+_CULTIVATION_TROPES = frozenset({'TR_FANREN', 'TR_ZONGMEN'})
 _MYSTERY_TROPES = frozenset({'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN'})
 _SLICE_BUILD_TROPES = frozenset({
     'TR_ZHONGTIAN', 'TR_JIJIAN', 'TR_JINGSHANG', 'TR_JINGYING', 'TR_TUNHUO', 'TR_KEJU', 'TR_NAIBA',
@@ -161,6 +161,8 @@ _URBAN_CAREER_TROPES = frozenset({
     'TR_SHENHAO', 'TR_ZHUIXU', 'TR_SHENYI', 'TR_JIANBAO', 'TR_SHANGZHAN',
 })
 _SYSTEM_TROPES = frozenset({'TR_XITONG', 'TR_QIANDAO', 'TR_MONI'})
+# Older studio cards stored this default even when the author chose no such mechanism.
+LEGACY_MARTIAL_FORMULA = '清晰境界/阶层标尺与强敌压迫 → 系统/破限高上限正反馈即时兑现 → 肉身/兵器/环境三层具象震爆破防 → 围观者与上位者认知颠覆 → 实利落袋与阶层跃迁'
 _WAR_CONQUEST_TROPES = frozenset({'TR_ZHENGBA'})
 
 _FANTASY_ATOMS = frozenset({
@@ -327,7 +329,7 @@ def compile_product_dna(
         redlines.append('避开生搬男频数值升级或机械碾压套路，冲淡女频情感张力与人物关系质感。')
     else:
         channel_pos = '男频独立赛道：以主角主动破局、清晰目标与因果推演、实力/格局跃升与爽点兑现为核心驱动。'
-        redlines.append('避开拖沓水字数或让主角丧失主体决断力，所有破局须立在清晰因果与代价之上。')
+        redlines.append('关键决定要有来由。若这次取舍影响后文，记住它的后果。')
 
     # Pick primary payoff formula, emotion engine, protagonist/cast DNA + POV/camera/transition craft DNA strictly matching this combo!
     protagonist_craft_dna = ''
@@ -399,6 +401,17 @@ def compile_product_dna(
             '核验礼法分寸、各方利益算计与证据闭环是否立得住，反派智商是否在线。',
             '核验话语机锋与反制爽感是否当场演实，避免空喊权谋口号。',
         ])
+    elif modern_martial(combo_profile):
+        payoff_formula = '现实中受制于人的事，主角凭练出来的本事能否争取到自己选择的余地？'
+        emotion_engine = '让读者看懂旧处境为何难以改变，再看到人物亲自抓住的机会。'
+        protagonist_craft_dna = '从本人的生活目标看他为何习武，哪种判断和练法最能体现他的长处。'
+        cast_charm_dna = '家人、同行或对手依据各自的经历判断他的实力；各人要办的事可以不同。'
+        pov_and_distance_dna = '紧随视角人物已见的表现和当下判断。'
+        camera_and_scene_dna = '实力相差悬殊时，从人物能否完成眼前的事看出差距。'
+        transition_and_pacing_dna = '重复训练可略写，把篇幅留给真正改变应对办法的发现。'
+        reader_promise = f'围绕「{label}」写武道本事和现实选择如何彼此影响。'
+        ledger_slots = ['当前能做到的事', '已经取得的资格', '人物知情范围']
+        qa_checks.append('人物能做到的事和他已经有的本事相符吗？')
     elif (atoms & _FANTASY_ATOMS) or (trope_set & _CULTIVATION_TROPES):
         if 'TR_FANREN' in trope_set or 'TR_GOUDAO' in trope_set:
             payoff_formula = '凡俗处境、资源稀缺与朴素奔头入局 → 借入派/历练/奇物踏实积累筹码 → 识破暗算、虎口夺食或实力到位后干脆收割跃升'
@@ -427,11 +440,9 @@ def compile_product_dna(
             transition_and_pacing_dna = '【轻快蓄势 → 爆发定格 → 余波切场】冲突前短促铺垫误判，出手一击定格，借余波自然切往更大舞台。'
             redlines.append('无敌流重在反差张力与旁人视角映衬，避开写成毫无情绪起伏的流水账秒杀。')
         elif (
-            'AT_GAOWU' in atoms
-            or '高武' in label
-            or ((trope_set & _SYSTEM_TROPES or 'AT_XITONG' in atoms or '系统' in label) and (atoms & _FANTASY_ATOMS))
+            (trope_set & _SYSTEM_TROPES or 'AT_XITONG' in atoms) and (atoms & _FANTASY_ATOMS)
         ):
-            payoff_formula = '清晰境界/阶层标尺与强敌压迫 → 系统/破限高上限正反馈即时兑现 → 肉身/兵器/环境三层具象震爆破防 → 围观者与上位者认知颠覆 → 实利落袋与阶层跃迁'
+            payoff_formula = '系统提供的机会由主角自行权衡。检验一次突破的分量，看它能否解开先前的困境。'
             emotion_engine = '高武破限爽感波浪：强敌轻视与压阶蓄压 → 系统触发质变突破 → 硬碰硬破防震场 → 围观/高层震撼 + 战果落袋与新舞台钩子'
             protagonist_craft_dna = (
                 '【杀伐果断·破限跃迁型高武主角】有清晰野心、铁血决断与精准筹码算计，面对压迫不憋屈委屈；'
@@ -560,6 +571,7 @@ def compile_product_dna(
     )
 
     product_dna = {
+        'selection': {'main_type': main_type, 'sub_types': sub_types, 'tropes': tropes},
         'combo_id': str(combo_profile.get('id') or ''),
         'combo_label': label,
         'channel': channel,
@@ -771,10 +783,31 @@ def combo_pillar_overrides(combo_profile: dict[str, Any] | None) -> dict[str, di
             'base_id': 'VOICE_STRATEGIC_GROUP',
             'knobs': {'cadence': 'smooth_flow', 'dialogue_mind': 'restrained_subtext'},
         }
+    elif modern_martial(combo_profile):
+        out['world'] = {'base_id': 'WORLD_REALISTIC_INSTITUTION'}
+        out['cast'] = {'base_id': 'CAST_SLICE_COMMUNITY'}
+        out['plot_pacing'] = {'base_id': 'PLOT_HYBRID_BALANCED'}
+        out['voice'] = {'base_id': 'VOICE_HIGH_KINETIC'}
     elif (atoms & _FANTASY_ATOMS) or (tropes & _CULTIVATION_TROPES):
         out['world'] = {'base_id': 'WORLD_TRANSCENDENT_COST'}
-        out['cast'] = {'base_id': 'CAST_LONE_BREAKER'}
-        if 'TR_FANREN' in tropes or 'TR_GOUDAO' in tropes:
+        if (tropes & _SLICE_BUILD_TROPES) and not (tropes & {'TR_SHENGJI', 'TR_NIXI', 'TR_FEICHAI'}):
+            out['cast'] = {'base_id': 'CAST_SLICE_COMMUNITY'}
+            out['plot_pacing'] = {
+                'base_id': 'PLOT_RESOURCE_GROWTH',
+                'knobs': {'pacing_speed': 'steady_wave', 'hook_style': 'payoff_anticipation', 'payoff_ratio': 'frequent_payoff'},
+            }
+        elif 'TR_WUDI' in tropes:
+            out['cast'] = {'base_id': 'CAST_LONE_BREAKER'}
+            out['plot_pacing'] = {
+                'base_id': 'PLOT_HYBRID_BALANCED',
+                'knobs': {'pacing_speed': 'fast_punchy', 'hook_style': 'payoff_anticipation', 'payoff_ratio': 'frequent_payoff'},
+            }
+            out['voice'] = {
+                'base_id': 'VOICE_HIGH_KINETIC',
+                'knobs': {'cadence': 'kinetic_sharp', 'dialogue_mind': 'vivid_thought_sharp_talk'},
+            }
+        elif 'TR_FANREN' in tropes or 'TR_GOUDAO' in tropes:
+            out['cast'] = {'base_id': 'CAST_LONE_BREAKER'}
             out['plot_pacing'] = {
                 'base_id': 'PLOT_PRESSURE_BREAKTHROUGH',
                 'knobs': {'pacing_speed': 'layered_build', 'hook_style': 'crisis_cliff', 'payoff_ratio': 'balanced_arc'},
@@ -783,7 +816,8 @@ def combo_pillar_overrides(combo_profile: dict[str, Any] | None) -> dict[str, di
                 'base_id': 'VOICE_CLASSICAL_EDGE',
                 'knobs': {'cadence': 'measured_layered', 'dialogue_mind': 'restrained_subtext'},
             }
-        elif 'TR_WUDI' in tropes or ('AT_GAOWU' in atoms and not (tropes & {'TR_FANREN', 'TR_GOUDAO'})):
+        elif 'AT_GAOWU' in atoms:
+            out['cast'] = {'base_id': 'CAST_LONE_BREAKER'}
             out['plot_pacing'] = {
                 'base_id': 'PLOT_PRESSURE_BREAKTHROUGH',
                 'knobs': {'pacing_speed': 'fast_punchy', 'hook_style': 'payoff_anticipation', 'payoff_ratio': 'frequent_payoff'},
@@ -793,6 +827,7 @@ def combo_pillar_overrides(combo_profile: dict[str, Any] | None) -> dict[str, di
                 'knobs': {'cadence': 'kinetic_sharp', 'dialogue_mind': 'vivid_thought_sharp_talk'},
             }
         else:
+            out['cast'] = {'base_id': 'CAST_LONE_BREAKER'}
             out['plot_pacing'] = {'base_id': 'PLOT_PRESSURE_BREAKTHROUGH'}
     elif tropes & _SLICE_BUILD_TROPES:
         out['world'] = {'base_id': 'WORLD_GEOPOLITICAL_POWER' if (atoms & _ANCIENT_ATOMS) else 'WORLD_REALISTIC_INSTITUTION'}
@@ -1067,6 +1102,7 @@ def freeze_playbook_snapshot(playbook: dict[str, Any] | None) -> dict[str, Any] 
         'version': int(playbook.get('version') or 1),
         'locked': bool(playbook.get('locked')),
         'product_dna': {
+            **({'selection': deepcopy(dna['selection'])} if isinstance(dna.get('selection'), dict) else {}),
             'combo_label': str(dna.get('combo_label') or ''),
             'channel': str(dna.get('channel') or ''),
             'channel_positioning': str(dna.get('channel_positioning') or ''),
@@ -1138,6 +1174,15 @@ def format_playbook_for_step(
     qa = playbook.get('qa_rubric') if isinstance(playbook.get('qa_rubric'), dict) else {}
     lbl = str(dna.get('combo_label') or playbook.get('combo_id') or '')
     lock_tag = f"（已锁定 v{playbook.get('version', 1)}）" if playbook.get('locked') else f"（配方 v{playbook.get('version', 1)}）"
+    if step_id == 'book_outline' and substep.upper() in ('1A', '1B'):
+        # The project card supplies the actual genre/trope definitions and chosen length.
+        # Keep the author's saved playbook choices without sending the default chapter
+        # formula, future tracking fields or a second, inferred length to the outline writer.
+        if playbook.get('locked') or playbook.get('version', 1) != 1:
+            selected = [str(dna[key]) for key in ('reader_promise', 'core_payoff_formula') if dna.get(key)]
+            if selected:
+                return '\n'.join([f'【{lbl} · 本书选用的创作参考】', *selected])
+        return ''
     redlines = [str(x).strip() for x in (dna.get('anti_drift_redlines') or ()) if str(x).strip()]
     ledger_slots = [str(x).strip() for x in (dna.get('ledger_slots') or ()) if str(x).strip()]
 
@@ -1169,16 +1214,27 @@ def format_playbook_for_step(
         out = (base_txt + '\n\n' + paradigm_slot) if paradigm_slot else base_txt
         return _soften_conceptual_prose(out)
 
+    selection = dna.get('selection')
+    if step_id in ('volume_outline', 'chapter_card') and substep:
+        method = combination_plot_method(selection, substep.upper())
+        if method:
+            chosen = ''
+            if playbook.get('locked') or playbook.get('version', 1) != 1:
+                chosen = str(dna.get('core_payoff_formula') or '')
+            return '\n'.join(filter(None, (method, chosen)))
+
+    if step_id == 'story_cards' and modern_martial(selection):
+        by_task = {
+            'STORY_CARDS': '从已有世界规则看谁能认定人物的本事，以及旁人如何据此决定是否信任他。',
+            '2A': '谁能认定一个人的实际本事？若公开评价和他的真本事有出入，哪些机会会受影响？',
+            '2B': '同样的实力可能意味着出路、责任或竞争。人物自己的生活里，哪件事值得他去争取？',
+            '2C': '分开亲眼见过主角实力的人和只听说过评价的人，看他们各自敢把什么事托付给他。',
+        }
+        task = (substep or step_id).upper()
+        if task in by_task:
+            return f'【{lbl} · 建卡参考】\n' + by_task[task]
+
     if step_id == 'book_outline':
-        _sub_u = str(substep or '').strip().upper()
-        if _sub_u == '1B':
-            lines = [f'【流派 × 长篇卷级与卖点合同参考 · {lbl}{lock_tag}】']
-            lines.extend(_format_scale_matrix_lines(dna, detailed=False))
-            if dna.get('core_payoff_formula'):
-                lines.append(f"- 跨卷核心看点引擎：{dna['core_payoff_formula']}")
-            if ledger_slots:
-                lines.append('- 全书持续追踪核心账本项：' + ' / '.join(ledger_slots))
-            return _with_slot(lines)
         lines = [f'【流派 × 总字数篇幅总控蓝图 · {lbl}{lock_tag}】']
         lines.extend(_format_scale_matrix_lines(dna, detailed=True))
         if dna.get('channel_positioning'):
@@ -1200,7 +1256,7 @@ def format_playbook_for_step(
             if ledger_slots:
                 lines.append('- 本题材世界与资源必追踪状态项：' + ' / '.join(ledger_slots))
             if dna.get('exposition_style'):
-                lines.append(f"- 规则显露方式：{dna['exposition_style']}")
+                lines.append('- 标明规则在哪些条件下生效，谁有权执行，对资源、资格与选择有什么影响。')
         elif _sub_u == '2B':
             if dna.get('protagonist_craft_dna'):
                 lines.append(f"- 主角塑造基调：{dna['protagonist_craft_dna']}")
@@ -1233,7 +1289,7 @@ def format_playbook_for_step(
             if dna.get('emotion_engine'):
                 lines.append(f"- 本类型情绪波浪：{dna['emotion_engine']}")
             if dna.get('transition_and_pacing_dna'):
-                lines.append(f"- 长短事件跨度与推进：{dna['transition_and_pacing_dna']}")
+                lines.append('- 分章保留事件实际经历的时间和改变其进程的环节，重复过程可合并。')
         elif _sub_u == '3C':
             if dna.get('emotion_engine'):
                 lines.append(f"- 本批次情绪呼吸参考：{dna['emotion_engine']}")
@@ -1252,31 +1308,29 @@ def format_playbook_for_step(
     if step_id == 'chapter_card':
         _sub_u = str(substep or '').strip().upper()
         lines = [f'【本书流派组合卡 · {lbl}{lock_tag}】']
-        if _sub_u == '4A':
-            if dna.get('pov_and_distance_dna'):
-                lines.append(f"- 视角与距离感：{dna['pov_and_distance_dna']}")
-            if ledger_slots:
-                lines.append('- 本章核对的状态与信息槽位：' + ' / '.join(ledger_slots))
-        elif _sub_u == '4B':
+        # Keep prose treatments in draft_chapter. A chapter card plans what
+        # happens, through whose perspective, and which facts can be disclosed.
+        # Retain the selected approach as a label without forwarding the writer's instructions.
+        design_keys = {
+            '4A': ('pov_and_distance_dna',),
+            '4B': ('camera_and_scene_dna', 'transition_and_pacing_dna'),
+        }.get(_sub_u, ('pov_and_distance_dna', 'camera_and_scene_dna', 'transition_and_pacing_dna'))
+        labels = [m[1] for key in design_keys
+                  if (m := re.match(r'【([^】]+)】', str(dna.get(key) or '').strip()))]
+        if labels:
+            lines.append('- 视角与分场参考（以本书已定人称为准）　' + ' / '.join(labels))
+        if _sub_u != '4B':
+            if narrative_person:
+                lines.append(f'- 本书人称：{narrative_person}')
+            lines.append('- 视角安排依据每场谁在场、谁知道什么以及消息传递到哪一步。')
+        if _sub_u != '4A':
             if dna.get('core_payoff_formula'):
                 lines.append(f"- 本组合爽点与看点闭环：{dna['core_payoff_formula']}")
             if dna.get('emotion_engine'):
                 lines.append(f"- 情绪呼吸走向：{dna['emotion_engine']}")
-            if dna.get('transition_and_pacing_dna'):
-                lines.append(f"- 场次推进与转场：{dna['transition_and_pacing_dna']}")
-            if ledger_slots:
-                lines.append('- 本章留心承接的状态项：' + ' / '.join(ledger_slots))
-        else:
-            if dna.get('core_payoff_formula'):
-                lines.append(f"- 本组合爽点与看点闭环：{dna['core_payoff_formula']}")
-            if dna.get('emotion_engine'):
-                lines.append(f"- 情绪呼吸走向：{dna['emotion_engine']}")
-            if dna.get('pov_and_distance_dna'):
-                lines.append(f"- 视角与距离感：{dna['pov_and_distance_dna']}")
-            if dna.get('transition_and_pacing_dna'):
-                lines.append(f"- 场次推进与转场：{dna['transition_and_pacing_dna']}")
-            if ledger_slots:
-                lines.append('- 本章留心承接的状态项：' + ' / '.join(ledger_slots))
+            lines.append('- 按章纲划分事件段落，标出哪件事改变了进程、结果如何引出下一场。')
+        if ledger_slots:
+            lines.append('- 本章留心承接的状态项：' + ' / '.join(ledger_slots))
         return _with_slot(lines)
 
     if step_id == 'draft_chapter':
@@ -1407,6 +1461,12 @@ def resolve_runtime_combo_playbook(
     if stored_pb and stored_pb.get('combo_id') and isinstance(stored_pb.get('product_dna'), dict):
         pb_copy = deepcopy(stored_pb)
         sdna = pb_copy['product_dna']
+        selected = card.get('combo_profile') or prefs_d.get('combo_profile')
+        if isinstance(selected, dict) and selected.get('main_type'):
+            sdna['selection'] = {k: selected[k] for k in ('main_type', 'sub_types', 'tropes') if k in selected}
+            if sdna.get('core_payoff_formula') == LEGACY_MARTIAL_FORMULA:
+                current_dna, _ = compile_product_dna(selected)
+                sdna['core_payoff_formula'] = current_dna['core_payoff_formula']
         existing_mat = sdna.get('scale_and_pacing_matrix') if isinstance(sdna.get('scale_and_pacing_matrix'), dict) else {}
         selected_total = target_words or existing_mat.get('target_words')
         speed = str(sdna.get('pacing_speed') or existing_mat.get('pacing_speed') or 'steady_wave')
@@ -1466,7 +1526,7 @@ def resolve_runtime_combo_playbook(
     tropes = [str(x).strip() for x in (cp.get('tropes') or ()) if str(x or '').strip()]
     trope_names = [str(x).strip() for x in (cp.get('trope_names') or ()) if str(x or '').strip()]
 
-    for gid in genre_ids:
+    for gid in (() if main_type else genre_ids):
         atom = _LEGACY_GENRE_TO_ATOM.get(gid)
         if atom:
             if not main_type:
@@ -1556,8 +1616,9 @@ def resolve_runtime_combo_playbook(
         for a in (main_type, *sub_types):
             if g := atom_to_genre.get(a):
                 want_gtags.add(g)
-        if 'AT_GAOWU' in {main_type, *sub_types}:
-            want_gtags.add('GENRE_XUANHUAN')
+        if modern_martial(synth_profile):
+            want_gtags.discard('GENRE_XUANHUAN')
+            want_gtags.add('GENRE_DUSHI')
         for pack in ALL_35_GENRE_TECHNIQUE_PACKS:
             ptags = set(pack.get('genre_tags') or ())
             if want_gtags & ptags:

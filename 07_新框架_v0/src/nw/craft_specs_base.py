@@ -47,7 +47,7 @@ DOMAIN_META: dict[str, dict[str, Any]] = {
         'filename': 'plot_pacing_spec.json',
         'track_id': 'opening_plot_hooks',
         'stages': ('book_outline', 'volume_outline', 'chapter_card', 'draft_chapter', 'review_and_update'),
-        'stage_label': '第 1、3、4 步 · 书纲、卷纲、章节卡 / 第 5、6 步',
+        'stage_label': '第 1、3、4 步 · 大纲、卷纲、章节卡 / 第 5、6 步',
         'max_prompt_chars': 1100,
     },
     'voice': {

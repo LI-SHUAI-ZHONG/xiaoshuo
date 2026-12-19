@@ -43,8 +43,8 @@ def test_immediate_parent_cards_reach_the_next_step_with_their_approved_contents
 
 
 def test_current_route_limits_supported_user_planning_levels(book):
-    assert next_design(book, 'main')['scope'] == 'book'
-    with pytest.raises(ValueError, match='书纲.*卷纲.*章节卡'):
+    assert next_design(book, 'main') == {'scope': 'book', 'label': '大纲'}
+    with pytest.raises(ValueError, match='大纲.*卷纲.*章节卡'):
         design_route(book, 'main', 'scene')
     model = RecordingModel([BOOK_OUTLINE, STORY_CARDS, VOLUME, CHAPTER])
     job = start_job(book, JobRequest('design', design_scope='chapter', budget=Budget(8, 60000, 4096)))

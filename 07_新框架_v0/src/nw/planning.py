@@ -12,6 +12,7 @@ from nw.cards import card_input_ref, _append, _link, eligible_rule_refs, read_ca
 from nw.config import Config
 from nw.llm.base import LLMProvider
 from nw.materials.binding import PROCESS, material_prompt, required_for, scene_routes, translate_bindings, verify_materials
+from nw.materials.phase_routes import NON_PROSE_BOUNDARY
 from nw.materials.stage_input import input_record, model_package
 from nw.models import Brief
 from nw.plan_application import apply_plan
@@ -372,6 +373,7 @@ def prepare_plan_task(store: Store, brief_ref: Ref | int, scope: str, provider: 
                 raise ValueError('STALE_PLAN_HIERARCHY: 本级设计须引用当前已批准的上级方案')
             package.update(planning_hierarchy=True, outline_lineage=deepcopy(lineage))
         prompt = plan_prompt(scope, approved_direction=approved_direction, planning_hierarchy=planning_hierarchy)
+        prompt += '\n' + NON_PROSE_BOUNDARY
         if not volume_outline(scope, planning_hierarchy):
             prompt += material_prompt(materials, book=scope == 'book', deferrals=deferrals)
         from nw.length_settings import effective_brief_text

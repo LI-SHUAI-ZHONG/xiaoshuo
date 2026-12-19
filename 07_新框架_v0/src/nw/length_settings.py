@@ -1,5 +1,6 @@
 """Project length preferences shared by the wizard and frozen design tasks."""
 import json
+import re
 from typing import Mapping
 
 from nw.task_models import canonical
@@ -111,14 +112,19 @@ def resolve_chapter_word_budget(
     target_words: int | None = None,
     length_mode: str = '',
 ) -> dict[str, int | str]:
-    """Single source of truth for per-chapter word budget across Steps 1–6 & Pre-Review Gate.
-
-    Eliminates conflicting hardcoded ranges (`2000–2500` vs `2500–3500` vs `3800`) while
-    preserving `CHAPTER_MIN_WORDS`/`CHAPTER_MAX_WORDS` for legacy tiered-quota tests.
-    """
+    """Use the same chapter bounds as manuscript completion for a tiered project."""
     p = prefs if isinstance(prefs, Mapping) else {}
     lp = p.get('length_preferences') if isinstance(p.get('length_preferences'), Mapping) else {}
     mode = str(length_mode or p.get('length_mode') or lp.get('length_mode') or '').strip().lower()
+    if mode == 'tiered':
+        return {
+            'min_words': CHAPTER_MIN_WORDS,
+            'target_min': CHAPTER_MIN_WORDS,
+            'target_max': CHAPTER_MAX_WORDS,
+            'avg_words': (CHAPTER_MIN_WORDS + CHAPTER_MAX_WORDS) // 2,
+            'max_words': CHAPTER_MAX_WORDS,
+            'label': f'{CHAPTER_MIN_WORDS:,}–{CHAPTER_MAX_WORDS:,} 字',
+        }
     tw_raw = target_words if target_words is not None else (p.get('target_words') or lp.get('target_words'))
     tw = int(tw_raw) if isinstance(tw_raw, (int, float)) and int(tw_raw) > 0 else None
     tc_raw = p.get('chapter_count') or p.get('target_chapters') or lp.get('chapter_count') or lp.get('target_chapters')
@@ -157,3 +163,68 @@ def resolve_chapter_word_budget(
         'max_words': 4000,
         'label': '2,200–3,500 字（高潮章可自然延至 4,000 字）',
     }
+
+
+def format_length_preferences(length: Mapping, *, estimate_chapters: bool = False) -> str:
+    """Render the author's own numbers. A derived chapter count is a planning aid only."""
+    mode = length.get('length_mode')
+    unit = '节' if mode == 'micro_short' else '章'
+    parts = ['短篇'] if mode == 'micro_short' else []
+    words = int(length.get('target_words') or 0)
+    if words:
+        parts.append(f'全书约 {words:,} 字' + ('档' if mode == 'tiered' else ''))
+    count = length.get('chapter_count') or length.get('target_chapters')
+    if count:
+        parts.append(f'预计 {count} {unit}')
+    if length.get('volume_count'):
+        parts.append(f"共 {length['volume_count']} 卷")
+    if mode == 'tiered' and estimate_chapters:
+        parts.append('每章 ' + str(resolve_chapter_word_budget(length)['label']))
+        if words > 0 and not count:
+            low = (words + CHAPTER_MAX_WORDS - 1) // CHAPTER_MAX_WORDS
+            high = words // CHAPTER_MIN_WORDS
+            if low <= high:
+                parts.append(f'按目标字数估算约 {low}–{high} 章，分卷和章数随故事进度安排')
+    elif length.get('chapter_target_words'):
+        parts.append(f"每{unit}约 {length['chapter_target_words']} 字")
+    if length.get('scene_target_words'):
+        parts.append(f"每场约 {length['scene_target_words']} 字")
+    if length.get('word_tolerance_pct') is not None:
+        parts.append(f"允许浮动 {length['word_tolerance_pct']}%")
+    if length.get('auto_length'):
+        parts.append('按故事需要安排篇幅')
+    return '，'.join(parts)
+
+
+def format_length_plan(plan: Mapping) -> str:
+    """Only the tiered plan schema allows a bare target without an approved chapter count."""
+    if (not plan.get('length_mode') and not (plan.get('chapter_count') or plan.get('target_chapters'))
+            and plan.get('target_words') in WORD_TIERS):
+        plan = {**plan, 'length_mode': 'tiered'}
+    return format_length_preferences(plan, estimate_chapters=True)
+
+
+def declared_chapter_span(row: Mapping) -> tuple[int, int] | None:
+    """Recognise explicit global ranges. Older free-text estimates are still readable."""
+    raw = row.get('chapter_span') or row.get('chapter_range')
+    if not isinstance(raw, str):
+        return None
+    span = re.fullmatch(r'第?(\d{1,8})章?[-—–~～至到]第?(\d{1,8})章?', re.sub(r'\s+', '', raw))
+    return (int(span[1]), int(span[2])) if span else None
+
+
+def volume_length_hint(book: Mapping, volume_index: int) -> str:
+    """Select only this volume's numerical scope and any approved AI-proposed book plan."""
+    parts = []
+    plan = book.get('length_plan')
+    if isinstance(plan, dict) and plan.get('target_words'):
+        parts.append(format_length_plan(plan))
+    for i, row in enumerate(book.get('volume_roadmap') or book.get('volume_structure') or (), 1):
+        if not isinstance(row, dict) or str(row.get('volume_index') or i) != str(volume_index):
+            continue
+        if (span := declared_chapter_span(row)) and 0 < span[0] <= span[1]:
+            lo, hi = span
+            chapters = f'第 {lo}–{hi} 章' if hi != lo else f'第 {lo} 章'
+            parts.append(f'第 {volume_index} 卷预计覆盖全书{chapters}（约 {hi - lo + 1} 章）')
+        break
+    return '。'.join(parts)

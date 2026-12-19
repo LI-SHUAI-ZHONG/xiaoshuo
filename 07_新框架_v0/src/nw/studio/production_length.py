@@ -64,7 +64,7 @@ def verify_finish_length(summary: dict) -> None:
     minimum = summary['minimum_words']
     if summary.get('length_mode') == 'tiered':
         if minimum is None:
-            raise ValueError('全书篇幅档位待确定，请选择档位或先批准 AI 提出的书纲')
+            raise ValueError('全书篇幅档位待确定，请选择档位或先批准 AI 提出的大纲')
         maximum = summary['maximum_words']
         if not minimum <= total <= maximum:
             raise ValueError(f"全书篇幅超出所选档位的完稿范围：已接受 {total} 字，可在 {minimum}–{maximum} 字之间完稿")

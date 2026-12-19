@@ -8,6 +8,7 @@ from nw.call_budget import BudgetExceeded, prepare_call, read_budget
 from nw.call_control import model_settings
 from nw.cards import eligible_rule_refs
 from nw.context.story import WRITE_PROMPT, StoryScope, build_story_context, scene_scope
+from nw.context.world_visibility import writer_inputs
 from nw.llm.base import GenResult
 from nw.materials.binding import verify_materials
 from nw.materials.evidence import review_result as _base_review_result, scene_materials, state_hypotheses
@@ -96,7 +97,7 @@ def _inputs(calls: JobCalls, scene: str, chain: tuple[tuple[str, str], ...]) -> 
     if row['status'] != 'DONE':
         j.result(key, 'DONE', {'selection': manifest['selection'], 'candidate_delta_refs': manifest['candidate_delta_refs'],
                                'context_sha256': manifest['context_sha256']})
-    return frozen
+    return writer_inputs(frozen, read_budget(j.store, j.id).context_char_limit)
 
 
 def _verify_context(calls: JobCalls, key: str, scene: str, manifest: dict) -> None:
@@ -126,16 +127,23 @@ def _review_chapter_sources(store, manifest: dict, scene_id: str) -> tuple[list[
     revision = manifest.get('state_revision')
     if not branch or revision is None:
         return [], []
-    chapter = store.get('chapter', store.get('scene', scene_id).chapter_id)
+    from nw.context.chapter_handoff import EDITOR_FIELDS, chapter_scene_indices
+    scene = store.get('scene', scene_id)
+    chapter = store.get('chapter', scene.chapter_id)
+    active = _active_cards(store, StateHead(branch, revision))
+    indices = chapter_scene_indices(store, scene, active)
+    # In a split chapter the final call alone can be checked against the chapter outcome.
+    if scene.index != max(indices):
+        return [], []
     outlines, refs = [], []
-    for card in _active_cards(store, StateHead(branch, revision)):
+    for card in active:
         if card['kind'] != 'volume':
             continue
         for row in card['body'].get('detailed_chapters') or ():
             if not isinstance(row, dict) or str(row.get('chapter_index')) != str(chapter.index):
                 continue
-            fields = {key: row[key] for key in ('chapter_causal_spine', 'event_progression', 'narrative_speed_mix', 'character_dynamics',
-                                                'chapter_gain_or_shift', 'chapter_hook') if row.get(key)}
+            fields = {key: row[key] for key, _ in EDITOR_FIELDS if row.get(key)
+                      and (len(indices) == 1 or key == 'chapter_gain_or_shift')}
             if fields:
                 ref = asdict(card_input_ref(card))
                 outlines.append({'volume': ref['id'], 'version': ref['version'],
@@ -166,13 +174,15 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
                  *, contract: dict | None = None, length_feedback: list[str] | None = None,
                  pre_review_note: str = '', revision_diff_note: str = '', literary_reading: dict | None = None) -> dict:
     from nw.craft_specs import load_all_craft_specs
+    from nw.context.chapter_handoff import directed_scene
 
     package = frozen['package']
+    scene = directed_scene(package)
     outline_items, outline_refs = _review_chapter_sources(calls.journal.store, frozen['manifest'], draft.scene_id)
     if outline_items:
         package = {**package, 'approved_review_chapter_outlines': outline_items}
     material = frozen.get('review_material' if purpose == 'review' else 'writing_material', '')
-    live_specs = load_all_craft_specs(calls.journal.store)
+    live_specs = None if scene else load_all_craft_specs(calls.journal.store)
     if purpose == 'review':
         if literary_reading:
             package = {**package, 'literary_reading': literary_reading}
@@ -180,6 +190,13 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
         blind_result = (blind_step or {}).get('output') or {}
         if blind_result.get('draft_id') == draft.id and blind_result.get('editor_handoff'):
             package = {**package, 'blind_editor_handoff': blind_result['editor_handoff']}
+    if purpose == 'review':
+        from nw.world_handoff import review_sources
+        if references := review_sources(calls.journal.store, draft.text):
+            pre_review_note = '\n'.join([pre_review_note, '【与本章有关的核对方法，事实依本书原件】', *references]).strip()
+    if purpose == 'review' and not scene:
+        # The directed scene already brings its own cast, knowledge and result.
+        # Generic genre lookups only help older tasks that lack this evidence.
         from nw.step_materials_reader import retrieve_step_materials, step_reading_prompt
         if calls.journal.store.require_project_card:
             pre_review_note += step_reading_prompt('review_and_update')
@@ -286,7 +303,7 @@ def _draft_input(calls: JobCalls, frozen: dict, purpose: str, draft: Draft, revi
                                        pre_review_note=pre_review_note,
                                        revision_diff_note=revision_diff_note,
                                        use_natural_briefing=use_natural)
-    if purpose == 'review' and stage_calls.provider.name != 'fake' and messages and messages[-1].get('role') == 'user':
+    if purpose == 'review' and not scene and stage_calls.provider.name != 'fake' and messages and messages[-1].get('role') == 'user':
         cur_rev_u = str(messages[-1].get('content') or '')
         if not cur_rev_u.lstrip().startswith('{'):
             messages = [dict(m) for m in messages]
@@ -354,12 +371,13 @@ def _spot_fix_revise(calls: JobCalls, step_key: str, scene: str, frozen: dict, d
         remedy_text, remedy_trace = '', []
     outlines, outline_refs = _review_chapter_sources(j.store, frozen['manifest'], scene)
     package = {**frozen['package'], 'approved_review_chapter_outlines': outlines} if outlines else frozen['package']
+    from nw.context.chapter_handoff import revision_package
     specific_issues = editor_issue_text({'issues': prose_issues_for_revision(review or {})})
     spot_messages = build_spot_fix_messages(
         draft.text,
         plan,
         instruction='\n\n'.join(filter(None, (instruction, specific_issues, editor_local_source_notes(package),
-                                             editor_chapter_source_text(package)))),
+                                             editor_chapter_source_text(revision_package(package))))),
         mode='spot-fix',
         voice_guidance=voice_guard,
         remedy_cards_text=remedy_text,
@@ -630,6 +648,15 @@ def _run_sub5a_translation_plan(
             break
     done = j.latest(step_key)
     if done and done['status'] == 'DONE' and isinstance(done.get('output'), dict):
+        # Older 5A notes were generated from the original selection, which can
+        # still contain future plans after the writing package was projected.
+        source_hash = done['output'].get('context_sha256')
+        if not source_hash:
+            selection = j.latest(f'scene:{scene}:select')
+            if selection:
+                source_hash = selection['input']['manifest']['context_sha256']
+        if source_hash and source_hash != frozen['manifest']['context_sha256']:
+            return ''
         return str(done['output'].get('writer_block') or '')
 
     verify()
@@ -668,6 +695,7 @@ def _run_sub5a_translation_plan(
     j.result(step_key, 'DONE', {
         'parsed': parsed_plan,
         'writer_block': writer_block,
+        'context_sha256': frozen['manifest']['context_sha256'],
         'sys_chars': len(plan_msgs[0]['content']) if plan_msgs else 0,
         'user_chars': len(plan_msgs[-1]['content']) if plan_msgs else 0,
         'raw_chars': len(raw_text),
@@ -899,15 +927,9 @@ def _draft_with_kb_lookup(
 
     write_calls = calls.for_stage('write')
     messages = [dict(m) for m in (frozen['messages'] or ())]
-    # U5 fix: modern Step 4B `chapter_script` chapters bypass legacy Step 5A directly;
-    # keep `_run_sub5a_translation_plan` strictly as a backward-compatible fallback for script-less cards.
-    has_exec_script = any(
-        isinstance(it, dict)
-        and str(it.get('source') or '').startswith('scene:')
-        and '"chapter_script"' in str(it.get('text') or '')
-        for it in (frozen.get('package', {}).get('items') or ())
-    )
-    sub5a_block = '' if has_exec_script else _run_sub5a_translation_plan(
+    # The translation helper checks for a non-empty script on the actual scene.
+    # Old cards may have chapter_script=[] or mention that field in narrative text.
+    sub5a_block = _run_sub5a_translation_plan(
         calls, f'scene:{scene}:translate_plan', scene, frozen, verify,
     )
     if sub5a_block and messages and messages[-1].get('role') == 'user':

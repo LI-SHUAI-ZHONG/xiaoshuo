@@ -52,7 +52,7 @@ function chooseMode(prefill) {
     <p class="muted">两个入口均使用六步写作流程。先选题材，也可以指定篇幅、视角和文风。</p>
     <div class="option-grid">
       <article class="card"><h3>手动配置创作偏好</h3><p class="muted">选择题材与篇幅，按需指定结构、视角与文风，再提交故事构想。</p></article>
-      <article class="card"><h3>AI 自动开写</h3><p class="muted">选定题材后，由模型提出全书方向。篇幅和故事灵感可选填。</p></article>
+      <article class="card"><h3>AI 自动开写</h3><p class="muted">选定题材，可选填篇幅和灵感。核对项目卡后查看立项书，确认立项方向后进入全书设计。</p></article>
     </div>
   </div>`, `
     <button class="secondary" data-wizard-mode="manual">手动配置</button>
@@ -483,10 +483,10 @@ export async function openWizard({mode, prefill} = {}) {
       <div id="wizardAutoExtrasSlot" ${comboProfile ? '' : 'hidden'}>
         <div class="divider"></div>
         <section class="stack" style="margin-top:12px">
-          <h3>可选 · 给 AI 指定篇幅或一句话灵感（全部留空则由 AI 自主构思）</h3>
+          <h3>可选填篇幅和灵感。确认项目卡后，AI 会为你撰写立项书。</h3>
           ${lengthFields(lengthPlan, tierRecommendation, defaultBudget)}
           <label class="field"><span>暂定书名（选填）</span><input id="wizardTitle" maxlength="120" placeholder="留空自动命名" value="${esc(title)}"></label>
-          <label class="field"><span>一句话故事灵感 / 想看的卖点（选填）</span><textarea id="wizardIdea" rows="3" maxlength="12000" placeholder="例如：想写一个靠残缺古骨在宗门底层破局的冷静主角，节奏明快，重智斗与代价…（留空则由 AI 原创构思）">${esc(idea)}</textarea></label>
+          <label class="field"><span>灵感或想看的卖点（选填）</span><textarea id="wizardIdea" rows="3" maxlength="12000" placeholder="最想读到什么样的小说？可写题材组合的独特看点或希望读到的感受。留空由 AI 构思。">${esc(idea)}</textarea></label>
           <label class="field"><span>硬约束（选填）</span><textarea id="wizardConstraints" rows="2" maxlength="12000" placeholder="如：单女主、不圣母、无后宫、严禁系统面板…">${esc(constraints)}</textarea></label>
         </section>
         <div id="wizardAutoCapabilitiesSlot"></div>
@@ -575,12 +575,12 @@ export async function openWizard({mode, prefill} = {}) {
     const scope = setupProfile?.genre_scope || {};
     const plotFocus = scope.plot_focus || {};
     $('#modalBody').innerHTML = stepsBar(step) + `
-      <div class="row spread wrap"><h2>剧情节奏、世界规则与人物群像基座</h2><span class="tag blue">用于书纲、设定卡、卷纲与章节卡</span></div>
+      <div class="row spread wrap"><h2>剧情节奏、世界规则与人物群像基座</h2><span class="tag blue">用于大纲、设定卡、卷纲与章节卡</span></div>
       <p class="wizard-description">基于 <strong>${esc(names())}</strong> —— 已为你自动配齐 3 张可执行基座卡（只管力学边界与节奏标尺，绝不套路化具体桥段）。默认展开核心的<strong>剧情引擎与篇幅节奏基座</strong>，世界与人物基座点开即可微调。</p>
       ${plotFocus.arc_pattern ? `<div class="notice"><strong>本类型架构提示</strong>：${esc(plotFocus.arc_pattern)}${plotFocus.hook_foreshadow_pattern ? ` ｜ <strong>钩子重点</strong>：${esc(plotFocus.hook_foreshadow_pattern)}` : ''}</div>` : ''}
-      ${renderWizardSpecBlock('plot_pacing', {openByDefault:true, heading:'1. 剧情引擎、篇幅联动节奏与钩子基座（内置 8 套可执行引擎）', stageHint:'第 1、3、4 步 · 书纲、卷纲、章节卡'})}
-      ${renderWizardSpecBlock('world', {openByDefault:false, heading:'2. 世界规则底座（内置 7 套运转力学）', stageHint:'第 2 步 · 世界卡'})}
-      ${renderWizardSpecBlock('cast', {openByDefault:false, heading:'3. 人物群像力学底座（内置 7 套关系与阵容架构）', stageHint:'第 2 步 · 人物卡'})}
+      ${renderWizardSpecBlock('plot_pacing', {openByDefault:true, heading:'1. 剧情引擎、篇幅联动节奏与钩子基座（内置 8 套可执行引擎）', stageHint:'第 1、3、4 步 · 大纲、卷纲、章节卡'})}
+      ${renderWizardSpecBlock('world', {openByDefault:false, heading:'2. 世界规则底座（内置 7 套运转力学）', stageHint:'大纲前设计世界，大纲后细化世界发展'})}
+      ${renderWizardSpecBlock('cast', {openByDefault:false, heading:'3. 人物群像力学底座（内置 7 套关系与阵容架构）', stageHint:'大纲前设计人物与关系，大纲后细化人物经历'})}
       <details class="details" style="margin-top:16px">
         <summary><strong>4. 进阶补充 · 传统叙事结构 / 核心卖点 / 特殊世界与危机标签（选填，已自动转译并入基座编译）</strong></summary>
         <div class="stack" style="margin-top:12px">
@@ -703,7 +703,7 @@ export async function openWizard({mode, prefill} = {}) {
       ? `${activeVoice.name}${selectedFingerprints.size ? `（+${selectedFingerprints.size} 指纹）` : ''}`
       : '按本类型自动编译语感规范卡';
     $('#modalBody').innerHTML = stepsBar(step) + `<div class="wizard-confirm">
-      <h2>填写故事构想并确认开写</h2>
+      <h2>填写构想，核对立项偏好</h2>
       <div class="card"><dl class="selection-summary">
         <dt>题材边界</dt><dd>${esc(names())}</dd>
         ${lengthSummary(lengthPlan, tierRecommendation?.tiers)}
@@ -744,13 +744,13 @@ export async function openWizard({mode, prefill} = {}) {
             </div>`).join('')}</div>` : '<p class="muted" style="margin:0;font-size:12px">先在下方写一句故事构想，再点按钮即可按目标平台红线生成 5 个风格各异的合规书名。</p>'}
           </div>
         </details>
-        <label class="field"><span>一句话故事构想 <span class="error">*</span></span><textarea id="wizardIdea" rows="4" maxlength="12000" required placeholder="谁，在什么处境下，为了什么目标，必须做出怎样的选择？">${esc(idea)}</textarea></label>
+        <label class="field"><span>作品构想 <span class="error">*</span></span><textarea id="wizardIdea" rows="4" maxlength="12000" required placeholder="这本书写给谁看？最想突出什么新意或阅读乐趣？一句话也可以。">${esc(idea)}</textarea></label>
         <label class="field"><span>硬约束（选填${wizardPrefs?.taboos?.length ? ' · 已读取你的全局忌讳记忆' : ''}）</span><textarea id="wizardConstraints" rows="3" maxlength="12000" placeholder="必须保留的设定、不能发生的情节、阅读对象…">${esc(constraints)}</textarea></label>
-        <label class="check-row"><input type="checkbox" id="wizardDirectionReview" ${directionReview ? 'checked' : ''}> 先生成方向短案，确认后写书纲</label>
+        <label class="check-row"><input type="checkbox" id="wizardDirectionReview" ${directionReview ? 'checked' : ''}> 先看立项书，确认立项方向后进入全书设计</label>
         <section class="notice">
           <strong>开写后的六步流程</strong>
           ${workflowPreview()}
-          <p>模型按确认的方向写到正文，等你确认定稿后更新相关卡片，再接着写。</p>
+          <p>取消勾选后，模型会自动完成立项和全书设计，建立世界、人物和初始关系，再写大纲。大纲确定后，结合各阶段的大事规划人物经历和世界变化。每章正文仍由你确认定稿。</p>
         </section>
       </div>
     </div>`;
@@ -866,7 +866,7 @@ export async function openWizard({mode, prefill} = {}) {
   async function submitManual(button) {
     if (submitting) return;
     capture();
-    if (!idea) { $('#wizardIdea')?.focus(); toast('请先填写一句话故事构想', true); return; }
+    if (!idea) { $('#wizardIdea')?.focus(); toast('请先填写作品构想', true); return; }
     const craftProfilesPayload = {};
     for (const dom of ['world', 'cast', 'plot_pacing']) {
       if (craftState[dom]?.base_id) {
@@ -946,7 +946,7 @@ export async function openWizard({mode, prefill} = {}) {
     genres = data.genres || [];
     combinations = data.combinations || [];
     limits = data.selection_limits;
-    defaultBudget = data.default_budget;
+    defaultBudget = {...data.default_budget, book_design_output_default:data.book_design_output_default};
     if (prefill && typeof prefill === 'object' && prefill.main_type) {
       comboSpec = {
         channel: prefill.channel === 'female' ? 'female' : 'male',

@@ -25,6 +25,7 @@ class ProductionRoutes:
             return True
         if segs == ['genres']:
             data = {**lib.genres(), 'selection_limits': catalog.wizard_selection_limits(),
+                    'book_design_output_default': app.BOOK_DESIGN_OUTPUT_DEFAULT,
                     'default_budget': asdict(app.budget())}
         elif segs == ['combos', 'taxonomy']:
             data = lib.combo_taxonomy()

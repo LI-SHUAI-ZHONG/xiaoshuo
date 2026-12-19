@@ -23,7 +23,7 @@ from nw.story_models import StateHead
 from nw.story_state import adopt_story, revision_state
 from nw.task_models import Budget
 from nw.studio.production_inputs import brief_text, freeze_wizard
-from nw.studio.production_design import design_route
+from nw.studio.production_design import design_route, rejected_book_design
 from nw.studio.production_store import ProductionStore
 from nw.story_delta import read_delta
 from nw.studio.production_length import change_length, manuscript_length, retire_unstarted_book, verify_finish_length
@@ -34,6 +34,8 @@ from nw.studio.novel_cache import NovelCacheMixin
 
 
 class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, ProductionViews):
+    BOOK_DESIGN_OUTPUT_DEFAULT = 16384
+
     def __init__(self, studio: Any, library: Any, *, test_mode: bool = False,
                  runtime_factory: Callable | None = None) -> None:
         self.studio, self.library = studio, library
@@ -155,6 +157,13 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
             raise ValueError('调用预算超出允许范围')
         return Budget(**value)
 
+    def _job_budget(self, wizard: dict, mode: str, scope: str, overrides: dict | None = None) -> Budget:
+        limits = {**wizard.get('call_budget', {}), **(overrides or {})}
+        # Standalone volumes use the same full-volume planning calls as the opening volume.
+        if mode == 'design' and scope in ('book', 'volume') and 'book_design_output_default' in wizard:
+            limits.setdefault('output_limit', wizard['book_design_output_default'])
+        return self.budget(limits)
+
     def create(self, body: dict) -> dict:
         with self._lock:
             return self._create(body)
@@ -162,6 +171,8 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
     def _create(self, body: dict) -> dict:
         wizard = freeze_wizard(body, self.library, six_step=True)
         self.budget(body.get('budget'))
+        # Freeze this only for new books. Imported and existing novels retain their own defaults.
+        wizard['book_design_output_default'] = self.BOOK_DESIGN_OUTPUT_DEFAULT
         if body.get('budget'):
             wizard['call_budget'] = dict(body['budget'])
         wizard[PENDING_PROJECT_CARD] = None
@@ -250,6 +261,7 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         with self.open_store(novel) as store:
             length = manuscript_length(store, novel['wizard'])
             length['budget'] = asdict(self.budget(novel['wizard'].get('call_budget')))
+            length['book_design_output_limit'] = self._job_budget(novel['wizard'], 'design', 'book').output_limit
             card_file = project_card_path(store)
             for card in project['cards']:
                 if card['kind'] != 'volume' or (card['card_id'], card['version']) not in active:
@@ -332,11 +344,22 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
         overrides = body.get('budget', {})
         if not isinstance(overrides, dict):
             raise ValueError('无效的调用预算')
-        budget = self.budget({**novel['wizard'].get('call_budget', {}), **overrides})
-        direction_review = mode == 'design' and scope == 'book' and wizard.get('direction_review', False)
+        budget = self._job_budget(wizard, mode, scope, overrides)
+        book_job = mode == 'design' and scope == 'book'
+        rejected = rejected_book_design(store, branch) if book_job else None
+        resume_outline = rejected and rejected[0] == 'story_cards'
+        direction_review = book_job and not resume_outline and wizard.get('direction_review', False)
         direction_input = self._direction_content(store) if direction_review else None
         governance = self._design_inputs(
             wizard, direction_input=direction_input, store=store, scope=str(scope)) if mode == 'design' else {}
+        if rejected:
+            stage, earlier = rejected
+            for key in ('confirm_each_step', 'confirm_chapter_card', 'confirm_steps'):
+                if earlier.get(key):
+                    governance[key] = earlier[key]
+            governance['confirm_steps'] = {**governance.get('confirm_steps', {}), stage: True}
+            if resume_outline:
+                governance['resume_approved_outline'] = {'enabled': True}
         if 'author_volume_stage_revision' in body:
             if mode != 'design' or scope != 'volume':
                 raise ValueError('作者改卷需在卷级设计任务中提交')
@@ -394,7 +417,7 @@ class ProductionService(NovelCacheMixin, ProductionMethodMixin, BranchMixin, Pro
                     novel['current_branch'] = request['branch_id']
                     self.db.update(ident, job_id=novel['job_id'], current_branch=novel['current_branch'])
                 if not decision and not body.get('mode'):
-                    retire_unstarted_book(store, novel, self.budget(novel['wizard'].get('call_budget')))
+                    retire_unstarted_book(store, novel, self._job_budget(novel['wizard'], 'design', 'book'))
                 if not decision and novel['job_id'] and retire_legacy_design(store, novel['job_id']):
                     self.db.event(ident, 'design', '旧版规划任务已归档，制作从本分支已批准卡片按新版六步流程继续。',
                                   {'job_id': novel['job_id']}, dedup=f"{novel['job_id']}:six-step-switch")

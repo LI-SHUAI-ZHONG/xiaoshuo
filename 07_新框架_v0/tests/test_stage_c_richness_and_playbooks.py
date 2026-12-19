@@ -250,7 +250,10 @@ def test_runtime_combo_playbook_concept_purification_and_material_filter() -> No
     draft_pb = format_playbook_for_step(pb, 'draft_chapter')
     ch_pb = format_playbook_for_step(pb, 'chapter_card')
     assert '破限' in draft_pb and '多机位' in draft_pb
-    assert '技法' in ch_pb
+    # The chapter designer receives the selected POV and disclosure method.
+    # Sentence-level prose techniques are reserved for the writer.
+    assert '视角与分场参考' in ch_pb and '谁知道什么' in ch_pb
+    assert '消息传递到哪一步' in format_playbook_for_step(pb, 'chapter_card', substep='4A')
 
     # 2. Concept boilerplate purified in BOTH full and compact modes while real lore survives
     full_prose = format_project_card_prose(ref, compact_concept_guide=False)
@@ -273,7 +276,11 @@ def test_runtime_combo_playbook_concept_purification_and_material_filter() -> No
             ws, 'book_outline', '核心象征物 111.1 碎玉 开篇场景选择 112.3',
             limit=6, purify=True, genre_ids=['GENRE_XUANHUAN'],
         )
-        assert not any('111.1' in h['key'] or '碎玉' in h['excerpt'] for h in hits)
+        # Keep the original definition. The imported example belongs to a different book.
+        assert not any('碎玉' in h['excerpt'] or '身体裂一次' in h['excerpt'] for h in hits)
+        for hit in hits:
+            if hit['key'] == '111.1_核心象征物':
+                assert '承载主题意义' in hit['excerpt']
         assert not any(h['key'].startswith(('SCENE_COMBO_', 'GENRE_TONGHUA')) for h in hits)
 
 

@@ -19,7 +19,7 @@ function cards(candidates, selectedId = null, choosing = false) {
   return `<div class="direction-grid">${candidates.map((candidate, index) => {
     const selected = candidate.id === selectedId;
     const plainText = typeof candidate.text === 'string';
-    const title = plainText ? '采用这份短案' : esc(candidate.title);
+    const title = plainText ? (candidates.length > 1 ? `采用立项方向 ${index + 1}` : '采用这个立项方向') : esc(candidate.title);
     const inputId = `direction-choice-${index}`;
     const textId = `${inputId}-text`;
     const badge = selected ? '<span class="tag green">已选定</span>' : '';
@@ -38,38 +38,38 @@ function cards(candidates, selectedId = null, choosing = false) {
 
 export function approvedBookDirection(direction) {
   if (!direction?.candidate) return '';
-  return `<details class="details" open><summary>本套全书方案沿用的短案</summary>
+  return `<details class="details" open><summary>全书设计采用的立项方向</summary>
     ${cards([direction.candidate], direction.candidate_id)}</details>`;
 }
 
 export function renderBookDirections(editor, node, openDecision) {
   const {candidates = [], selected_id = null} = node.output || {};
   const guidance = {
-    pending: '收到内容后会开始制作方向短案。',
-    running: '正在根据收到的内容制作方向短案。',
-    waiting: '请选定一个方向，世界、人物和剧情设计会围绕它展开。',
-    done: '世界、人物和剧情设计沿用你选定的方向。',
-    rejected: '作者已退回这批方向。制作台可以重新生成方向。',
-    blocked: '方向短案生成遇到阻碍，请查看制作台当前提示。',
-    failed: '方向短案生成失败，请查看制作台当前提示。',
+    pending: '等待生成立项书。',
+    running: '正在根据项目卡和你的构想撰写立项书。',
+    waiting: '请核对立项书。确认后，AI 会完成全书设计，建立世界、人物和初始关系，再写大纲。',
+    done: '全书设计、开篇设定和大纲沿用你确认的立项方向。',
+    rejected: '已退回本轮立项方向。可在制作台重新生成立项书。',
+    blocked: '立项书生成已暂停，请查看制作台提示。',
+    failed: '立项书生成失败，请查看制作台提示。',
   };
   editor.innerHTML = `<h2>${esc(node.label)}</h2>
-    <p class="direction-intro">${esc(guidance[node.status] || '可查看本轮方向短案和作者决定。')}</p>
-    ${openDecision ? '<div class="row direction-intro"><button type="button" class="button" id="chooseBookDirection">选择全书方向</button></div>' : ''}
+    <p class="direction-intro">${esc(guidance[node.status] || '可查看本轮立项方向和作者决定。')}</p>
+    ${openDecision ? '<div class="row direction-intro"><button type="button" class="button" id="chooseBookDirection">选择立项方向</button></div>' : ''}
     ${cards(candidates, selected_id)}`;
   if (openDecision) $('#chooseBookDirection', editor).onclick = openDecision;
 }
 
 export function showBookDirectionGate(gate, {novelId, onSaved}) {
-  const dialog = drawer('选择全书方向', `<form id="bookDirectionDecision" class="direction-decision">
-    <fieldset><legend class="direction-intro">请选择后续制作要采用的短案。</legend>
+  const dialog = drawer('选择立项方向', `<form id="bookDirectionDecision" class="direction-decision">
+    <fieldset><legend class="direction-intro">请选择一个立项方向，作为全书设计、世界、人物和大纲的依据。</legend>
       ${cards(gate.target.candidates, null, true)}
     </fieldset>
     <label class="field direction-intro"><span>决定理由（必填）</span>
       <textarea name="reason" rows="3" required placeholder="记录选择或退回的原因"></textarea></label>
     <div class="row wrap direction-intro">
-      ${gate.actions.includes('approve') ? '<button type="submit" class="button" name="action" value="approve">确认方向并继续设计</button>' : ''}
-      ${gate.actions.includes('reject') ? '<button type="submit" class="ghost" name="action" value="reject" formnovalidate>退回全部方向</button>' : ''}
+      ${gate.actions.includes('approve') ? '<button type="submit" class="button" name="action" value="approve">确认立项，进入全书设计</button>' : ''}
+      ${gate.actions.includes('reject') ? '<button type="submit" class="ghost" name="action" value="reject" formnovalidate>退回全部立项方向</button>' : ''}
     </div></form>`);
   const form = $('#bookDirectionDecision', dialog);
   form.onsubmit = event => {
@@ -94,7 +94,7 @@ export function showBookDirectionGate(gate, {novelId, onSaved}) {
       try {
         const result = await api.post(`/novels/${enc(novelId)}/gates/${enc(gate.id)}`, body);
         if (form.isConnected) dialog.close();
-        toast(result.reason || (action === 'approve' ? '已选定全书方向' : '已退回这批方向'));
+        toast(result.reason || (action === 'approve' ? '已确认立项方向' : '已退回本轮立项方向'));
         await onSaved();
       } finally {
         form.inert = false;

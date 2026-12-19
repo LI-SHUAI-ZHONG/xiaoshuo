@@ -848,7 +848,8 @@ class SixStepWorkflowTests(unittest.TestCase):
             'consequence': '拿到残页但留下脚印',
             'arc_beat': '林沉（c1）发现残页牵连无辜同门，对独行不信任何人首次动摇',
         }, ensure_ascii=False)
-        ch1_prose = '夜风掠过屋檐，林沉推开藏书阁偏窗，在最底层案卷里抽出一张焦边残页，转身跃出窗外时鞋底蹭落半片瓦灰。'
+        decision = '残页上竟有同门的画押。林沉头一次打消了独自查案的念头。'
+        ch1_prose = '[FAKE] 夜风掠过屋檐，林沉推开藏书阁偏窗，在最底层案卷里抽出一张焦边残页。' + decision
         review_pass_json = json.dumps({
             'recommendation': 'pass',
             'notes': '节奏准确，完成开篇破局与残页伏笔。',
@@ -939,7 +940,10 @@ class SixStepWorkflowTests(unittest.TestCase):
                             txt = txt.replace('__DRAFT_ID__', d_id).replace('__DRAFT_SHA__', d_sha)
                         return GenResult(text=txt, finish_reason='complete', usage={'total_tokens': 100}, request_id='req', raw={})
 
-                fact_review_json = json.dumps({'findings': []}, ensure_ascii=False)
+                fact_review_json = json.dumps({'findings': [], 'cast_presence': [
+                    {'actor': 'c1', 'mode': 'perception', 'quote': decision,
+                     'reason': '林沉亲见画押后改了决定', 'completed_stage': '独行戒心'},
+                ]}, ensure_ascii=False)
                 w_prov = _DynamicExtractProvider([ch1_prose, review_pass_json, extract_json, fact_review_json])
                 job_w = start_job(store, JobRequest('write', scene_ids=[scene_id],
                                                     budget=Budget(max_calls=20, context_char_limit=150000, output_limit=4096, max_revisions=2)))

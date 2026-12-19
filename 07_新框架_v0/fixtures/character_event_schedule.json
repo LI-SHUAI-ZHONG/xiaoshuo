@@ -1,0 +1,995 @@
+{
+  "scope": "手写示例，节选全书第 96 至 104 章。仅跟踪林川、祝遥两人，其他人物从略。先前两人已相识。人物名和章次是设计提案。",
+  "protagonist_name": "林川",
+  "protagonist_events": [
+    {
+      "event_id": "M-021",
+      "time_id": "T-15",
+      "volume_index": 2,
+      "stage": "决赛名单公布",
+      "goal": "打进决赛，找到进修的学费",
+      "action": "林川追问三位学长的去向，听清直送所附的条件。",
+      "effect": "他得赢到能拒绝直送，才能保住母星的机会。",
+      "encounter_ids": [
+        "X-01"
+      ]
+    },
+    {
+      "event_id": "M-022",
+      "time_id": "T-16",
+      "volume_index": 2,
+      "stage": "赛前独练至颁奖后分别",
+      "goal": "赢得独立择校权，决定自己的成绩留给谁",
+      "action": "合用两种星球的武道战胜祝遥，主动在母校面前亮明本名。",
+      "effect": "他给母校带回参赛资格，也失去资助。",
+      "encounter_ids": [
+        "X-02"
+      ]
+    },
+    {
+      "event_id": "M-023",
+      "time_id": "T-17",
+      "volume_index": 2,
+      "stage": "去高等星球之前",
+      "goal": "不抵押未来的效力年限也能上学",
+      "action": "用教学试验争取自费求学的出路。",
+      "effect": "想交得起学费，必须先教会没有他那种天赋的学生。",
+      "encounter_ids": []
+    },
+    {
+      "event_id": "M-024",
+      "time_id": "T-18",
+      "volume_index": 3,
+      "stage": "近一年后的分区赛",
+      "goal": "带母校学生通过考核",
+      "action": "让学生试自己改出的练法，遇见祝遥带来的另一支校队。",
+      "effect": "两位老对手把排阵交还给队员。",
+      "encounter_ids": [
+        "X-03"
+      ]
+    }
+  ],
+  "core_cast": [
+    {
+      "id": "char_linchuan",
+      "name": "林川",
+      "role": "自费参赛的穷学生",
+      "appear_stage": "全书开篇",
+      "story_function": "亲手拿回选择权，把成绩留给母星。",
+      "encounter_ids": [
+        "X-01",
+        "X-02",
+        "X-03"
+      ],
+      "outlook": "为母星拿到入场资格，再找出普通队员也能用的练法。"
+    },
+    {
+      "id": "char_zhuyao",
+      "name": "祝遥",
+      "role": "选手兼队长",
+      "appear_stage": "星港合租训练场",
+      "story_function": "为本队争进修席位，先帮好友又与他争冠。",
+      "encounter_ids": [
+        "X-01",
+        "X-02",
+        "X-03"
+      ],
+      "outlook": "从替别人决定前途，走到愿意把最后的选择权交给队员。"
+    }
+  ],
+  "characters": [
+    {
+      "id": "char_linchuan",
+      "name": "林川",
+      "character_tier": "protagonist",
+      "character_outline": {
+        "story": "林川想赢下一份不需要卖掉未来的入学资格。朋友给他保住了输的退路，他却发现只有赢才能让家乡的孩子也有下一年。",
+        "objective": "靠本事自己选学校，不再用效力年限抵学费。",
+        "outlook": "为母星拿到入场资格，再找出普通队员也能用的练法。",
+        "personal_events": [
+          {
+            "event_id": "P-LC-01",
+            "volume_index": 2,
+            "stage": "晋级",
+            "action": "以赛名打进决赛，追查同校前辈的去向。",
+            "effect": "发现母星成绩连续十七年空白。",
+            "main_event_ids": [
+              "M-021"
+            ],
+            "time_id": "T-15"
+          },
+          {
+            "event_id": "P-LC-02",
+            "volume_index": 2,
+            "stage": "赛前独练",
+            "action": "在重星沉劲里试出轻星腾跃。",
+            "effect": "有了对抗祝遥的胜法。",
+            "main_event_ids": [
+              "M-022"
+            ],
+            "time_id": "T-16"
+          },
+          {
+            "event_id": "P-LC-04",
+            "volume_index": 3,
+            "stage": "分区赛前",
+            "action": "让最后一个学生按自己拆解的方式过考。",
+            "effect": "全队取得分区赛资格。",
+            "main_event_ids": [
+              "M-024"
+            ],
+            "time_id": "T-18"
+          }
+        ],
+        "encounters": [
+          {
+            "event_id": "X-01",
+            "volume_index": 2,
+            "stage": "赛前",
+            "action": "追问赛绩归属。",
+            "effect": "意识到自己非赢不可。",
+            "basis": "搭档替他争到资助，他得决定自己的进修去向。",
+            "personal_event_ids": [
+              "P-LC-01"
+            ],
+            "main_event_ids": [
+              "M-021"
+            ],
+            "time_id": "T-15"
+          },
+          {
+            "event_id": "X-02",
+            "volume_index": 2,
+            "stage": "决赛到双方分别",
+            "action": "拿下冠军后主动公开身份，放弃直送。",
+            "effect": "保住故乡的成绩，失去资助。",
+            "basis": "两人都取得决赛席位。",
+            "personal_event_ids": [
+              "P-LC-01",
+              "P-LC-02"
+            ],
+            "main_event_ids": [
+              "M-022"
+            ],
+            "time_id": "T-16"
+          },
+          {
+            "event_id": "X-03",
+            "volume_index": 3,
+            "stage": "领队重逢",
+            "action": "放手让学生选搭档。",
+            "effect": "打法由队员自己决定。",
+            "basis": "两队都取得资格且同组。",
+            "personal_event_ids": [
+              "P-LC-04"
+            ],
+            "main_event_ids": [
+              "M-024"
+            ],
+            "time_id": "T-18"
+          }
+        ]
+      }
+    },
+    {
+      "id": "char_zhuyao",
+      "name": "祝遥",
+      "character_tier": "core",
+      "character_outline": {
+        "story": "祝遥想给队员找一条付得起学费的路。她押中冠军人选，却没料到好友也有一队人要带。后来她凭自己队员的成绩回到赛场，把排阵的决定交给了他们。",
+        "objective": "让出不起学费的队员也能去星外进修。",
+        "outlook": "从替别人决定前途，走到愿意把最后的选择权交给队员。",
+        "personal_events": [
+          {
+            "event_id": "P-ZY-01",
+            "volume_index": 2,
+            "stage": "另一半区",
+            "action": "打入决赛，为家乡争取以资助外援换进修名额。",
+            "effect": "评审会同意，即使外援输掉决赛也能入学。",
+            "time_id": "T-14"
+          },
+          {
+            "event_id": "P-ZY-02",
+            "volume_index": 3,
+            "stage": "分别后",
+            "action": "筹旅费，带自己的队伍打过预选。",
+            "effect": "两队在分区赛抽到同一组。",
+            "time_id": "T-18"
+          }
+        ],
+        "encounters": [
+          {
+            "event_id": "X-01",
+            "volume_index": 2,
+            "stage": "赛前",
+            "action": "带来直送协议。",
+            "effect": "林川听出两人故乡的利益冲突。",
+            "basis": "直送获批，两人都已晋级。",
+            "personal_event_ids": [
+              "P-ZY-01"
+            ],
+            "main_event_ids": [
+              "M-021"
+            ],
+            "time_id": "T-15"
+          },
+          {
+            "event_id": "X-02",
+            "volume_index": 2,
+            "stage": "决赛到双方分别",
+            "action": "全力争胜。知道林川的本名后，拒绝他的带队邀请。",
+            "effect": "收回协议，回乡带自己的队。",
+            "basis": "她也在为家乡争同一批席位。",
+            "personal_event_ids": [
+              "P-ZY-01"
+            ],
+            "departure": "暂离",
+            "destination": "回故乡筹旅费",
+            "return_if": "预选出线且两队同组",
+            "main_event_ids": [
+              "M-022"
+            ],
+            "time_id": "T-16"
+          },
+          {
+            "event_id": "X-03",
+            "volume_index": 3,
+            "stage": "领队重逢",
+            "action": "让队员自行排阵。",
+            "effect": "曾经替别人做决定的人学会了放手。",
+            "basis": "自己带出的队伍出线，两队实际同组。",
+            "personal_event_ids": [
+              "P-ZY-02"
+            ],
+            "main_event_ids": [
+              "M-024"
+            ],
+            "time_id": "T-18"
+          }
+        ]
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "volume_index": 2,
+      "title": "冠军的母校",
+      "goal": "赢下星港决赛，为自己挣到学费，替故乡保住参赛资格。",
+      "ending_shift": "林川有了自己的队伍，学费却要靠证明别人也能学会他的本领。",
+      "volume_stages": [
+        {
+          "chapter_range": "96-98",
+          "title": "输也能去",
+          "protagonist_journey": "晋级后，朋友替他保住输的退路。为保住家乡的机会，他得先练成过去没赢过的打法。",
+          "cast_events": [
+            {
+              "event_id": "P-LC-01",
+              "title": "十七年的空白",
+              "kind": "personal",
+              "owner_id": "char_linchuan",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "action": "以赛名打进决赛，追查同校前辈的去向。",
+                  "effect": "发现母星成绩连续十七年空白。"
+                }
+              ],
+              "main_event_ids": [
+                "M-021"
+              ],
+              "time_id": "T-15"
+            },
+            {
+              "event_id": "P-ZY-01",
+              "title": "输也能去的资助",
+              "kind": "personal",
+              "owner_id": "char_zhuyao",
+              "participants": [
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "场外",
+                  "action": "打入决赛，为家乡争取以资助外援换进修名额。",
+                  "effect": "评审会同意，即使外援输掉决赛也能入学。"
+                }
+              ],
+              "time_id": "T-14"
+            },
+            {
+              "event_id": "X-01",
+              "title": "直送的条件",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "action": "追问赛绩归属。",
+                  "effect": "意识到自己非赢不可。",
+                  "basis": "搭档替他争到资助，他得决定自己的进修去向。",
+                  "personal_event_ids": [
+                    "P-LC-01"
+                  ]
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "action": "带来直送协议。",
+                  "effect": "林川听出两人故乡的利益冲突。",
+                  "basis": "直送获批，两人都已晋级。",
+                  "personal_event_ids": [
+                    "P-ZY-01"
+                  ]
+                }
+              ],
+              "main_event_ids": [
+                "M-021"
+              ],
+              "time_id": "T-15"
+            },
+            {
+              "event_id": "P-LC-02",
+              "title": "两种修炼的合用",
+              "kind": "personal",
+              "owner_id": "char_linchuan",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "action": "在重星沉劲里试出轻星腾跃。",
+                  "effect": "有了对抗祝遥的胜法。"
+                }
+              ],
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            }
+          ],
+          "main_event_ids": [
+            "M-021",
+            "M-022"
+          ]
+        },
+        {
+          "chapter_range": "99-101",
+          "title": "冠军的母校",
+          "protagonist_journey": "赢得独立择校权，公开身份，拒绝直送。两人要各自面对带队的难题。",
+          "cast_events": [
+            {
+              "event_id": "X-02",
+              "title": "决赛与冠军归属",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "action": "拿下冠军后主动公开身份，放弃直送。",
+                  "effect": "保住故乡的成绩，失去资助。",
+                  "basis": "两人都取得决赛席位。",
+                  "personal_event_ids": [
+                    "P-LC-01",
+                    "P-LC-02"
+                  ]
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "action": "全力争胜。知道林川的本名后，拒绝他的带队邀请。",
+                  "effect": "收回协议，回乡带自己的队。",
+                  "basis": "她也在为家乡争同一批席位。",
+                  "personal_event_ids": [
+                    "P-ZY-01"
+                  ],
+                  "departure": "暂离",
+                  "destination": "回故乡筹旅费",
+                  "return_if": "预选出线且两队同组"
+                }
+              ],
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            }
+          ],
+          "main_event_ids": [
+            "M-022"
+          ],
+          "time_id": "T-16"
+        },
+        {
+          "chapter_range": "102-102",
+          "title": "学费",
+          "protagonist_journey": "去高等星球自费求学，以教学成果换学费。",
+          "cast_events": [
+            {
+              "event_id": "M-023",
+              "title": "自费入学",
+              "kind": "protagonist",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "action": "用可教给学生的练法抵下一学期学费。",
+                  "effect": "求学和带队有了共同的期限。"
+                }
+              ],
+              "main_event_ids": [
+                "M-023"
+              ],
+              "time_id": "T-17"
+            }
+          ],
+          "main_event_ids": [
+            "M-023"
+          ],
+          "time_id": "T-17"
+        }
+      ],
+      "detailed_chapters": [
+        {
+          "chapter_index": 96,
+          "title": "十七年",
+          "tension_level": "中",
+          "stage_engine": "星港赛季末",
+          "protagonist_active_task": "在最后一届资格赛打进决赛。",
+          "obstacle_and_info_gap": "林川知道她在争资助，尚不知道队伍的利益。",
+          "event_progression": "林川以赛名打进星港决赛。历届决赛选手里有三个同校的前辈，他的故乡却整整十七年没能凭成绩送来第二批学生。三位前辈进修时代表的都是别的星球。",
+          "chapter_gain_or_shift": "他第一次怀疑，以自己的名义赢下一场比赛，未必能给故乡留下什么。",
+          "chapter_hook": "另一半区晋级的祝遥，恰好是最熟悉他弱点的人。",
+          "cast_events": [
+            {
+              "event_id": "P-LC-01",
+              "title": "十七年的空白",
+              "kind": "personal",
+              "owner_id": "char_linchuan",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "从历届对手的成绩追到同校前辈。",
+                  "effect": "发现故乡的成绩连年空白。"
+                }
+              ],
+              "main_event_ids": [
+                "M-021"
+              ],
+              "time_id": "T-15"
+            },
+            {
+              "event_id": "P-ZY-01",
+              "title": "输也能去的资助",
+              "kind": "personal",
+              "owner_id": "char_zhuyao",
+              "participants": [
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "场外",
+                  "weight": "无正面戏",
+                  "action": "在另一半区以全胜打进决赛，同时说服家乡保住直送名额。",
+                  "effect": "协议已经获准，林川尚不知结果。",
+                  "known_by": "祝遥与评审会。对阵名单只证明晋级。",
+                  "also_mentioned": true
+                }
+              ],
+              "time_id": "T-14"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan"
+          ],
+          "main_event_ids": [
+            "M-021"
+          ],
+          "time_id": "T-15"
+        },
+        {
+          "chapter_index": 97,
+          "title": "输也能去",
+          "tension_level": "中",
+          "stage_engine": "好意与代价",
+          "protagonist_active_task": "算清自己输掉比赛后还能不能进修。",
+          "obstacle_and_info_gap": "祝遥当他缺的只是学费，林川起初以为受助无需更换代表星。",
+          "event_progression": "祝遥把一年前的许诺兑现了。她连输掉决赛的学费都替林川争到了，开始数明年能跟他一起进修的孩子。林川越听越奇怪，直到问清这一届的成绩要记在谁家名下。他终于明白三位前辈是怎样从母星成绩册上消失的。",
+          "chapter_gain_or_shift": "只有拿到冠军的独立择校权，他才有本钱拒绝这份好意。",
+          "chapter_hook": "祝遥替他保住了输的退路，他却比昨天更输不起。",
+          "cast_events": [
+            {
+              "event_id": "X-01",
+              "title": "直送的条件",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "从她念出的孩子名单追问成绩归属。",
+                  "effect": "决心赢到足以自己选择。",
+                  "knowledge": "确认直送与资格绑定，还没拒签。",
+                  "personal_event_ids": [
+                    "P-LC-01"
+                  ],
+                  "basis": "搭档替他争到资助，他得决定自己的进修去向。"
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "带来直送，拿输了也能去的条款宽朋友的心。",
+                  "effect": "她越是说明这份好处，就越让他看清不能接受的代价。",
+                  "entry": "再入",
+                  "basis": "两人各自晋级，书面承诺已批。",
+                  "knowledge": "知道他在意成绩归属，仍不知他的本名和母星。",
+                  "personal_event_ids": [
+                    "P-ZY-01"
+                  ]
+                }
+              ],
+              "main_event_ids": [
+                "M-021"
+              ],
+              "time_id": "T-15"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan",
+            "char_zhuyao"
+          ],
+          "main_event_ids": [
+            "M-021"
+          ],
+          "time_id": "T-15"
+        },
+        {
+          "chapter_index": 98,
+          "title": "走不动的那一步",
+          "tension_level": "中",
+          "stage_engine": "决赛前夜",
+          "protagonist_active_task": "在最高重力下试出能用的起步。",
+          "obstacle_and_info_gap": "两年来他从没在这个档位赢过祝遥。",
+          "event_progression": "林川独自重试在轻星练成的腾跃，重力一加上来，脚就离不开地。他索性放弃往上拔，反向用上重星的沉劲。场地还没从他的落脚处凹下去，他已经越过从前连一步都够不到的界线。",
+          "chapter_gain_or_shift": "两种一直分开练的功夫第一次能接在一起，还没对人用过。",
+          "chapter_hook": "要借足那股沉劲，就得先在对手最擅长的距离站稳。",
+          "protagonist_solo_space": "独练。只需让人看懂这次试法与过去哪里不同。",
+          "cast_events": [
+            {
+              "event_id": "P-LC-02",
+              "title": "两种修炼的合用",
+              "kind": "personal",
+              "owner_id": "char_linchuan",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "把相反的两种发力接成一招。",
+                  "effect": "有了冒险的胜法。"
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "提及",
+                  "weight": "无正面戏",
+                  "action": "林川拿过去输给祝遥的距离作比较。",
+                  "effect": "旧交手给读者一个衡量进步的尺度。"
+                }
+              ],
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan"
+          ],
+          "main_event_ids": [
+            "M-022"
+          ],
+          "time_id": "T-16"
+        },
+        {
+          "chapter_index": 99,
+          "title": "她选了最重的一档",
+          "tension_level": "重",
+          "stage_engine": "决赛",
+          "protagonist_active_task": "赢得冠军和独立择校权。",
+          "obstacle_and_info_gap": "祝遥看过他两年的练法，林川也知道她一向以快取胜。",
+          "event_progression": "祝遥争到选场权，却放弃最有把握的快攻，选了两人合租时林川一场也没赢过的重力。林川想逼她追，直到快被挤出界，才肯把自己送到她能一举压倒的地方。祝遥压上来的力道恰好补足了他欠的那一点沉劲。腾跃落地，界外的人换成了祝遥。",
+          "chapter_gain_or_shift": "冠军有了。缴费期限和直送书上的条件一个也没变。",
+          "chapter_hook": "成绩究竟归到哪颗星球，冠军还有最后一次选择。",
+          "cast_events": [
+            {
+              "event_id": "X-02",
+              "title": "决赛与冠军归属",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "用她对自己习惯的判断赢到借力的机会。",
+                  "effect": "取得独立择校权。",
+                  "personal_event_ids": [
+                    "P-LC-01",
+                    "P-LC-02"
+                  ],
+                  "basis": "两人都取得决赛席位。"
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "weight": "共同决定",
+                  "action": "为了让自己的队伍直接受益，舍弃惯用攻势，逼老对手在原地耗。",
+                  "effect": "她差点夺冠，也成了第一个见识两种练法合用的人。",
+                  "knowledge": "看见招式，无法仅凭这一招确定他的天赋。",
+                  "personal_event_ids": [
+                    "P-ZY-01"
+                  ],
+                  "basis": "她也在为家乡争同一批席位。"
+                }
+              ],
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan",
+            "char_zhuyao"
+          ],
+          "main_event_ids": [
+            "M-022"
+          ],
+          "time_id": "T-16"
+        },
+        {
+          "chapter_index": 100,
+          "title": "冠军的母校",
+          "tension_level": "重",
+          "stage_engine": "公开身份",
+          "protagonist_active_task": "把成绩留给母星。",
+          "obstacle_and_info_gap": "校友认识他的本名和脸。星港朋友认识他的脸和赛名。谁都没替他打通两头。",
+          "event_progression": "林川没有签直送书。他把冠军唯一一次指定转播的机会给了母校。原以为要听星外招生说明的学生，听见台上报出了和他们一起补考过数学的名字。林川第一次用本名把母校写进星港名录，替那所十七年没出过成绩的学校报了明年的第一支学生队。",
+          "chapter_gain_or_shift": "母星取得参赛资格。他须自费去高等星球。祝遥终于知道，那份直送书要他放弃的是谁的机会。",
+          "chapter_hook": "冠军有资格替学校报名，学校里却还没有人能在星港重力下打完一场。",
+          "cast_events": [
+            {
+              "event_id": "X-02",
+              "title": "决赛与冠军归属",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "主动放弃资助，以本名替母校报名。",
+                  "effect": "获得选择权，也得自己解决学费和带队。",
+                  "knowledge": "学校已看到本人，公开范围限于名字、母校与冠军身份。",
+                  "personal_event_ids": [
+                    "P-LC-01",
+                    "P-LC-02"
+                  ]
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "weight": "见证",
+                  "action": "从名录认出林川的母星。",
+                  "effect": "第一次明白他的拒绝也在替一支队伍争机会。",
+                  "knowledge": "本名和故乡已知。重生与神级天赋仍未知。",
+                  "personal_event_ids": [
+                    "P-ZY-01"
+                  ]
+                }
+              ],
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan",
+            "char_zhuyao"
+          ],
+          "main_event_ids": [
+            "M-022"
+          ],
+          "time_id": "T-16"
+        },
+        {
+          "chapter_index": 101,
+          "title": "两个领队",
+          "tension_level": "轻",
+          "stage_engine": "各自带队",
+          "protagonist_active_task": "找出母校能请得起、又能教会普通学生的领队。",
+          "obstacle_and_info_gap": "他以为祝遥的队伍已没了机会，想请她一起带母校的学生。",
+          "event_progression": "林川把母校的带队邀请留给祝遥。她却算给他听，自己带出的孩子能在重力场撑多久，比冠军赛上不少成年选手还长。她要回去带原班人马打自费预选。两人曾连一份饭都要合着买，现在各有一支队伍，下一次见面很可能要抢同一批席位。",
+          "chapter_gain_or_shift": "祝遥收回直送书，回乡筹预选费。林川第一次得把只对自己有效的练法教给别人。",
+          "chapter_hook": "他给母校的第一套练法，得由没有他那种天赋的人试。",
+          "cast_events": [
+            {
+              "event_id": "X-02",
+              "title": "决赛与冠军归属",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "请最懂重力的朋友带队。",
+                  "effect": "被拒后自己担起教练的活。",
+                  "personal_event_ids": [
+                    "P-LC-01",
+                    "P-LC-02"
+                  ]
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "拒绝新职，决定用本队成绩争资格。",
+                  "effect": "从替队员找外援转为带他们自己打。",
+                  "departure": "暂离",
+                  "destination": "回故乡筹自费预选的旅费并带队参赛。",
+                  "return_if": "她的队伍通过自费预选，且两队分到同一赛区。",
+                  "personal_event_ids": [
+                    "P-ZY-01"
+                  ]
+                }
+              ],
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan",
+            "char_zhuyao"
+          ],
+          "main_event_ids": [
+            "M-022"
+          ],
+          "time_id": "T-16"
+        },
+        {
+          "chapter_index": 102,
+          "title": "学费",
+          "tension_level": "中",
+          "stage_engine": "卷末去向",
+          "protagonist_active_task": "在不出让效力年限的条件下凑学费。",
+          "obstacle_and_info_gap": "奖励金付完船票只够交一学期，确认入学要有后续来源。",
+          "event_progression": "林川拿到的勤工岗位都要求一年后留在当地武馆。他用自己的决赛录像申报了武院的重力教学试验，拿母校那支新队作第一批学生。只要有人能照他的办法通过基础测试，第二学期的学费就有了着落。",
+          "chapter_gain_or_shift": "他只交首期学费便能去高等星球。自己的求学和学生的训练有了共同的期限。",
+          "chapter_hook": "他写进申请的那一跃，全校还没有第二个人做得到。",
+          "cast_events": [
+            {
+              "event_id": "M-023",
+              "title": "自费入学",
+              "kind": "protagonist",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "用教学成果换下一学期学费。",
+                  "effect": "要证明自己的本事有普通人能学会的部分。"
+                }
+              ],
+              "main_event_ids": [
+                "M-023"
+              ],
+              "time_id": "T-17"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan"
+          ],
+          "main_event_ids": [
+            "M-023"
+          ],
+          "time_id": "T-17"
+        }
+      ]
+    },
+    {
+      "volume_index": 3,
+      "title": "学生的打法",
+      "goal": "让母校的第一支学生队在分区赛站住脚。",
+      "ending_shift": "两支队伍都开始用自己想出来的打法。",
+      "volume_stages": [
+        {
+          "chapter_range": "103-104",
+          "title": "不同的领队",
+          "protagonist_journey": "把独有的本事教给普通学生，与昔日对手以领队身份重逢。",
+          "cast_events": [
+            {
+              "event_id": "P-LC-04",
+              "title": "普通学生怎样过关",
+              "kind": "personal",
+              "owner_id": "char_linchuan",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "action": "让最后一个学生按自己拆解的方式过考。",
+                  "effect": "全队取得分区赛资格。"
+                }
+              ],
+              "main_event_ids": [
+                "M-024"
+              ],
+              "time_id": "T-18"
+            },
+            {
+              "event_id": "P-ZY-02",
+              "title": "打过自费预选",
+              "kind": "personal",
+              "owner_id": "char_zhuyao",
+              "participants": [
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "场外",
+                  "action": "筹旅费，带自己的队伍打过预选。",
+                  "effect": "两队在分区赛抽到同一组。"
+                }
+              ],
+              "time_id": "T-18"
+            },
+            {
+              "event_id": "X-03",
+              "title": "两位领队再会",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "action": "放手让学生选搭档。",
+                  "effect": "打法由队员自己决定。",
+                  "basis": "两队都取得资格且同组。",
+                  "personal_event_ids": [
+                    "P-LC-04"
+                  ]
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "action": "让队员自行排阵。",
+                  "effect": "曾经替别人做决定的人学会了放手。",
+                  "basis": "自己带出的队伍出线，两队实际同组。",
+                  "personal_event_ids": [
+                    "P-ZY-02"
+                  ]
+                }
+              ],
+              "main_event_ids": [
+                "M-024"
+              ],
+              "time_id": "T-18"
+            }
+          ],
+          "main_event_ids": [
+            "M-024"
+          ],
+          "time_id": "T-18"
+        }
+      ],
+      "detailed_chapters": [
+        {
+          "chapter_index": 103,
+          "title": "冠军的笨办法",
+          "tension_level": "中",
+          "stage_engine": "近一年后，分区赛将近",
+          "protagonist_active_task": "让母校最后一名没达标的队员通过考核。",
+          "obstacle_and_info_gap": "没有第二种星球的功法可借，这个学生反复败在换步上。",
+          "event_progression": "最后一名学生把林川的绝招拆给两个人练，一个负责承重，一个借同伴的劲起跳。林川这才认出学生自己琢磨出来的双人练习，比他教了半年的整招更容易学会。基础考核只验能不能站稳，学生用其中一半就过了关。",
+          "chapter_gain_or_shift": "母校全队达标，林川兑现教学约定。那套招式能拆成普通人学得会的两门功夫。",
+          "chapter_hook": "分区赛名单上，祝遥带的队伍也过了自费预选，正好跟他们同组。",
+          "cast_events": [
+            {
+              "event_id": "P-LC-04",
+              "title": "普通学生怎样过关",
+              "kind": "personal",
+              "owner_id": "char_linchuan",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "让队员把自创的办法带上考场。",
+                  "effect": "懂得以学生实际需要重拆功法。"
+                }
+              ],
+              "main_event_ids": [
+                "M-024"
+              ],
+              "time_id": "T-18"
+            },
+            {
+              "event_id": "P-ZY-02",
+              "title": "打过自费预选",
+              "kind": "personal",
+              "owner_id": "char_zhuyao",
+              "participants": [
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "场外",
+                  "weight": "无正面戏",
+                  "action": "带队打过自费预选，队伍列入分区赛名单。",
+                  "effect": "两队同组，重新相逢的条件成立。",
+                  "known_by": "名单证实两队同组，未说明她怎样筹到钱。",
+                  "also_mentioned": true
+                }
+              ],
+              "time_id": "T-18"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan"
+          ],
+          "main_event_ids": [
+            "M-024"
+          ],
+          "time_id": "T-18"
+        },
+        {
+          "chapter_index": 104,
+          "title": "名单交给谁",
+          "tension_level": "中",
+          "stage_engine": "跨卷再会",
+          "protagonist_active_task": "为第一场团体赛选择搭档。",
+          "obstacle_and_info_gap": "林川按祝遥会亲自布阵做足了准备。",
+          "event_progression": "林川准备好了一套对付老对手的阵容，却看见祝遥坐在替补席上，场边指挥的是她当年最放心不下的那个孩子。祝遥带队赢了预选，把排阵的权利留给了场上队员。孩子们选了完全不同的打法。林川想了想，把自己那张早就写好的名单交给学生去改。",
+          "chapter_gain_or_shift": "两个人都在学着让队员自己做决定。这场比赛的胜负交到了学生手里。",
+          "chapter_hook": "第一对上场的是两边领队都没排过的组合。",
+          "cast_events": [
+            {
+              "event_id": "X-03",
+              "title": "两位领队再会",
+              "kind": "encounter",
+              "participants": [
+                {
+                  "cast_id": "char_linchuan",
+                  "mode": "在场",
+                  "weight": "主导",
+                  "action": "放弃一年前按旧对手做的安排。",
+                  "effect": "第一次让学生自己选搭档。",
+                  "personal_event_ids": [
+                    "P-LC-04"
+                  ],
+                  "basis": "两队都取得资格且同组。"
+                },
+                {
+                  "cast_id": "char_zhuyao",
+                  "mode": "在场",
+                  "weight": "共同决定",
+                  "action": "亲自带队到场，接受队员选出的排阵。",
+                  "effect": "用一支能自己做决定的队伍回应旧友。",
+                  "entry": "再入",
+                  "basis": "两队实际同组，祝遥以领队身份带队到场。",
+                  "personal_event_ids": [
+                    "P-ZY-02"
+                  ]
+                }
+              ],
+              "main_event_ids": [
+                "M-024"
+              ],
+              "time_id": "T-18"
+            }
+          ],
+          "present_cast_ids": [
+            "char_linchuan",
+            "char_zhuyao"
+          ],
+          "main_event_ids": [
+            "M-024"
+          ],
+          "time_id": "T-18"
+        }
+      ]
+    }
+  ]
+}

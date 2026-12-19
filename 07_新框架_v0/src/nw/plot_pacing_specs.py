@@ -157,12 +157,12 @@ PLOT_BASES: tuple[dict[str, Any], ...] = (
             'plot_bans': ['no_fake_cliffhanger', 'no_payoff_reset', 'no_deus_ex_machina', 'no_causal_inversion'],
         },
         'dimensions': {
-            'drive_loop': '每轮剧情由「真实处境/生存或阶层门槛 → 主角在活世界里摸爬滚打、识人探路或试错积攒筹码 → 矛盾积累至临界点破局 → 收获改写处境并自然牵出下一段经历」闭环驱动。',
-            'golden_three': '开篇迅速把读者拽进主角真实处境与核心吸引力（绝不堆砌干瘪世界观科普）；按本书总字数档位与流派节奏自然推进——短篇/快节拍可迅速冲突破局，中长篇/超长篇允许从容铺开人物关系、处境压力与奇物/能力初现，但每章必有鲜活画面、真实人物碰撞与清晰下一步动向。',
-            'pacing_cadence': '服从本书【流派×总字数】节奏矩阵：不硬性要求每章塞满固定点数或每章必须打完一场大架结算；一件大历练/探索/争锋可按剧情自然跨多章展开，重章（核心对抗/突破）、中章（历练推进/试探遇人）与轻章（休整沉淀/关系变化/线索浮现）交替呼吸。',
+            'drive_loop': '每轮剧情由「真实处境与阶层门槛 → 攒筹码蓄势造信息差 → 临界破局兑现回报 → 收获改写处境并牵出更高格局」自然递进（按题材选明快爆发或凡人克制节奏）。',
+            'golden_three': '开篇把读者尽快带进主角当下的真实处境与核心看点，聚焦主核做减法；按本书总字数档位与流派节奏自然展开，每章有鲜活画面、真实碰撞与清晰下一步动向。',
+            'pacing_cadence': '服从本书【流派×总字数】节奏矩阵，重章（核心对抗/突破）、中章（历练推进/试探遇人）与轻章（休整沉淀/关系变化/线索浮现）交替呼吸，升级回报落到现实待遇与话语权变化。',
             'hook_contract': '优先回应上章遗留钩子或未竟动向，再把章末自然落在新的变量、发现、人物表态或下一步行动上。',
-            'foreshadow_payoff': '金手指/传承/敌对暗手提前通过可见细节或经历自然埋下，突破与反制有充分前因，绝不临场空降新规则。',
-            'aftermath_carry': '赢下来的战利品、身份变化、伤势代价或人情仇怨必须真实进入后续章节筹码，绝不打完就忘或无故清零。',
+            'foreshadow_payoff': '优势、上位者关系升温与敌对暗手提前通过可见细节自然埋下，突破与反制有充分前因，避免临场空降新规则。',
+            'aftermath_carry': '赢下来的战利品、资源、身份待遇变化、伤势代价或人情仇怨继续带进后续章节起作用，避免打完就忘或无故归零。',
         },
         'anti_drift_redlines': [
             '严禁连续三章只写“闭关修炼数值+1”或机械重复“换地图→被嘲讽→打脸”同质模板。',
@@ -610,7 +610,7 @@ def compute_scale_profile(
             'major_arc_every_chapters': [55, 75],
             'chapter_weight_ratio': '重章、中章与缓冲章依剧情呼吸交替，不僵化硬凑固定配比',
             'golden_three_target': '第 1 章入核心冲突，第 3 章前兑现首个可见小爽点/反转并立长期主线钩',
-            'stage_escalation_rule': '批准书纲定档后自动重算精准卷数与阶梯梯度；前卷保留全书成长上限，不提前透支。',
+            'stage_escalation_rule': '批准大纲定档后自动重算精准卷数与阶梯梯度；前卷保留全书成长上限，不提前透支。',
         }
     elif tw <= 35_000:
         base = {
@@ -634,8 +634,8 @@ def compute_scale_profile(
             'small_climax_every_chapters': [4, 6],
             'major_arc_every_chapters': [40, 55],
             'chapter_weight_ratio': '重4 : 中4 : 轻2 : 过渡0',
-            'golden_three_target': '第 1 章直入主线危机并起一条撬动主角利益的支线，第 3 章前完成首轮破局与核心悬念立锚，零冗余开场',
-            'stage_escalation_rule': '主线 + 高价值支线双轨推进：除主线外穿插多条切实撬动主角利益（资源/情报/人脉/仇怨）的精彩支线，每条支线收口回归反哺主线不跑偏；只写主/支线重要节点，伏笔 3–15 章密集兑现，砍净无关水日常。',
+            'golden_three_target': '开篇尽早让读者经历引发故事的大事，依转折的实际来由决定写到哪里',
+            'stage_escalation_rule': '围绕大事件安排主角与其他人物的经历。彼此影响的事可以在同一章交会，关键变化值得展开，重复进程可以略过。',
         }
     elif tw <= 749_999:
         base = {
@@ -646,8 +646,8 @@ def compute_scale_profile(
             'small_climax_every_chapters': [5, 8],
             'major_arc_every_chapters': [50, 70],
             'chapter_weight_ratio': '重3 : 中5 : 轻2 : 过渡0',
-            'golden_three_target': '黄金三章兑现首个实打实破局并埋下本卷主悬念与首条高利益支线',
-            'stage_escalation_rule': '每卷以主线为骨、配 2–4 条撬动主角利益的支线为肉，支线完成后须回归反哺主线不跑偏；短伏笔 3–10 章兑现，卷伏笔本卷必结。',
+            'golden_three_target': '从最能体现本书看点的经历切入，交代它给主角带来的实际变化',
+            'stage_escalation_rule': '由本卷的关键变化决定哪些经历需要展开到何种程度，前面留下的事情在条件成熟时收束。',
         }
     elif tw <= 1_249_999:
         base = {
@@ -972,6 +972,236 @@ def build_review_plot_guard(spec: dict[str, Any] | None) -> str:
     if not isinstance(spec, dict) or not spec.get('enabled', True):
         return ''
     rls = [str(x).strip() for x in (spec.get('anti_drift_redlines') or ()) if str(x).strip()][:3]
-    if not rls:
+    extra = ''
+    if str(spec.get('base_id') or '') == 'PLOT_PRESSURE_BREAKTHROUGH':
+        extra = '；可顺手留意蓄势段有没有提前泄气、升级有没有写出社会待遇与话语权的变化、所得收获有没有在后文派上用场，以及阶段收尾后长线期待是否依然留着'
+    if not rls and not extra:
         return ''
-    return f"【剧情节奏防漂移({spec.get('base_name', '')})】{'；'.join(rls)}"
+    return f"【剧情节奏防漂移({spec.get('base_name', '')})】{'；'.join(rls)}{extra}"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 7. COHESIVE CLASSIC WEB-NOVEL BAGU ENGINEERING ENGINE (6-STEP LINKED SLICES)
+#    Activates ONLY for progression/upgrade/high-martial/xianxia/xuanhuan books
+#    (`PLOT_PRESSURE_BREAKTHROUGH`), leaving mystery/romance/farming untouched.
+# ══════════════════════════════════════════════════════════════════════════════
+
+_BAGU_ACTIVE_ATOMS = frozenset({
+    'AT_XUANHUAN', 'AT_XIANXIA', 'AT_DONGFANG_XH', 'AT_GAOWU', 'AT_GUDIAN_XX', 'AT_WUXIA', 'AT_XITONG',
+})
+_BAGU_ACTIVE_GENRES = frozenset({
+    'GENRE_XUANHUAN', 'GENRE_XIANXIA', 'GENRE_GAOWU', 'GENRE_WUXIA', 'GENRE_CHENGZHANG',
+    'xuanhuan', 'xianxia', 'urban_superpower', 'wuxia', 'fantasy_progression', 'mortal_xianxia',
+})
+_BAGU_STANDARD_TROPES = frozenset({
+    'TR_SHENGJI', 'TR_NIXI', 'TR_FEICHAI', 'TR_XUEYUAN', 'TR_TIANFU', 'TR_XUEMAI',
+    'TR_XITONG', 'TR_QIANDAO', 'TR_ZHUIXU', 'TR_SHENYI', 'TR_SHENHAO', 'TR_JIANBAO',
+    'TR_DANVZHU', 'TR_QIANJIN', 'TR_MAJIA',
+})
+_BAGU_RESTRAINED_TROPES = frozenset({'TR_FANREN', 'TR_GOUDAO', 'TR_KEJU'})
+_BAGU_FACTION_RESTRAINED_TROPES = frozenset({'TR_JIAZU', 'TR_ZONGMEN'})
+_BAGU_LOUD_TROPES = frozenset({'TR_FEICHAI', 'TR_NIXI', 'TR_SHENGJI'})
+_BAGU_EXCLUDED_TROPES = frozenset({'TR_WUDI'})
+_BAGU_SLICE_FARMING_TROPES = frozenset({'TR_ZHONGTIAN', 'TR_JINGYING', 'TR_JIJIAN', 'TR_NAIBA', 'TR_TUNHUO'})
+_BAGU_MYSTERY_TROPES = frozenset({'TR_TANAN', 'TR_GUITAN', 'TR_WUXIAN'})
+_BAGU_STATECRAFT_TROPES = frozenset({'TR_ZHENGBA', 'TR_QUANMOU'})
+_BAGU_FEMALE_ROMANCE_TROPES = frozenset({
+    'TR_TIANCHONG', 'TR_XIANHUN', 'TR_HUOZANG', 'TR_POJING', 'TR_NUEZHA',
+    'TR_ZHAIDOU', 'TR_GONGDOU', 'TR_TUANCHONG', 'TR_MENGBAO',
+})
+_BAGU_NON_UPGRADE_PRIMARY = frozenset({
+    'AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU', 'AT_YANQING', 'AT_NIANDAI',
+    'GENRE_TUILI', 'GENRE_XUANYI', 'GENRE_LINGYI', 'GENRE_KONGBU',
+    'GENRE_YANQING', 'GENRE_XIANDAI_YANQING', 'GENRE_GUDAI_YANQING', 'GENRE_ZHONGTIAN',
+    'suspense_mystery', 'weird_rules_horror', 'modern_romance', 'farming_infrastructure', 'era_slice_of_life',
+})
+
+BAGU_ENGINE_STEP_GUIDES: dict[str, str] = {
+    '0': (
+        '【成长/逆袭节奏参考 · 立项与开篇】\n'
+        '- 开篇可以优先把四样东西拧在一起：令人不安的眼前处境、急待改变的低位状态、能带来希望的核心优势或转机、以及读者一眼看得到的前景；同时做减法聚焦主核，避免一开头塞进太多互不咬合的新元素。\n'
+        '- 首段适合直接落在改变正在发生的瞬间（环境、身份或自身能力的变动任选其一），让主角带着新变量行动，自然和旧处境拉开对比。'
+    ),
+    '1A': (
+        '【成长/逆袭节奏参考 · 1A 开篇切口与主核】\n'
+        '- 确定开篇时，把“令人不安的处境、急待提升的地位、带来希望的优势、可展望的未来”落到具体事情上；开篇重在做减法，让读者顺着一条清晰主线入戏。\n'
+        '- 第一场优先从原有平衡被打破、改变正在发生的瞬间切入（环境、身份或能力变动其一），用新旧落差去冲击周围人的认知。'
+    ),
+    '1B': (
+        '【成长/逆袭节奏参考 · 1B 长线期待与成长阶梯】\n'
+        '- 留住不会随单个阶段结束而消失的长线期待：核心优势前期只亮眼前能用的那一截，把来历、隐藏机制和后续进阶条件留给后文；各方势力或圈层随推进逐层铺开；早点给主角定出清晰的阶段上升目标。\n'
+        '- 能力/实力、资源/财富和社会身份/话语权三条线可以错开节奏给回报，避免一条线还在蓄势时全书没有爽感；每一次阶层跃升顺手对应上看得见的现实待遇与话语权变化，而不只让数字变大。\n'
+        '- 若书里有亲人或恩人线，前期先用具体实事铺清他们的付出与托底，中后期让主角从被照顾者翻转为能扛事的主事者，情感回报会更自然有力。'
+    ),
+    '2B': (
+        '【成长/逆袭节奏参考 · 2B 人物起点与待遇标尺】\n'
+        '- 人物卡可以顺手记清主角眼下所处的现实待遇，以及所属机构、势力或行业圈层的门槛与规矩，方便后文每次晋升都落到看得见的待遇和态度变化上。\n'
+        '- 若有亲友或恩人角色，记清他们平日实打实的付出、顾虑或托底方式，为后面主角回报与身份翻转留出扎实人情。'
+    ),
+    '2C': (
+        '【成长/逆袭节奏参考 · 2C 关系阶梯与信息差】\n'
+        '- 导师、上司、权威人物或所属势力对主角的态度可以在 `evolution_path` 里分成几个自然台阶来升（比如从无视留意，到跨过某道门槛后正视欣赏，再到给资源待遇重点栽培、直至倚重委以重任），每次改观都挂着具体实绩。\n'
+        '- 记清主角和读者已经知道、但对手还蒙在鼓里的底牌与成长速度，信息差往往就是后续爽感的来源。'
+    ),
+    '3A': (
+        '【成长与逆袭 · 3A 卷纲】从本卷大事的起点和结局倒推，什么本事、资源或他人的信任能改变成败？'
+        '设计引出这段经历的开场事件，让人物争取这些条件的经历带来转折，写到事情怎样收场。'
+        '前后处境差别最大的那一次尝试，值得留出篇幅。'
+    ),
+    '3B': (
+        '【成长与逆袭 · 3B 章纲】展开本章分到的事件。'
+        '人物在当时的条件下用了什么办法，原有的本事或新得到的机会怎样影响了结果？'
+        '若进展来自独自摸索，写清他怎样发现旧办法的问题，改过以后实际做到了哪一步。'
+    ),
+    '3C': (
+        '【成长与逆袭 · 3C 续排】从定稿中已发生的变化接起，只展开本章分到的事件。'
+        '前面争得的本领、资源或信任在这件事上怎样派上用场，碰到的限制又怎样改变了当事人的做法？'
+    ),
+    '4B': (
+        '【成长/逆袭节奏参考 · 4B 单场蓄放重心与收获核对】\n'
+        '- 若本场处于明显的蓄势或兑现节点，可以用可选的 `bagu_beat_anchor` 留一句简短提示给正文（例如“本场重在暗中蓄力拉开反差，暂不掀底牌”“初露一点锋芒引起注意，先不急着彻底爆发”“本场兑现晋升后的现实待遇与态度落差”“通过扛事完成对家人的身份翻转”），帮写手拿准蓄放火候，具体写法仍由写手自由发挥。\n'
+        '- 核对本场收获能否衔接后续事件，爽感尽量靠信息差与现实待遇/态度变化自然透出。'
+    ),
+}
+
+BAGU_ENGINE_RESTRAINED_OVERRIDES: dict[str, str] = {
+    '3A': (
+        '【克制成长 · 3A 卷纲】从本卷分到的大事中找出主角起初办不到的事，设计它怎样开场。'
+        '哪些积累使他有了新的办法，谁因掌握的消息不同促成了转折，事情最终怎样收场？'
+        '把篇幅留给真正改变成败的积累和取舍。'
+    ),
+    '3B': (
+        '【克制成长 · 3B 章纲】展开本章分到的事件。'
+        '从人物各自掌握的消息和手头的条件推演实际经过，写出先前哪项准备在此刻奏效，或为什么仍有欠缺。'
+    ),
+    '3C': (
+        '【克制成长 · 3C 续排】沿用定稿里各人已知的事和主角已积累的本领，只展开本章分到的事件。'
+        '当事人凭这些条件实际采取了什么办法，结果怎样影响了接下来的选择？'
+    ),
+    '4B': (
+        '【克制成长节奏参考 · 4B 单场蓄放重心】\n'
+        '- 若本场处于明显的蓄势或兑现节点，可以用可选的 `bagu_beat_anchor` 留一句简短提示给正文（例如“本场重在藏拙观察与暗记破绽，暂不露底”“局部智取拿实利筹码”“稳步抬升现实待遇或权限”“通过扛事回报身边亲友”），帮写手拿准克制火候，具体写法仍由写手自由发挥。\n'
+        '- 核对本场收获能否衔接后续事件，爽感靠信息差与实打实的筹码/待遇变化自然透出。'
+    ),
+}
+
+
+def _extract_bagu_signals(payload_or_spec: dict[str, Any]) -> tuple[str, str, set[str], set[str], set[str], str]:
+    ref = payload_or_spec.get('project_card_reference')
+    card = (ref.get('card') if isinstance(ref, dict) and isinstance(ref.get('card'), dict) else ref) if isinstance(ref, dict) else {}
+    cp = payload_or_spec.get('combo_profile') or card.get('combo_profile') or {}
+    channel = str(cp.get('channel') or card.get('channel') or '').strip().lower() if isinstance(cp, dict) else ''
+    main_type = str(cp.get('main_type') or '').strip() if isinstance(cp, dict) else ''
+    sub_types = {str(x).strip() for x in (cp.get('sub_types') or ()) if str(x).strip()} if isinstance(cp, dict) else set()
+    tropes = {str(x).strip() for x in (cp.get('tropes') or ()) if str(x).strip()} if isinstance(cp, dict) else set()
+    gids: set[str] = set()
+    for src in (
+        payload_or_spec.get('genre_ids'),
+        [payload_or_spec.get('genre')] if payload_or_spec.get('genre') else (),
+        (payload_or_spec.get('wizard_preferences') or {}).get('genre_ids') if isinstance(payload_or_spec.get('wizard_preferences'), dict) else (),
+        [g.get('id') for g in (card.get('genres') or ()) if isinstance(g, dict) and g.get('id')],
+    ):
+        for g in (src or ()):
+            if str(g or '').strip():
+                gids.add(str(g).strip())
+    plat = str(
+        payload_or_spec.get('platform_channel')
+        or payload_or_spec.get('platform')
+        or card.get('platform_channel')
+        or card.get('platform')
+        or ''
+    ).strip().lower()
+    return channel, main_type, sub_types, tropes, gids, plat
+
+
+def resolve_bagu_track(payload_or_spec: dict[str, Any] | None) -> str:
+    """Resolve mutually exclusive progression track for a genre combo: 'standard' | 'restrained' | 'off'."""
+    if not isinstance(payload_or_spec, dict):
+        return 'off'
+
+    channel, main_type, sub_types, tropes, gids, plat = _extract_bagu_signals(payload_or_spec)
+
+    # 1. Hard combo-level exclusions FIRST (so e.g. 仙侠+种田, 玄幻+无敌, 女频+甜宠 never bleed into upgrade track!)
+    if tropes & _BAGU_EXCLUDED_TROPES:
+        return 'off'
+    if (tropes & _BAGU_SLICE_FARMING_TROPES) and not (tropes & _BAGU_LOUD_TROPES):
+        return 'off'
+    if (tropes & _BAGU_MYSTERY_TROPES) or main_type in {'AT_XUANYI', 'AT_TUILI', 'AT_LINGYI', 'AT_KONGBU'}:
+        return 'off'
+    if plat in ('jinjiang', 'jjwxc', 'jj', '晋江', '晋江文学城'):
+        return 'off'
+    if channel == 'female' and (
+        (tropes & _BAGU_FEMALE_ROMANCE_TROPES)
+        or main_type == 'AT_YANQING'
+        or (sub_types & {'AT_YANQING', 'AT_GONGTING'})
+    ):
+        return 'off'
+    if (tropes & _BAGU_STATECRAFT_TROPES) and not (tropes & (_BAGU_RESTRAINED_TROPES | _BAGU_LOUD_TROPES)):
+        return 'off'
+
+    # 2. Explicit plot_pacing_spec takes precedence after hard exclusions
+    spec = payload_or_spec
+    if 'base_id' not in spec:
+        for k in ('craft_plot_pacing_spec', 'plot_pacing_spec', 'craft_pacing_spec'):
+            cand = payload_or_spec.get(k)
+            if isinstance(cand, dict) and cand.get('base_id'):
+                spec = cand
+                break
+    if spec.get('base_id'):
+        if str(spec.get('base_id')).strip() != 'PLOT_PRESSURE_BREAKTHROUGH':
+            return 'off'
+        if ((tropes & _BAGU_RESTRAINED_TROPES) and not (tropes & {'TR_FEICHAI', 'TR_NIXI'})) or (
+            (tropes & _BAGU_FACTION_RESTRAINED_TROPES) and not (tropes & _BAGU_LOUD_TROPES)
+        ):
+            return 'restrained'
+        return 'standard'
+
+    # 3. Track B: restrained progression combos (凡人 / 苟道 / 科举 / 慢热家族宗门)
+    if (tropes & _BAGU_RESTRAINED_TROPES) and not (tropes & {'TR_FEICHAI', 'TR_NIXI'}):
+        return 'restrained'
+    if (tropes & _BAGU_FACTION_RESTRAINED_TROPES) and not (tropes & _BAGU_LOUD_TROPES):
+        return 'restrained'
+
+    # 4. Track A: standard progression/underdog/urban-slap/female-business combos
+    if tropes & _BAGU_STANDARD_TROPES:
+        return 'standard'
+    if main_type in _BAGU_NON_UPGRADE_PRIMARY:
+        return 'off'
+    if (gids & _BAGU_NON_UPGRADE_PRIMARY) and not (main_type in _BAGU_ACTIVE_ATOMS or (sub_types & _BAGU_ACTIVE_ATOMS) or (gids & _BAGU_ACTIVE_GENRES)):
+        return 'off'
+    if main_type in _BAGU_ACTIVE_ATOMS or (sub_types & _BAGU_ACTIVE_ATOMS) or (gids & _BAGU_ACTIVE_GENRES):
+        return 'standard'
+    return 'off'
+
+
+def is_bagu_engine_active(payload_or_spec: dict[str, Any] | None) -> bool:
+    """Return True ONLY when this combo resolves to Track A ('standard') or Track B ('restrained')."""
+    return resolve_bagu_track(payload_or_spec) != 'off'
+
+
+def format_bagu_step_guidance(
+    payload_or_spec: dict[str, Any] | None,
+    step_id: str,
+    substep: str = '',
+) -> str:
+    """Return the exact step slice for Track A or Track B, or '' for Track C ('off')."""
+    track = resolve_bagu_track(payload_or_spec)
+    if track == 'off':
+        return ''
+    sub = str(substep or '').strip().upper()
+    if sub:
+        key = sub
+    else:
+        key = {
+            'direction': '0',
+            'book_directions': '0',
+            'book_outline': '1B',
+            'story_cards': '2C',
+            'volume_outline': '3A',
+            'chapter_card': '4B',
+        }.get(str(step_id or '').strip().lower(), '')
+    if key not in BAGU_ENGINE_STEP_GUIDES:
+        return ''
+    if track == 'restrained' and key in BAGU_ENGINE_RESTRAINED_OVERRIDES:
+        return BAGU_ENGINE_RESTRAINED_OVERRIDES[key]
+    return BAGU_ENGINE_STEP_GUIDES[key]

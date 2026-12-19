@@ -33,7 +33,7 @@ _OPTIONAL = {
     'world': ('cost', 'history', 'locations', 'scene_visuals', 'resources', 'permissions', 'structural_tension',
               'factions_and_hierarchy', 'time_and_terminology', 'current_state',
               'professions_and_classes', 'physics_and_power_engine', 'advancement_paths',
-              'world_autonomous_events', 'opening_and_scene_world_anchors',
+              'world_autonomous_events', 'public_crisis', 'world_development', 'opening_and_scene_world_anchors',
               'lifecycle_status', 'travel_and_connections', 'exploration_hooks', 'lore_exposition_seeds'),
     'character': ('need', 'wound', 'strength', 'flaw', 'voice', 'relationship', 'scene_function',
                   'background', 'life_background', 'daily_life_and_routine', 'personal_key_events',
@@ -50,7 +50,7 @@ _OPTIONAL = {
                   'initial_distance_to_protagonist', 'interaction_etiquette_and_tactics',
                   'cognitive_ceiling', 'cognitive_baseline', 'public_knowledge_scope', 'ongoing_affairs',
                   'operating_code', 'bound_atlas_id',
-                  'arc_start', 'arc_direction', 'current_state', 'current_mood',
+                  'arc_start', 'arc_direction', 'current_state', 'current_mood', 'resources_held',
                   'lifecycle_status', 'first_appear_stage', 'appear_stage', 'last_known_location', 'attitudes_by_tier'),
     'style': ('reference', 'pov', 'syntax', 'avoid'),
     'taboo': ('reason',),
@@ -60,7 +60,7 @@ _OPTIONAL = {
              'antagonist_force', 'opening_hook', 'world_and_cast_needs', 'golden_finger',
              'golden_finger_tree', 'power_and_world_scale', 'opening_arc_promise', 'paradigm_id',
              'story_drive_mode', 'ending_tone', 'dual_climax_plan', 'combo_design_blueprint',
-             'no_easy_exit', 'first_30_payoff_ladder'),
+             'no_easy_exit', 'first_30_payoff_ladder', 'contract_summary', 'project_proposal', 'protagonist_name'),
     'scene': ('function', 'location', 'spatial_anchor', 'story_time', 'time_and_span', 'entering_state', 'conflict', 'choice',
               'planned_result', 'allowed_disclosure', 'disclosure_order', 'length_flexibility', 'narrative_person',
               'chapter_synopsis', 'emotional_arc', 'arc_beat', 'protagonist_arc_shift',
@@ -90,11 +90,14 @@ _OPTIONAL = {
                 'protagonist_inner_shift', 'causal_order_note',
                 'track_focus', 'pruned_non_essentials', 'lookahead_note', 'stage_engine', 'paradigm_id'),
 }
+# Both initial and later cast additions use the same prose fields as the card validator.
+CHARACTER_TEXT_FIELDS = (*_REQUIRED['character'], *_OPTIONAL['character'], 'text')
 _LISTS = {'brief': ('dependencies',), 'plot': ('choice_chain', 'turning_points', 'flexible_parts'),
           'character': ('bound_attitudes',),
           'scene': ('characters', 'plot_beats', 'skip_fast', 'forbidden_spoiler_terms', 'state_delta_summary'), 'rule': ('effect_notes',),
-          'volume': ('chapter_roadmap',),
-          'chapter': ('characters', 'scene_splits', 'plot_beats', 'skip_fast', 'forbidden_spoiler_terms', 'state_delta_summary')}
+          'volume': ('chapter_roadmap', 'background_event_ids'),
+          'promise': ('cast_ids', 'event_ids'),
+          'chapter': ('arc_passage_ids', 'characters', 'scene_splits', 'plot_beats', 'skip_fast', 'forbidden_spoiler_terms', 'state_delta_summary')}
 _MAPS = {'scene': ('character_goals', 'character_initial_moods'), 'chapter': ('character_goals', 'character_initial_moods')}
 _READABLE_IDENTITIES = {
     'plot': 'title', 'volume': 'title', 'chapter': 'title', 'world': 'title', 'character': 'name',
@@ -130,12 +133,13 @@ def _body(kind: str, value: object) -> dict:
     structured = {'plot': {'length_plan'}, 'chapter': {'word_budget'}, 'volume': {'word_budget'},
                   'scene': {'word_budget', 'chapter_word_budget', 'length_policy'}}.get(kind, set())
     extra = {
-        'character': {'casting', 'asymmetric_relations', 'arc_milestones', 'state_history', 'updated_at_chapter', 'first_appear_chapter'},
-        'world': {'state_history', 'updated_at_chapter'},
-        'plot': {'members', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap'},
-        'volume': {'reused_from_book', 'pacing_table', 'sub_arcs', 'volume_arcs', 'volume_stages', 'volume_l2_cast', 'detailed_chapters', 'secret_unlock_ledger'},
-        'chapter': {'updated_at_chapter', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
-        'scene': {'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
+        'character': {'casting', 'asymmetric_relations', 'arc_milestones', 'state_history', 'updated_at_chapter',
+                      'first_appear_chapter', 'character_outline', 'character_details'},
+        'world': {'state_history', 'updated_at_chapter', 'npc_autonomous_events', 'villain_schemes'},
+        'plot': {'opening_design', 'members', 'story_segments', 'single_volume', 'sub_arcs', 'core_mystery_and_symbol', 'volume_roadmap', 'core_cast', 'protagonist_events'},
+        'volume': {'reused_from_book', 'chapter_splits', 'pacing_table', 'sub_arcs', 'volume_arcs', 'volume_stages', 'volume_l2_cast', 'detailed_chapters', 'secret_unlock_ledger'},
+        'chapter': {'phase', 'pace', 'sub_arc_ids', 'main_event_ids', 'time_id', 'cast_events', 'updated_at_chapter', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
+        'scene': {'main_event_ids', 'time_id', 'cast_events', 'event_closures', 'scene_attitude_plan', 'chapter_script', 'world_cursor_in', 'world_cursor_out', 'transient_l3_cast', 'cast_stakes_and_cognition', 'secondary_pov_beats', 'person_mix_beats'},
     }.get(kind, set())
     if (not isinstance(value, dict) or
             not required <= value.keys() or
@@ -146,10 +150,51 @@ def _body(kind: str, value: object) -> dict:
             any(not isinstance(value[key], dict) or
                 any(not _text(k) or not _text(v) for k, v in value[key].items()) for key in maps & value.keys())):
         raise ValueError(f'Invalid {kind} card body')
+    if kind == 'plot' and 'opening_design' in value:
+        opening = value['opening_design']
+        if not isinstance(opening, dict) or any(
+            not isinstance(opening.get(k), list) or not all(isinstance(row, dict) for row in opening[k])
+            for k in ('world_cards', 'character_cards', 'character_relations')
+        ) or not opening['world_cards'] or not opening['character_cards']:
+            raise ValueError('大纲的世界、人物和初始关系资料不完整。')
     if 'updated_at_chapter' in value and (type(value['updated_at_chapter']) is not int or value['updated_at_chapter'] < 0):
         raise ValueError(f'Invalid {kind} updated_at_chapter')
+    if 'protagonist_events' in value:
+        from nw.cast_outline_design import validate_book_timeline
+        validate_book_timeline(value)
+    if 'sub_arc_ids' in value and not _list_of_text(value['sub_arc_ids']):
+        raise ValueError(f'Invalid {kind} sub_arc_ids')
+    if kind == 'chapter' and any(key in value and not _text(value[key]) for key in ('phase', 'pace')):
+        raise ValueError('Invalid chapter phase or pace')
+    if 'main_event_ids' in value and not _list_of_text(value['main_event_ids']):
+        raise ValueError(f'Invalid {kind} main_event_ids')
+    if 'time_id' in value and not _text(value['time_id']):
+        raise ValueError(f'Invalid {kind} time_id')
+    if 'character_outline' in value:
+        from nw.cast_outline_design import validate_character_outline
+        validate_character_outline(value['character_outline'])
+    if 'character_details' in value:
+        # These are the structured sources of named prose fields, not extra card properties.
+        details = value['character_details']
+        if (not isinstance(details, dict)
+                or any(k not in (*CHARACTER_TEXT_FIELDS, 'bound_attitudes') or k not in value
+                       or not isinstance(v, (dict, list)) for k, v in details.items())):
+            raise ValueError('Invalid character character_details')
+    for key in ('npc_autonomous_events', 'villain_schemes', 'cast_events'):
+        if key in value and (not isinstance(value[key], list) or any(not isinstance(row, dict) for row in value[key])):
+            raise ValueError(f'Invalid {kind} {key}')
     if 'single_volume' in value and type(value['single_volume']) is not bool:
         raise ValueError('Invalid plot single_volume flag')
+    if 'core_cast' in value:
+        from nw.outline_handoff import validate_outline_cast
+        cast = value['core_cast']
+        if not isinstance(cast, list) or any(
+            not isinstance(row, dict) or not _text(row.get('name'))
+            or any(key in row and not _text(row[key]) for key in ('id', 'role', 'appear_stage', 'story_function', 'outlook'))
+            for row in cast
+        ):
+            raise ValueError('Invalid plot core_cast')
+        validate_outline_cast(value)
     if 'core_mystery_and_symbol' in value:
         cms = value['core_mystery_and_symbol']
         if not (_text(cms) or (isinstance(cms, dict) and cms and all(_text(k) and _text(v) for k, v in cms.items()))):

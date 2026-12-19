@@ -36,8 +36,8 @@ from nw.story_state import adopt_story, approved_scene_positions, current_head, 
 from nw.task_models import Budget, canonical, content_sha256
 
 STAGE_LABELS: dict[str, dict[str, str]] = {
-    'book_outline': {'zh': '1. 定方向、写书纲', 'group': '开书设计稿', 'owner_hint': '规划模型'},
-    'story_cards': {'zh': '2. 建世界卡和人物卡', 'group': '开书设计稿', 'owner_hint': '规划模型'},
+    'book_outline': {'zh': '1. 大纲', 'group': '开书设计稿', 'owner_hint': '规划模型'},
+    'story_cards': {'zh': '2. 人物大纲与世界发展', 'group': '开书设计稿', 'owner_hint': '规划模型'},
     'volume_outline': {'zh': '3. 写卷纲', 'group': '分卷设计稿', 'owner_hint': '规划模型'},
     'chapter_card': {'zh': '4. 写章节卡', 'group': '单章设计稿', 'owner_hint': '规划模型'},
     'draft_chapter': {'zh': '5. 写正文（按需读资料库）', 'group': '正文与审稿', 'owner_hint': '写作模型'},
@@ -46,7 +46,7 @@ STAGE_LABELS: dict[str, dict[str, str]] = {
 
 RUNTIME_STAGE_LABELS: dict[str, dict[str, str]] = {
     'decompose': {'zh': '参考小说拆解与方法提炼 (decompose)', 'owner_hint': '长上下文强推理模型'},
-    'plan': {'zh': '方向、书纲、设定卡、卷纲与章节卡 (plan)', 'owner_hint': '规划模型'},
+    'plan': {'zh': '全书设计、大纲、设定卡、卷纲与章节卡 (plan)', 'owner_hint': '规划模型'},
     'write': {'zh': '场景正文创作 (write)', 'owner_hint': 'Opus 5.5 主力'},
     'review': {'zh': '独立场景审稿与证据核验 (review)', 'owner_hint': 'Carbon 主力'},
     'cold_read': {'zh': '零背景陌生读者冷读 (cold_read)', 'owner_hint': '独立读者模型'},

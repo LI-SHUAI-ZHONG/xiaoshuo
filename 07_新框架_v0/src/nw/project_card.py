@@ -43,6 +43,9 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
         genres = [{'id': ident} for ident in wizard.get('genre_ids', [])]
     preferences = [{key: row[key] for key in preference_fields if key in row}
                    for row in plan.get('preferences', [])]
+    for row in preferences:
+        if row.get('slot') in (wizard.get('auto_preference_slots') or ()):
+            row['source'] = 'auto'
     author_idea = brief.text.partition(BRIEF_LENGTH)[0] if brief else wizard.get('idea', '')
     if brief is not None and brief.version == 1 and wizard.get('idea'):
         author_idea = wizard['idea']
@@ -64,10 +67,14 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
         'preferences': preferences,
         'length_preferences': length,
     }
+    if wizard.get('title_origin') == 'auto_title' and project.name == wizard.get('title'):
+        card['title_origin'] = 'auto_title'
+    if wizard.get('idea_origin') == 'auto_brief' and author_idea == wizard.get('idea'):
+        card['idea_origin'] = 'auto_brief'
     for _anchor_k in ('narrative_person', 'story_drive_mode', 'ending_tone', 'golden_finger_hint'):
         _av = str(wizard.get(_anchor_k) or '').strip()
         if _av:
-            card[_anchor_k] = _av[:260]
+            card[_anchor_k] = _av if _anchor_k == 'golden_finger_hint' else _av[:260]
     if wizard.get('combo_id'):
         card['combo_id'] = str(wizard['combo_id']).strip()
     if isinstance(wizard.get('combo_profile'), dict) and wizard['combo_profile']:
@@ -103,6 +110,15 @@ def save_project_card(store: Store, wizard: dict[str, Any]) -> dict[str, Any]:
                 if not path.is_file():
                     raise
             saved = _stored_card(path)
+    # Older confirmed cards predate platform selection. Reading one with the default
+    # platform does not constitute an author edit or justify replacing its original bytes.
+    if (saved and 'platform_channel' not in saved and not any(
+            wizard.get(key) for key in ('platform_channel', 'platform', 'target_platform'))
+            and {**saved, 'platform_channel': DEFAULT_PLATFORM_CHANNEL} == card):
+        card = saved
+    if saved and 'idea_origin' not in saved and card.get('idea_origin') and {**saved, 'idea_origin': 'auto_brief'} == card:
+        # Do not invalidate an existing receipt just to record the origin of a default.
+        card = saved
     if saved != card:
         save_spec_file(store, PROJECT_CARD_RELATIVE_PATH, card)
     project_card_receipt(store, expected=card)

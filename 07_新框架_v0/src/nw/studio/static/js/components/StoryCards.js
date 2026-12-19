@@ -1,10 +1,11 @@
 import {api, enc} from '../api.js';
+import {planArtifacts} from './PlanArtifacts.js';
 import {$, $$, esc, empty, readable, drawer, busy, toast, fail} from '../ui.js';
 
 const kindLabels = {
   world: '世界规则 (world)',
   character: '人物档案 (character)',
-  plot: '剧情母题 (plot)',
+  plot: '大纲 (plot)',
   promise: '伏笔承诺 (promise)',
   volume: '卷卡 (volume)',
   chapter: '章卡 (chapter)',
@@ -40,7 +41,7 @@ const kindTemplates = {
     ], visibility: 'public',
   },
   plot: {
-    title: '', core_selling_point: '', reader_promise: '', protagonist_want: '',
+    title: '', text: '', core_selling_point: '', reader_promise: '', protagonist_want: '',
     conflict: '', antagonist_force: '', opening_hook: '', choice: '', cost: '',
     consequence: '', ending_direction: '', golden_finger: '', single_volume: false, visibility: 'public',
   },
@@ -170,7 +171,7 @@ export async function renderStoryCardsTab(host, novel, project, {onReload}, sign
           </div>
           <details class="details">
             <summary>查看设定字段、关联关系（${(card.links || []).length}）与审批历史（${(card.decisions || []).length}）</summary>
-            <div style="margin-top:8px">${readable(card.body)}</div>
+            <div style="margin-top:8px">${['plot','world','volume'].includes(card.kind) && card.body ? planArtifacts({members:[card]}) : readable(card.body)}</div>
             ${(card.links || []).length ? `<p class="muted" style="font-size:12px;margin-top:8px">关联：${card.links.map(l => `${esc(l.relation)} → ${esc(l.target?.card_id || '')}`).join('；')}</p>` : ''}
           </details>
           ${!readOnly ? `<div class="row wrap" style="gap:8px">

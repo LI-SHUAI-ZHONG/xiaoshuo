@@ -5,9 +5,9 @@ Preserves 100% of static materials (`materials_by_step/` + 板块127), all 4 cra
 all `library.db` dynamic craft assets — routing EACH material bucket to the exact sub-step
 where it translates upstream facts into concrete story/card/outline/chapter/prose work:
 
-  Step 1 (`book_outline`):    1A 题材契约与卖点锚定 → 1B 全书主线故事书纲
-  Step 2 (`story_cards`):     2A 世界规则与资源权限 → 2B 人物心智动机习惯 → 2C 非对称关系与势力
-  Step 3 (`volume_outline`):  3A 本卷纯故事推进与代价 → 3B 分章剧情路线与卷级节奏表
+  Step 1 (`book_outline`):    1A 全书设计纲要 → 世界 → 核心人物 → 初始关系 → 1B 大纲
+  Step 2 (`story_cards`):     人物大纲、关系演进、世界变化与新增资料（旧任务保留 2A/2B/2C）
+  Step 3 (`volume_outline`):  3A 完整卷纲和近期分章 → 3B 首批章纲 → 3C 滚动章纲
   Step 4 (`chapter_card`):    4A 承接/出场/POV/伏笔统筹 → 4B 单章「章节精简版」与逐拍因果链
   Step 5 (`draft_chapter`):   5A 板块127设计转译导演单 → 5B 沉浸式正文落笔（保留全套写作规则与技法）
 
@@ -25,7 +25,16 @@ from pathlib import Path
 import re
 from typing import Any
 
+from nw import chapter_planning, world_handoff
+from nw.chapter_sources import local_cast_lines, select_sources
+from nw.book_design import DESIGN_OWNED, design_values, outline_view, story_delivery_issues, validate_design_decisions
+from nw.book_proposal import AUTHOR_ROLE, DESIGN_SCOPE, PROPOSAL_SPEC, has_content, validate_proposal
+from nw.cards import CHARACTER_TEXT_FIELDS
+from nw.cast_outline_design import BOOK_CAST_FORMAT, OUTLINE_FORMAT, OUTLINE_TASK, outline_revisions
+from nw.cast_relations import canonical_relations, offscreen_rows, relation_entries, supplement_relations, validate_relation_plan
+from nw.character_delivery import card_format, character_method, substantive
 from nw.context.briefing_compiler import _format_value
+from nw.story_threads import arc_lines, ids as subplot_ids
 from nw.context.stage_briefings import (
     _render_book_outline_prose,
     _render_character_card,
@@ -158,8 +167,8 @@ _RICH_KEY_LABELS: dict[str, str] = {
 }
 
 
-def _flatten_rich_value(val: Any, max_len: int = 560) -> str:
-    """Losslessly flatten nested dicts/lists into clean readable Chinese prose."""
+def _flatten_rich_value(val: Any, max_len: int | None = 560) -> str:
+    """Render nested values. Only briefings impose excerpt limits, never card storage."""
     if val is None:
         return ''
     if isinstance(val, str):
@@ -169,14 +178,15 @@ def _flatten_rich_value(val: Any, max_len: int = 560) -> str:
     if isinstance(val, (int, float)):
         return str(val)
     if isinstance(val, list):
-        parts = [_flatten_rich_value(x, min(220, max_len)) for x in val[:8]]
+        parts = [_flatten_rich_value(x, min(220, max_len) if max_len is not None else None)
+                 for x in (val[:8] if max_len is not None else val)]
         return '；'.join(p for p in parts if p)[:max_len]
     if isinstance(val, dict):
         if not val:
             return ''
         parts: list[str] = []
         for sk, sv in val.items():
-            sub_txt = _flatten_rich_value(sv, min(240, max_len))
+            sub_txt = _flatten_rich_value(sv, min(240, max_len) if max_len is not None else None)
             if not sub_txt:
                 continue
             lbl = _RICH_KEY_LABELS.get(str(sk).strip(), str(sk).strip())
@@ -188,11 +198,11 @@ def _flatten_rich_value(val: Any, max_len: int = 560) -> str:
 def chapter_event_text(value: Any, *, for_display: bool = False) -> str:
     """Keep the paragraph structure of a chapter outline; older callers consume a string."""
     if isinstance(value, list):
-        paragraphs = [item.strip() if isinstance(item, str) else _flatten_rich_value(item, 1200) for item in value]
+        paragraphs = [item.strip() if isinstance(item, str) else _flatten_rich_value(item, None) for item in value]
         return '\n\n'.join(paragraph for paragraph in paragraphs if paragraph)
     if isinstance(value, str):
         return re.sub(r'(?<=[。！？])；', '\n\n', value.strip()) if for_display else value.strip()
-    return _flatten_rich_value(value, 1200)
+    return _flatten_rich_value(value, None)
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -314,48 +324,96 @@ def _extract_balanced_json_object(raw: str) -> dict[str, Any] | None:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# STEP 1 SUB-STEPS (1A 题材契约与卖点锚定 → 1B 全书主线故事书纲)
+# STEP 1 SUB-STEPS (1A 全书设计纲要 → 世界、核心人物、初始关系 → 1B 大纲)
 # ══════════════════════════════════════════════════════════════════════════════
 
+_DESIGN_FIELDS = (
+    '返回 JSON。title 填书名，contract_summary 放完整可读的全书设计纲要。下面各项从设计稿中提取，供后续按需查阅。\n'
+    'reader_promise 读者期待，core_selling_point 核心卖点，combo_design_blueprint 按项目卡原名说清所选流派的配合。\n'
+    'protagonist_daily_life_base 故事起点的生活处境，protagonist_want 主线要争取的结果，'
+    'protagonist_payoff_dna 可依靠的本领、成长余地与局限，core_conflict_direction 长期矛盾，no_easy_exit 尚且不能解决的难处。'
+    '已选金手指时，golden_finger 写实际用途、使用条件和边界。无外挂时将真正的优势写入 protagonist_payoff_dna。\n'
+    'story_drive_mode 贯穿全书的发展方向，ending_tone 结局基调。按书的需要补充 world_factions_and_stakes（力量、机会与资源归谁掌握）、'
+    'antagonist_force_direction（相反立场的根据）、core_mystery_and_symbol（作者掌握的真相与可被发现的线索）。'
+)
+
 SUB1A_CONTRACT_PROMPT = (
-    '你在做【第 1 步·子步骤 1A：立项契约与全书骨架锚定】。\n'
-    '请承接作者构想、已选方向与本流派组合的底层概念参考，按以下先后顺序把整本书的头、身、尾定清，供 1B 展开成完整故事书纲：\n'
-    '一、核心问题与开篇因果链：先定全书总问题、读者长期期待（`reader_promise`）与具体核心卖点（`core_selling_point`——说明主角切身处境、凭什么破局、眼前的实在赌注），再交代为什么主角不能轻易绕开（`no_easy_exit`），以及前 30 章如何由小及大层层放大局面（`first_30_payoff_ladder`：按星月法 01/05/07 写清三级因果桥——眼前一桩破坏日常的具体麻烦如何逼出周围人际/行业试探，上一级结果又如何直接撞出外部秩序介入，不留凭空跳级断层）。\n'
-    '二、流派组合与推进主轴：明确全书主要推进重心（`story_drive_mode`：剧情推进 `plot_driven`、情绪成长 `emotion_driven`、感情拉扯 `romance_driven`、谜题推演 `mystery_rule_driven` 或生活经营 `slice_living_driven`）与结局基调（`ending_tone`：HE / BE / OE，有明确感情副线时写 `dual_climax_plan`）；在 `combo_design_blueprint` 与 `genre_fusion_plan` 中说清主类型如何立世界秩序、副类型如何提供变量、流派机制如何持续驱动选择。\n'
-    '三、主角起点、优势与成本链：在大世界格局（`world_factions_and_stakes`）里落定主角的安身生活起点（`protagonist_daily_life_base`）、想要什么（`protagonist_want`）和起步性格成长基因（`protagonist_payoff_dna`——起初能做什么、还做不到什么、什么经历会改变他）；若有特殊能力或奇物（`golden_finger`），写清它凭主角什么经验起效、受什么条件或代价制约、解决眼前问题后如何自然引出更大的局面，以及契合本流派组合的自然登场时机（无则留空）。\n'
-    '四、全书阻力、长线悬念与终局回应：写清总冲突方向（`core_conflict_direction`）、主要阻力为何站在自身立场上挡住主角（`antagonist_force_direction`），以及贯穿全书的核心悬念与实用载体（`core_mystery_and_symbol`：`{"surface_mystery":"开篇表层疑问","hidden_truth":"底层真相与终局如何回应开篇期待","core_plot_items":"开篇即有实在用途、中后期随境遇深入显现新分量的载体；无则留空"}`）。\n'
-    '五、交接简案：写一段 150–260 字的中文《立项契约简案》（`contract_summary`），交由 1B 落成完整书纲。\n'
-    '输出一个合法 JSON 对象，字段：title、core_selling_point、reader_promise、no_easy_exit、first_30_payoff_ladder、'
-    'story_drive_mode、ending_tone、dual_climax_plan、'
-    'combo_design_blueprint、genre_fusion_plan、'
-    'world_factions_and_stakes、protagonist_daily_life_base、'
-    'core_mystery_and_symbol、protagonist_want、protagonist_payoff_dna、core_conflict_direction、antagonist_force_direction、'
-    'golden_finger、contract_summary。'
+    '你是这部小说的作者，负责把立项书扩写成全书设计纲要。作者已定的内容和立项中的看点是起点，'
+    '其余创意由你决定。用设定说明交代本书的独特条件，交给世界与人物设计。\n'
+    '挑最有意思、又最难同时写好的几处想透。设想这里的人平日怎样生活，凭什么得到机会。'
+    '书里独特的优势究竟给人什么不同的可能？有特殊本领时，设计其原理、适用条件、实际用途、开发潜力、代价和局限。'
+    '把几种玩法放在同一条路上试，选最能让它们互相成就的构想。\n'
+    '按本书的需要自拟小标题。沿着主线写出起初能争到什么，实力、关系或世道变了以后又有什么新的可能，'
+    '最初的期待兑现后，这本书凭什么还能一路写到结局。把本书的条件写透，留给世界和人物设计确定具体环境与身世，大纲再创作实际遭遇和转折。\n'
+    + _DESIGN_FIELDS
+)
+
+# Retained for existing combined requests. Studio creates a separate proposal for new books.
+SUB1A_PROPOSAL_PROMPT = (
+    AUTHOR_ROLE + '本次由 1A 一并完成立项和全书设计，供世界、人物和大纲设计使用。\n'
+    + DESIGN_SCOPE + PROPOSAL_SPEC + '\n将五节标题和立项内容完整写入 contract_summary 字符串。\n' + _DESIGN_FIELDS
+)
+
+BOOK_STAGE_FORMAT = (
+    '大纲原文只写一份，放入 story_segments 数组。依发生顺序分段，每段用 title 标明阶段，story 写连贯的这段大纲，'
+    'volume_indices 标明交给第几卷，例如 [1]，event_ids 引用本段已有的主角事件编号。'
+    '一卷可接多段。同一件大事跨卷时，在交给下一卷的地方分段，沿用同一事件编号。单卷也从第 1 卷开始。'
+    '有卷名或预估章数时可附 volume_roadmap 索引，填 volume_index、title、chapter_span（预计占用的全书起止章号）。程序从各段原文读取全文和分卷内容。\n'
 )
 
 SUB1B_OUTLINE_ADDENDUM = (
-    '\n【子步骤 1B·全书故事书纲与分卷覆盖路线】承接 1A 已定契约（含 `protagonist_daily_life_base` 主角日常生活底座）与本流派组合及篇幅概念参考，按“全书总脉 → 开篇放大 → 分卷因果责任 → 终局回应开篇 → 第 2 步建卡清单”的顺序交付有头有尾的完整书纲：\n'
-    '1. 开篇承诺与钩子（`opening_arc_promise`、`opening_hook`）：顺着本流派组合的原生看点落笔，交代开篇第一件能让读者直接看见卖点的具体事，以及如何由小及大把主角推入主线。\n'
-    '2. 世界棋盘与长线动力（`power_and_world_scale`、`macro_events_and_schemes`、`golden_finger_tree`）：写清影响主角选择的地域组织、行业分工、运行规则与资源流向；记录主角视线外持续运转的外部局势；若有特殊能力/奇物，写清初态、自然发现契机、早期实效、使用限制与中后期演化。\n'
-    '3. 分卷路线与因果交接（`volume_roadmap` 数组，卷数与单卷跨度贴合全书总字数档位）：每卷按星月法 07 顺序写清 `volume_index`、`title`、`chapter_span`、`map_and_tier`（本卷舞台与阶段）、`opening_deadlock`（本卷进入死结，后卷须明确标出由上卷哪笔不可逆后果直接逼出）、`protagonist_journey`（主角去了哪里、主动办了哪几件改变命运的大事、经历怎样的试错/奇遇/成长，处境与心境如何变化）、`core_conflict`（挡在面前迫使他改变做法的具体人或事）与 `volume_climax`（本卷抵达的不可逆结果，以及它如何直接长出下一卷的起点新局或隐患），确保卷与卷首尾紧扣、全书主线节点与结局回应都有明确卷级落点。\n'
-    '4. 支线与故事书纲正文（`sub_arcs`、`text`、`ending_direction`）：规划与主线交汇或映照人物生活的支线；`text`（约 1,000–2,000 字）用连贯故事叙述写出大世界完整、人物各有生活与牵挂、主角从起点到终局的完整人生经历、关键抉择、代价与结局怎样回应开篇期待，定好主要人物姓名与身份。\n'
-    '5. 第 2 步建卡交接清单（`world_and_cast_needs`）：列出本卷需要建立的世界活规则、主要舞台，以及已定名核心人物清单和初登场阶段（`appear_stage`，如“卷一开篇 / 卷一中段 / 卷二”，不抢写具体章号），供第 2 步沿用人名零遗漏。'
+    '接过立项和全书设计，创作一份从开端到结局的大纲。'
+    '从主角起初的生活处境（protagonist_daily_life_base）和本书最值得期待的变化出发。'
+    + chapter_planning.BOOK_STORY + '\n'
+    '沿着大事的发生及其影响划分阶段。人物各有生活与牵挂，哪些经历在这里开始，'
+    '何时改变了主角或世界的走向，最终怎样结束？把关键转折、主要得失和节奏安排写进相应阶段，'
+    '各段连读能看清全书的前因后果。具体开场事件与中间波折留给卷纲创作。\n'
+    '【交付】返回 JSON。title 是书名。'
+    + BOOK_STAGE_FORMAT
+    + '以下是从成稿中提取的交接资料。opening_hook 写开端，key_turns 关键转折，choice 影响结果的选择，'
+    'ending_direction 最终结果。有人在视野外行动时，可用 macro_events_and_schemes 保存其影响。\n'
+    + BOOK_CAST_FORMAT
+    + 'world_and_cast_needs 按这些大事写出需要的场所、人物和立场、可用的资源或力量以及谁能调动它们。'
+    'opening_arc_promise 写开篇用哪段经历兑现本书看点。按需交代 power_and_world_scale（能力与世界层级）。'
+    '已有特殊手段用 golden_finger_tree 写何时可用、代价、上限和拓展条件，沿用全书设计。\n'
+    '需要长期跟踪时，可从同一稿提取 sub_arcs 索引，保留 id、title、kind、trigger_and_person（缘起）、'
+    'foreshadow_and_conflict（关键变化）、protagonist_benefit（主角的实际得失或所受影响）、main_line_return（归宿），'
+    'volume_indices、main_event_ids、event_ids、cast_ids、thread_ids 引用已有卷次、主角事件、人物事件、人物和场外线。'
+    '主线和感情线的关键选择彼此牵动时，可用 dual_climax_plan 说明。'
 )
 
-SUB1B_OUTLINE_SYSTEM_PROMPT = (
-    '你是小说总编，正在完成【第 1 步·子步骤 1B：全书故事书纲交付】。\n'
-    '输出一个完整合法的 JSON 对象（包含 title、text、volume_roadmap、world_and_cast_needs、opening_arc_promise、'
-    'opening_hook、power_and_world_scale、macro_events_and_schemes、golden_finger_tree、sub_arcs、ending_direction 等字段；'
-    '单卷短篇可附 single_volume=true）。'
-    + SUB1B_OUTLINE_ADDENDUM
-)
+
+SUB1B_OUTLINE_SYSTEM_PROMPT = '你是本书作者，正在制作 1B 大纲。\n' + SUB1B_OUTLINE_ADDENDUM
 
 
 def validate_sub1a_contract(data: dict[str, Any]) -> None:
     if not isinstance(data, dict):
-        raise ValueError('1A 契约输出必须是 JSON 对象')
-    if not any(_nonempty(data.get(k)) for k in ('reader_promise', 'core_selling_point', 'contract_summary', 'protagonist_want')):
-        raise ValueError('1A 契约至少需给出 reader_promise / core_selling_point / contract_summary 之一')
+        raise ValueError('1A 全书设计纲要必须是 JSON 对象')
+    summary = data.get('contract_summary')
+    if not isinstance(summary, str) or not has_content(summary):
+        raise ValueError('请用 contract_summary 交付完整的立项或全书设计文本。')
+    values = design_values(data)
+    missing = [key for key in ('protagonist_want', 'core_conflict_direction', 'core_selling_point', 'no_easy_exit')
+               if not has_content(values.get(key))]
+    if missing:
+        raise ValueError('请从全书设计中补齐缺少的内容　' + '、'.join(missing))
+
+
+def validate_sub1a_design(
+    data: dict[str, Any], *, reference: dict | None = None, complete: bool = True,
+) -> None:
+    validate_sub1a_contract(data)
+    validate_design_decisions(data, reference, complete=complete)
+    if _nonempty(design_values(data)['core_selling_point']).strip('。！') in _GENERIC_PITCH_CLICHE_MARKERS:
+        raise ValueError('请用 core_selling_point 说明本书独有的吸引力。')
+
+
+def validate_sub1a_proposal(
+    data: dict[str, Any], *, reference: dict | None = None, complete: bool = True,
+) -> None:
+    from nw.project_intent import selected_tropes
+    validate_sub1a_design(data, reference=reference, complete=complete)
+    validate_proposal(data['contract_summary'], trope_names=tuple(name for _, name in selected_tropes(reference)))
 
 
 def _resolve_platform_guidance(payload: dict[str, Any] | None, step_id: str, substep: str = '') -> str:
@@ -364,6 +422,12 @@ def _resolve_platform_guidance(payload: dict[str, Any] | None, step_id: str, sub
         from nw.xingyue_core import format_xingyue_step_guide
         if xy := format_xingyue_step_guide(step_id, substep):
             parts.append(xy)
+    except Exception:
+        pass
+    try:
+        from nw.plot_pacing_specs import format_bagu_step_guidance
+        if bg := format_bagu_step_guidance(payload, step_id, substep):
+            parts.append(bg)
     except Exception:
         pass
     if isinstance(payload, dict) and (pre := _nonempty(payload.get('platform_step_guidance'))):
@@ -378,118 +442,184 @@ def _resolve_platform_guidance(payload: dict[str, Any] | None, step_id: str, sub
     return '\n'.join(parts)
 
 
-def compile_sub1a_briefing(payload: dict[str, Any]) -> str:
-    sections: list[str] = []
-    brief = payload.get('brief') if isinstance(payload.get('brief'), dict) else {}
-    s1 = ['## 一、立项核心与已选方向（子步骤 1A：先锚定题材契约与核心卖点）']
-    if txt := _nonempty(brief.get('text')):
-        s1.append(f'- 本书构想：{txt[:1200]}')
-    if cons := _nonempty(brief.get('constraints')):
-        s1.append(f'- 作者硬约束：{cons[:600]}')
-    if ad := _nonempty(payload.get('approved_direction')):
-        s1.append(f'- 作者已确认方向原文：\n{ad[:1400]}')
-    sections.append('\n'.join(s1))
+def _story_value(value: Any) -> str:
+    """A design artifact can contain nested facts with the same title and different effects."""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False) if value else ''
+    return _nonempty(value)
 
-    if plat := _resolve_platform_guidance(payload, 'book_outline', '1A'):
-        sections.append(plat)
-    if pb := _nonempty(payload.get('combo_playbook_guidance')):
-        sections.append(pb)
-    if gkb := _nonempty(payload.get('genre_kb_guidance')):
-        sections.append(gkb)
-    if proj := format_project_card_prose(payload.get('project_card_reference')):
-        sections.append('## 二、本书项目卡与类型概念知识\n' + proj)
-    if cs := _render_craft_packet(payload.get('craft_specs_summary')):
-        sections.append('## 三、四维创作基座总览\n' + cs)
-    ref_lines = _render_reference_block(payload)
-    if ref_lines:
-        sections.append('## 四、本子步骤专属参考资料（题材承诺与多类型张力）\n' + '\n'.join(ref_lines))
+
+def _outline_author_input(payload: dict[str, Any], *, stage: str = 'proposal') -> str:
+    from nw.project_intent import author_brief_text, render_project_intent
+
+    brief = payload.get('brief') if isinstance(payload.get('brief'), dict) else {}
+    reference = payload.get('project_card_reference')
+    if not reference and isinstance(prefs := payload.get('wizard_preferences'), dict):
+        reference = {'combo_profile': prefs.get('combo_profile') or prefs.get('combo'), 'length_preferences': prefs,
+                     'genres': [{'id': gid} for gid in prefs.get('genre_ids') or ()]}
+    idea = author_brief_text(reference, _nonempty(brief.get('text')))
+    constraints = _nonempty(brief.get('constraints'))
+    sections = ['## 一、立项核心与已选定方向' if payload.get('approved_direction') else '## 一、立项核心与作者硬约束']
+    if project := render_project_intent(reference, supplied_text=idea + '\n' + constraints, stage=stage):
+        sections.append(project)
+    if idea:
+        sections.append('本书构想\n' + idea)
+    if constraints:
+        sections.append('作者硬约束\n' + constraints)
+    direction = payload.get('approved_direction')
+    if isinstance(direction, dict):
+        direction = direction.get('candidate', direction)
+    if isinstance(direction, dict):
+        direction = {k: v for k, v in direction.items() if k not in ('id', 'candidate_id', 'sha256')}
+        if set(direction) == {'text'}:
+            direction = direction['text']
+    if chosen := _story_value(direction):
+        sections.append('作者已确认的立项书原文\n' + chosen)
+    elif (proposal := payload.get('project_proposal')) and isinstance(proposal, str):
+        sections.append('上一步交付的立项书原文\n' + proposal)
+    if isinstance(lc := payload.get('length_context'), dict) and lc.get('available_tiers'):
+        sections.append('可选篇幅档位（供 length_plan 选定一档）\n' + _story_value(lc))
+    return '\n'.join(sections)
+
+
+def _story_scale(payload: dict[str, Any]) -> tuple[bool, bool]:
+    """Short and relationship-driven books have their own sense of scale."""
+    reference = payload.get('project_card_reference') or {}
+    card = reference.get('card', reference)
+    prefs = payload.get('wizard_preferences') or {}
+    length = card.get('length_preferences') or prefs
+    mode = card.get('story_drive_mode') or prefs.get('story_drive_mode')
+    return ((length.get('length_mode') or prefs.get('length_mode')) == 'micro_short',
+            mode in ('romance_driven', 'emotion_driven', 'slice_living_driven'))
+
+
+def _outline_references(payload: dict[str, Any], context: str, *, fusion: bool = False) -> list[str]:
+    """Story examples and writing techniques belong to the plot outline alone."""
+    substep = '1B'
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
-    _sig1 = extract_routing_signals_from_payload(payload)
-    if op_block := render_operational_cards_block(
-        'step1',
-        substep='1a',
-        context_text=' '.join(sections)[:1200],
-        limit=3,
-        heading='## 五、星月式开篇与主线操作卡（按题材与立项动态选用）',
-        genre_ids=_sig1['genre_ids'],
-        tropes=_sig1['tropes'],
-        combo_profile=_sig1['combo_profile'],
-        paradigm_id=_sig1['paradigm_id'],
-        rhythm_hint='开篇 ' + _sig1['rhythm_hint'],
-        explicit_choice=_sig1['explicit_choice'],
-        include_combo_block=not _has_pre_fed_combo_ref(payload),
+    from nw.project_intent import combination_example
+
+    sections = []
+    signals = extract_routing_signals_from_payload(payload)
+    short, intimate = _story_scale(payload)
+    has_design = payload.get('approved_direction') or payload.get('substep_1a_contract') or payload.get('book_contract')
+    example = '' if has_design or payload.get('combo_playbook_guidance') else combination_example(signals['combo_profile'])
+    if example:
+        sections.append(example)
+    for key in ('combo_playbook_guidance', 'genre_kb_guidance'):
+        if key == 'genre_kb_guidance' and (short or intimate):
+            continue
+        if (guidance := _nonempty(payload.get(key))) and guidance not in sections:
+            sections.append(guidance)
+    from nw.xingyue_core import format_xingyue_step_guide
+    from nw.platform_channels import format_platform_step_guidance, resolve_platform_channel_from_payload
+
+    if short:
+        sections.append('本书是短篇。集中写一件能改变人物去留、关系或生活的事，写透结果，单卷交付。')
+        return sections
+    if intimate:
+        sections.append('这段故事的分量在于人物想和谁过怎样的生活。概述各自为此做了什么，哪件事改变了关系，又影响了谁后来的选择。')
+        return sections
+    sections.append(format_xingyue_step_guide('book_outline', substep))
+    platform = _nonempty(payload.get('platform_step_guidance')) or format_platform_step_guidance(
+        resolve_platform_channel_from_payload(payload), 'book_outline', substep=substep,
+    )
+    if platform:
+        sections.append(platform)
+    if payload.get('candidate_book_outline'):
+        return sections
+    from nw.book_methods import outline_reading
+    selected = outline_reading(payload)
+    sections.extend(selected)
+    if selected or example or _has_pre_fed_combo_ref(payload):
+        return sections
+    if cards := render_operational_cards_block(
+        'step1', substep=substep.lower(), context_text=context,
+        limit=2 if fusion else 1, compact=True, include_library_cards=False,
+        heading='### 本步可参考的写法',
+        genre_ids=signals['genre_ids'], tropes=signals['tropes'],
+        combo_profile=signals['combo_profile'], paradigm_id=signals['paradigm_id'],
+        rhythm_hint=signals['rhythm_hint'], explicit_choice=signals['explicit_choice'],
+        include_combo_block=False,
     ):
-        sections.append(op_block)
-    if not _has_pre_fed_combo_ref(payload):
-        from nw.skill_loader import render_genre_skill_block
-        _gs1, _ = render_genre_skill_block(
-            'step1', combo_profile=_sig1['combo_profile'], genre_ids=_sig1['genre_ids'],
-            paradigm_id=_sig1['paradigm_id'], brief_text=str(payload.get('idea') or ''), compact=True,
-        )
-        if _gs1:
-            sections.append(_gs1)
+        sections.append(cards)
+    return sections
+
+
+def compile_sub1a_briefing(payload: dict[str, Any]) -> str:
+    from nw.platform_channels import format_platform_step_guidance, resolve_platform_channel_from_payload
+
+    sections = [_outline_author_input(payload, stage='1A')]
+    short, intimate = _story_scale(payload)
+    if short or intimate:
+        if note := _nonempty(payload.get('combo_playbook_guidance')):
+            sections.append(note)
+        return '\n\n'.join(sections)
+    platform = _nonempty(payload.get('platform_step_guidance')) or format_platform_step_guidance(
+        resolve_platform_channel_from_payload(payload), 'book_outline', substep='1A',
+    )
+    # Explicit notes on frozen requests remain readable. New requests draw
+    # genre and playbook choices from the project card, without scene templates.
+    for note in (platform, payload.get('combo_playbook_guidance'), payload.get('genre_kb_guidance')):
+        if (value := _nonempty(note)) and value not in sections:
+            sections.append(value)
     return '\n\n'.join(sections)
 
 
 def format_contract_for_sub1b(contract: dict[str, Any], payload: dict[str, Any] | None = None) -> str:
     if not isinstance(contract, dict) or not contract:
         return ''
-    lines = ['## 零、子步骤 1A 已锁定《题材契约与核心卖点》（1B 须据此转译成完整全书故事书纲）']
-    for k, lbl in (
-        ('title', '暂定书名'),
-        ('core_selling_point', '核心卖点'),
-        ('reader_promise', '读者承诺'),
-        ('no_easy_exit', '核心两难死结（防逃逸）'),
-        ('first_30_payoff_ladder', '前30章三拍兑现阶梯'),
-        ('story_drive_mode', '全书推进主轴'),
-        ('ending_tone', '全书结局基调（HE/BE/OE）'),
-        ('dual_climax_plan', '主线与感情线高潮排布'),
-        ('combo_design_blueprint', '本书专属组合融合蓝图'),
-        ('genre_fusion_plan', '多类型张力融合'),
-        ('world_factions_and_stakes', '大世界多方势力与资源格局'),
-        ('protagonist_daily_life_base', '主角安身生活起点'),
-        ('core_mystery_and_symbol', '全书核心悬念与象征物'),
-        ('protagonist_want', '主角核心执念'),
-        ('protagonist_payoff_dna', '主角亮点与性格绑定爽感基因'),
-        ('core_conflict_direction', '总冲突方向'),
-        ('antagonist_force_direction', '主要对手、阻力与反派图谋种子'),
-        ('golden_finger', '特殊能力/金手指与硬代价'),
-        ('contract_summary', '立项契约简案'),
-    ):
-        if val := _nonempty(contract.get(k)):
-            lines.append(f'- {lbl}：{val[:420]}')
-    if plat1b := _resolve_platform_guidance(payload, 'book_outline', '1B'):
-        lines.append('\n' + plat1b)
-    if isinstance(payload, dict):
-        if pb1b := _nonempty(payload.get('combo_playbook_guidance')):
-            lines.append('\n' + pb1b)
-        if gkb1b := _nonempty(payload.get('genre_kb_guidance')):
-            lines.append('\n' + gkb1b)
-    from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
-    _sig1b = extract_routing_signals_from_payload(payload or {})
-    _has_fusion = bool(_nonempty(contract.get('genre_fusion_plan')) or _nonempty(contract.get('combo_design_blueprint')))
-    _b1_limit = 2 if _has_fusion else 1
-    if _op1b := render_operational_cards_block(
-        'step1',
-        substep='1b',
-        context_text=('书纲 交接 建卡清单 ' + ('多类型 融合 主次边界 ' if _has_fusion else '') + _nonempty(contract.get('genre_fusion_plan'))),
-        limit=_b1_limit,
-        compact=True,
-        heading='\n### 星月式书纲产物交接卡（1B → 第2步）',
-        genre_ids=_sig1b['genre_ids'],
-        tropes=_sig1b['tropes'],
-        combo_profile=_sig1b['combo_profile'],
-        paradigm_id=_sig1b['paradigm_id'],
-        include_library_cards=False,
-    ):
-        lines.append(_op1b)
-    return '\n'.join(lines)
+    labels = {
+        'contract_summary': '全书设计纲要', 'title': '暂定书名',
+        'core_selling_point': '核心卖点', 'reader_promise': '读者期待',
+        'protagonist_daily_life_base': '主角的生活', 'protagonist_want': '贯穿全书的追求',
+        'opening_hook': '开篇发生的事', 'no_easy_exit': '主角为何要亲自面对',
+        'golden_finger': '特殊能力及局限', 'protagonist_payoff_dna': '性格与本领',
+        'core_conflict_direction': '贯穿全书的矛盾', 'antagonist_force_direction': '主要阻力',
+        'combo_design_blueprint': '流派组合在故事中的作用', 'genre_fusion_plan': '多类型融合',
+        'story_drive_mode': '故事主驱动', 'ending_tone': '结局基调',
+        'dual_climax_plan': '主线与感情线的交汇', 'world_factions_and_stakes': '世界与各方利益',
+        'core_mystery_and_symbol': '核心悬念与载体', 'first_30_payoff_ladder': '原定开篇进程',
+    }
+    lines = ['## 子步骤 1A 全书设计纲要与创作选择']
+    for key in dict.fromkeys([*labels, *contract]):
+        if value := _story_value(contract.get(key)):
+            lines.append(f'{labels.get(key, key)}\n{value}')
+    combination = contract.get('genre_fusion_plan') or contract.get('combo_design_blueprint')
+    context = '大纲 交接 建卡清单 ' + ('多类型 融合 主次边界 ' + _story_value(combination) if combination else '')
+    lines.extend(_outline_references(payload or {}, context, fusion=bool(combination)))
+    return '\n\n'.join(lines)
+
+
+def compile_sub1b_briefing(payload: dict[str, Any]) -> str:
+    """Compile only after project, platform and genre routing, including on a resumed call."""
+    sections = [_outline_author_input(payload, stage='1B')]
+    if contract := payload.get('substep_1a_contract') or payload.get('book_contract'):
+        sections.append(format_contract_for_sub1b(contract, payload))
+    else:
+        sections.extend(_outline_references(payload, '全书主线 ' + sections[0]))
+    if opening := payload.get('opening_design'):
+        from nw.story_order import opening_for_outline
+        sections.append(opening_for_outline(opening))
+    if isinstance(candidate := payload.get('candidate_book_outline'), dict):
+        sections.append('## 待核对的完整大纲原稿\n' + _story_value(candidate))
+        repair = 'outline_upgrade_issues' in payload
+        issues = payload.get('outline_upgrade_issues' if repair else 'substance_issues') or []
+        if issues:
+            sections.append('## 本稿需要核对的问题\n' + '\n'.join('- ' + str(issue) for issue in issues))
+        if repair:
+            sections.append('保留原稿中成立的故事和人物身份，修复上述问题及受影响的前后情节，交付修订后的完整大纲。')
+    return '\n\n'.join(sections)
 
 
 def merge_book_outline_with_contract(contract: dict[str, Any] | None, outline: dict[str, Any]) -> dict[str, Any]:
+    outline = outline_view(outline)
     if not isinstance(contract, dict) or not contract:
         return outline
+    contract = design_values(contract)
     merged = dict(outline)
+    if summary := _nonempty(contract.get('contract_summary')):
+        merged['contract_summary'] = summary
     if not _nonempty(merged.get('title')) and _nonempty(merged.get('book_title')):
         merged['title'] = _nonempty(merged.get('book_title'))
     for src_k, dst_k in (
@@ -497,6 +627,7 @@ def merge_book_outline_with_contract(contract: dict[str, Any] | None, outline: d
         ('core_selling_point', 'core_selling_point'),
         ('reader_promise', 'reader_promise'),
         ('no_easy_exit', 'no_easy_exit'),
+        ('opening_hook', 'opening_hook'),
         ('first_30_payoff_ladder', 'first_30_payoff_ladder'),
         ('story_drive_mode', 'story_drive_mode'),
         ('ending_tone', 'ending_tone'),
@@ -512,7 +643,7 @@ def merge_book_outline_with_contract(contract: dict[str, Any] | None, outline: d
         ('golden_finger', 'golden_finger'),
     ):
         raw_v = contract.get(src_k)
-        if not merged.get(dst_k):
+        if not merged.get(dst_k) or (src_k in DESIGN_OWNED and has_content(raw_v)):
             if src_k == 'core_mystery_and_symbol' and isinstance(raw_v, dict):
                 cms_clean = {}
                 for k, v in raw_v.items():
@@ -527,11 +658,8 @@ def merge_book_outline_with_contract(contract: dict[str, Any] | None, outline: d
                 if cms_clean:
                     merged[dst_k] = cms_clean
             elif _nonempty(raw_v):
-                merged[dst_k] = _nonempty(raw_v)
+                merged[dst_k] = _story_value(raw_v)
     # Bridge nested Step 1A contract keys (e.g. Gemini-4's system_and_cheat_design / opening_hook_and_conflict)
-    if not _nonempty(merged.get('golden_finger')) and contract.get('system_and_cheat_design'):
-        if gf_txt := _flatten_rich_value(contract.get('system_and_cheat_design'), 520):
-            merged['golden_finger'] = gf_txt
     if isinstance(ohc := contract.get('opening_hook_and_conflict'), dict):
         if not _nonempty(merged.get('opening_hook')):
             if oh_txt := _flatten_rich_value(ohc, 420):
@@ -554,51 +682,77 @@ def merge_book_outline_with_contract(contract: dict[str, Any] | None, outline: d
 # ══════════════════════════════════════════════════════════════════════════════
 
 SUB2A_WORLD_PROMPT = (
-    '你在做【第 2 步·子步骤 2A：世界活规则与舞台格局卡】。\n'
-    '请沿用项目卡与书纲，为后续编剧和写手立清主角生活在怎样的世界、这里的人如何办事，以及哪些规矩、地理、资源、权限或结构性矛盾确实会左右人物选择。\n'
-    '一、立清活规则与硬代价：修行、奇物、制度或职业成长须交代本领与资源从何而来、在何种条件下能用、付出什么代价；同时写清无主角时仍在自行运转的制度或利益矛盾（`structural_tension`），让世界本身有自己的惯性。\n'
-    '二、立清舞台质感与口径：把主要地点的方位联络（`locations`、`travel_and_connections`）、核心舞台画面与空间肌理（`scene_visuals`）、开篇读者必需的世界常识坐标（`opening_and_scene_world_anchors`，供前几章顺着行动自然落进正文）、势力与阶层格局（`factions_and_hierarchy`），以及本书的时代历法、昼夜节律与专有术语口径（`time_and_terminology`）定清楚，避免后文串味；普通物件按剧情需要记录。\n'
-    '三、承接外部动向：沿书纲已定格局，记录主角不在时外部势力或规则会推进什么变动（`world_autonomous_events`），以及何时才撞进主角处境。\n'
-    '用 `world_cards` 数组返回 JSON。每张卡写 `id`、`title` 与具体设定，按内容选用 `rule`、`limits`、`cost`、`structural_tension`、`locations`、`travel_and_connections`、`scene_visuals`、`time_and_terminology`、`professions_and_classes`、`resources`、`permissions`、`physics_and_power_engine`、`advancement_paths`、`factions_and_hierarchy`、`world_autonomous_events` 等字段。'
+    '你是本书作者，正在做子步骤 2A。读完整篇剧情、全书各阶段的故事和各卷范围，设计一个主角还没到场也会自己运转的世界。'
+    '从开端到结局，哪些地方、制度、行业、力量和往来方式使这些大事成为可能？人们靠什么过日子，谁掌握资源和机会，各方会为自己做些什么？'
+    '同一件事，为什么有人办得到，有人连门路都不知道？随着局势和能力的变化，后来的人又有哪些新选择？'
+    '沿用作者和 1A 的设定，对照 world_and_cast_needs，自行创造缺少的条件。眼前要用的地方再写实办事需要的资格、路程或价钱。'
+    '人物沿用大纲已有姓名或身份称呼与编号，未定名者留给 2B。\n'
+    '交付 JSON 的 world_cards 数组，每张卡有 id、title。用 text 连贯讲清本书世界怎样运转、在大事前后怎样变化，'
+    '相关资料按实际需要分卡，选用下列栏目。\n'
+    '规则与资源　rule、limits、cost、resources、permissions 写明实际可行的条件和代价。'
+    '涉及职业、特殊能力与成长时，用 professions_and_classes、physics_and_power_engine、advancement_paths 写明来历、使用与进阶。\n'
+    '人物所处的世界　locations、travel_and_connections、scene_visuals、opening_and_scene_world_anchors 分别记录地点、可达性、可辨认的地貌与建筑特征、开篇所需常识。'
+    'time_and_terminology、history、lore_exposition_seeds、exploration_hooks 可保留术语、过往、待揭示的来历和探索线索。\n'
+    '各方利益　factions_and_hierarchy、structural_tension 写各方靠什么立足、彼此怎样牵制。current_state 记开篇已经形成的局面，'
+    'world_autonomous_events 写主角不在时谁还会做什么，何时会影响他人的机会或生活。'
 )
 
 
 SUB2B_CAST_PROMPT = (
-    '你在做【第 2 步·子步骤 2B：主角卡与核心群像人物卡】。\n'
-    '请沿用书纲里的姓名、原有关系、登场安排与 2A 世界规则，按人物在故事里的分量分层建卡：主角（`protagonist`）与核心人物（`core`，通常 2–5 人）做全量立体塑造；常驻配角（`supporting`，按星月法 09 围绕开篇及主线事件自然配齐会做出不同反应的身边人、熟人、师长/同行或阻力位）聚焦鲜明立场、记忆点与利益位置；一次性过场人物留到当章处理，不单独建卡。每个建卡人物按配角资料（121.1/121.2/121.10）在 `story_function` 写清他实际承担的作用与挂靠的核心人物或势力。按星月法 03/08 区分“当下已成立状态”与“后期才解锁的远期演化”：`role`、`situation` 与 `want` 紧扣开卷眼下真实身份与诉求，中后期才出现的外号、身份反转或终极结局目标写入 `arc_direction` / `arc_milestones`，避免提前向第 1 章剧透。\n'
-    '一、立体心理与行为底座（主角与核心人物全量写实，不用扁平性格标签敷衍）：\n'
-    '- 外在形象与表里对照：`identity_and_appearance`（年龄、身份、辨识度外貌或挂钩经历的贴身物件）、`public_persona`（外在公开面具，别人眼里的他是什么样）、`memory_anchor`（人味反差或过目不忘的真实细节）；\n'
-    '- 驱动力、软肋与三观底线：`want`（核心驱动力/最想得到什么）、`fear_and_bottom_line`（内在软肋/最怕失去什么）、`personal_secret`（自我隐衷或把柄，无则留空）、`values_and_worldview_scale`（三观标尺）、`obsession_or_distortion`（执念或性格暗伤）、`disdained_and_despised`（最不屑或厌恶之物）；\n'
-    '- 决策惯性与一致性：`decision_and_bias`（认知偏差与惯性决策风格）、`moral_stance`（道德立场与妥协破戒条件）、`emotional_traits`（情绪应激特征）、`ooc_redline`（人物一致性底线：此人不会怎样说话、不会怎样行事）；\n'
-    '- 动作与态度立人：`speech_and_habits`（记录此人说话腔调、行事的快慢轻重顺序与对象习惯，以及变故当下的第一反应先后与言行错位倾向，让正文靠具体做法与反应显出性情，无需旁白贴标签）、`appellations`（不同关系与场合下的称呼体系与改口落差）。\n'
-    '二、现实处境、世界绑定与筹码边界：\n'
-    '- 区分开卷当下状态与未来打算：写清 `situation`（开卷处境）、`current_mood`（入场心境）、`physical_state`（身体/精力/伤病状态）、`daily_life_and_routine`（平日安身营生与操心的事）、`personal_key_events`（影响此后选择的关键往事）、`world_binding`（受哪条世界规则、权限或资源位置制约）、`story_function`（承担哪条冲突、阻力、信息或镜像作用）、`golden_finger`（主角独有优势/特殊能力与硬代价，无则留空）、`ability_limits`（实力与权限上限）、`world_cognition`、`identity_expertise`、`knowledge_scope`、`initial_distance_to_protagonist`、`last_known_location`、`first_appear_chapter`、`first_appear_stage`、`lifecycle_status`。\n'
-    '三、完整成长弧光体系（主角与核心人物必填）：\n'
-    '- 选定 `arc_type`：`positive`（正向成长弧：初始信念遭遇封死退路的递进压力，历经旧法受挫后在两难中改选并承担不可逆代价，长出新信念）、`negative`（负向堕落弧：合理苦衷与诱惑下底线逐步失守）、或 `flat`（平坦坚守弧：信念已成型，高压诱惑下宁付不可逆代价也不背叛原则，并反向改变他人与规则）；\n'
-    '- 写清 `arc_start`（弧光起点与内在矛盾）、`arc_direction`（演变方向）及 3–5 阶段递进的 `arc_milestones`（每项含 `stage` 阶段状态、`trigger` 触发此次变化的压力或两难条件、`status` 首项 `active` 其余 `planned`）。\n'
-    '交付合法 JSON 对象 `{"character_cards": [...]}`，保留图鉴引用（如有）并说明在本书中如何长成具体活人。'
+    '你是本书作者，正在做子步骤 2B，给大纲中的人物写人物卡和人物大纲。\n'
+    + OUTLINE_TASK
+    + '读完大纲及分卷安排和 2A 世界卡。把大纲里一句带过的经历发展为人物大纲中的事件。'
+    '检查各方背后真正作决定的人，依各人从开篇到远期实际经历的事决定分量。'
+    '按本次指定名单交稿。未分批时为 core_cast 逐人建卡，按故事需要补常驻配角。沿用大纲编号、已定姓名和首次介入阶段。'
+    '标为待定名的人沿用原 id，在 name 给出正式姓名。身份称呼与正式姓名指同一人，不要另建一张卡。\n'
+    + OUTLINE_FORMAT
+    + card_format()
 )
 
 
 SUB2C_RELATIONS_PROMPT = (
-    '你在做【第 2 步·子步骤 2C：核心人物关系网与主角视线外暗流】。\n'
-    '请承接 2A 世界卡与 2B 人物卡，沿用 2B 的人物 `id` 与 `name`（不改名、不编造不存在的 ID），按实际剧情需要织出立体的人物牵扯与外部动向：\n'
-    '1. 只给牵动主线的核心角色（`protagonist` L1 与 `core` L2）建立双向关系网，普通过场角色不必建网；记录确实有往来、会影响抉择的人，亲疏、立场与利益可以各不相同。\n'
-    '2. 从书中既有的关系写起（`initial_status`、`shared_history`）：两人此前一起经历过什么、当下愿为对方做什么和不肯做什么；新相识写清 `connection_event`；若日后会变化，在 `evolution_path` 写明促成变化的事和生效时点。\n'
-    '3. 在 `villain_schemes` 记录确有对手布局的动机、动作与可被查到的破绽（若无传统反派可留空）；在 `npc_autonomous_events`（兼容 `independent_subplot_arcs`）记录主角不在场时其他人物或势力自行推进的事，以及它们何时改变主角的处境。\n'
-    '只输出合法 JSON：{"character_relations": [{"character_id": "char_1", "character_name": "姓名", '
-    '"asymmetric_relations": [{"target_id": "char_2", "target_name": "对方姓名", "counterparty_camp": "正派|反派|中立NPC", '
+    '你在做【第 2 步·子步骤 2C：核心人物关系网与主角视线外暗流】（cast-relations-v2）。\n'
+    '把同一时期的世界条件、各人的大纲与全书大纲对照。概述双方原本各自所求、介入同一件事的缘由、掌握的消息及各自采取的行动。'
+    '补出双方做法如何相互影响、事情如何收场。写清由此形成的关系、仍有的信息差和这层交情后来改变了哪次选择。'
+    '同一件事沿用同一 event_id 和客观结果，区分事情发生、各人得知和后果进入主线的时间。'
+    '若有人凭当时的能力或所知做不出那个选择，找到最早说不通之处，在保留已定事实的前提下修正这段经历。\n'
+    '按 2A 世界卡和 2B 人物卡写，沿用人物 id 与 name。\n'
+    '逐个核对核心人物共同的交集，含以后各卷才登场的人。双方有往来，保留 2B 已写的方向，补齐甲看乙、乙看甲两条关系，按开局已有的交情、消息来源和误判写各自的态度，'
+    '说清信到哪一步、愿替对方做什么。将来才认识的写 strangers_at_ch1 和相识契机。'
+    '若只是各自在场外影响同一件事，沿用 2B 交集中的 knowledge 区分所知，缺什么再补什么。单人、无关者及过场人物无需凑对。\n'
+    '若判断会改变，在 evolution_path 交代缘由，分阶段变化用 attitude_evolution_stages 写出触发事件与生效时间。'
+    '需要后续跟进的场外行动写在 npc_autonomous_events，交代谁为自己的目的做了什么、改变谁的处境。'
+    '几个人在别处共同办事，可以只影响他们自己的生活，留在同一条场外经过里。消息传回或影响主线时再写来路。'
+    '确有对手布局才写 villain_schemes，交代图谋、行动与破绽。没有相应内容的数组留空。\n'
+    '需要补充时，在 character_outline_updates 逐人写 character_id 和 character_outline 内有变化的字段。'
+    'personal_events 与 encounters 分别按原 event_id 补写。个人事件使用全书唯一的 P-人物id-序号，'
+    '同一交集各人共用 X-编号。只在确有牵连时用 personal_event_ids 引用本人的个人事件。'
+    '有主角事件表时，按当时的事核对 main_event_ids、time_id 和每人的 knowledge。'
+    '同时行动、被提及或事后才知道结果，都不能直接当作已相识、亲历或当时已知。'
+    '新增事件写全 event_id、stage、action、effect，交集另写 basis。'
+    '相关场外行动用 thread 指向 npc_autonomous_events 或 villain_schemes 的 id。几个人一起办自己的事，可以各用自己的 P 引用同一条 thread。'
+    '可补知识范围 knowledge、去向 destination 和再入条件 return_if。保留大纲已定的事，无需补充时交空数组。\n'
+    '只输出合法 JSON：{"character_relations": [{"character_id": "char_1", "character_name": "甲", '
+    '"asymmetric_relations": [{"target_id": "char_2", "target_name": "乙", "counterparty_camp": "乙的立场", '
     '"initial_status": "strangers_at_ch1|existing_bond|existing_grudge", "connection_event": "何时因何事件建联或爆发转折", '
     '"perceived_tier": "我眼中对方的位阶", "surface_attitude": "当面态度与礼数", "true_attitude": "他怎么看对方，和当面态度可以一致", '
     '"trust": "信任程度", "shared_history": "开篇前已有实证往事（若陌生填无）", '
-    '"knows_about_target": "我知道与误判/低估对方什么", "evolution_path": "本卷及后续关系演变轨迹"}]}], '
+    '"knows_about_target": "我知道什么、误判了什么", "knowledge_source":"亲历、谁告知或尚未获知", '
+    '"evolution_path": "什么使我改变看法", "attitude_evolution_stages":[{"event_id":"X-01","time_id":"T-01",'
+    '"trigger":"何事改变判断","before":"之前的态度","after":"之后愿意做到哪一步"}]}]}, '
+    '{"character_id":"char_2","character_name":"乙","asymmetric_relations":[{"target_id":"char_1","target_name":"甲",'
+    '"initial_status":"开局关系","shared_history":"乙记得的往事","connection_event":"双方相遇或转折",'
+    '"perceived_tier":"乙眼中的甲","surface_attitude":"乙当面如何","true_attitude":"乙内心如何","trust":"乙愿托付什么",'
+    '"knows_about_target":"乙知道和误判了什么","knowledge_source":"乙从何得知"}]}], '
     '"villain_schemes": [{"id": "scheme_1", "title": "暗线名", "mastermind_id": "char_x", "mastermind_name": "主谋名", '
     '"motive_and_obsession": "利益诉求与前因", "target_and_stakes": "涉及的资源/名额/对象", '
-    '"stages": "分步暗中推进阶段", "exposure_weakness": "最怕暴露的破绽与关键物证", "trigger_window": "触发与撞线阶段"}], '
-    '"npc_autonomous_events": [{"id": "npc_ev_1", "title": "NPC/势力自主事件名", "actors": ["char_2"], "faction_stance": "正派|反派|中立", '
+    '"stages": "暗中有哪些进展", "exposure_weakness": "从哪里可能看出破绽", "trigger_window": "什么情况下会行动"}], '
+    '"npc_autonomous_events": [{"id": "npc_ev_1", "title": "自主事件名", "actors": ["char_2"], "faction_stance": "各自立场", '
     '"trigger_window": "触发阶段", "offscreen_actions": "主角不在场时各方自主推进的行动", '
-    '"world_impact": "对势力/资源格局造成的变动", "convergence_impact": "何时如何撞进主角生活/视野或主线"}], '
-    '"independent_subplot_arcs": []}。'
+    '"world_impact": "对他人生活或局势的影响", "convergence_impact": "与主线确有交集时才写影响如何传到"}], '
+    '"independent_subplot_arcs": [], "character_outline_updates": [{"character_id":"char_2","character_outline":'
+    '{"personal_events":[{"event_id":"P-char_2-01","thread":"npc_ev_1","effect":"个人事务的结果"}],'
+    '"encounters":[{"event_id":"X-01","effect":"此人的行动如何影响这件事"}]}}]}。'
 )
 
 
@@ -659,14 +813,18 @@ def normalize_world_card(w: dict[str, Any]) -> dict[str, Any]:
         ('physics_and_power_engine', ('physics_engine', 'power_engine', 'energy_rules', 'combat_physics', 'law_of_power'), 480),
         ('advancement_paths', ('upgrade_paths', 'cultivation_paths', 'progression_paths', 'breakthrough_rules'), 440),
         ('world_autonomous_events', ('autonomous_events', 'background_events', 'world_clock', 'macro_events', 'ongoing_world_events'), 560),
-        ('opening_and_scene_world_anchors', ('lore_exposition_seeds', 'exposition_seeds', 'world_lore_seeds', 'faction_lore', 'lore_seeds', 'opening_anchors'), 480),
-        ('lore_exposition_seeds', ('opening_and_scene_world_anchors', 'exposition_seeds', 'world_lore_seeds', 'faction_lore', 'lore_seeds'), 480),
+        ('opening_and_scene_world_anchors', ('opening_anchors',), 480),
+        ('lore_exposition_seeds', ('exposition_seeds', 'world_lore_seeds', 'faction_lore', 'lore_seeds'), 480),
         ('scene_visuals', ('visuals', 'atmosphere', 'stage_visuals', 'sensory_details', 'environment', 'scene_atmosphere', 'visual_anchor'), 480),
         ('factions_and_hierarchy', ('social_layers', 'factions', 'hierarchy', 'power_structure', 'social_hierarchy', 'organizations', 'class_structure'), 420),
         ('resources', ('resource_circulation', 'economy', 'key_resources', 'cultivation_resources', 'scarce_resources'), 380),
+        ('history', ('world_history',), 420),
+        ('current_state', ('opening_state', 'world_state'), 420),
         ('time_and_terminology', ('terminology', 'realm_system', 'power_ladder', 'calendar', 'realm_tiers'), 360),
     )
     for dst, aliases, cap in field_aliases:
+        if dst not in ('id', 'title'):
+            cap = None
         cur = out.get(dst)
         if isinstance(cur, (dict, list)):
             flat = _flatten_rich_value(cur, cap)
@@ -682,14 +840,14 @@ def normalize_world_card(w: dict[str, Any]) -> dict[str, Any]:
                         break
     if not _nonempty(out.get('text')):
         for ak in ('summary', 'overview', 'details'):
-            if flat := _flatten_rich_value(out.get(ak), 680):
+            if flat := _flatten_rich_value(out.get(ak), None):
                 out['text'] = flat
                 break
     if not _nonempty(out.get('text')):
         summary_bits = [
             f'{lbl}：{out[k]}'
             for k, lbl in (
-                ('rule', '核心机制'), ('locations', '地点方位'), ('scene_visuals', '现场画面'),
+                ('rule', '核心机制'), ('locations', '地点方位'), ('scene_visuals', '环境辨识特征'),
                 ('factions_and_hierarchy', '势力阶层'), ('limits', '约束边界'), ('cost', '代价'),
                 ('permissions', '权限执行'), ('structural_tension', '叙事张力'),
             )
@@ -705,72 +863,33 @@ def normalize_asymmetric_relations(
     *,
     name_by_id: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Normalize asymmetric relation entries from 2B (`relationships`) or 2C (`asymmetric_relations`)."""
-    if not isinstance(raw_rels, list):
+    return canonical_relations(raw_rels, name_by_id)
+
+
+def normalize_arc_milestones(raw: Any) -> list[dict[str, Any]]:
+    """Accept both historical growth formats and retain each change and its evidence."""
+    if not isinstance(raw, list):
         return []
-    nmap = name_by_id or {}
-    cleaned: list[dict[str, Any]] = []
-    seen_targets: set[str] = set()
-    for r in raw_rels:
-        if not isinstance(r, dict):
+    milestones = []
+    has_status = False
+    for item in raw:
+        row = {'stage': item} if isinstance(item, str) else item
+        if not isinstance(row, dict):
             continue
-        tid = _nonempty(r.get('target_id') or r.get('target_character_id') or r.get('id'))
-        tnm = _nonempty(
-            r.get('target_name')
-            or r.get('target_character')
-            or r.get('target')
-            or r.get('name')
-            or (nmap.get(tid) if tid else '')
-        )
-        if not tid and not tnm:
+        stage = next((text for key in ('stage', 'change', 'shift')
+                      if (text := _flatten_rich_value(row.get(key), None))), '')
+        if not stage:
             continue
-        key = tid or tnm
-        if key in seen_targets:
-            continue
-        seen_targets.add(key)
-        rel_type = _nonempty(r.get('relation_type') or r.get('relationship') or r.get('relation') or r.get('dynamic'))
-        asym_ctx = _flatten_rich_value(
-            r.get('asymmetric_context') or r.get('context') or r.get('description') or r.get('tension'), 260
-        )
-        surf = _flatten_rich_value(r.get('surface_attitude') or r.get('surface') or r.get('attitude') or rel_type, 180)
-        true_att = _flatten_rich_value(r.get('true_attitude') or r.get('hidden_attitude') or r.get('hidden') or asym_ctx, 220)
-        perceived = _flatten_rich_value(r.get('perceived_tier') or r.get('tier_gap') or r.get('power_dynamic'), 120)
-        trust = _flatten_rich_value(r.get('trust') or r.get('trust_level'), 120)
-        shared = _flatten_rich_value(r.get('shared_history') or r.get('history') or (asym_ctx if asym_ctx != true_att else ''), 220)
-        knows = _flatten_rich_value(r.get('knows_about_target') or r.get('cognition_gap') or r.get('blind_spot') or asym_ctx, 240)
-        init_status = _flatten_rich_value(r.get('initial_status') or r.get('starting_status'), 80)
-        conn_event = _flatten_rich_value(r.get('connection_event') or r.get('meeting_event') or r.get('trigger_event'), 220)
-        evo_path = _flatten_rich_value(r.get('evolution_path') or r.get('trajectory') or r.get('relation_arc'), 240)
-        evo_stages = _flatten_rich_value(r.get('attitude_evolution_stages') or r.get('attitude_stages') or r.get('shift_stages'), 240)
-        camp = _flatten_rich_value(r.get('counterparty_camp') or r.get('camp') or r.get('faction_camp'), 40)
-        row: dict[str, Any] = {
-            'target_id': tid or tnm,
-            'target_name': tnm or tid,
-            'attitude': surf or rel_type or '待定',
-            'trust': trust,
-            'knows_about_target': knows,
-            'updated_at_chapter': int(r.get('updated_at_chapter') or 0),
-        }
-        if camp:
-            row['counterparty_camp'] = camp
-        if init_status:
-            row['initial_status'] = init_status
-        if conn_event:
-            row['connection_event'] = conn_event
-        if perceived:
-            row['perceived_tier'] = perceived
-        if surf:
-            row['surface_attitude'] = surf
-        if true_att:
-            row['true_attitude'] = true_att
-        if shared:
-            row['shared_history'] = shared
-        if evo_path:
-            row['evolution_path'] = evo_path
-        if evo_stages:
-            row['attitude_evolution_stages'] = evo_stages
-        cleaned.append(row)
-    return cleaned
+        status = row.get('status')
+        if status in ('planned', 'pending', 'active', 'done'):
+            has_status = True
+        if status not in ('planned', 'active', 'done'):
+            status = 'planned'
+        milestones.append({**row, 'stage': stage, 'trigger': _flatten_rich_value(row.get('trigger'), None),
+                           'status': status})
+    if milestones and not has_status:
+        milestones[0]['status'] = 'active'
+    return milestones
 
 
 def normalize_character_card(
@@ -788,111 +907,117 @@ def normalize_character_card(
     _promote_first(out, 'character_tier', ('role_type', 'tier'))
     _promote_first(out, 'bound_atlas_id', ('prototype_id', 'atlas_id'))
 
-    # Simple string/nested alias bridges
-    str_bridges: tuple[tuple[str, tuple[str, ...], int], ...] = (
-        ('want', ('core_motivation', 'core_desire', 'motivation', 'desire', 'goal', 'core_want'), 360),
-        ('speech_and_habits', ('tone_and_habits', 'speaking_style', 'speech_style', 'voice_and_habits', 'habits', 'behavioral_anchor'), 420),
-        ('fear_and_bottom_line', ('flaw_or_weakness', 'vulnerabilities', 'weakness', 'fear', 'bottom_line', 'blind_spots_and_flaws'), 420),
-        ('ability_limits', ('capabilities_and_constraints', 'abilities', 'hard_constraints', 'power_and_limits', 'combat_style'), 520),
-        ('knowledge_scope', ('cognition_and_information', 'knowledge', 'information_boundary', 'known_and_unknown'), 520),
-        ('public_knowledge_scope', ('observable_knowledge_scope', 'tier_knowledge_domain', 'judging_yardstick'), 360),
-        ('cognitive_baseline', ('old_world_baseline', 'experience_baseline'), 360),
-        ('moral_stance', ('faction_stance', 'alignment', 'stance'), 260),
-        ('attitudes_by_tier', ('relation_register', 'tiered_attitudes', 'speech_by_relation'), 420),
-        ('ongoing_affairs', ('current_affairs', 'personal_business', 'daily_business', 'current_errand'), 320),
-        ('daily_life_and_routine', ('personal_life', 'daily_routine', 'living_habits', 'home_and_routine', 'daily_life_routine'), 420),
-        ('personal_key_events', ('own_key_events', 'personal_events', 'character_key_events', 'personal_plot_line'), 460),
-        ('world_cognition', ('world_view', 'cognition_world', 'world_knowledge'), 320),
-        ('advancement_cognition', ('upgrade_cognition', 'cultivation_cognition', 'progression_cognition'), 320),
-        ('resource_cognition', ('cognition_resource', 'resource_sense', 'treasure_sense'), 320),
-        ('goal_cognition', ('purpose_cognition', 'intent_cognition', 'interest_cognition'), 320),
-        ('identity_expertise', ('role_expertise', 'professional_cognition', 'domain_expertise', 'status_knowledge'), 380),
-        ('initial_distance_to_protagonist', ('initial_distance', 'starting_distance', 'first_meet_attitude'), 260),
-        ('interaction_etiquette_and_tactics', ('dialogue_etiquette', 'etiquette_and_tactics', 'consultation_style'), 360),
-        ('values_and_worldview_scale', ('values_scale', 'worldview_values', 'value_system', 'three_views'), 320),
-        ('high_value_pursuit', ('current_desires', 'desires_and_pursuits', 'value_pursuit', 'aspirations'), 360),
-        ('disdained_and_despised', ('dislikes', 'disdain_and_hate', 'despised_things', 'hates_and_disdains'), 320),
-        ('obsession_or_distortion', ('obsession', 'core_obsession', 'ideological_distortion', 'inner_obsession', 'fixation'), 360),
-        ('ooc_redline', ('ooc_redlines', 'redlines', 'taboos', 'consistency_redline'), 420),
-        ('world_binding', ('world_rule_bindings', 'bound_world_rules', 'rule_bindings'), 360),
-        ('life_background', ('background', 'life_history', 'daily_life', 'social_circle', 'origin'), 420),
-        ('decision_and_bias', ('trigger_conditions', 'decision_style', 'cognitive_bias'), 420),
+    # Preserve a nested source alongside its readable value for text-only consumers.
+    str_bridges: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ('want', ('core_motivation', 'core_desire', 'motivation', 'desire', 'goal', 'core_want')),
+        ('speech_and_habits', ('tone_and_habits', 'speaking_style', 'speech_style', 'voice_and_habits', 'habits', 'behavioral_anchor')),
+        ('fear_and_bottom_line', ('flaw_or_weakness', 'vulnerabilities', 'weakness', 'fear', 'bottom_line', 'blind_spots_and_flaws')),
+        ('ability_limits', ('capabilities_and_constraints', 'abilities', 'hard_constraints', 'power_and_limits', 'combat_style')),
+        ('knowledge_scope', ('cognition_and_information', 'knowledge', 'information_boundary', 'known_and_unknown')),
+        ('public_knowledge_scope', ('observable_knowledge_scope', 'tier_knowledge_domain', 'judging_yardstick')),
+        ('cognitive_baseline', ('old_world_baseline', 'experience_baseline')),
+        ('moral_stance', ('faction_stance', 'alignment', 'stance')),
+        ('attitudes_by_tier', ('relation_register', 'tiered_attitudes', 'speech_by_relation')),
+        ('ongoing_affairs', ('current_affairs', 'personal_business', 'daily_business', 'current_errand')),
+        ('daily_life_and_routine', ('personal_life', 'daily_routine', 'living_habits', 'home_and_routine', 'daily_life_routine')),
+        ('personal_key_events', ('own_key_events', 'personal_events', 'character_key_events', 'personal_plot_line')),
+        ('world_cognition', ('world_view', 'cognition_world', 'world_knowledge')),
+        ('advancement_cognition', ('upgrade_cognition', 'cultivation_cognition', 'progression_cognition')),
+        ('resource_cognition', ('cognition_resource', 'resource_sense', 'treasure_sense')),
+        ('goal_cognition', ('purpose_cognition', 'intent_cognition', 'interest_cognition')),
+        ('identity_expertise', ('role_expertise', 'professional_cognition', 'domain_expertise', 'status_knowledge')),
+        ('initial_distance_to_protagonist', ('initial_distance', 'starting_distance', 'first_meet_attitude')),
+        ('interaction_etiquette_and_tactics', ('dialogue_etiquette', 'etiquette_and_tactics', 'consultation_style')),
+        ('values_and_worldview_scale', ('values_scale', 'worldview_values', 'value_system', 'three_views')),
+        ('high_value_pursuit', ('current_desires', 'desires_and_pursuits', 'value_pursuit', 'aspirations')),
+        ('disdained_and_despised', ('dislikes', 'disdain_and_hate', 'despised_things', 'hates_and_disdains')),
+        ('obsession_or_distortion', ('obsession', 'core_obsession', 'ideological_distortion', 'inner_obsession', 'fixation')),
+        ('ooc_redline', ('ooc_redlines', 'redlines', 'taboos', 'consistency_redline')),
+        ('world_binding', ('world_rule_bindings', 'bound_world_rules', 'rule_bindings')),
+        ('life_background', ('background', 'life_history', 'daily_life', 'social_circle', 'origin')),
+        ('decision_and_bias', ('trigger_conditions', 'decision_style', 'cognitive_bias')),
     )
-    for dst, aliases, cap in str_bridges:
-        cur = out.get(dst)
-        if isinstance(cur, (dict, list)):
-            flat = _flatten_rich_value(cur, cap)
-            if flat:
-                out[dst] = flat
-        elif not _nonempty(cur):
-            for ak in aliases:
-                cand = out.get(ak)
-                if cand not in (None, '', [], {}):
-                    flat = _flatten_rich_value(cand, cap)
-                    if flat:
-                        out[dst] = flat
-                        break
+    for dst, aliases in str_bridges:
+        _promote_first(out, dst, aliases)
+    details = dict(out['character_details']) if isinstance(out.get('character_details'), dict) else {}
+    for key in CHARACTER_TEXT_FIELDS:
+        value = out.get(key)
+        if isinstance(value, (dict, list)) and value:
+            details[key] = value
+            out[key] = _flatten_rich_value(value, None)
+    attitudes = out.get('bound_attitudes')
+    if attitudes:
+        entries = attitudes if isinstance(attitudes, list) else [attitudes]
+        if isinstance(attitudes, dict) or any(isinstance(entry, (dict, list)) for entry in entries):
+            details['bound_attitudes'] = attitudes
+        out['bound_attitudes'] = [s for entry in entries if (s := _flatten_rich_value(entry, None))]
+    if details:
+        out['character_details'] = details
+    if 'arc_milestones' in out:
+        out['arc_milestones'] = normalize_arc_milestones(out['arc_milestones'])
 
     # Combine identity + current_tier / identity_tier -> identity_and_appearance
     if not _nonempty(out.get('identity_and_appearance')):
         id_parts = [
-            _flatten_rich_value(out.get(k), 180)
+            _flatten_rich_value(out.get(k), None)
             for k in ('identity_tier', 'current_tier', 'identity', 'appearance')
             if out.get(k) not in (None, '', [], {})
         ]
         dedup_id = list(dict.fromkeys(p for p in id_parts if p))
         if dedup_id:
-            out['identity_and_appearance'] = '｜'.join(dedup_id)[:380]
+            out['identity_and_appearance'] = '｜'.join(dedup_id)
 
     # Combine attitude_matrix / hierarchy_attitudes -> operating_code (preserving tiered social behavior!)
     att_bits = [
-        _flatten_rich_value(out.get(k), 420)
+        _flatten_rich_value(out.get(k), None)
         for k in ('operating_code', 'attitude_matrix', 'hierarchy_attitudes')
         if out.get(k) not in (None, '', [], {})
     ]
     if att_bits:
-        merged_op = '；'.join(dict.fromkeys(b for b in att_bits if b))
-        if merged_op:
-            out['operating_code'] = merged_op[:680]
+        operating = att_bits[0]
+        for bit in att_bits[1:]:
+            if bit and bit not in operating:
+                operating = '；'.join(filter(None, (operating, bit)))
+        out['operating_code'] = operating
 
     # Combine behavioral_anchor into speech_and_habits / memory_anchor without losing tone_and_habits!
-    if beh := _flatten_rich_value(out.get('behavioral_anchor'), 220):
+    if beh := _flatten_rich_value(out.get('behavioral_anchor'), None):
         if not _nonempty(out.get('memory_anchor')):
             out['memory_anchor'] = beh
-        elif beh not in str(out.get('speech_and_habits') or ''):
-            out['speech_and_habits'] = (str(out.get('speech_and_habits') or '') + '；标志动作：' + beh).strip('；')[:520]
+        elif beh != out.get('memory_anchor') and beh not in str(out.get('speech_and_habits') or ''):
+            out['speech_and_habits'] = (str(out.get('speech_and_habits') or '') + '；标志动作：' + beh).strip('；')
 
     # Bridge high_value_pursuit -> want when want was left empty
     if not _nonempty(out.get('want')) and _nonempty(out.get('high_value_pursuit')):
-        out['want'] = _flatten_rich_value(out.get('high_value_pursuit'), 360)
+        out['want'] = _flatten_rich_value(out.get('high_value_pursuit'), None)
 
     # Synthesize rich character_depth from blind_spots_and_flaws / core_chips / obsession / values if empty
     if not _nonempty(out.get('character_depth')):
         depth_parts: list[str] = []
-        if v := _flatten_rich_value(out.get('obsession_or_distortion'), 260):
+        if v := _flatten_rich_value(out.get('obsession_or_distortion'), None):
             depth_parts.append(f'深层执念：{v}')
-        if v := _flatten_rich_value(out.get('values_and_worldview_scale'), 240):
+        if v := _flatten_rich_value(out.get('values_and_worldview_scale'), None):
             depth_parts.append(f'价值标尺：{v}')
-        if v := _flatten_rich_value(out.get('core_chips'), 280):
+        if v := _flatten_rich_value(out.get('core_chips'), None):
             depth_parts.append(f'核心筹码：{v}')
-        if v := _flatten_rich_value(out.get('blind_spots_and_flaws'), 260):
+        if v := _flatten_rich_value(out.get('blind_spots_and_flaws'), None):
             depth_parts.append(f'盲区与执念：{v}')
-        if v := _flatten_rich_value(out.get('trigger_conditions'), 240):
+        if v := _flatten_rich_value(out.get('trigger_conditions'), None):
             depth_parts.append(f'触发与破局反击：{v}')
-        if v := _flatten_rich_value(out.get('vulnerabilities'), 240):
+        if v := _flatten_rich_value(out.get('vulnerabilities'), None):
             depth_parts.append(f'软肋：{v}')
         if depth_parts:
-            out['character_depth'] = '；'.join(depth_parts)[:680]
+            out['character_depth'] = '；'.join(depth_parts)
 
     # Fill life_background from identity/origin fields only (NEVER copy transient `situation` into `life_background`!)
     if not _nonempty(out.get('life_background')):
         bg_bits = [
-            _flatten_rich_value(out.get(k), 180)
+            _flatten_rich_value(out.get(k), None)
             for k in ('identity_tier', 'identity', 'origin', 'family_background')
             if out.get(k) not in (None, '', [], {})
         ]
         if bg_bits:
-            out['life_background'] = '｜'.join(dict.fromkeys(b for b in bg_bits if b))[:360]
+            out['life_background'] = '｜'.join(dict.fromkeys(b for b in bg_bits if b))
 
     # Mirror appear_stage <-> first_appear_stage so Step 2 & Step 3 stay aligned
     if _nonempty(out.get('appear_stage')) and not _nonempty(out.get('first_appear_stage')):
@@ -914,7 +1039,7 @@ def normalize_character_card(
     # Ensure rich `text` fallback summarizes structured fields rather than staying empty
     if not _nonempty(out.get('text')):
         for ak in ('summary', 'profile', 'description', 'overview'):
-            if flat := _flatten_rich_value(out.get(ak), 520):
+            if flat := _flatten_rich_value(out.get(ak), None):
                 out['text'] = flat
                 break
     if not _nonempty(out.get('text')):
@@ -931,24 +1056,45 @@ def normalize_character_card(
     return out
 
 
-def validate_sub2a_world(data: dict[str, Any]) -> None:
+def validate_sub2a_world(data: dict[str, Any], *, complete: bool = True) -> None:
     if not isinstance(data, dict):
         raise ValueError('2A 世界卡输出必须是 JSON 对象')
-    worlds = _pick_list_field(data, 'world_cards', ('world_rules', 'worlds', 'rules', 'cards', 'world_settings'))
+    aliases = ('world_rules', 'worlds', 'rules', 'cards', 'world_settings')
+    if complete:
+        worlds = next((data[k] for k in ('world_cards', *aliases) if isinstance(data.get(k), list)), None)
+    else:
+        worlds = _pick_list_field(data, 'world_cards', aliases)
     if not isinstance(worlds, list) or not worlds:
         raise ValueError('2A 必须输出非空的 world_cards 列表')
     normalized: list[dict[str, Any]] = []
+    usable = False
     for idx, w in enumerate(worlds, 1):
         if not isinstance(w, dict):
             raise ValueError(f'2A 第 {idx} 张世界卡必须是对象')
         nw_card = normalize_world_card(w)
-        if not _nonempty(nw_card.get('title')):
+        if not has_content(nw_card.get('title')):
             raise ValueError(f'2A 第 {idx} 张世界卡缺少 title')
+        if not any(has_content(nw_card.get(key)) for key in (
+            'text', 'rule', 'limits', 'cost', 'resources', 'permissions', 'locations', 'structural_tension',
+            'factions_and_hierarchy', 'time_and_terminology', 'world_autonomous_events', 'scene_visuals',
+            'physics_and_power_engine', 'advancement_paths', 'professions_and_classes', 'opening_and_scene_world_anchors',
+            'travel_and_connections', 'exploration_hooks', 'history', 'current_state', 'public_crisis', 'lore_exposition_seeds',
+        )):
+            raise ValueError(f"2A「{nw_card['title']}」仅有标题，请交付会影响人物判断的世界设定。")
+        # An additional visual/location card is welcome. The collection as a whole
+        # has to explain what the people can actually do. Ignore auto-built summaries.
+        usable |= any(has_content(nw_card.get(key)) for key in (
+            'rule', 'limits', 'cost', 'resources', 'permissions', 'structural_tension', 'travel_and_connections',
+            'professions_and_classes', 'factions_and_hierarchy', 'physics_and_power_engine', 'advancement_paths',
+            'world_autonomous_events', 'public_crisis',
+        )) or any(has_content(w.get(key)) for key in ('text', 'summary', 'overview', 'details'))
         normalized.append(nw_card)
+    if complete and not usable:
+        raise ValueError('2A 请从大纲关键抉择倒推至少一项能影响行动的规则、权限或资源条件。')
     data['world_cards'] = normalized
 
 
-def validate_sub2b_cast(data: dict[str, Any]) -> None:
+def validate_sub2b_cast(data: dict[str, Any], *, complete: bool = False) -> None:
     if not isinstance(data, dict):
         raise ValueError('2B 人物卡输出必须是 JSON 对象')
     chars = _pick_list_field(data, 'character_cards', ('characters', 'cast', 'character_list', 'cards', 'profiles'))
@@ -964,23 +1110,57 @@ def validate_sub2b_cast(data: dict[str, Any]) -> None:
         if not isinstance(c, dict):
             raise ValueError(f'2B 第 {idx} 张人物卡必须是对象')
         nc = normalize_character_card(c, name_by_id=name_by_id)
-        if not _nonempty(nc.get('name')):
+        if not isinstance(nc.get('name'), str) or not nc['name'].strip():
             raise ValueError(f'2B 第 {idx} 张人物卡缺少 name')
+        if 'id' in nc and not isinstance(nc['id'], str):
+            raise ValueError(f'2B 第 {idx} 张人物卡的 id 应为人物编号字符串')
+        if not substantive(c):
+            raise ValueError(f"2B「{nc['name']}」只有姓名、身份或编号，请交代本人所求、处境、认知与做法。")
+        if complete and not any(_nonempty(c.get(k)) for k in (
+                'want','core_motivation','core_desire','motivation','desire','goal','core_want')):
+            # The legacy reading bridge for a distant ambition cannot supply today's goal.
+            nc.pop('want', None)
         normalized.append(nc)
     data['character_cards'] = normalized
 
 
-def validate_sub2c_relations(data: dict[str, Any]) -> None:
+def validate_sub2c_relations(
+    data: dict[str, Any], character_cards: list[dict[str, Any]] | None = None, *, strict: bool = True,
+) -> None:
     if not isinstance(data, dict):
         raise ValueError('2C 输出必须是 JSON 对象')
     if not isinstance(data.get('character_relations'), list) and not isinstance(data.get('character_cards'), list):
-        _pick_list_field(
-            data,
-            'character_relations',
-            ('relations', 'relationships', 'asymmetric_relations', 'faction_relations', 'cast_relations'),
-        )
+        # An unrelated list (schemes, NPC actions) cannot stand in for a relationship plan.
+        for key in ('relations', 'relationships', 'asymmetric_relations', 'faction_relations', 'cast_relations'):
+            if isinstance(data.get(key), list):
+                data['character_relations'] = data[key]
+                break
     if not isinstance(data.get('character_relations'), list) and not isinstance(data.get('character_cards'), list):
         raise ValueError('2C 必须输出 character_relations（或 character_cards）列表')
+    if strict and character_cards is not None:
+        validate_relation_plan(data, character_cards)
+        offscreen_rows(data, strict=True)
+        offscreen_rows(data, scheme=True, strict=True)
+
+
+def apply_combined_relations(
+    data: dict[str, Any], *, book: dict, existing: list[dict], strict: bool,
+) -> None:
+    """A combined step may supply one direction on a card and the other in a separate list."""
+    cards = data['character_cards']
+    by_id = {_nonempty(c.get('id'), f'char_{i}'): c for i, c in enumerate(cards, 1)}
+    names = {cid: c['name'] for cid, c in by_id.items()}
+    if strict:
+        validate_sub2c_relations(data, cards)
+    separate = {key: value for key, value in data.items() if key != 'character_cards'}
+    for row in relation_entries(separate, names, strict=True):
+        owner = by_id[row['character_id']]
+        if not row['asymmetric_relations']:
+            continue
+        supplement_relations(owner, row['asymmetric_relations'], names)
+    if 'character_outline_updates' in separate:
+        for cid, outline in outline_revisions(by_id, separate, existing=existing, book=book).items():
+            by_id[cid]['character_outline'] = outline
 
 
 _CN_SEC_NUMS = ('一', '二', '三', '四', '五', '六', '七', '八')
@@ -990,15 +1170,18 @@ def _next_cn_sec(idx: int) -> str:
     return _CN_SEC_NUMS[idx] if 0 <= idx < len(_CN_SEC_NUMS) else str(idx + 1)
 
 
+def _has_step_material(payload: dict[str, Any]) -> bool:
+    return any(payload.get(k) for k in ('combo_playbook_guidance', 'genre_kb_guidance', 'step_materials'))
+
+
 def compile_sub2a_briefing(payload: dict[str, Any]) -> str:
-    sections: list[str] = []
+    sections = _cast_author_basis(payload)
     sec_i = 0
-    s1 = [f'## {_next_cn_sec(sec_i)}、书纲摘要（子步骤 2A：先落实会限制人物选择的世界规则卡）']
+    outline = payload.get('book_outline')
+    source = '大纲原文' if isinstance(outline, dict) and outline.get('text') else '大纲摘要'
+    s1 = [f'## {_next_cn_sec(sec_i)}、{source}与建卡需求（子步骤 2A：落实会限制人物选择的世界条件）']
     sec_i += 1
-    s1.extend(_render_book_outline_prose(payload.get('book_outline'), focus='story_cards'))
-    brief = payload.get('brief') if isinstance(payload.get('brief'), dict) else {}
-    if cons := _nonempty(brief.get('constraints')):
-        s1.append(f'- 作者硬约束：{cons[:600]}')
+    s1.extend(_render_book_outline_prose(outline, focus='story_cards'))
     sections.append('\n'.join(s1))
     if plat2a := _resolve_platform_guidance(payload, 'story_cards', '2A'):
         sections.append(plat2a)
@@ -1006,23 +1189,22 @@ def compile_sub2a_briefing(payload: dict[str, Any]) -> str:
         sections.append(pb)
     if gkb := _nonempty(payload.get('genre_kb_guidance')):
         sections.append(gkb)
-    if proj := format_project_card_prose(payload.get('project_card_reference')):
-        sections.append(f'## {_next_cn_sec(sec_i)}、项目卡与类型世界/道具概念参考\n' + proj)
-        sec_i += 1
     if blk := _render_craft_packet(payload.get('craft_world_spec')):
-        sections.append(f'## {_next_cn_sec(sec_i)}、世界规则创作基座\n' + blk)
+        sections.append(f'## {_next_cn_sec(sec_i)}、本书的世界设计\n' + blk)
         sec_i += 1
     existing = [c for c in (payload.get('existing_cards') or ()) if isinstance(c, dict) and c.get('kind') == 'world']
     if existing:
         s_ex = [f'## {_next_cn_sec(sec_i)}、已有世界卡（增量补卡时避免重复冲突）']
         sec_i += 1
-        for c in existing[:10]:
+        for c in existing:
             b = c.get('body') if isinstance(c.get('body'), dict) else {}
-            s_ex.append(_render_world_card({'id': c.get('card_id'), **b}, compact=True))
+            s_ex.append(_render_world_card({'id': c.get('card_id'), **b}, complete=True))
         sections.append('\n'.join(s_ex))
     ref_lines = _render_reference_block(payload)
     if ref_lines:
         sections.append(f'## {_next_cn_sec(sec_i)}、本子步骤专属参考资料（世界规则与资源权限）\n' + '\n'.join(ref_lines))
+    if _has_step_material(payload):
+        return '\n\n'.join(sections)
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
     _sig2a = extract_routing_signals_from_payload(payload)
     if op_block := render_operational_cards_block(
@@ -1051,23 +1233,75 @@ def compile_sub2a_briefing(payload: dict[str, Any]) -> str:
     return '\n\n'.join(sections)
 
 
+def _cast_author_basis(payload: dict[str, Any]) -> list[str]:
+    """Keep the author's actual brief and chosen proposal available for character choices."""
+    sections = []
+    if basis := _outline_author_input(payload, stage='2B').partition('\n')[2]:
+        sections.append(basis)
+    book = payload.get('book_outline')
+    if isinstance(book, dict):
+        proposal = _nonempty(book.get('project_proposal'))
+        if proposal and proposal != _nonempty(book.get('contract_summary')) and proposal not in '\n'.join(sections):
+            sections.append('作者已确认的立项书原文\n' + proposal)
+        if (promise := _nonempty(book.get('reader_promise'))) and promise not in '\n'.join(sections):
+            sections.append('1A 读者期待\n' + promise)
+    return sections
+
+
+def _cast_atlas_lines(payload: dict[str, Any]) -> list[str]:
+    """Show the selected entries with their original IDs and complete attitude changes."""
+    lines = []
+    for row in payload.get('character_atlas_references') or ():
+        if not isinstance(row, dict) or not row.get('title'):
+            continue
+        role = _nonempty(row.get('role_function_name') or row.get('role_function'))
+        lines.append(f"- 【{role}｜ID:{row.get('id', '')}】{row['title']}")
+        for key, label in (
+            ('self_tier', '自身位阶'), ('vs_superior', '对上'), ('vs_peer', '对平'), ('vs_subordinate', '对下'),
+            ('leverage_root', '依仗'), ('shift_trigger_and_action', '态度转变的缘由与表现'),
+            ('relation_chain_hint', '关系变化参考'),
+        ):
+            if value := _nonempty(row.get(key)):
+                lines.append(f'  {label}　{value}')
+    return lines
+
+
+def _cast_for_relations(card: dict[str, Any]) -> str:
+    outline = card.get('character_outline')
+    if not isinstance(outline, dict):
+        # Older and incidental characters still have their own knowledge boundaries.
+        return '- 人物卡 ' + _story_value(card)
+    # Keep the original prose readable, including paragraphs. The other fields
+    # retain their exact names and event references for the 2C patch.
+    profile = {key: val for key, val in card.items() if key != 'character_outline'}
+    plan = {key: val for key, val in outline.items() if key != 'story'}
+    return '\n'.join((
+        '- 人物卡 ' + _story_value(profile),
+        '  人物大纲原文（计划，尚未发生的事不计入当下见闻）',
+        str(outline.get('story') or ''),
+        '  character_outline ' + _story_value(plan),
+    ))
+
+
 def compile_sub2b_briefing(payload: dict[str, Any], world_cards: list[dict[str, Any]]) -> str:
     sections: list[str] = []
     sec_i = 0
-    s1 = [f'## {_next_cn_sec(sec_i)}、书纲原文与角色名单（子步骤 2B：沿用书纲既有角色姓名，不改名）']
+    s1 = [f'## {_next_cn_sec(sec_i)}、大纲原文与角色名单（2B 沿用既定姓名，待定名者保留原编号）']
     sec_i += 1
-    s1.extend(_render_book_outline_prose(payload.get('book_outline'), focus='story_cards'))
-    brief = payload.get('brief') if isinstance(payload.get('brief'), dict) else {}
-    if cons := _nonempty(brief.get('constraints')):
-        s1.append(f'- 作者硬约束：{cons[:600]}')
+    s1.extend(_cast_author_basis(payload))
+    s1.extend(_render_book_outline_prose(payload.get('book_outline'), focus='story_cards',
+                                         character_cards=payload.get('cast_names_2b')))
     sections.append('\n'.join(s1))
     if world_cards:
         s_w = [f'## {_next_cn_sec(sec_i)}、子步骤 2A 已定稿世界规则卡（人物动机、能力与处境须落在这些硬边界内）']
         sec_i += 1
-        for w in world_cards[:10]:
+        for w in world_cards:
             if isinstance(w, dict):
-                s_w.append(_render_world_card(w, compact=False))
+                s_w.append(_render_world_card(w, complete=True))
         sections.append('\n'.join(s_w))
+    sections.append(payload.get('character_design_method') or character_method({**payload, 'world_cards_2a': world_cards}))
+    if assignment := payload.get('cast_assignment'):
+        sections.insert(0, assignment)
     if plat2b := _resolve_platform_guidance(payload, 'story_cards', '2B'):
         sections.append(plat2b)
     if pb := _nonempty(payload.get('combo_playbook_guidance')):
@@ -1075,31 +1309,24 @@ def compile_sub2b_briefing(payload: dict[str, Any], world_cards: list[dict[str, 
     if gkb := _nonempty(payload.get('genre_kb_guidance')):
         sections.append(gkb)
     if blk := _render_craft_packet(payload.get('craft_cast_spec')):
-        sections.append(f'## {_next_cn_sec(sec_i)}、人物群像立体度基座\n' + blk)
+        sections.append(f'## {_next_cn_sec(sec_i)}、本书的人物写法\n' + blk)
         sec_i += 1
-    atlas_refs = payload.get('character_atlas_references') if isinstance(payload.get('character_atlas_references'), list) else []
-    if atlas_refs:
-        sa = [f'## {_next_cn_sec(sec_i)}、分题材人物图鉴与位阶态度原型参考（请为每个主要角色绑定原型、认知上限与处世铁律，避免脸谱化）']
+    if atlas := _cast_atlas_lines(payload):
+        sections.append(f'## {_next_cn_sec(sec_i)}、分题材人物图鉴与态度参考（按人物经历选用，保留所选编号）\n' + '\n'.join(atlas))
         sec_i += 1
-        for a in atlas_refs[:5]:
-            if isinstance(a, dict) and a.get('title'):
-                sa.append(
-                    f"- 【{a.get('role_function_name', a.get('role_function', ''))}｜ID:{a.get('id', '')}】{a['title']}（自身位阶:{a.get('self_tier', '')}）\n"
-                    f"  对上:{str(a.get('vs_superior') or '')[:90]}｜对平:{str(a.get('vs_peer') or '')[:90]}｜对下:{str(a.get('vs_subordinate') or '')[:90]}\n"
-                    f"  依仗根源:{str(a.get('leverage_root') or '')[:100]}；态度反转动作:{str(a.get('shift_trigger_and_action') or '')[:110]}"
-                )
-        sections.append('\n'.join(sa))
     existing = [c for c in (payload.get('existing_cards') or ()) if isinstance(c, dict) and c.get('kind') == 'character']
     if existing:
         s_ex = [f'## {_next_cn_sec(sec_i)}、已有人物卡（增量补卡时避免重复）']
         sec_i += 1
-        for c in existing[:12]:
+        for c in existing:
             b = c.get('body') if isinstance(c.get('body'), dict) else {}
-            s_ex.append(_render_character_card({'id': c.get('card_id'), **b}, mode='roster'))
+            s_ex.append(_cast_for_relations({'id': c.get('card_id'), **b}))
         sections.append('\n'.join(s_ex))
     ref_lines = _render_reference_block(payload)
     if ref_lines:
         sections.append(f'## {_next_cn_sec(sec_i)}、本子步骤专属参考资料（人物动机能力与习惯）\n' + '\n'.join(ref_lines))
+    if _has_step_material(payload):
+        return '\n\n'.join(sections)
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
     _sig2b = extract_routing_signals_from_payload(payload)
     if op_block := render_operational_cards_block(
@@ -1133,48 +1360,18 @@ def compile_sub2c_briefing(
     world_cards: list[dict[str, Any]],
     character_cards: list[dict[str, Any]],
 ) -> str:
-    sections: list[str] = []
-    # Bridge 1B book_outline main conflict, macro schemes & volume roadmap directly into 2C so
-    # villain_schemes and npc_autonomous_events lock onto the approved book spine (zero detachment!).
+    sections = _cast_author_basis(payload)
     if isinstance(bo := payload.get('book_outline'), dict) and bo:
-        bo_lines = ['## 零、子步骤 1B 已定书纲主线与宏观暗流（2C 关系网、阴谋链与外部时钟须紧扣此主干）']
-        for bk, blbl in (
-            ('title', '书名'),
-            ('conflict', '全书核心冲突'),
-            ('antagonist_force', '主要对手与阻力'),
-            ('macro_events_and_schemes', '全书宏观暗流与外部局势'),
-            ('world_factions_and_stakes', '大世界多方势力与利益格局'),
-        ):
-            if bv := _nonempty(bo.get(bk)):
-                bo_lines.append(f'- {blbl}：{bv[:360]}')
-        if isinstance(vr := bo.get('volume_roadmap'), list) and vr:
-            for v in vr[:3]:
-                if isinstance(v, dict):
-                    v_t = _nonempty(v.get('title')) or f"第{v.get('volume_index', '')}卷"
-                    v_dl = _nonempty(v.get('opening_deadlock'))
-                    v_cf = _nonempty(v.get('core_conflict'))
-                    v_cl = _nonempty(v.get('volume_climax'))
-                    bits = [x for x in (
-                        f"起点:{v_dl[:100]}" if v_dl else '',
-                        f"阻力:{v_cf[:100]}" if v_cf else '',
-                        f"卷末结果:{v_cl[:100]}" if v_cl else '',
-                    ) if x]
-                    if bits:
-                        bo_lines.append(f"  · 【{v_t}】{'｜'.join(bits)}")
-        if isinstance(sa := bo.get('sub_arcs'), list) and sa:
-            for arc in sa[:4]:
-                if isinstance(arc, dict) and _nonempty(arc.get('title')):
-                    bo_lines.append(f"  · 【支线·{_nonempty(arc['title'])}】{_nonempty(arc.get('trigger_and_person') or arc.get('summary'))[:120]}")
-        if len(bo_lines) > 1:
-            sections.append('\n'.join(bo_lines))
+        bo_lines = _render_book_outline_prose(bo, focus='story_cards', character_cards=character_cards)
+        sections.append('## 大纲与各方已经展开的行动\n' + '\n'.join(bo_lines))
     s1 = ['## 一、子步骤 2A/2B 已定稿世界规则与人物名单（子步骤 2C：为这些角色编织非对称关系网，沿用既有人名）']
-    for w in world_cards[:8]:
+    for w in world_cards:
         if isinstance(w, dict):
-            s1.append(_render_world_card(w, compact=True))
-    for idx, c in enumerate(character_cards[:16], 1):
+            s1.append(_render_world_card(w, complete=True))
+    for idx, c in enumerate(character_cards, 1):
         if isinstance(c, dict):
             cid = _nonempty(c.get('id'), f'char_{idx}')
-            s1.append(_render_character_card({'id': cid, **c}, mode='roster'))
+            s1.append(_cast_for_relations({**c, 'id': cid}))
     sections.append('\n'.join(s1))
     if plat2c := _resolve_platform_guidance(payload, 'story_cards', '2C'):
         sections.append(plat2c)
@@ -1183,20 +1380,14 @@ def compile_sub2c_briefing(
     if gkb := _nonempty(payload.get('genre_kb_guidance')):
         sections.append(gkb)
     if blk := _render_craft_packet(payload.get('craft_relations_spec')):
-        sections.append('## 二、人物关系张力与势力基座\n' + blk)
-    atlas_refs = payload.get('character_atlas_references') if isinstance(payload.get('character_atlas_references'), list) else []
-    if atlas_refs:
-        sa = ['## 二（续）、分题材位阶态度链参考（对上 / 对平 / 对下）']
-        for a in atlas_refs[:4]:
-            if isinstance(a, dict) and a.get('title'):
-                sa.append(
-                    f"- 【{a.get('role_function_name', a.get('role_function', ''))}】{a['title']}（位阶:{a.get('self_tier', '')}）\n"
-                    f"  对上:{str(a.get('vs_superior') or '')[:90]}｜对平:{str(a.get('vs_peer') or '')[:90]}｜对下:{str(a.get('vs_subordinate') or '')[:90]}"
-                )
-        sections.append('\n'.join(sa))
+        sections.append('## 二、人物关系与各方立场\n' + blk)
+    if atlas := _cast_atlas_lines(payload):
+        sections.append('## 二（续）、态度变化举例（据双方经历选用，以本书已定关系为准）\n' + '\n'.join(atlas))
     ref_lines = _render_reference_block(payload)
     if ref_lines:
         sections.append('## 三、本子步骤专属参考资料（人物非对称关系与势力）\n' + '\n'.join(ref_lines))
+    if _has_step_material(payload):
+        return '\n\n'.join(sections)
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
     _sig2c = extract_routing_signals_from_payload(payload)
     if op_block := render_operational_cards_block(
@@ -1226,29 +1417,15 @@ def compile_sub2c_briefing(
 
 
 def independent_storylines(cards: dict[str, Any]) -> list[dict]:
-    """Recover the event and the planned arc when old and new cards describe the same line."""
-    by_title: dict[str, dict] = {}
-    for key in ('npc_autonomous_events', 'npc_events', 'independent_subplot_arcs', 'subplot_arcs'):
-        rows = cards.get(key)
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            title = _nonempty(row.get('title') or row.get('name'))
-            if not title:
-                continue
-            event = by_title.setdefault(title, {'title': title})
-            for field, value in row.items():
-                if value and not event.get(field):
-                    event[field] = value
-    return list(by_title.values())
+    return offscreen_rows(cards)
 
 
 def merge_story_cards_substeps(
     sub2a: dict[str, Any],
     sub2b: dict[str, Any],
     sub2c: dict[str, Any],
+    *,
+    book_outline: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     worlds = [normalize_world_card(w) for w in (sub2a.get('world_cards') or []) if isinstance(w, dict)]
     raw_chars = [c for c in (sub2b.get('character_cards') or []) if isinstance(c, dict)]
@@ -1271,8 +1448,11 @@ def merge_story_cards_substeps(
         if nm := _nonempty(item.get('name')):
             by_name[nm] = item
 
+    for cid, outline in outline_revisions(by_id, sub2c, book=book_outline).items():
+        by_id[cid]['character_outline'] = outline
+
     # Merge 2C character_relations (both asymmetric_relations AND per-character enrichment fields!)
-    rel_entries = sub2c.get('character_relations') or sub2c.get('character_cards') or []
+    rel_entries = relation_entries(sub2c, name_by_id)
     if isinstance(rel_entries, list):
         for row in rel_entries:
             if not isinstance(row, dict):
@@ -1282,22 +1462,8 @@ def merge_story_cards_substeps(
             target_card = by_id.get(cid) or by_name.get(cname)
             if target_card is None:
                 continue
-            # 1) Merge asymmetric_relations / relationships / relations
-            raw_rels = row.get('asymmetric_relations') or row.get('relationships') or row.get('relations')
-            norm_rels = normalize_asymmetric_relations(raw_rels, name_by_id=name_by_id) if isinstance(raw_rels, list) else []
-            if norm_rels:
-                existing_rels = list(target_card.get('asymmetric_relations') or [])
-                seen_tgts = {
-                    _nonempty(r.get('target_id') or r.get('target_name'))
-                    for r in existing_rels if isinstance(r, dict)
-                }
-                for r in norm_rels:
-                    tk = _nonempty(r.get('target_id') or r.get('target_name'))
-                    if tk and tk not in seen_tgts:
-                        existing_rels.append(r)
-                        seen_tgts.add(tk)
-                if existing_rels:
-                    target_card['asymmetric_relations'] = existing_rels
+            if row['asymmetric_relations']:
+                supplement_relations(target_card, row['asymmetric_relations'], name_by_id)
 
             # 2) Losslessly fold 2C per-character depth / attitudes / chips / vulnerabilities / ooc_redlines
             norm_2c = normalize_character_card(row, name_by_id=name_by_id)
@@ -1325,20 +1491,19 @@ def merge_story_cards_substeps(
                 target_card['voice'] = target_card['speech_and_habits']
 
     # 3) Preserve 2C independent_subplot_arcs + npc_autonomous_events + villain_schemes!
-    raw_schemes = list(sub2c.get('villain_schemes') or sub2c.get('antagonist_schemes') or [])
+    raw_schemes = offscreen_rows(sub2c, scheme=True)
     clean_subplots: list[dict[str, Any]] = []
     for sp in independent_storylines(sub2c):
         sp_title = sp['title']
-        sp_trig = _flatten_rich_value(sp.get('trigger_window') or sp.get('trigger_event') or sp.get('trigger'), 180)
-        sp_impact = _flatten_rich_value(sp.get('convergence_impact') or sp.get('plot_turning_impact') or sp.get('impact'), 220)
-        sp_actions = _flatten_rich_value(sp.get('offscreen_actions') or sp.get('autonomous_actions'), 260)
-        progression = _flatten_rich_value(sp.get('progression'), 700)
-        sp_world_imp = _flatten_rich_value(sp.get('world_impact') or sp.get('macro_impact'), 200)
+        sp_trig = _story_value(sp.get('trigger_window') or sp.get('trigger_event') or sp.get('trigger'))
+        sp_impact = _story_value(sp.get('convergence_impact') or sp.get('plot_turning_impact') or sp.get('impact'))
+        sp_actions = _story_value(sp.get('offscreen_actions') or sp.get('autonomous_actions'))
+        progression = _story_value(sp.get('progression'))
+        sp_world_imp = _story_value(sp.get('world_impact') or sp.get('macro_impact'))
         sp_camp = _nonempty(sp.get('faction_stance') or sp.get('camp'))
         raw_actors = sp.get('actors') or sp.get('participating_characters') or ()
         sp_chars = [str(x).strip() for x in (raw_actors if isinstance(raw_actors, (list, tuple)) else [raw_actors]) if str(x or '').strip()]
         clean_subplots.append({
-            'id': _nonempty(sp.get('subplot_id') or sp.get('id'), f'subplot_{len(clean_subplots) + 1}'),
             'title': sp_title,
             'actors': sp_chars,
             'participating_characters': sp_chars,
@@ -1351,11 +1516,14 @@ def merge_story_cards_substeps(
             **({'world_impact': sp_world_imp} if sp_world_imp else {}),
             'convergence_impact': sp_impact,
             'plot_turning_impact': sp_impact,
+            **sp,
+            'id': _nonempty(sp.get('id') or sp.get('subplot_id'), f'subplot_{len(clean_subplots) + 1}'),
         })
         for pc in sp_chars:
             tc = by_id.get(pc) or by_name.get(pc)
-            if tc is None:
+            if tc is None or 'character_outline' in tc:
                 continue
+            # Only older cards use planned milestones as the carrier for subplot hints.
             ms = list(tc.get('arc_milestones') or [])
             ms.append({
                 'stage': f'独立暗线·{sp_title}：{sp_impact or sp_actions or progression}'[:180],
@@ -1365,23 +1533,16 @@ def merge_story_cards_substeps(
             tc['arc_milestones'] = ms
 
     clean_schemes: list[dict[str, Any]] = []
-    seen_sch_titles: set[str] = set()
-    for sc in raw_schemes[:6]:
-        if not isinstance(sc, dict):
-            continue
+    for sc in raw_schemes:
         sc_title = _nonempty(sc.get('title') or sc.get('name'))
-        if not sc_title or sc_title in seen_sch_titles:
-            continue
-        seen_sch_titles.add(sc_title)
         mid = _nonempty(sc.get('mastermind_id') or sc.get('actor_id'))
         mnm = _nonempty(sc.get('mastermind_name') or (name_by_id.get(mid) if mid else '') or sc.get('mastermind'))
-        motive = _flatten_rich_value(sc.get('motive_and_obsession') or sc.get('motive'), 220)
-        target = _flatten_rich_value(sc.get('target_and_stakes') or sc.get('target'), 220)
-        stages = _flatten_rich_value(sc.get('stages') or sc.get('plan_steps'), 280)
-        weakness = _flatten_rich_value(sc.get('exposure_weakness') or sc.get('weakness'), 220)
-        trig = _flatten_rich_value(sc.get('trigger_window') or sc.get('trigger'), 160)
+        motive = _story_value(sc.get('motive_and_obsession') or sc.get('motive'))
+        target = _story_value(sc.get('target_and_stakes') or sc.get('target'))
+        stages = _story_value(sc.get('stages') or sc.get('plan_steps'))
+        weakness = _story_value(sc.get('exposure_weakness') or sc.get('weakness'))
+        trig = _story_value(sc.get('trigger_window') or sc.get('trigger'))
         clean_schemes.append({
-            'id': _nonempty(sc.get('id'), f'scheme_{len(clean_schemes) + 1}'),
             'title': sc_title,
             'mastermind_id': mid,
             'mastermind_name': mnm,
@@ -1390,9 +1551,11 @@ def merge_story_cards_substeps(
             'stages': stages,
             'exposure_weakness': weakness,
             'trigger_window': trig,
+            **sc,
+            'id': _nonempty(sc.get('id'), f'scheme_{len(clean_schemes) + 1}'),
         })
         tc = (by_id.get(mid) if mid else None) or (by_name.get(mnm) if mnm else None)
-        if tc is not None:
+        if tc is not None and 'character_outline' not in tc:
             ms = list(tc.get('arc_milestones') or [])
             ms.append({
                 'stage': f'暗线阴谋·{sc_title}：{stages or target}'[:180],
@@ -1440,62 +1603,65 @@ def check_story_cards_richness(
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# STEP 3 SUB-STEPS (3A 本卷纯故事推进与代价 → 3B 分章路线与卷级节奏表)
+# STEP 3 SUB-STEPS (3A 完整卷纲和近期分章 → 3B 首批章纲 → 3C 滚动章纲)
 # ══════════════════════════════════════════════════════════════════════════════
 
+from nw.materials.phase_routes import NON_PROSE_BOUNDARY
+from nw.cast_events import attach_events, event_rows
+from nw.protagonist_schedule import main_lines
+from nw.cast_planning import (
+    CHAPTER_GUIDE, FORMAL_CAST, STAGE_GUIDE, cast_reference, event_lines, local_people, recall_lines,
+)
+
+
+from nw.volume_handoff import (
+    ability_tree as _volume_ability_tree, add_allocations, allocation_lines, chapter_allocations, last_chapter,
+    validate_allocations, volume_sources,
+)
+
+
 SUB3A_VOLUME_STORY_PROMPT = (
-    '你在做【第 3 步·子步骤 3A：本卷完整弧线、多波次大事件排布与节奏结构】。\n'
-    '请承接已定书纲、本流派组合的篇幅与节奏参考、世界活规则、核心人物卡与 2C 外部暗流，按以下底层创作逻辑把本卷排成扎实饱满、波浪递进的卷内结构（`volume_stages`）：\n'
-    '一、先定体量与单元密度：对照本卷预计篇幅划分各有起承转合的递进单元，让每段跨度都有实打实的冲突推进、筹码变化与阶段结果撑住，并在重戏之间按需留出带剧情任务的短转折或缓冲，避免把三两章就能讲完的小片段硬抻成十几章空壳，也避免单段内走马观花堆事件。\n'
-    '二、明确头尾与多线交织：先定清本卷进入状态、核心目标、主要阻力与卷末不可逆的新局（`ending_shift`）及留给下卷的任务（`volume_promises`）；同时让主线任务、人物关系/成长支线（`sub_arcs`）与 2C 场外暗线三条脉络并行运转，在不同单元里交汇碰撞。\n'
-    '三、轮换冲突与排布呼吸波浪：每个单元尽量自然走完“入局目标 → 试探遇阻 → 意外升级或反转 → 阶段兑现与代价 → 牵出下一单元”的完整曲线；各单元在生存危机、悬疑查证、资源争夺、阵营/人情博弈、秘境历练与带任务的缓冲（验证所得、深化关系、盘清隐患）间交替轮换，同时自然穿插主角自己主动推进的个人正事（实验开发底牌用法、自修破境、筹措资粮与炼制保命暗手、独立查证推演与主动做局），避免用吃喝洗漱类生活流水账凑独处戏，保留书中人的个人生活与情感牵挂。\n'
-    '四、写实每单元字段：每项写清 `title`、`chapter_range`、`stage_engine`（本单元推进重心）、`conflict_type`（冲突母题）、`pacing_tone`（蓄势/抬压/高潮/缓冲）、`caused_by_prev`（由上一单元哪笔后果引出；首单元写进入状态）、`protagonist_journey`（主角主动办的实事、具体阻力、破局选择与局面推演）、`clock_convergence`（哪条 2C 外部暗线在此撞进主线，无则留空）与 `cost_and_shift`（收获、代价与后续隐患）。\n'
-    '五、伏笔与分工：标清本卷关键伏笔的载体与埋设/提示/回收窗口；世界规则在卡住选择或改写代价时排入故事；逐章拆解留给 3B，现场台词留给第 4、5 步。\n'
-    '返回 JSON：{"title":"本卷标题","goal":"本卷核心目标","volume_stages":[...],"ending_shift":"卷末不可逆新局与下卷隐患",'
-    '"chosen_craft":"本卷已选特殊写法（可选）","volume_l2_cast":[{"id":"l2_v1_1","name":"姓名","role":"身份","appear_stage":"首登场阶段"}],'
-    '"sub_arcs":[],"volume_promises":[]}。'
+    chapter_planning.VOLUME_STORY + '\n'
+    '先写完整卷纲 volume_stages，按故事的自然阶段分段。每段的 protagonist_journey 写该段实际的事件经过，'
+    '各段连读能看清整卷的起因、发展、重要转折、收获或失去，直到卷末与下卷起点。\n'
+    '先交本卷主角经历与整体进展。独自修炼等个人成长直接安排在主角经历中。'
+    '有需要展开的支线时，在 sub_arcs 交本卷支线目录，每项写 id、title、与本卷的联系 trigger_and_person 及相关 main_event_ids、event_ids、cast_ids、thread_ids。'
+    '沿用大纲编号，本卷新增的支线另取编号。下一步逐条制作支线全文后再统筹分章，此时阶段章号为预计范围。'
+    '没有支线时直接从同一稿分出近期各章 chapter_splits。从本卷起始章按全书章号顺排，首批至多八章，卷末即止。'
+    + chapter_planning.CHAPTER_ALLOCATION + '\n'
+    '返回 JSON。title 写卷名，goal 写主角所求，ending_shift 写卷末实际结果和接下来的打算。'
+    'volume_stages 每段写 title、protagonist_journey、chapter_range（全书章号）、stage_engine（看点）、'
+    'caused_by_prev（起因）、cost_and_shift（得失）。chapter_splits 可附 title。\n'
+    + STAGE_GUIDE + '\n'
+    '按需附 key_encounters_and_turns、consequence_ripples、conflict_type、pacing_tone、clock_convergence、'
+    'event_conditions 和 world_refs:[{"world_card":"卡ID","field":"所用栏目"}]。'
+    '本卷新增或补全人物用 volume_l2_cast。' + FORMAL_CAST +
+    '把随剧情确定的详略与节奏按段记在 pacing_table（chapter_range、tension_level、beat_role），已有伏笔可附 promise_slot、hook_direction，'
+    '有伏笔或特别写法时用 volume_promises、chosen_craft。'
 )
 
 _CHAPTER_OUTLINE_GUIDE = (
-    '按“承接前态 → 本章核心大事与因果 → 信息穿人 → 伏笔/问题接力 → 交接下章”的明确顺序排清每章经过，保留书中人的个人生活、主动选择和长短线推进，不用空泛总结词：\n'
-    '① 节奏定位、单章容量与紧松呼吸：结合本流派呼吸配比与情绪波浪，为每章定准 `tension_level`（轻章缓冲/中章推进/重章高潮）与 `stage_engine`，让紧张与短暂缓气交替形成拉力；按星月法 01/15 守住单章容量边界——每章聚焦把眼前 1 件核心大事（最多 2 个紧密咬合的小场）的现场、群像与节拍写饱满，避免把本该分属两三章的大事件硬塞进一章压缩成干瘪流水账；重要兑现尽量走实“受阻蓄势 → 主动破局 → 落袋收尾并抛新悬念”，且前后收获与阻力呈量级递进；\n'
-    '② 主角扛事与独写归位：`protagonist_active_task`（主角此刻主动推进的具体正事、变强奔头或破局谋划）——逐章核对推动局面、拿主意或解难题的关键行动是否落在主角身上，避免配角替主角扛戏；`present_cast_ids` 按配角资料（121.10/121.13）只列对本章事件真正起作用的人物；开篇首场按星月法 05/12 直接切入正在破坏日常的真实冲突，不在冲突立起前插大段零阻力独角戏；后续章里主角独自实验底牌、破境、查证或做局按星月法 02/14 放在重场之间或带着真实风险与抉择推进，有此类独立推进时段时可填入可选 `protagonist_solo_space`（零阻力的取物、手工准备、收拾与吃喝流水账不单列成戏）；\n'
-    '③ 阻力与信息差：`obstacle_and_info_gap`（眼前卡住主角的具体人、规则或处境阻力，以及同一条关键信息在主角、配角、对手与读者间各自知晓与误判的边界）；\n'
-    '④ 事件经过、前后端收尾与选择后果：`event_progression`（按顺序写出人物在哪遇上什么事、作出什么选择、付出什么代价、收在读者能感到的现实变化上；长事件可以在本章停在半途的完整阶段节点，但单场核心交锋不半句悬空腰斩，交待清楚主角的收尾应对与去向选择，以及同场各方基于刚发生的变化如何更新判断、商议并开启下一步动向——无论是定调上报、转赴某地还是暗中布局；寻常赶路与重复筹备可略写带过，谈话只交代所谈之事及谁因此改变决定，具体台词与动作留给正文写手）；\n'
-    '⑤ 落袋变化与下章交接：`chapter_gain_or_shift`（留给下一章核对的处境、知情、关系、持有或感受变化）与 `chapter_hook`（回应前章问题后，顺着本章已成立的变化留出下章可接的具体问题、实据或决定）。\n'
-    '主角未亲历但影响后文的变动记入 `offscreen_clock_tick`；地点、详略与已选手法可记入 `locations`、`narrative_speed_mix`、`chosen_craft`。'
+    chapter_planning.CHAPTER_OUTLINE_WRITING
+    + '返回 JSON。' + chapter_planning.CHAPTER_OUTLINE_FIELDS + '\n'
+    + CHAPTER_GUIDE + '\n'
+    '按需保留 protagonist_active_task、obstacle_and_info_gap、protagonist_solo_space、character_dynamics、'
+    'chapter_hook、narrative_speed_mix、chosen_craft、sub_arc_ids。场外动向记在 offscreen_clock_tick。'
+    '行动所需条件可附 event_conditions 和 world_refs:[{"world_card":"卡ID","field":"所用栏目"}]。'
 )
 
 SUB3B_VOLUME_PACING_PROMPT = (
-    '把本卷已确认的 3A 阶段故事拆成首批逐章详纲（覆盖第 1–8 章，或本卷全部章节若不足 8 章）。'
-    '保留书中人的个人生活、实际选择和长短线推进，事件在哪里起落、哪些过程值得展开或带过，依据本卷计划和人物处境来定。\n'
+    '依照卷纲中长短线推进的先后，逐章展开本批分到的剧情，沿用全书章号与起止。\n'
     + _CHAPTER_OUTLINE_GUIDE +
-    '\n返回 JSON：`detailed_chapters` 每项包含 `chapter_index`、`title`、`present_cast_ids`、`tension_level`、`stage_engine`、'
-    '`protagonist_active_task`、`obstacle_and_info_gap`、`event_progression`、`chapter_gain_or_shift`、`chapter_hook`（有主角独写时段时附可选 `protagonist_solo_space`）。'
-    '附 `chapter_outline_summary`、`chapter_roadmap`，以及结构化《卷级节奏表》`pacing_table`（每项含 `chapter_range`、`tension_level`[轻/中/重/爆发]、`beat_role`[破局/蓄势/升级/代价反转/缓冲埋钩/高潮等]、`promise_slot` 伏笔埋收位、`hook_direction` 章末钩子方向）；'
-    '需要推迟揭晓的底层真相写入 `secret_unlock_ledger`（`secret`、`unlock_chapter`、`forbidden_terms`）。'
+    '\n延后揭晓的真相可记入 secret_unlock_ledger（secret、unlock_chapter、forbidden_terms）。'
 )
 
 SUB3C_ROLLING_CHAPTERS_PROMPT = (
-    '接着已定稿章节编制指定范围的新一批逐章详纲。以上一批的结尾、前文定稿、《世界游标》和本卷阶段安排为依据，延续未完的事情、留意已离场的人物，不召回已故角色。\n'
+    '按照本批收到的卷内分章，逐章展开指定范围的章纲。用定稿和《世界游标》确认已发生的结果，接上前面已排章节。'
+    '依现有卷纲和分章接着写上回停下的地方，已解决的事照结果往后走。\n'
     + _CHAPTER_OUTLINE_GUIDE +
-    '\n返回 JSON：`detailed_chapters` 只含指定章号，每项包含 `chapter_index`、`title`、`present_cast_ids`、`tension_level`、`stage_engine`、'
-    '`protagonist_active_task`、`obstacle_and_info_gap`、`event_progression`、`chapter_gain_or_shift`、`chapter_hook`。'
-    '新增秘密、重要人物或节奏安排可视需要附 `new_secret_locks`、`new_l2_cast`、`pacing_table_additions`。'
+    '\n新增秘密或节奏安排可附 new_secret_locks、pacing_table_additions。'
 )
 
-
-_EMPTY_TRAILER_MARKERS = (
-    '预告以后', '以后要招徒', '听人讲述', '听完介绍后回屋睡觉', '整章回忆',
-    '没有实际冲突', '只是商量', '闲聊家常', '等待发车', '等待通知', '原地等待',
-    '大人们替主角', '找路人打听半天',
-)
-
-_HOLLOW_CHAPTER_SUMMARY_MARKERS = (
-    '展开激烈交锋', '激烈交锋一番', '一番试探后', '略占上风', '唇枪舌剑一番',
-    '深入调查发现线索', '发现关键线索', '展开激烈战斗', '大打出手后',
-    '暗暗发誓', '风暴才刚刚开始', '好戏才刚刚开始', '命运的齿轮开始转动',
-)
 
 _GENERIC_PITCH_CLICHE_MARKERS = (
     '一路逆袭成为绝世强者', '凭借智慧与努力逆袭', '凭借自身努力一步步变强',
@@ -1507,37 +1673,63 @@ def check_book_outline_substance(
     outline: dict[str, Any] | None,
     *,
     substep_mode: bool = True,
+    require_handoff: bool = False,
+    complete: bool = False,
+    reference: dict | None = None,
 ) -> list[str]:
-    """Step 1A/1B zero-token substance gate: catch generic pitches, missing deadlocks, and flat roadmaps."""
-    issues: list[str] = []
+    """Old outlines can still be read. A new 1B must be usable as input to casting."""
     if not isinstance(outline, dict) or not outline:
-        return ['书纲对象为空']
-    csp = _nonempty(outline.get('core_selling_point'))
-    rp = _nonempty(outline.get('reader_promise'))
-    pitch_blob = f'{csp} {rp}'
-    for cliché in _GENERIC_PITCH_CLICHE_MARKERS:
-        if cliché in pitch_blob:
-            issues.append(f'书纲核心卖点含万金油套话「{cliché}」，请改写成“[切身绝境/反差身份]+[独门筹码]+[迫近赌注]+[爽点循环]”。')
-            break
-    if substep_mode:
-        if not _nonempty(outline.get('no_easy_exit')):
-            issues.append('书纲缺少核心两难死结（no_easy_exit），未说明主角为何不能直接逃避、求援或平推。')
-        if not _nonempty(outline.get('first_30_payoff_ladder')):
-            issues.append('书纲缺少前30章三拍兑现阶梯（first_30_payoff_ladder），易导致前十章平淡无看点。')
-        if not _nonempty(outline.get('world_and_cast_needs')):
-            issues.append('书纲缺少第2步建卡交接清单（world_and_cast_needs），易导致第2步漏人或改名。')
+        return ['大纲对象为空']
+    issues: list[str] = []
+    if not require_handoff:
+        pitch = _nonempty(outline.get('core_selling_point')) + _nonempty(outline.get('reader_promise'))
+        for phrase in _GENERIC_PITCH_CLICHE_MARKERS:
+            if phrase in pitch:
+                issues.append(f'卖点含万金油套话「{phrase}」，请指出本书中哪件事能体现这个看点。')
+                break
+    if not substep_mode:
+        return issues
+    if not has_content(outline.get('no_easy_exit')):
+        issues.append('请说明主角为什么得亲自面对这个问题（no_easy_exit）。')
+    if not has_content(outline.get('opening_hook') or outline.get('first_30_payoff_ladder')):
+        alias = '' if require_handoff else '，旧稿也可沿用 first_30_payoff_ladder'
+        issues.append(f'缺少 opening_hook，请写出开篇实际发生的事{alias}。')
+    if not has_content(outline.get('world_and_cast_needs')):
+        issues.append('缺少 world_and_cast_needs，请交代哪些世界条件影响人物的选择。')
+    if require_handoff:
+        from nw.outline_handoff import outline_cast_rows, outline_protagonist_name, validate_outline_cast
+
+        issues.extend(story_delivery_issues(outline, complete=complete, reference=reference))
+        if not has_content(outline.get('ending_direction') or outline.get('consequence')):
+            issues.append('请从故事中提取最后的选择与结果（ending_direction）。')
+        cast = outline_cast_rows(outline)
+        if outline_protagonist_name(outline) not in {row['name'] for row in cast}:
+            issues.append('请让 protagonist_name 与 core_cast 的主角姓名或未定名时的称呼一致。')
+        if (not isinstance(outline.get('core_cast'), list) or len(cast) != len(outline['core_cast']) or
+                any(not all(row.get(k) for k in ('id', 'role', 'appear_stage', 'story_function')) for row in cast)):
+            issues.append('请从故事中补齐 core_cast 的 id、姓名或身份称呼、角色、首次介入阶段和影响的事件。')
+        try:
+            validate_outline_cast(outline)
+        except ValueError as exc:
+            issues.append(str(exc))
+    if outline.get('story_segments'):
+        # Volume selection is already encoded in the authored paragraphs.
+        from nw.book_design import stage_delivery_issues
+        return issues + stage_delivery_issues(outline)
+    volumes = outline.get('volume_roadmap')
+    if not isinstance(volumes, list) or not volumes:
         if outline.get('single_volume') is not True:
-            vr = outline.get('volume_roadmap')
-            if not isinstance(vr, list) or not vr:
-                issues.append('长篇书纲缺少结构化分卷路线（volume_roadmap），请写清每卷死局、经历与不可逆卷末位移。')
-            else:
-                flat_vols = [
-                    str(v.get('volume_index') or i)
-                    for i, v in enumerate(vr, 1)
-                    if isinstance(v, dict) and not (_nonempty(v.get('volume_climax')) and _nonempty(v.get('core_conflict') or v.get('protagonist_journey')))
-                ]
-                if flat_vols:
-                    issues.append(f"分卷路线第 {'/'.join(flat_vols[:3])} 卷缺少核心冲突或卷末不可逆结果（volume_climax），易流于流水账。")
+            issues.append('多卷大纲缺少分卷路线（volume_roadmap）。')
+    else:
+        gaps = []
+        for index, vol in enumerate(volumes, 1):
+            if (not isinstance(vol, dict) or not has_content(vol.get('volume_climax'))
+                    or not has_content(vol.get('core_conflict') or vol.get('protagonist_journey'))
+                    or (require_handoff and not (has_content(vol.get('opening_deadlock')) and has_content(vol.get('protagonist_journey'))))
+                    or (complete and not has_content(vol.get('core_conflict')))):
+                gaps.append(str(index))
+        if gaps:
+            issues.append(f"请补全第 {'、'.join(gaps)} 卷的起因、主角经历和卷末结果（volume_climax）。")
     return issues
 
 
@@ -1549,73 +1741,20 @@ def _chapter_state_changes(raw: Any) -> list[str]:
 
 
 def validate_chapter_script_valve(card: dict[str, Any]) -> list[str]:
-    """Require event content in each supplied scene; its treatment belongs to the writer."""
+    """Require event content in each supplied scene. Its treatment belongs to the writer."""
     script = card.get('chapter_script') if isinstance(card, dict) else None
     if not isinstance(script, list) or not script:
         return ['chapter_script 需要至少一个有事件内容的分场']
     return [
         f'第{index}场缺少事件内容（action_and_natural_turn）'
         for index, scene in enumerate(script, 1)
-        if not isinstance(scene, dict) or not any(
-            _nonempty(scene.get(field)) for field in (
-                'action_and_natural_turn', 'action_and_drama_flow', 'drama_flow', 'events',
-                'action_flow', 'story_flow', 'plot', 'key_plot_actions', 'key_actions',
-                'plot_actions', 'state_delta', 'result_delta', 'irreversible_delta',
-            )
-        )
+        if not isinstance(scene, dict) or not chapter_planning.sequence(scene)
     ]
 
 
 def check_volume_chapters_substance(detailed_chapters: list[dict[str, Any]] | None) -> list[str]:
-    """Step 3B/3C deterministic substance gate: reject empty-plot, hollow-summary, or monotone-tension chapter blueprints."""
-    issues: list[str] = []
-    if not isinstance(detailed_chapters, list):
-        return issues
-    tension_buckets: list[tuple[Any, str]] = []
-    for row in detailed_chapters:
-        if not isinstance(row, dict):
-            continue
-        cidx = row.get('chapter_index', '?')
-        ev = _nonempty(row.get('event_progression'))
-        shift = _nonempty(row.get('chapter_gain_or_shift'))
-        spine = _nonempty(row.get('chapter_causal_spine'))
-        task = _nonempty(row.get('protagonist_active_task') or row.get('protagonist_drive'))
-        hook = _nonempty(row.get('chapter_hook'))
-        if ev and len(ev) < 40 and not spine:
-            issues.append(f'第{cidx}章详纲过薄（event_progression 不足 40 字且缺 chapter_causal_spine），请补足当场实事经过。')
-        if ev and not shift and not spine:
-            issues.append(f'第{cidx}章缺少不可逆状态变化（chapter_gain_or_shift / chapter_causal_spine），疑似空剧情章。')
-        if ev and not task:
-            issues.append(f'第{cidx}章未写明主角正在办理的实事（protagonist_active_task / protagonist_drive），易把主角晾在一边。')
-        if any(m in (ev + ' ' + shift) for m in _EMPTY_TRAILER_MARKERS):
-            issues.append(f'第{cidx}章疑似空预告/回忆水章，请改为当场真实发生并改写局势的实事节点。')
-        for hm in _HOLLOW_CHAPTER_SUMMARY_MARKERS:
-            if hm in (ev + ' ' + hook):
-                issues.append(f'第{cidx}章出现空心抽象总结词「{hm}」，请改写成具体物件、招式、筹码或谈话实质结果。')
-                break
-        tl_raw = _nonempty(row.get('tension_level') or row.get('chapter_rhythm_type') or row.get('pacing_role'))
-        if tl_raw:
-            if any(k in tl_raw for k in ('重章', '高潮', '极高', '高', '紧', '爆发', 'climax')):
-                tension_buckets.append((cidx, 'high'))
-            elif any(k in tl_raw for k in ('轻章', '空章', '低', '缓冲', '松', '日常', 'buffer', 'daily')):
-                tension_buckets.append((cidx, 'low'))
-            else:
-                tension_buckets.append((cidx, 'mid'))
-    # Guard against 4+ consecutive monotone high/low tension chapters with zero breathing!
-    if len(tension_buckets) >= 4:
-        run_kind = ''
-        run_chs: list[Any] = []
-        for cidx, kind in tension_buckets:
-            if kind in ('high', 'low') and kind == run_kind:
-                run_chs.append(cidx)
-            else:
-                run_kind = kind
-                run_chs = [cidx]
-            if len(run_chs) == 4:
-                lbl = '高压紧戏' if kind == 'high' else '低张力缓冲'
-                issues.append(f'第{run_chs[0]}–{run_chs[-1]}章连续 4 章同为{lbl}，缺乏张弛呼吸，请在第 3–4 章间插入节奏换挡。')
-                break
-    return issues
+    return chapter_planning.outline_issues(detailed_chapters)
+
 
 
 _UNIQUE_OFFICE_TITLE_RE = re.compile(
@@ -1632,7 +1771,7 @@ def check_story_cards_consistency(
     """Deterministic full-cast & faction consistency check for Step 2 (`story_cards`).
 
     Catches:
-      1. Protagonist name drift when `book_outline` explicitly declared a protagonist name.
+      1. Missing opening cast or identity drift from an explicitly named book outline.
       2. Faction-leader / unique office title surname contradiction between `world_cards` and `character_cards`
          (e.g., world card says '天戮营统领裴屠' while character card says '公孙狂' is '天戮营统领').
     """
@@ -1645,6 +1784,7 @@ def check_story_cards_consistency(
     locked_outline_names: set[str] = set()
     outline_blob = ''
     if isinstance(book_outline, dict):
+        from nw.outline_handoff import bind_cast_names, needed_for_opening, outline_cast_rows, outline_protagonist_name
         outline_blob = json.dumps(book_outline, ensure_ascii=False)
         for list_key in ('core_cast', 'characters', 'key_cast', 'antagonists', 'supporting_cast'):
             for row in (book_outline.get(list_key) or ()):
@@ -1654,18 +1794,31 @@ def check_story_cards_consistency(
                         locked_outline_names.add(nm_r)
                 elif isinstance(row, str) and row.strip():
                     locked_outline_names.add(row.strip())
-    if isinstance(book_outline, dict) and char_names:
-        expected_protag = ''
-        if isinstance(book_outline.get('protagonist'), dict):
-            expected_protag = str(book_outline['protagonist'].get('name') or '').strip()
-        if not expected_protag:
-            expected_protag = str(book_outline.get('protagonist_name') or '').strip()
-        if expected_protag:
-            locked_outline_names.add(expected_protag)
-        if expected_protag and len(expected_protag) >= 2 and expected_protag not in char_names:
+        if locked := outline_protagonist_name(book_outline):
+            locked_outline_names.add(locked)
+        try:
+            book_outline = bind_cast_names(book_outline, chars)
+        except ValueError as error:
+            return [str(error)]
+        expected_protag = outline_protagonist_name(book_outline)
+        if expected_protag and expected_protag not in char_names:
             issues.append(
-                f'主角命名串台：书纲已锁定主角为「{expected_protag}」，但人物卡中未见该姓名（当前名单：{sorted(char_names)[:6]}）。'
+                f'主角命名串台：大纲已锁定主角为「{expected_protag}」，但人物卡中未见该姓名（当前名单：{sorted(char_names)[:6]}）。'
             )
+        cast = outline_cast_rows(book_outline)
+        for row in cast:
+            if needed_for_opening(row) and row['name'] != expected_protag and row['name'] not in char_names:
+                issues.append(f"大纲开篇需要「{row['name']}」，请补建人物卡。")
+        ids = {row['name']: row['id'] for row in cast if 'id' in row}
+        if ids:
+            owners = {cid: name for name, cid in ids.items()}
+            for card in chars:
+                name = _nonempty(card.get('name'))
+                cid = _nonempty(card.get('id') or card.get('card_id') or card.get('character_id') or card.get('char_id'))
+                if name in ids and cid != ids[name]:
+                    issues.append(f'请为「{name}」沿用大纲 ID「{ids[name]}」。')
+                elif cid in owners and owners[cid] != name:
+                    issues.append(f'大纲 ID「{cid}」已属于「{owners[cid]}」，不能改为「{name}」。')
 
     # 1b. Level-1 everyday fluent character guard on newly coined character names (V8)
     # Never reject names already locked in `book_outline` (which would force 2B to break 1B name lock).
@@ -1876,11 +2029,53 @@ def volume_stage_display_text(stages: Any) -> str:
     return '\n\n'.join(paragraphs)
 
 
+def apply_chapter_rhythm(chapters: list[dict[str, Any]], pacing_table: list[dict[str, Any]]) -> None:
+    """Prefer chapter choices, then the narrowest matching part of the volume plan."""
+    from nw.workflow_v2 import _parse_chapter_bounds
+
+    ranges = []
+    for row in pacing_table:
+        if not isinstance(row, dict):
+            continue
+        lo, hi = _parse_chapter_bounds(row, 0)
+        if not lo:
+            single = row.get('chapter_index') or row.get('chapter') or row.get('chapter_number')
+            lo, hi = _parse_chapter_bounds({'chapter_range': single}, 0)
+        if lo:
+            ranges.append((lo, hi, row))
+    # An addition for exactly the same span supersedes the original.
+    for lo, hi, row in sorted(reversed(ranges), key=lambda span: span[1] - span[0]):
+        for chapter in chapters:
+            if lo <= chapter['chapter_index'] <= hi:
+                for key in ('tension_level', 'beat_role', 'chapter_rhythm_type', 'stage_engine', 'chosen_craft'):
+                    if not chapter.get(key) and (value := _nonempty(row.get(key))):
+                        chapter[key] = value
+
+
 def normalize_volume_outline(data: dict[str, Any]) -> dict[str, Any]:
     """Losslessly normalize Step 3A/3B volume outline dicts into canonical volume card fields."""
     if not isinstance(data, dict):
         return {}
     out = dict(data)
+    if isinstance(out.get('volume_stages'), list):
+        stages = []
+        for source in out['volume_stages']:
+            if not isinstance(source, dict):
+                stages.append(source)
+                continue
+            stage = dict(source)
+            if not _nonempty(stage.get('protagonist_journey')):
+                for key in ('event_progression', 'core_events', 'events', 'growth_incentive'):
+                    if _nonempty(stage.get(key)):
+                        stage['protagonist_journey'] = chapter_event_text(stage[key])
+                        break
+            if not _nonempty(stage.get('cost_and_shift')):
+                for key in ('consequence_ripples', 'harvest_and_shift'):
+                    if _nonempty(stage.get(key)):
+                        stage['cost_and_shift'] = stage[key]
+                        break
+            stages.append(stage)
+        out['volume_stages'] = stages
     _promote_first(out, 'title', ('volume_title', 'name', 'arc_title'))
     _promote_first(out, 'goal', ('core_pitch', 'volume_goal', 'core_goal', 'main_goal', 'objective'))
     _promote_first(out, 'turn', ('core_turn', 'climax', 'turning_point', 'volume_climax'))
@@ -2062,7 +2257,7 @@ def normalize_volume_outline(data: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(row, dict):
                 continue
             try:
-                cidx = int(row.get('chapter_index') or idx)
+                cidx = int(row.get('chapter_index') or row.get('chapter_number') or row.get('chapter') or idx)
             except (TypeError, ValueError):
                 cidx = idx
             raw_locs = row.get('locations') if row.get('locations') not in (None, '', []) else row.get('location')
@@ -2080,6 +2275,7 @@ def normalize_volume_outline(data: dict[str, Any]) -> dict[str, Any]:
             else:
                 norm_cast = []
             dc_item: dict[str, Any] = {
+                **{k: row[k] for k in ('event_ids', 'thread_ids', 'cast_ids', 'handoff_to_next', 'transient_l3_cast') if row.get(k)},
                 'chapter_index': cidx,
                 'title': _nonempty(row.get('title') or row.get('chapter_title'), f'第{cidx}章'),
                 'story_time_and_span': _nonempty(row.get('story_time_and_span') or row.get('time_and_span')),
@@ -2087,42 +2283,37 @@ def normalize_volume_outline(data: dict[str, Any]) -> dict[str, Any]:
                 'present_cast_ids': norm_cast,
                 'pacing_role': _nonempty(row.get('pacing_role') or row.get('beat_role')),
                 'chosen_craft': _nonempty(row.get('chosen_craft')),
-                'protagonist_drive': _flatten_rich_value(row.get('protagonist_drive'), 420),
+                'protagonist_drive': _flatten_rich_value(row.get('protagonist_drive'), None),
                 'event_progression': chapter_event_text(row.get('event_progression') or row.get('core_event') or row.get('summary')),
-                'character_dynamics': _flatten_rich_value(row.get('character_dynamics'), 600),
-                'chapter_gain_or_shift': _flatten_rich_value(row.get('chapter_gain_or_shift') or row.get('gain'), 420),
-                'chapter_hook': _flatten_rich_value(row.get('chapter_hook') or row.get('hook'), 360),
+                'character_dynamics': _flatten_rich_value(row.get('character_dynamics'), None),
+                'chapter_gain_or_shift': _flatten_rich_value(row.get('chapter_gain_or_shift') or row.get('gain'), None),
+                'chapter_hook': _flatten_rich_value(row.get('chapter_hook') or row.get('hook'), None),
             }
             for extra_k in (
                 'tension_level', 'beat_role', 'chapter_rhythm_type', 'obstacle_and_info_gap',
-                'chapter_causal_spine', 'protagonist_active_task', 'protagonist_solo_space', 'event_conditions', 'stage_engine', 'zoom_mode',
+                'chapter_causal_spine', 'protagonist_active_task', 'protagonist_solo_space', 'stage_engine', 'zoom_mode',
                 'state_delta_summary', 'offscreen_clock_tick',
                 'narrative_speed_mix', 'turn_and_bridge_craft', 'exposition_and_hook_type',
             ):
-                if val := _flatten_rich_value(row.get(extra_k), 420):
+                if val := _flatten_rich_value(row.get(extra_k), None):
                     dc_item[extra_k] = val
+            if row.get('event_conditions'):
+                dc_item['event_conditions'] = row['event_conditions']
+            if row.get('world_refs'):
+                dc_item['world_refs'] = row['world_refs']
+            if not dc_item.get('protagonist_active_task') and dc_item.get('protagonist_drive'):
+                dc_item['protagonist_active_task'] = dc_item['protagonist_drive']
+            for key in ('sub_arc_ids', 'arc_passage_ids'):
+                if links := subplot_ids(row.get(key)):
+                    dc_item[key] = links
+            for key in ('phase', 'pace'):
+                if isinstance(row.get(key), str) and row[key].strip():
+                    dc_item[key] = row[key].strip()
+            attach_events(dc_item, row)
             clean_dc.append(dc_item)
         if clean_dc:
-            # Auto-backfill tension_level / beat_role / stage_engine / chosen_craft from pacing_table into
-            # matching detailed_chapters so Step 4A/4B dynamic routing NEVER loses chapter rhythm!
-            pt_rows = out.get('pacing_table') if isinstance(out.get('pacing_table'), list) else []
-            pt_by_ch: dict[int, dict[str, Any]] = {}
-            for p_row in pt_rows:
-                if not isinstance(p_row, dict):
-                    continue
-                raw_cn = p_row.get('chapter_index') or p_row.get('chapter') or p_row.get('chapter_number')
-                try:
-                    cn_i = int(str(raw_cn).replace('第', '').replace('章', '').strip())
-                    pt_by_ch[cn_i] = p_row
-                except (TypeError, ValueError):
-                    continue
-            for dc_item in clean_dc:
-                pm = pt_by_ch.get(int(dc_item['chapter_index']))
-                if not pm:
-                    continue
-                for pk in ('tension_level', 'beat_role', 'chapter_rhythm_type', 'stage_engine', 'chosen_craft'):
-                    if not dc_item.get(pk) and _nonempty(pm.get(pk)):
-                        dc_item[pk] = _nonempty(pm.get(pk))
+            if isinstance(out.get('pacing_table'), list):
+                apply_chapter_rhythm(clean_dc, out['pacing_table'])
             out['detailed_chapters'] = clean_dc
             if not (isinstance(out.get('chapter_roadmap'), list) and out['chapter_roadmap']):
                 out['chapter_roadmap'] = [
@@ -2138,36 +2329,95 @@ def normalize_volume_outline(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def validate_sub3a_volume_story(data: dict[str, Any]) -> None:
+def validate_sub3a_volume_story(
+    data: dict[str, Any], *, start_chapter: int = 1, require_allocations: bool = False,
+) -> None:
     if not isinstance(data, dict):
         raise ValueError('3A 卷故事输出必须是 JSON 对象')
     norm = normalize_volume_outline(data)
     data.update(norm)
+    if 'chapter_splits' in data:
+        validate_allocations(data['chapter_splits'], start=start_chapter, end=last_chapter(data.get('volume_stages')))
+    if require_allocations or data.get('chapter_splits'):
+        stages = data.get('volume_stages')
+        if not isinstance(stages, list) or not stages or any(
+            not isinstance(s, dict) or not _nonempty(s.get('protagonist_journey')) for s in stages
+        ):
+            raise ValueError('3A 先交从卷首写到卷末的 volume_stages，每段用 protagonist_journey 写完整经过。')
+        if require_allocations:
+            if not _nonempty(data.get('ending_shift')):
+                raise ValueError('3A 请写出本卷走到的实际结果 ending_shift。')
+            if not chapter_allocations(data, start_chapter, start_chapter):
+                raise ValueError(f'3A 请从全书第{start_chapter}章起补交近期 chapter_splits。')
     if _has_stage_events(data.get('volume_stages')):
         return
+    if any(event_rows(s) for s in data.get('volume_stages') or [] if isinstance(s, dict)):
+        return
     if not any(_nonempty(data.get(k)) for k in ('text', 'goal', 'turn', 'opening_situation')):
-        nested_parts = [
-            _format_value(v, 360) for v in data.values()
-            if isinstance(v, (dict, list)) and _format_value(v, 360)
-        ]
-        if nested_parts:
-            data['text'] = '；'.join(nested_parts[:4])
-    if not any(_nonempty(data.get(k)) for k in ('text', 'goal', 'turn', 'opening_situation')):
-        raise ValueError('3A 卷故事至少需给出 text / goal / turn / opening_situation')
+        raise ValueError('3A 需要本卷阶段经过或旧版卷故事，人物、伏笔和节奏表不能代替卷纲。')
+
+
+def _detail_rows(data: dict[str, Any]) -> Any:
+    rows = data.get('detailed_chapters')
+    legacy = data.get('chapters')
+    if not rows and isinstance(legacy, list) and any(
+        isinstance(row, dict) and (row.get('event_progression') or row.get('core_event') or
+            (row.get('summary') and (row.get('chapter_index') or row.get('chapter_number'))))
+        for row in legacy
+    ):
+        rows = data['detailed_chapters'] = legacy
+    return rows
+
+
+def _legacy_pacing(rows: Any) -> bool:
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and any(row.get(k) for k in (
+            'tension_level', 'beat_role', 'promise_slot', 'hook_direction',
+            'pacing_type', 'chapter_rhythm_type', 'rhythm_type', 'hook_and_payoff',
+        ))
+        for row in rows
+    )
+
+
+def _normalize_detail_rows(data: dict[str, Any]) -> None:
+    rows = data['detailed_chapters']
+    normalized = normalize_volume_outline({
+        'detailed_chapters': rows,
+        'pacing_table': data.get('pacing_table') or data.get('pacing_table_additions'),
+    })['detailed_chapters']
+    for row, item in zip(rows, normalized):
+        for key, value in item.items():
+            # Keep explicit cast lists until validate_chapter_events has compared them.
+            if key == 'present_cast_ids' and row.get(key):
+                continue
+            if value not in ('', None, [], {}):
+                row[key] = value
 
 
 def validate_sub3b_volume_pacing(data: dict[str, Any]) -> None:
     if not isinstance(data, dict):
         raise ValueError('3B 分章与节奏表输出必须是 JSON 对象')
-    _pick_list_field(data, 'pacing_table', ('pacing', 'rhythm_table', 'chapter_pacing', 'pacing_plan', 'chapters'))
-    _pick_list_field(data, 'chapter_roadmap', ('chapters', 'roadmap', 'chapter_list', 'chapter_plan'))
+    details = _detail_rows(data)
+    # The generic list picker can return any list of objects, including a secret ledger,
+    # cast or detailed chapters. Here each list has a different consumer.
+    old_chapters = ('chapters',) if not details else ()
+    for target, aliases in (
+        ('pacing_table', ('pacing', 'rhythm_table', 'chapter_pacing', 'pacing_plan',
+                          *(old_chapters if _legacy_pacing(data.get('chapters')) else ()))),
+        ('chapter_roadmap', ('roadmap', 'chapter_list', 'chapter_plan', *old_chapters)),
+    ):
+        for key in (target, *aliases):
+            if isinstance(data.get(key), list) and data[key]:
+                data[target] = data[key]
+                break
     _promote_first(data, 'chapter_outline_summary', ('summary', 'volume_pacing_summary', 'outline_summary', 'overview'))
-    details = data.get('detailed_chapters')
     if isinstance(details, list) and details:
         if any(not isinstance(row, dict) or not any(_nonempty(row.get(key)) for key in (
             'event_progression', 'core_event', 'summary',
         )) for row in details):
             raise ValueError('3B 每份逐章详纲需要相应的本章经过')
+        _normalize_detail_rows(data)
+        add_allocations({}, data)
         return
     if not (isinstance(data.get('chapter_roadmap'), list) and data['chapter_roadmap']):
         pt = data.get('pacing_table')
@@ -2189,72 +2439,91 @@ def validate_sub3b_volume_pacing(data: dict[str, Any]) -> None:
 
 def volume_story_card_reference(card: dict[str, Any], *, character: bool) -> dict[str, Any]:
     """Project an approved card to the story-planning fields, retaining text-only legacy cards."""
+    if character:
+        from nw.cast_profiles import profile_card
+        return profile_card(card, 'volume')
     identity = ('id', 'card_id', 'title', 'name', 'role', 'character_tier', 'lifecycle_status', 'appear_stage', 'first_appear_chapter')
-    fields = (
-        ('want', 'situation', 'current_state', 'last_known_location', 'personal_key_events', 'ability_limits',
-         'golden_finger', 'world_binding', 'story_function',
-         'values_and_worldview_scale', 'moral_stance', 'decision_and_bias', 'obsession_or_distortion',
-         'knowledge_scope', 'initial_distance_to_protagonist', 'asymmetric_relations',
-         'arc_type', 'arc_start', 'arc_direction', 'arc_milestones',
-         'fear_and_bottom_line', 'ooc_redline')
-        if character else
-        ('rule', 'cost', 'limits', 'locations', 'travel_and_connections', 'permissions', 'current_state',
-         'factions_and_hierarchy', 'advancement_paths', 'resources', 'time_and_terminology', 'scene_visuals',
-         'structural_tension', 'world_autonomous_events', 'exploration_hooks')
-    )
+    fields = ('rule', 'cost', 'limits', 'locations', 'travel_and_connections', 'permissions', 'current_state',
+              'factions_and_hierarchy', 'advancement_paths', 'resources', 'time_and_terminology', 'scene_visuals',
+              'structural_tension', 'public_crisis', 'world_autonomous_events', 'exploration_hooks', 'physics_and_power_engine',
+              'professions_and_classes', 'history', 'opening_and_scene_world_anchors', 'lore_exposition_seeds')
     result = {key: card[key] for key in (*identity, *fields) if card.get(key)}
-    if card.get('text') and (character or not card.get('rule')):
+    if card.get('text') and not card.get('rule'):
         result['text'] = card['text']
     return result
 
 
-def _volume_ability_tree(tree: Any) -> dict:
-    if isinstance(tree, dict):
-        return tree
-    if isinstance(tree, str):
-        # Older book cards flattened named properties as "field：value；field：value".
-        parts = re.split(r'(?:^|；)([a-z][a-z_0-9]*)[：:]', tree)
-        if len(parts) > 1 and not parts[0].strip():
-            return dict(zip(parts[1::2], parts[2::2]))
-    return {}
+def _has_planning_refs(payload: dict[str, Any]) -> bool:
+    return _has_pre_fed_combo_ref(payload) or bool(payload.get('step_materials'))
+
+
+def _volume_guidance(payload: dict[str, Any]) -> list[str]:
+    """Keep stage-selected methods. A legacy project without a selection can carry stray examples."""
+    reference = payload.get('project_card_reference') or {}
+    project = reference.get('card') or reference
+    wizard = payload.get('wizard_preferences') or {}
+    if reference and not (payload.get('selected_plot_method') or payload.get('step_materials')
+                          or any(source.get(k) for source in (project, wizard, payload)
+                                 for k in ('combo_profile', 'genre_ids', 'combo_id'))):
+        return []
+    return list(dict.fromkeys(value for key in ('combo_playbook_guidance', 'genre_kb_guidance')
+                             if (value := _nonempty(payload.get(key)))))
 
 
 def compile_sub3a_briefing(payload: dict[str, Any]) -> str:
     sections: list[str] = []
     vidx = payload.get('volume_index', 1)
-    s1 = [f'## 第 {vidx} 卷的起点与去向（已定书纲）']
-    book = payload.get('book_outline') or {}
+    s1 = [f'## 第 {vidx} 卷的起点与去向（已定大纲）']
+    book = design_values(payload.get('book_outline') or {})
+    if opening := payload.get('start_chapter'):
+        s1.append(f'本卷从全书第{opening}章开始，chapter_range 沿用全书章号。')
+    if previous := payload.get('previous_volume_summary'):
+        s1.append('上卷交接（计划与定稿有出入时依定稿）\n' + _nonempty(previous))
+    if notes := payload.get('previous_arc_notes'):
+        s1.append('上卷未完支线（以定稿为准，本卷接续时沿用原编号）\n' + _nonempty(notes))
+    if selling := _nonempty(book.get('core_selling_point')):
+        s1.append('本书核心卖点：' + selling)
     raw_tree = book.get('golden_finger_tree')
     tree = _volume_ability_tree(raw_tree)
-    if raw_tree:
-        book = {**book, 'golden_finger_tree': {k: v for k, v in tree.items() if k != 'hard_limits_and_risks'}}
-    s1.extend(_render_book_outline_prose(book, focus='volume'))
+    routes, segments = volume_sources(book, vidx)
+    assigned = any(row.get('story') for row in [*routes, *segments])
+    if raw_tree and not assigned:
+        book = {**book, 'golden_finger_tree': _nonempty({k: v for k, v in tree.items() if k != 'hard_limits_and_risks'})}
+    s1.extend(_render_book_outline_prose(book, focus='volume', volume_index=vidx,
+                                         character_cards=payload.get('character_cards')))
+    if guide := main_lines(payload.get('protagonist_events') or []):
+        s1.append(guide)
     sections.append('\n'.join(s1))
     if project := _outline_project_guidance(payload):
         sections.append(project)
     if plat3a := _resolve_platform_guidance(payload, 'volume_outline', '3A'):
         sections.append(plat3a)
-    if pb := _nonempty(payload.get('combo_playbook_guidance')):
-        sections.append(pb)
-    if gkb := _nonempty(payload.get('genre_kb_guidance')):
-        sections.append(gkb)
-    s2 = ['## 已定的地方、人物处境与影响行动的条件']
+    sections.extend(_volume_guidance(payload))
     normal_worlds, clock_worlds = _split_world_and_clock_cards(payload.get('world_cards'))
-    for w in normal_worlds[:12]:
-        s2.append(_render_world_card(volume_story_card_reference(w, character=False)))
-    for c in (payload.get('character_cards') or ())[:20]:
-        if isinstance(c, dict):
-            s2.append(_render_character_card(volume_story_card_reference(c, character=True)))
-    if len(s2) > 1:
+    focus = [m for m in payload.get('protagonist_events') or [] if isinstance(m, dict)]
+    focus.extend({**row, 'event_progression': row.get('story')} for row in [*routes, *segments])
+    author_world = payload.get('author_world') or {}
+    sections.extend(world_handoff.author_world(author_world))
+    sections.extend(recall_lines(payload))
+    sections.extend(world_handoff.relevant_development(normal_worlds, focus, author_world))
+    if s2 := chapter_planning.world_context(normal_worlds, focus, level='volume'):
         sections.append('\n'.join(s2))
+    if reference := cast_reference(payload.get('character_cards') or [], arcs=False):
+        sections.append(reference)
+    if payload.get('cast_handoff'):
+        sections.append(payload['cast_handoff'])
     references = []
     for w in normal_worlds:
-        columns = [k for k in ('limits', 'cost', 'physics_and_power_engine', 'resources', 'advancement_paths') if w.get(k)]
+        columns = [k for k in ('limits', 'cost', 'physics_and_power_engine', 'resources', 'advancement_paths',
+                                'permissions', 'locations', 'travel_and_connections', 'factions_and_hierarchy',
+                                'world_autonomous_events', 'time_and_terminology', 'current_state', 'public_crisis',
+                                'professions_and_classes', 'history', 'opening_and_scene_world_anchors',
+                                'scene_visuals', 'exploration_hooks') if w.get(k)]
         if columns:
-            references.append(f"{w.get('id') or w.get('title')}：{'、'.join(columns)}")
-    if tree.get('hard_limits_and_risks'):
+            references.append(f"{w.get('id') or w.get('card_id') or w.get('title') or w.get('name')}：{'、'.join(columns)}")
+    if not assigned and tree.get('hard_limits_and_risks'):
         references.append('book_outline：golden_finger_tree.hard_limits_and_risks')
-    elif raw_tree and not tree:
+    elif not assigned and raw_tree and not tree:
         references.append('book_outline：golden_finger_tree')
     if references:
         sections.append('## 设定原件备查\n' + '\n'.join(references)
@@ -2271,9 +2540,11 @@ def compile_sub3a_briefing(payload: dict[str, Any]) -> str:
         s3.append(f'- 信号与剧透边界：{guard[:360]}')
     if len(s3) > 1:
         sections.append('\n'.join(s3))
-    ref_lines = _render_reference_block({'step_materials': payload.get('step_materials')})
+    ref_lines = _render_reference_block(payload)
     if ref_lines:
         sections.append('## 卷级规划参考\n' + '\n'.join(ref_lines))
+    if _has_planning_refs(payload):
+        return '\n\n'.join(sections)
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
     _sig3a = extract_routing_signals_from_payload(payload)
     if op_block := render_operational_cards_block(
@@ -2326,7 +2597,17 @@ def chapter_outline_project_reference(ref: dict[str, Any]) -> dict[str, Any]:
 
 def _outline_project_guidance(payload: dict[str, Any]) -> str:
     project = chapter_outline_project_reference(payload.get('project_card_reference') or {})
+    if not project.get('card', {}).get('length_preferences') and payload.get('wizard_preferences'):
+        from nw.length_settings import length_fields
+        prefs = payload['wizard_preferences']
+        length = length_fields(prefs)
+        if prefs.get('target_chapters') and length.get('length_mode') != 'tiered':
+            length.setdefault('chapter_count', prefs['target_chapters'])
+        if length:
+            project.setdefault('card', {})['length_preferences'] = length
     lines = [format_project_card_prose(project, include_instruction=False, include_concept_guide=False)] if project else []
+    if hint := payload.get('volume_length_hint'):
+        lines.append(hint)
     method = chapter_planning_method(payload.get('chapter_planning_method') or payload.get('craft_plot_pacing_spec'))
     if method.get('base_name'):
         lines.append('本书的剧情节奏基座：' + method['base_name'])
@@ -2335,18 +2616,26 @@ def _outline_project_guidance(payload: dict[str, Any]) -> str:
     return '\n'.join(lines)
 
 
-def _batch_stage_lines(stages: list, start: int | None = None, end: int | None = None) -> list[str]:
+def _batch_stage_rows(stages: list, start: int | None, end: int | None) -> list[tuple[int, dict, int, int]]:
     from nw.workflow_v2 import _parse_chapter_bounds
 
     rows = [stage for stage in stages if isinstance(stage, dict)]
     bounds = [_parse_chapter_bounds(stage, 0) for stage in rows]
-    if start is None:  # The first batch covers five to eight chapters.
+    if start is None:
         start = min((lo for lo, _ in bounds if lo > 0), default=1)
+    if end is None:
         end = start + 7
+    return [(i, stage, lo, hi) for i, (stage, (lo, hi)) in enumerate(zip(rows, bounds), 1)
+            if not lo or (lo <= end and hi >= start)]
+
+
+def _batch_stage_lines(stages: list, start: int, end: int, allocations: list[dict[str, Any]]) -> list[str]:
     scheduled, unplaced = [], []
-    for index, (stage, (lo, hi)) in enumerate(zip(rows, bounds), 1):
-        if lo and ((end is not None and lo > end) or hi < start):
-            continue
+    missing = set(range(start, end + 1)) - {row['chapter_index'] for row in allocations}
+    for index, stage, lo, hi in _batch_stage_rows(stages, start, end):
+        # Keep event IDs, participants and conditions. Send the phase narrative
+        # for chapters which still need to be allocated from that phase.
+        need_story = any(not lo or lo <= n <= hi for n in missing)
         lines = scheduled if lo else unplaced
         heading = _nonempty(stage.get('title'), f'阶段{index}')
         if chapter_range := _nonempty(stage.get('chapter_range')):
@@ -2356,16 +2645,21 @@ def _batch_stage_lines(stages: list, start: int | None = None, end: int | None =
         elif lo:
             heading += f'（第{lo}章）' if lo == hi else f'（第{lo}至{hi}章）'
         lines.append('  · ' + heading)
+        if stage.get('main_event_ids'):
+            lines.append(f"    主角事件 {'、'.join(stage['main_event_ids'])} {stage.get('time_id', '')}")
+        rendered = set()
         for key, label in (
             ('caused_by_prev', '上段因果承接'),
-            ('stage_engine', '阶段推进重心'),
+            ('event_conditions', '行动依赖的条件'),
+            ('stage_engine', '阶段重心'),
             ('conflict_type', '冲突母题'),
             ('pacing_tone', '节奏档位'),
             ('protagonist_journey', '阶段经过'),
-            ('clock_convergence', '2C暗线撞入主线'),
+            ('clock_convergence', '相关场外动向'),
             ('locations_route', '相关地点'),
             ('key_encounters_and_turns', '已定转折'),
-            ('cost_and_shift', '后果与下段引线'),
+            ('cost_and_shift', '落定的结果与变化'),
+            ('consequence_ripples', '后续影响'),
             ('time_span_in_story', '书内跨度'),
             ('pacing_and_compression_plan', '原定详略'),
             ('chosen_craft', '已选写法'),
@@ -2373,17 +2667,79 @@ def _batch_stage_lines(stages: list, start: int | None = None, end: int | None =
             ('opponent_depth_and_moves', '对方行动'),
             ('harvest_and_shift', '局势变化'),
         ):
-            if value := _nonempty(stage.get(key)):
+            if not need_story and key in ('protagonist_journey', 'key_encounters_and_turns', 'cost_and_shift',
+                                          'consequence_ripples', 'growth_incentive', 'harvest_and_shift'):
+                continue
+            if (value := _nonempty(stage.get(key))) and value not in rendered:
                 lines.append(f'    {label}：{value}')
+                rendered.add(value)
+        lines.extend(event_lines(stage))
     return (['### 已定在本批的章段', *scheduled] if scheduled else []) + (
         ['### 尚未定章的全卷走向（分章时再定落点）', *unplaced] if unplaced else []
     )
 
 
+def _append_batch_sources(sections: list[str], payload: dict[str, Any], stages: list,
+                          allocations: list[dict[str, Any]]) -> None:
+    book = payload.get('book_outline') or {}
+    if isinstance(book, dict):
+        raw_tree = book.get('golden_finger_tree')
+        tree = _volume_ability_tree(raw_tree)
+        direction = chapter_planning.book_direction(design_values(book), tree)
+        if direction:
+            sections.append(direction)
+        if isinstance(raw_tree, str) and raw_tree.strip() and not tree and raw_tree.strip() not in direction:
+            sections.append('能力原设（当前能用到哪一步，按已发生的经历判断）\n' + raw_tree)
+    selected = [row for _, row, _, _ in _batch_stage_rows(
+        stages or [], payload.get('start_chapter'), payload.get('end_chapter'))]
+    selected.extend({**row, 'event_progression': row.get('mission') or row.get('story')} for row in allocations)
+    ordinary, clocks = _split_world_and_clock_cards(payload.get('world_cards'))
+    sections.extend(world_handoff.knowledge_lines(payload))
+    sections.extend(recall_lines(payload))
+    if facts := chapter_planning.world_context(ordinary, selected, level='batch'):
+        sections.append('\n'.join(facts))
+        if 'volume_story_3a' in payload and any('其他栏目' in line for line in facts):
+            sections.append('本批选择还取决于哪一项具体条件，可查原文 {"kb_query":"待核对的事","world_card":"卡ID","field":"栏目"}。')
+    if shell := _render_villain_and_npc_clock_section(clocks, volume_context=True):
+        sections.append(shell)
+    if candidate := payload.get('candidate_detailed_chapters'):
+        sections.append('## 本次待修的逐章详纲（保留已成立的事件和人物安排）\n'
+                        + json.dumps(candidate, ensure_ascii=False))
+    if issues := payload.get('volume_upgrade_issues'):
+        sections.append('## 本批需要修订的具体问题\n' + _nonempty(issues))
+
+
+def _batch_rhythm(payload: dict, start_ch: int, end_ch: int) -> list[str]:
+    rhythm = []
+    for _, row, lo, hi in _batch_stage_rows(payload.get('pacing_table') or [], start_ch, end_ch):
+        parts = [_nonempty(row.get(k)) for k in ('tension_level', 'beat_role', 'chosen_craft', 'promise_slot')]
+        if hook := _nonempty(row.get('hook_direction')):
+            parts.append('原定牵挂 ' + hook)
+        if lo and any(parts):
+            rhythm.append(f'第{lo}至{hi}章 ' + ' · '.join(filter(None, parts)))
+    return ['本批原定详略与伏笔窗口（依定稿调整）\n' + '\n'.join(rhythm)] if rhythm else []
+
+
 def compile_sub3b_briefing(payload: dict[str, Any], vol_story: dict[str, Any]) -> str:
+    from nw.workflow_v2 import _parse_chapter_bounds
+
     sections: list[str] = []
     vidx = payload.get('volume_index', 1)
     s1 = [f'## 一、子步骤 3A 已定稿的第 {vidx} 卷经历与转折，供编排首批逐章详纲']
+    vs = vol_story.get('volume_stages') or []
+    bounds = [(_parse_chapter_bounds(s, 0), s) for s in vs if isinstance(s, dict)]
+    first = int(payload.get('start_chapter') or min((lo for (lo, _), _stage in bounds if lo), default=1))
+    end = min(payload.get('end_chapter') or first + 7, last_chapter(vs) or first + 7, first + 7)
+    if payload.get('start_chapter'):
+        s1.append(f'从全书第{first}章起连续安排至第{end}章，按本卷实际阶段范围收束。')
+    if previous := _nonempty(payload.get('previous_volume_summary')):
+        s1.append('上卷交接（以定稿为准）\n' + previous)
+    payload, vol_story = select_sources(payload, vol_story, first, end)
+    vs = vol_story.get('volume_stages') or []
+    allocations = chapter_allocations(vol_story, first, end)
+    s1.extend(allocation_lines(allocations))
+    if guide := main_lines(payload.get('protagonist_events') or []):
+        s1.append(guide)
     for k, lbl in (
         ('title', '本卷标题'),
         ('opening_situation', '卷起点局面'),
@@ -2396,10 +2752,17 @@ def compile_sub3b_briefing(payload: dict[str, Any], vol_story: dict[str, Any]) -
         ('volume_promises', '本卷伏笔窗口'),
         ('chosen_craft', '本卷已选的写法，交接下步'),
     ):
+        if allocations and k in ('key_choices', 'turn', 'ending_shift', 'protagonist_arc_stage'):
+            continue
         if val := _nonempty(vol_story.get(k)):
             s1.append(f'- {lbl}：{val[:600]}')
-    if isinstance(vs := vol_story.get('volume_stages'), list) and vs:
-        s1.extend(_batch_stage_lines(vs))
+    if vs:
+        s1.extend(_batch_stage_lines(vs, first, end, allocations))
+        if not allocations:
+            # Older volumes have no chapter boundaries, show the boundary of the next stage only.
+            if after := [(lo, hi) for (lo, hi), _ in bounds if lo > end]:
+                lo, hi = min(after)
+                s1.append(f'下一段范围 第{lo}至{hi}章')
     elif isinstance(va := vol_story.get('volume_arcs'), list) and va:
         s1.append('- 本卷已定递进式核心经历与博弈大事件：')
         for arc in va[:8]:
@@ -2412,36 +2775,11 @@ def compile_sub3b_briefing(payload: dict[str, Any], vol_story: dict[str, Any]) -
                     f"｜收束:{_nonempty(arc.get('harvest_and_shift'))}"
                 )
     old_text = _nonempty(vol_story.get('text'))
-    if old_text and old_text != volume_stage_display_text(vol_story.get('volume_stages')):
+    if old_text and 'chapter_splits' not in vol_story and old_text != volume_stage_display_text(vol_story.get('volume_stages')):
         s1.append('- 既有卷纲文字（供核对原定经过）：\n' + old_text)
-    if isinstance(l2 := vol_story.get('volume_l2_cast'), list) and l2:
-        s1.append('- 本卷 L2 阶段重要新人物（分章详纲按其首登场章自然引入）：')
-        for ch in l2[:10]:
-            if isinstance(ch, dict) and _nonempty(ch.get('name')):
-                s1.append(
-                    f"  · {ch.get('id', '')}「{ch['name']}」（预计第{ch.get('first_appear_chapter', '?')}章登场｜{_nonempty(ch.get('role'))}）："
-                    f"明暗:{_nonempty(ch.get('surface_and_hidden'))}｜建联:{_nonempty(ch.get('connection_event'))}"
-                )
-    if isinstance(sa := vol_story.get('sub_arcs'), list) and sa:
-        sa_bullets: list[str] = []
-        for arc in sa[:6]:
-            if isinstance(arc, dict):
-                arc_ttl = _nonempty(arc.get('title') or arc.get('arc_title') or arc.get('name'))
-                if arc_ttl:
-                    trig = _nonempty(arc.get('trigger_and_person') or arc.get('trigger') or arc.get('lead'))
-                    ben = _nonempty(arc.get('protagonist_benefit') or arc.get('benefit') or arc.get('stake'))
-                    ret = _nonempty(arc.get('main_line_return') or arc.get('payoff') or arc.get('summary'))
-                    parts = [p for p in (
-                        f'起线:{trig}' if trig else '',
-                        f'牵动利益:{ben}' if ben else '',
-                        f'汇回主线:{ret}' if ret else '',
-                    ) if p]
-                    sa_bullets.append(f"  · 【支线·{arc_ttl}】" + ('｜'.join(parts) if parts else _format_value(arc, 180)))
-            elif isinstance(arc, str) and arc.strip():
-                sa_bullets.append(f'  · {arc.strip()[:220]}')
-        if sa_bullets:
-            s1.append('- 本卷已定支线群：')
-            s1.extend(sa_bullets)
+    s1.extend(local_cast_lines(vol_story, end))
+    s1.extend(_batch_rhythm(vol_story, first, end))
+    s1.extend(arc_lines(vol_story.get('sub_arcs'), volume=vidx, start=first, end=end))
     _gids_3b = list(((payload.get('wizard_preferences') or {}).get('genre_ids') or ()))
     if not _gids_3b and isinstance(payload.get('project_card_reference'), dict):
         from nw.project_card import reference_genre_ids
@@ -2451,37 +2789,21 @@ def compile_sub3b_briefing(payload: dict[str, Any], vol_story: dict[str, Any]) -
         if get_genre_diction_profile(_gids_3b).get('id') not in ('historical_court', 'xianxia_xuanhuan', 'xuanhuan_fantasy'):
             s1.append('- 时间口径提醒：现代或科幻题材，时间表达请用「清晨/午后/傍晚/入夜/子夜」等自然表述，避免生硬套用古代地支时辰词。')
     sections.append('\n'.join(s1))
-    _, clock_worlds_3b = _split_world_and_clock_cards(payload.get('world_cards'))
-    if clk_sec_3b := _render_villain_and_npc_clock_section(clock_worlds_3b, volume_context=True):
-        sections.append(clk_sec_3b)
-    if isinstance(carcs := payload.get('character_arcs'), list) and carcs:
-        sa_lines = ['## 一（续）、已定的人物诉求与变化方向']
-        for c in carcs[:6]:
-            if not isinstance(c, dict) or not _nonempty(c.get('name')):
-                continue
-            tier = f"[{c['character_tier']}]" if _nonempty(c.get('character_tier')) else ''
-            bits = [x for x in (
-                f"诉求:{_nonempty(c.get('want'))[:70]}" if _nonempty(c.get('want')) else '',
-                f"弧光起点:{_nonempty(c.get('arc_start'))[:70]}" if _nonempty(c.get('arc_start')) else '',
-                f"弧光走向:{_nonempty(c.get('arc_direction'))[:80]}" if _nonempty(c.get('arc_direction')) else '',
-            ) if x]
-            ms = [str(m.get('stage') or '')[:55] for m in (c.get('arc_milestones') or ()) if isinstance(m, dict) and m.get('stage')][:3]
-            if ms:
-                bits.append('阶段阶梯:' + ' → '.join(ms))
-            if bits:
-                sa_lines.append(f"- {tier}{c['name']}（{_nonempty(c.get('role'))[:24]}）：" + '；'.join(bits))
-        if len(sa_lines) > 1:
-            sections.append('\n'.join(sa_lines))
+    _append_batch_sources(sections, {**payload, 'start_chapter': first, 'end_chapter': end},
+                          vs or vol_story.get('volume_arcs'), allocations)
+    if ref := cast_reference(payload.get('character_arcs') or [], vs, first, end):
+        sections.append(ref)
+    if payload.get('cast_handoff'):
+        sections.append(payload['cast_handoff'])
     if project := _outline_project_guidance(payload):
         sections.append(project)
     if plat3b := _resolve_platform_guidance(payload, 'volume_outline', '3B'):
         sections.append(plat3b)
-    if pb := _nonempty(payload.get('combo_playbook_guidance')):
-        sections.append(pb)
-    if gkb := _nonempty(payload.get('genre_kb_guidance')):
-        sections.append(gkb)
+    sections.extend(_volume_guidance(payload))
     if ref_lines_3b := _render_reference_block(payload):
         sections.append('## 补充参考资料（卷纲节奏与反转，按需取用）\n' + '\n'.join(ref_lines_3b))
+    if _has_planning_refs(payload):
+        return '\n\n'.join(sections)
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
     _sig3b = extract_routing_signals_from_payload(payload)
     if not _has_pre_fed_combo_ref(payload):
@@ -2516,14 +2838,20 @@ def compile_sub3b_briefing(payload: dict[str, Any], vol_story: dict[str, Any]) -
 
 def merge_volume_outline_substeps(sub3a: dict[str, Any], sub3b: dict[str, Any]) -> dict[str, Any]:
     merged = normalize_volume_outline(sub3a)
-    norm_3b = normalize_volume_outline(sub3b)
+    raw = dict(sub3b)
+    _detail_rows(raw)
+    norm_3b = normalize_volume_outline(raw)
+    if norm_3b.get('new_l2_cast'):
+        merged['volume_l2_cast'] = [*(merged.get('volume_l2_cast') or []), *norm_3b['new_l2_cast']]
+    if splits := add_allocations(merged, norm_3b):
+        merged['chapter_splits'] = splits
     for k in (
         'chapter_outline_summary', 'chapter_roadmap', 'pacing_table', 'pacing_framework',
         'detailed_chapters', 'secret_unlock_ledger',
     ):
-        if norm_3b.get(k):
+        if norm_3b.get(k) and not (k in ('pacing_table', 'pacing_framework') and merged.get(k)):
             merged[k] = norm_3b[k]
-    if not merged.get('pacing_table') and isinstance(sub3b.get('chapters'), list) and sub3b['chapters']:
+    if not merged.get('pacing_table') and not norm_3b.get('detailed_chapters') and _legacy_pacing(sub3b.get('chapters')):
         merged['pacing_table'] = sub3b['chapters']
     return normalize_volume_outline(merged)
 
@@ -2533,22 +2861,42 @@ def validate_sub3c_rolling_chapters(
 ) -> None:
     if not isinstance(data, dict):
         raise ValueError('3C 滚动续批输出必须是 JSON 对象')
-    chapters = data.get('detailed_chapters')
+    chapters = _detail_rows(data)
     if not isinstance(chapters, list) or not chapters:
         raise ValueError('3C 滚动续批必须输出非空 detailed_chapters 列表')
     seen: set[int] = set()
     for chapter in chapters:
         if not isinstance(chapter, dict):
             raise ValueError('逐章详纲需要章号与本章经过')
-        index = chapter.get('chapter_index')
+        index = chapter.get('chapter_index', chapter.get('chapter_number', chapter.get('chapter')))
         if type(index) is not int or index < 1 or index in seen:
             raise ValueError('逐章详纲的章号应当为不重复的正整数')
-        if not _nonempty(chapter.get('event_progression')):
+        if not any(_nonempty(chapter.get(k)) for k in ('event_progression', 'core_event', 'summary')):
             raise ValueError(f'第{index}章缺少本章经过（event_progression）')
-        chapter['event_progression'] = chapter_event_text(chapter['event_progression'])
         seen.add(index)
     if start_chapter is not None and end_chapter is not None and seen != set(range(start_chapter, end_chapter + 1)):
         raise ValueError(f'续批须覆盖指定的第{start_chapter}至{end_chapter}章')
+    _normalize_detail_rows(data)
+    add_allocations({}, data)
+    if [row['chapter_index'] for row in chapters] != sorted(seen):
+        raise ValueError('续批的逐章详纲请按章号顺序交付')
+
+
+def _planned_chapter_lines(chapter: dict[str, Any]) -> list[str]:
+    """Keep unwritten choices distinct from accepted facts and offstage knowledge."""
+    event = chapter_event_text(chapter.get('event_progression') or chapter.get('core_event')
+                               or chapter.get('summary') or chapter.get('chapter_causal_spine'), for_display=True)
+    lines = [f"第{chapter['chapter_index']}章《{_nonempty(chapter.get('title'))}》：{event}"]
+    for key, label in (
+        ('sub_arc_ids', '关联支线'), ('chapter_gain_or_shift', '该章预定结果'), ('protagonist_solo_space', '主角独处与想法'),
+        ('protagonist_active_task', '当时所求'), ('character_dynamics', '人物关系'),
+        ('state_delta_summary', '预期变化'), ('offscreen_clock_tick', '场外动向，主角未亲历'),
+    ):
+        text = _flatten_rich_value(chapter.get(key), None)
+        if text and not any(text in line for line in lines):
+            lines.append(f'{label}：{text}')
+    lines.extend(event_lines(chapter))
+    return lines
 
 
 def compile_sub3c_rolling_briefing(payload: dict[str, Any]) -> str:
@@ -2562,25 +2910,35 @@ def compile_sub3c_rolling_briefing(payload: dict[str, Any]) -> str:
         f"- 卷核心目标：{_nonempty(payload.get('volume_goal'))}"
     )
     sec_i += 1
+    payload, _ = select_sources(payload, payload, start_ch, end_ch)
+    allocations = chapter_allocations(payload, start_ch, end_ch)
+    if allocations:
+        sections.append('\n'.join(allocation_lines(allocations)))
     if project := _outline_project_guidance(payload):
         sections.append(project)
     if plat3c := _resolve_platform_guidance(payload, 'volume_outline', '3C'):
         sections.append(plat3c)
-    if pb := _nonempty(payload.get('combo_playbook_guidance')):
-        sections.append(pb)
-    if gkb := _nonempty(payload.get('genre_kb_guidance')):
-        sections.append(gkb)
+    sections.extend(_volume_guidance(payload))
     if chosen := _nonempty(payload.get('chosen_craft')):
         sections.append('本卷已选的写法，交接下步：' + chosen)
     if isinstance(stages := payload.get('volume_stages'), list):
-        if lines := _batch_stage_lines(stages, start_ch, end_ch):
+        if lines := _batch_stage_lines(stages, start_ch, end_ch, allocations):
             sections.append(f'## {_next_cn_sec(sec_i)}、本卷阶段安排\n' + '\n'.join(lines))
             sec_i += 1
+    sections.extend(local_cast_lines(payload, end_ch))
+    sections.extend(_batch_rhythm(payload, start_ch, end_ch))
+    if guide := main_lines(payload.get('protagonist_events') or []):
+        sections.append(guide)
+    _append_batch_sources(sections, payload, stages, allocations)
+    if ref := cast_reference(payload.get('character_arcs') or [], stages, start_ch, end_ch):
+        sections.append(ref)
+    if payload.get('cast_handoff'):
+        sections.append(payload['cast_handoff'])
     if wc := _nonempty(payload.get('world_cursor_prose')):
         sections.append(f'## {_next_cn_sec(sec_i)}、最新跨章《世界游标》（续批顺畅承接前文状态）\n' + wc)
         sec_i += 1
     if prev_tail := payload.get('recent_chapter_summaries'):
-        sections.append(f'## {_next_cn_sec(sec_i)}、近期已写章节实绩\n' + '\n'.join(f'- {x}' for x in prev_tail[-6:]))
+        sections.append(f'## {_next_cn_sec(sec_i)}、近期章节（注意区分实绩与章卡预期）\n' + '\n'.join(f'- {x}' for x in prev_tail[-6:]))
         sec_i += 1
     if active_pr := payload.get('active_promises'):
         pr_lines = []
@@ -2593,25 +2951,28 @@ def compile_sub3c_rolling_briefing(payload: dict[str, Any]) -> str:
                     + (f"｜预期窗口:{pr['due']}" if pr.get('due') else '')
                 )
         if pr_lines:
-            sections.append(f'## {_next_cn_sec(sec_i)}、已登记待展开的事件后续与未回收伏笔（续排时自然接茬展开）\n' + '\n'.join(pr_lines))
+            sections.append(f'## {_next_cn_sec(sec_i)}、未回收伏笔（按原定窗口备查）\n' + '\n'.join(pr_lines))
             sec_i += 1
+    sections.extend(arc_lines(payload.get('sub_arcs'), volume=payload.get('volume_index'), start=start_ch, end=end_ch))
+    if history := payload.get('sub_arc_history'):
+        sections.append('\n'.join(history))
     if npc_plans := payload.get('active_npc_plans'):
-        sections.append(f'## {_next_cn_sec(sec_i)}、前文人物与势力已落定的新去向或计划\n' + '\n'.join(f'- {x}' for x in npc_plans[-8:]))
+        sections.append(f'## {_next_cn_sec(sec_i)}、人物与势力的计划（作者备查，执行情况以定稿为准）\n' + '\n'.join(f'- {x}' for x in npc_plans[-8:]))
         sec_i += 1
     if planned := payload.get('remaining_planned_chapters'):
         lines = [f'## {_next_cn_sec(sec_i)}、已排好、尚未写成的衔接章节']
         sec_i += 1
-        for chapter in planned:
-            lines.append(f"第{chapter['chapter_index']}章《{_nonempty(chapter.get('title'))}》："
-                         + (chapter_event_text(chapter['event_progression'], for_display=True) if chapter.get('event_progression')
-                            else _nonempty(chapter.get('chapter_causal_spine'))))
-            if change := _nonempty(chapter.get('chapter_gain_or_shift')):
-                lines.append('该章预定结果：' + change)
+        for chapter in sorted(planned, key=lambda row: row['chapter_index']):
+            lines.extend(_planned_chapter_lines(chapter))
         sections.append('\n'.join(lines))
+    if following := payload.get('next_planned_chapter'):
+        sections.append('## 缺口之后已排好的下一章（供衔接，保留原章）\n' + '\n'.join(_planned_chapter_lines(following)))
     if active_cast := payload.get('active_cast_lines'):
-        sections.append(f'## {_next_cn_sec(sec_i)}、当前活跃人物与已故离场名单（已故或离场角色不再重新出场）\n' + '\n'.join(active_cast))
+        sections.append(f'## {_next_cn_sec(sec_i)}、人物近况（暂离后依事件再会，已故或永久退场者不安排当下出场）\n' + '\n'.join(active_cast))
     if ref_lines_3c := _render_reference_block(payload):
         sections.append('## 补充参考资料（滚动续排与节奏，按需取用）\n' + '\n'.join(ref_lines_3c))
+    if _has_planning_refs(payload):
+        return '\n\n'.join(sections)
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
     _sig3c = extract_routing_signals_from_payload(payload)
     if not _has_pre_fed_combo_ref(payload):
@@ -2689,7 +3050,7 @@ def select_relevant_cards_for_chapter(
             if lc in ('dead', 'retired'):
                 dead_or_retired.append(f'{nm}（{cid}，已{"故" if lc == "dead" else "退场"}）')
                 continue
-            if lc == 'unintroduced' and fa_ch > int(chapter_index) + 1 and cid not in want_ids:
+            if lc == 'unintroduced' and fa_ch > int(chapter_index):
                 unintroduced.append(f'{nm}（预计第{fa_ch}章登场）')
                 continue
             score = 0
@@ -2719,10 +3080,11 @@ def select_relevant_cards_for_chapter(
                 score += 30
             scored_worlds.append((score, -idx, {'id': cid, **body}))
 
-    scored_chars.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    # Never evict a planned participant in favour of an unrelated high-scoring card.
+    scored_chars.sort(key=lambda t: (t[2]['id'] in want_ids, t[0], t[1]), reverse=True)
     scored_worlds.sort(key=lambda t: (t[0], t[1]), reverse=True)
     return {
-        'character_cards': [x[2] for x in scored_chars[:max_chars]],
+        'character_cards': [x[2] for x in scored_chars[:max(max_chars, len(want_ids))]],
         'world_cards': [x[2] for x in scored_worlds[:max_worlds]],
         'dead_or_retired_names': dead_or_retired,
         'upcoming_unintroduced': unintroduced,
@@ -2730,28 +3092,42 @@ def select_relevant_cards_for_chapter(
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# STEP 4 SUB-STEPS (4A 承接/出场/POV/伏笔统筹 → 4B 单章「章节精简版」与因果拍)
+# STEP 4 SUB-STEPS (4A 视角与知情 → 4B 分场细纲)
 # ══════════════════════════════════════════════════════════════════════════════
 
 SUB4A_DIRECTOR_PROMPT = (
-    '你在做【第 4 步·子步骤 4A：单章进入状态、视角与信息边界核对】。\n'
-    '按顺序核对三件事：一、本章从上章哪项已定结果进入，谁确实在场且各有在场由来；二、本章由谁作为叙述视角、沿用本书人称；三、同一条关键信息在视角人物、在场配角与对手之间各自知道什么、误判什么（写入 `knowledge_boundary`）。\n'
-    '核对在场名单时，按配角资料（121.1/121.10/121.15）判定每人本章实际作用，写入 `cast_notes`；无作用的在场者只作环境背景。\n'
+    '为这一章设计视角与信息披露。接着上章定稿和 world_cursor_in 读本章章纲，沿用本书人称，选择视角人物。'
+    '区分章纲里的幕后事实和视角人物掌握的线索，注明信息来路、推断范围和可能的误会。'
+    '用 knowledge_boundary 分清各人所知与实际经过。若读者先于人物明白某件事，在 disclosure_order 写明从哪里得知、何时回到当事人。'
+    '尚未揭开的答案可记 forbidden_spoiler_terms。\n'
+    '若主角改变判断，用 protagonist_inner_shift 记录原判断、促成转变的事实与新判断。先后次序影响理解时再记 causal_order_note。\n'
     '返回 JSON：{"pov":"视角人物ID","characters":["本章在场人物ID"],"narrative_person":"third_limited 或 third_omniscient 或 first 或 second","knowledge_boundary":"各方所知与盲区说明","cast_notes":{"人物ID":"本场实际作用（无作用者不列）"}}；'
-    '当主角离场后现场人物的交流商议、改判、新去向（如定论、上报、转赴某地、追踪布局等）或外部连锁反应能立住人物身份性格、展示世界广度或为后文埋铺垫时，主动用可选字段 `secondary_pov_beats` 授权一段简短独立 `***` 副视角余波短场；确需显式人称切换时按需附 `person_mix_beats`（均无需要则省略）。'
+    '若本章涉及主角金手指、核心奇物或关键底牌，用 leverage_note 交代本人此刻知道、能用和实际用到的部分，未来机制留在作者资料里。'
+    '本书视角允许且确有另一场戏值得亲历时，用 secondary_pov_beats 授权独立副视角。人称切换按需记 person_mix_beats。'
 )
 
 SUB4B_SYNOPSIS_ADDENDUM = (
-    '承接已定章纲与 4A 视角核对，按星月法 01/02/08/09/12/15 聚焦把本章核心事件的「局势递进节拍」写全、写透——既避免写成“先做A、再做B、接着做C”的单线物理动作打卡或困在无关龙套里原地打转，也避免把跨多张大地图的两三件大事硬塞进一章压成干瘪梗概。'
-    '每场围绕当前核心事件推进新信息、新阻碍、新选择或触发时的情绪变化（四者按需成立，不强行每段硬塞情绪），写清本场现场氛围大概格局与同场各方（主角、对手、身边人/熟人/旁观者）基于各自立场的真实反应，并在开篇或踏入新舞台时顺着行动自然标出读者此刻用得着的前提、世界常识或触景旧事，未到本场的远期设定留在卡里不提前剧透；凡没有阻力的取物、准备、收拾、善后、赶路流程直接记入 `skip_fast` 或略过，不单列成戏。'
-    '规则、旧案与人物算盘尽量通过活人面对面的利益碰撞、对白与砸在桌上的实据直接呈现，不靠旁白替读者翻译局势或反派心思；主角事件收尾时的简短独自念头、低语或去向选择（决定回哪、先办何事）自然写实，独立成场的长段独处按星月法 14 结合风险、悬念或抉择安排；把具体动作、感官与对白措辞留给第 5 步写手按正文需要发挥。'
-    '`action_and_natural_turn` 写这场值得让读者经历的事，确保核心事件前后端完整（不半句问话悬空腰斩）：收在真正改变了人物处境、关系或感受的成立结果上——按本流派组合原生看点展开主角的主动行动、破局、试错或交锋，写清在场各人各自目标、信息怎么通过观察/物证/角色自身理由传递出来，谈话只概写事项与决定，具体词句、感官与临场动作留给第 5 步写手自然落地。'
-    '人物戏份按配角资料（121.1/121.10/121.15）分配：重心在主角，配角按其实际作用占笔墨。'
-    '写实全章核心交接字段：`chapter_payoff`（本章对齐本书看点的核心兑现落点，由主角主动抉择挣得）、`emotional_arc`（本章整体情绪紧松起伏走向）、`character_initial_moods`（主要出场人物承接前文后的入场心境对象映射）、`chapter_hook`（章尾留给下章的具体悬念、实据或决定）；'
-    '按需可选字段（本章无对应需要时可留空）：`arc_beat`（本章推进主角或核心人物弧光的具体变化与触发压力）、`solo_thinking_and_prep`（本章主角独写正事与私下盘算筹备，直通第 5 步）、`disclosure_order`（悬念逐层揭示顺序）、`spatial_anchor`（强依赖遮挡或距离时的空间站位边界）、`cast_notes`（本章人物分工）、`new_promises`（本章新埋伏笔或配角/势力商议后新启动的待展开后续线），以及分场级 `protagonist_inner_shift`、`event_closure_and_aftermath`、`scene_craft`、`scene_pov`、`scene_pov_mode`。'
-    '事件收尾后若同场人物（含下属、同伴、对手或第三方势力）基于刚发生的变化展开交流商议并作出新的去向或后续方案（无论是拍板定论、上报请示、立刻动身去往某地、暗中追踪还是改换立场），可在 `event_closure_and_aftermath` 或 4A 授权的独立 `***` 副视角短场中写清并同步记入 `new_promises`，供后续章节自然展开；人物只听说的事仍是听说，真去办了才往下记那一步。'
-    '返回 {"chapter_script":[{"scene_header":"时间与地点","one_line_entry":"无阻力位移/穿戴/准备的半句切入（不单开段，无则留空）","daily_task":"若含日常缓冲，只写承担关系/规则/条件任务的那一下互动（无则留空）","action_and_natural_turn":"现场气氛与进入处境、同场各方反应与具体阻碍/私事推进、主角选择与可见变化","key_turn_focus":"本场真正有不确定性、决定结果且须放慢写透的1-2个关键转折拍点（主要篇幅集中此处）","event_closure_and_aftermath":"核心事件如何收尾落定、主角的自主去向选择/独自念头，以及必要时在场各方交流改判后开启的新去向或后续铺垫（无额外余波可简写收尾）"}],"skip_fast":["可一句带过的无变化过场"],"chapter_payoff":"本章核心兑现落点","emotional_arc":"本章情绪起伏走势","character_initial_moods":{"人物ID":"入场心境"},"chapter_hook":"章尾钩子","arc_beat":"本章弧光落点（可选）","solo_thinking_and_prep":"本章主角独写正事与念头（可选）","new_promises":[{"title":"新埋伏笔或后续动向","setup":"本章触发依据","payoff":"后续待展开方向"}]}。'
-    '下章另需知道的持续状态记 world_cursor_out；关键知情限制记 knowledge_boundary；卷纲指定的特殊拍法保留在 chosen_craft。'
+    '依据已定章纲和视角安排分场。把值得让读者经历的事分配到相应场次，标明时空、在场人、起止事件和信息揭示顺序。'
+    '在每场的事件设计中，交代人物依据什么采取哪种办法，出现什么阻力或新情况，处置结果怎样改变了人物处境、关系或感受。'
+    '独自摸索时保留发现的根据、试验与改法。涉及谈判时交代条件、让步及协议结果。'
+    '标明场与场之间经过的时间和衔接事实，最后一场写清章纲中已定的实际落点。\n'
+    '交付 JSON 对象。分场数随故事需要。按事件分场时，cast_event_ids 沿用本章安排，'
+    'present_cast_ids 只列这一场在场者。提及一个人、听说他的事和亲自见到他分开。'
+    'chapter_payoff 写本章真正实现的看点，reader_gains 写读者新看懂的事，人物各自所知另记 knowledge_boundary。'
+    '已能从经过体会的含义留给读者，不给写手追加一段解释。\n'
+    '{"chapter_script":[{"scene_header":"本场时间地点与处境","cast_event_ids":["本章事件编号"],'
+    '"present_cast_ids":["人物卡编号"],"action_and_natural_turn":"事件因由、实际做法、转折怎样发生及导致的结果",'
+    '"key_turn_focus":"值得展开的较量、发现或抉择"}],'
+    '"chapter_payoff":"本章的阅读满足","reader_gains":"有新发现时写明依据与边界",'
+    '"emotional_arc":"情绪和关系的变化","character_initial_moods":{"在场人物ID":"进场心境"},'
+    '"chapter_hook":"有余意时写本章已显露的处境或疑问，事情已收住可省略"}。\n'
+    '4A 的转念、独处筹谋 solo_thinking_and_prep、事后感受 event_closure_and_aftermath 按需放进发生的那一场，经过已写清即可。'
+    '需要单记场末结果用 exit_momentum，跨场略去的过程可记 skip_fast。'
+    '成长的触发和变化写 arc_beat，揭示顺序用 disclosure_order，空间限制用 spatial_anchor，人物分工用 cast_notes，持续状态用 world_cursor_out。'
+    '确有待兑现的约定或伏笔才记 new_promises，title 是名称，setup 只写已露出的线索，payoff 留给作者，due 记已定的回收章或条件。'
+    '指向特定人物或事件的线索，可用 cast_ids、event_ids 关联原编号。'
+    '卷纲选定写法沿用 chosen_craft，特殊需要可用 selected_skills。分场按需保留 scene_craft、scene_pov、'
+    'scene_pov_mode、bridge_in、bagu_beat_anchor。副视角遵循 4A 既有授权。'
 )
 
 
@@ -2786,28 +3162,56 @@ def validate_sub4a_director(data: dict[str, Any]) -> None:
         raise ValueError('4A 必须明确本章 pov 或 characters 出场名单')
 
 
+def _chapter_continuity(payload: dict[str, Any], detail: dict[str, Any], director: dict[str, Any]) -> list[str]:
+    """Keep the accepted outcome and each witness's account distinct from this chapter's plan."""
+    from nw.arc_engine import chapter_review_source_evidence
+    lines = []
+    previous = payload.get('previous_chapters') or []
+    tail = str(payload.get('previous_prose_tail') or '').strip()
+    if previous and isinstance(previous[-1], dict) and (summary := previous[-1].get('actual_summary')):
+        note, _, excerpt = _nonempty(summary).partition('｜章末实写：')
+        if excerpt and excerpt in tail.replace('\n', ' '):
+            summary = note
+        if not re.fullmatch(r'定稿正文约\d+字', _nonempty(summary)):
+            lines.append('上章定稿实况：' + _nonempty(summary))
+    if tail:
+        lines.extend(['## 上章定稿尾段', tail])
+    sources = chapter_review_source_evidence(director, detail, [], payload.get('accepted_facts') or [], '', [])
+    if facts := sources['recorded_facts']:
+        lines.append('## 前文记录（按持有人区分已知、相信和猜测）')
+        lines.extend(_flatten_rich_value(row, None) for row in facts)
+    return lines
+
+
 def compile_sub4a_briefing(payload: dict[str, Any]) -> str:
     """Resolve cast and POV from the actual chapter, before the chapter writer plans events."""
     from nw.context.stage_briefings import compile_plan_briefing
+    from nw.cast_scene import chapter_cast_brief, scope_mainline
+    from nw.director_handoff import chapter_promise_scope, promise_brief
+    from nw.director_lens import project_narrative_person
+    payload = scope_mainline(chapter_promise_scope(payload), director=True)
+    book_person = project_narrative_person(payload.get('project_card_reference') or {}, payload.get('wizard_preferences') or {})
+    promises = promise_brief(payload)
+    cast_brief = chapter_cast_brief(payload, director=True)
     detail = payload.get('current_detailed_chapter') or {}
     if not isinstance(detail, dict) or not detail.get('event_progression'):
-        base_4a = compile_plan_briefing('chapter_card', payload)
+        base_4a = compile_plan_briefing('chapter_card', {**payload, 'active_promises': []})
         from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
         _sig4_fb = extract_routing_signals_from_payload(payload)
-        _ref_fb = payload.get('project_card_reference') or {}
-        _card_fb = _ref_fb.get('card') or _ref_fb
-        _wiz_fb = payload.get('wizard_preferences') if isinstance(payload.get('wizard_preferences'), dict) else {}
-        _bp_fb = str(_card_fb.get('narrative_person') or _card_fb.get('narrative_pov') or _wiz_fb.get('narrative_person') or '').strip()
         _extra_fb: list[str] = [base_4a]
-        if _bp_fb:
-            _extra_fb.append('本书已选叙述人称与视角：' + _format_value(_bp_fb, 500))
+        if promises:
+            _extra_fb.append(promises)
+        if cast_brief:
+            _extra_fb.append(cast_brief)
+        if book_person:
+            _extra_fb.append('本书已选叙述人称与视角：' + book_person)
         try:
             from nw.director_lens import format_4a_pov_plan_block, infer_chapter_pov_plan
             _pov_fb = infer_chapter_pov_plan(
                 detail if isinstance(detail, dict) else {},
                 combo_profile=_sig4_fb.get('combo_profile'),
                 genre_ids=_sig4_fb.get('genre_ids'),
-                book_narrative_person=_bp_fb,
+                book_narrative_person=book_person,
                 chapter_index=int(payload.get('chapter_index') or 1),
                 paradigm_id=str(_sig4_fb.get('paradigm_id') or ''),
             )
@@ -2815,6 +3219,8 @@ def compile_sub4a_briefing(payload: dict[str, Any]) -> str:
                 _extra_fb.append(_pov_fb_blk)
         except Exception:
             pass
+        if _has_planning_refs(payload):
+            return '\n'.join(_extra_fb)
         op4a = render_operational_cards_block(
             'step4',
             substep='4a',
@@ -2836,49 +3242,57 @@ def compile_sub4a_briefing(payload: dict[str, Any]) -> str:
         return '\n'.join(_extra_fb)
     lines = [f"第{payload.get('chapter_index', '')}章《{detail.get('title', '')}》",
              chapter_event_text(detail['event_progression'], for_display=True)]
+    if cast_brief:
+        lines.append(cast_brief)
+    if isinstance(_bo4a := payload.get('book_outline'), dict) and _bo4a:
+        _bo4a_bits = [
+            f'{lbl}：{_format_value(_bo4a.get(k) or (_bo4a.get("core_conflict_direction") if k == "conflict" else None), 140)}'
+            for k, lbl in (
+                ('core_selling_point', '核心卖点'),
+                ('conflict', '全书主线冲突'),
+                ('golden_finger', '核心金手指与代价'),
+            )
+            if _nonempty(_bo4a.get(k) or (_bo4a.get('core_conflict_direction') if k == 'conflict' else None))
+        ]
+        if _bo4a_bits:
+            lines.append('全书核心锚点：' + '；'.join(_bo4a_bits))
     for key, label in (
         ('locations', '本章地点'),
         ('protagonist_active_task', '主角在办的事'),
         ('protagonist_solo_space', '主角自己的时间与独写片段'),
+        ('narrative_speed_mix', '卷纲已定的详略'),
+        ('phase', '本章进展'), ('pace', '本章节奏与详略'),
+        ('sub_arc_ids', '关联支线（排期索引，按本章经过取用）'),
+        ('obstacle_and_info_gap', '本章核心阻力与信息差'),
+        ('event_conditions', '本章行动实际依赖的条件'),
+        ('story_time_and_span', '书内时间'),
+        ('offscreen_clock_tick', '场外同时推进'),
+        ('tension_level', '本章张力等级'),
         ('character_dynamics', '人物交情与动态'),
-        ('chapter_gain_or_shift', '本章成立的结果'),
+        ('chapter_gain_or_shift', '本章预期留下的结果，开场时尚未发生'),
         ('present_cast_ids', '拟出场人物ID'),
     ):
-        if value := detail.get(key):
-            lines.append(f'{label}：{_format_value(value, 1200)}')
-    cast = [f"{c.get('id', '')}：{c.get('name', '')}" for c in payload.get('character_cards') or ()
-            if isinstance(c, dict) and c.get('name')]
-    if cast:
-        lines.append('人物名册：' + '、'.join(cast))
-    # Carry forward post-acceptance v2 character live state (physical_state/current_state/mood/resources) for Ch2+
-    live_state_lines: list[str] = []
-    for c in payload.get('character_cards') or ():
-        if not isinstance(c, dict) or not c.get('name'):
-            continue
-        state_bits = [
-            f'{lbl}:{_format_value(c.get(k), 120)}'
-            for k, lbl in (
-                ('current_state', '最新状态'),
-                ('physical_state', '身体/修为状态'),
-                ('current_mood', '当前心境'),
-                ('resources_held', '持有资源'),
-                ('last_known_location', '所在位置'),
-            )
-            if _nonempty(c.get(k))
-        ]
-        if state_bits and (c.get('updated_at_chapter') or int(payload.get('chapter_index') or 1) > 1):
-            live_state_lines.append(f"  · {c['name']}（{c.get('id', '')}）：" + '；'.join(state_bits))
-    if live_state_lines:
-        lines.append('人物最新动态状态（承接上章已验收事实）：')
-        lines.extend(live_state_lines[:8])
-    wc_prose = str(payload.get('world_cursor_prose') or '').strip()
-    if not wc_prose and isinstance(payload.get('world_cursor_in'), dict) and payload['world_cursor_in']:
-        from nw.fact_ledger import format_world_cursor_prose
-        wc_prose = format_world_cursor_prose(payload['world_cursor_in'])
+        value = detail.get(key) or (detail.get('protagonist_drive') if key == 'protagonist_active_task' else None)
+        if value:
+            rendered = _nonempty(value) if key in ('chapter_gain_or_shift', 'character_dynamics') else _format_value(value, 1200)
+            lines.append(f'{label}：{rendered}')
+    if promises:
+        lines.append(promises)
+    if people := payload.get('character_cards'):
+        from nw.cast_profiles import chapter_profile_text
+        lines.append('## 本章人物各自所求和判断依据（同一件事，各人只凭自己的见闻做决定）')
+        lines.extend(chapter_profile_text(c, director=True) for c in people)
+    lines.extend(local_people(detail, director=True))
+    ordinary, _clock_worlds_4a = _split_world_and_clock_cards(payload.get('world_cards'))
+    lines.extend(world_handoff.knowledge_lines(payload))
+    lines.extend(chapter_planning.world_context(ordinary, [detail], level='chapter'))
+    if _clk_4a := _render_villain_and_npc_clock_section(_clock_worlds_4a):
+        lines.append(_clk_4a)
+    wc_prose = _chapter_cursor_text(payload, detail)
     if wc_prose:
         lines.append('上章延续《世界游标》：\n' + wc_prose[:900])
+    lines.extend(_chapter_continuity(payload, detail, {}))
     for key, label in (
-        ('previous_prose_tail', '上章定稿尾段'),
         ('dead_or_retired_guard', '已退场或离场人物名单'),
         ('upcoming_unintroduced', '尚未到登场章的人物'),
     ):
@@ -2888,12 +3302,8 @@ def compile_sub4a_briefing(payload: dict[str, Any]) -> str:
         lines.append(arc_brief)
     if lock := (payload.get('secret_locks') or {}).get('prompt_block'):
         lines.append(str(lock))
-    reference = payload.get('project_card_reference') or {}
-    card = reference.get('card') or reference
-    wiz_pref = payload.get('wizard_preferences') if isinstance(payload.get('wizard_preferences'), dict) else {}
-    book_person = str(card.get('narrative_person') or card.get('narrative_pov') or wiz_pref.get('narrative_person') or '').strip()
     if book_person:
-        lines.append('本书已选叙述人称与视角：' + _format_value(book_person, 500))
+        lines.append('本书已选叙述人称与视角：' + book_person)
     elif previous := payload.get('previous_chapters'):
         if person := previous[-1].get('narrative_person'):
             book_person = str(person).strip()
@@ -2922,6 +3332,10 @@ def compile_sub4a_briefing(payload: dict[str, Any]) -> str:
         lines.append('\n' + pb4a)
     if gkb4a := _nonempty(payload.get('genre_kb_guidance')):
         lines.append('\n' + gkb4a)
+    if plat4a := _resolve_platform_guidance(payload, 'chapter_card', '4A'):
+        lines.append('\n' + plat4a)
+    if _has_planning_refs(payload):
+        return '\n'.join(lines)
     if op_block := render_operational_cards_block(
         'step4',
         substep='4a',
@@ -2937,18 +3351,16 @@ def compile_sub4a_briefing(payload: dict[str, Any]) -> str:
         include_combo_block=not _has_pre_fed_combo_ref(payload),
     ):
         lines.append(op_block)
-    if plat4a := _resolve_platform_guidance(payload, 'chapter_card', '4A'):
-        lines.append('\n' + plat4a)
     return '\n'.join(lines)
 
 
 def lookup_volume_book_condition(payload: dict[str, Any], query: dict[str, Any]) -> str:
     raw = (payload.get('book_outline') or {}).get('golden_finger_tree')
     if query.get('field') == 'golden_finger_tree' and isinstance(raw, str):
-        return '书纲原定的能力设定：\n' + raw
+        return '大纲原定的能力设定：\n' + raw
     if query.get('field') == 'golden_finger_tree.hard_limits_and_risks' and (value := _nonempty(_volume_ability_tree(raw).get('hard_limits_and_risks'))):
-        return '书纲原定的使用条件与风险：\n' + value
-    return '该书纲栏目没有可供核对的原文。'
+        return '大纲原定的使用条件与风险：\n' + value
+    return '该大纲栏目没有可供核对的原文。'
 
 
 def lookup_chapter_world_condition(payload: dict[str, Any], query: dict[str, Any]) -> str:
@@ -2958,7 +3370,7 @@ def lookup_chapter_world_condition(payload: dict[str, Any], query: dict[str, Any
     field = str(query.get('field') or '').strip()
     if not event or not subject or not field:
         return '请指定要核对的事、世界卡及栏目。'
-    cards = [c for c in payload.get('world_cards') or () if isinstance(c, dict)]
+    cards = world_handoff.public_worlds(payload.get('world_cards') or []) if field in chapter_planning._CONDITIONS else []
     matched = [c for c in cards if subject in (c.get('id'), c.get('card_id'), c.get('name'), c.get('title'))]
     if not matched:
         matched = [c for c in cards if subject in str(c.get('name') or c.get('title') or '')]
@@ -2970,14 +3382,30 @@ def lookup_chapter_world_condition(payload: dict[str, Any], query: dict[str, Any
             + '\n据此判断这项行动能否成立，并保留卷纲为它选定的详略。')
 
 
+def _chapter_cursor_text(payload: dict[str, Any], detail: dict[str, Any]) -> str:
+    from nw.fact_ledger import chapter_cursor_excerpt, format_world_cursor_prose
+    cursor = payload.get('world_cursor_in')
+    if isinstance(cursor, dict) and cursor:
+        return format_world_cursor_prose(chapter_cursor_excerpt(cursor, detail))
+    return str(payload.get('world_cursor_prose') or '').strip()
+
+
 def compile_sub4b_briefing(payload: dict[str, Any]) -> str:
     """Give the chapter writer the approved story and the sources that bear on it."""
-    from nw.arc_engine import chapter_review_source_evidence
     from nw.context.stage_briefings import compile_plan_briefing
 
+    from nw.cast_scene import chapter_cast_brief, scope_mainline
+    from nw.director_handoff import chapter_promise_scope, promise_brief
+    payload = scope_mainline(chapter_promise_scope(payload), director=False)
+    promises = promise_brief(payload)
+    cast_brief = chapter_cast_brief(payload, director=False)
     detail = payload.get('current_detailed_chapter') or {}
     if not isinstance(detail, dict) or not detail.get('event_progression'):
-        base_4b = compile_plan_briefing('chapter_card', payload)
+        base_4b = compile_plan_briefing('chapter_card', {**payload, 'active_promises': []})
+        if promises:
+            base_4b += '\n' + promises
+        if _has_planning_refs(payload):
+            return '\n'.join(s for s in (base_4b, cast_brief) if s)
         from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
         _sig4_fb = extract_routing_signals_from_payload(payload)
         op4b = render_operational_cards_block(
@@ -2994,22 +3422,44 @@ def compile_sub4b_briefing(payload: dict[str, Any]) -> str:
             explicit_choice=_sig4_fb['explicit_choice'],
         )
         from nw.xingyue_core import format_xingyue_step_guide
+        from nw.plot_pacing_specs import format_bagu_step_guidance
         _xy4b_fb = format_xingyue_step_guide('chapter_card', '4B')
+        _bg4b_fb = format_bagu_step_guidance(payload, 'chapter_card', '4B')
         _parts_4b_fb = [base_4b]
+        if cast_brief:
+            _parts_4b_fb.append(cast_brief)
         if op4b:
             _parts_4b_fb.append(op4b)
         if _xy4b_fb:
             _parts_4b_fb.append(_xy4b_fb)
+        if _bg4b_fb:
+            _parts_4b_fb.append(_bg4b_fb)
         return '\n'.join(_parts_4b_fb)
     lines = [f"## 本卷已确认的第{payload.get('chapter_index', '')}章《{detail.get('title', '')}》"]
+    if cast_brief:
+        lines.append(cast_brief)
+    if isinstance(_bo4b := payload.get('book_outline'), dict) and _bo4b:
+        _bo4b_bits = [
+            f'{lbl}：{_format_value(_bo4b.get(k) or (_bo4b.get("core_conflict_direction") if k == "conflict" else None), 150)}'
+            for k, lbl in (
+                ('core_selling_point', '核心卖点'),
+                ('conflict', '全书主线冲突'),
+                ('golden_finger', '核心金手指与代价'),
+            )
+            if _nonempty(_bo4b.get(k) or (_bo4b.get('core_conflict_direction') if k == 'conflict' else None))
+        ]
+        if _bo4b_bits:
+            lines.append('全书核心锚点：' + '；'.join(_bo4b_bits))
     for key, label in (
         ('event_progression', '本章经过'), ('locations', '卷纲涉及的地点'), ('protagonist_active_task', '主角在办的事'),
         ('protagonist_solo_space', '主角自己的时间与独写片段（可独立成场或自然展开，勿硬塞配角打断）'),
+        ('phase', '本章进展'), ('pace', '本章节奏与详略'),
+        ('sub_arc_ids', '关联支线（排期索引，按本章经过取用）'),
         ('obstacle_and_info_gap', '本章核心阻力与信息差'),
         ('chapter_causal_spine', '卷纲定下的主线'),
         ('narrative_speed_mix', '卷纲已定的详略'), ('event_conditions', '本章行动实际依赖的条件'),
         ('character_dynamics', '校对人物相处时参照的交情'),
-        ('chapter_hook', '作者掌握的章尾形势，人物能认出什么以亲历为准'),
+        ('chapter_hook', '作者掌握的章尾形势，分场只取视角人物能觉察的部分'),
         ('offscreen_clock_tick', '同时发生的幕后事'), ('story_time_and_span', '时间'),
         ('stage_engine', '卷纲指定的章型'), ('chosen_craft', '本章选用的手法'),
     ):
@@ -3017,10 +3467,10 @@ def compile_sub4b_briefing(payload: dict[str, Any]) -> str:
         if key == 'protagonist_active_task' and not value:
             value = detail.get('protagonist_drive')
         if value:
-            rendered = chapter_event_text(value, for_display=True) if key == 'event_progression' else _format_value(value, 1600)
+            rendered = chapter_event_text(value, for_display=True) if key == 'event_progression' else _nonempty(value)
             lines.append(f'{label}：{rendered}')
     if carry := detail.get('chapter_gain_or_shift'):
-        lines.extend(['## 下章接续时已经成立的结果（章卡会保存）', _format_value(carry, 1600)])
+        lines.extend(['## 下章接续的预定结果（本章经过成立之后才可据此行动）', _nonempty(carry)])
     director = payload.get('substep_4a_director') or {}
     if isinstance(director, dict) and isinstance(director.get('secondary_pov_beats'), list) and director['secondary_pov_beats']:
         if str(director.get('narrative_person') or '').strip().lower() != 'first':
@@ -3037,30 +3487,24 @@ def compile_sub4b_briefing(payload: dict[str, Any]) -> str:
         )
         if pm_txt:
             lines.append(f'4A 已授权显式人称混用独立节点（以 *** 分隔独立分场，不同段混用）：{pm_txt}')
-    # Independent review retrieves possible contradictions. A planning request
-    # starts with events already approved; coincident terms do not select rules.
-    sources = chapter_review_source_evidence(director, detail, [], payload.get('accepted_facts') or [], '', [])
-    if facts := sources['recorded_facts']:
-        lines.extend(['## 前文已经发生的事实', *(_format_value(row, 300) for row in facts)])
-    if active_pr_4b := payload.get('active_promises'):
-        pr_lines_4b = [
-            f"- 「{_nonempty(pr.get('title') or pr.get('id'))}」：已埋:{_nonempty(pr.get('setup') or pr.get('description'))[:90]}｜待展:{_nonempty(pr.get('payoff') or pr.get('next_step'))[:90]}"
-            for pr in active_pr_4b[:8] if isinstance(pr, dict)
-        ]
-        if pr_lines_4b:
-            lines.extend(['## 前文待展开的事件后续与未回收伏笔（本章相关时顺势推进或呼应）', *pr_lines_4b])
-    if payload.get('world_cards'):
-        lines.append('若需要查某项设定，可先返回 '
-                     '{"kb_query":"用自己的话说明要核对什么","world_card":"涉及的设定名称或卡ID","field":"待查栏目"}'
-                     '。填世界卡上要查的栏目名，例如 locations（地点）、travel_and_connections（路程）、'
-                     'permissions（权限）、physics_and_power_engine（力量法则）、advancement_paths（提升途径）。')
-    if tail := payload.get('previous_prose_tail'):
-        lines.extend(['## 上章定稿尾段', str(tail)])
+    lines.extend(_chapter_continuity(payload, detail, director))
+    if promises:
+        lines.append(promises)
+    if payload.get('character_cards'):
+        from nw.cast_profiles import chapter_profile_text
+        lines.append('## 本章人物的处事与交锋（各人私下盘算只影响自己的选择，视角人物依可见表现判断）')
+        lines.extend(chapter_profile_text(c, director=False) for c in payload['character_cards'])
+    lines.extend(local_people(detail, director=False))
+    ordinary, _clk_w4b = _split_world_and_clock_cards(payload.get('world_cards'))
+    lines.extend(world_handoff.knowledge_lines(payload))
+    lines.extend(chapter_planning.world_context(ordinary, [detail], level='chapter'))
+    if _clk_4b_txt := _render_villain_and_npc_clock_section(_clk_w4b):
+        lines.append(_clk_4b_txt)
+    if ordinary:
+        lines.append('如选择取决于未知条件，可先核对原文 '
+                     '{"kb_query":"要确认的事","world_card":"卡ID或全名","field":"所需栏目"}。')
     if not (isinstance(director, dict) and director.get('world_cursor_in')):
-        wc_prose_4b = str(payload.get('world_cursor_prose') or '').strip()
-        if not wc_prose_4b and isinstance(payload.get('world_cursor_in'), dict) and payload['world_cursor_in']:
-            from nw.fact_ledger import format_world_cursor_prose
-            wc_prose_4b = format_world_cursor_prose(payload['world_cursor_in'])
+        wc_prose_4b = _chapter_cursor_text(payload, detail)
         if wc_prose_4b:
             lines.extend(['## 上章延续《世界游标》', wc_prose_4b[:900]])
     _gids_4b = list(((payload.get('wizard_preferences') or {}).get('genre_ids') or ()))
@@ -3094,6 +3538,10 @@ def compile_sub4b_briefing(payload: dict[str, Any]) -> str:
         lines.append('\n' + pb4b)
     if gkb4b := _nonempty(payload.get('genre_kb_guidance')):
         lines.append('\n' + gkb4b)
+    if plat4b := _resolve_platform_guidance(payload, 'chapter_card', '4B'):
+        lines.append('\n' + plat4b)
+    if _has_planning_refs(payload):
+        return '\n'.join(lines)
     from nw.operational_cards import extract_routing_signals_from_payload, render_operational_cards_block
     _sig4b = extract_routing_signals_from_payload(payload)
     if op_block := render_operational_cards_block(
@@ -3119,8 +3567,6 @@ def compile_sub4b_briefing(payload: dict[str, Any]) -> str:
         )
         if _gs4b:
             lines.append(_gs4b)
-    if plat4b := _resolve_platform_guidance(payload, 'chapter_card', '4B'):
-        lines.append('\n' + plat4b)
     return '\n'.join(lines)
 
 
@@ -3155,12 +3601,14 @@ def format_director_for_sub4b(director: dict[str, Any], chapter: dict[str, Any] 
         ('protagonist_arc_shift', '主角本章主动意图与位移'),
         ('track_focus', '主线/支线节点定位'),
         ('characters', '出场人物 ID'),
-        ('transient_l3_cast', '本章临时 L3 角色'),
         ('new_character_cards', '本章新增配角/信息源卡'),
         ('cast_notes', '配角分工'),
         ('arc_beat', '人物变化落点'),
         ('knowledge_boundary', 'POV 知情边界'),
         ('forbidden_spoiler_terms', '本章尚未解锁的底层机密词'),
+        ('protagonist_inner_shift', '主角原来的想法和促使他改念的经历（本场可用 protagonist_inner_shift）'),
+        ('solo_thinking_and_prep', '独处时他要想清或试出的事'),
+        ('causal_order_note', '先经历什么才有后来的判断（本场可用 causal_order_note）'),
         ('disclosure_order', '信息逐层释放顺序'),
         ('promise_plan', '伏笔回收与新埋计划'),
         ('scene_splits', '分场安排（空数组表示单场记录，分场剧本写入 chapter_script）'),
@@ -3171,7 +3619,10 @@ def format_director_for_sub4b(director: dict[str, Any], chapter: dict[str, Any] 
         if k == 'world_cursor_in' and isinstance(value, dict):
             from nw.fact_ledger import chapter_cursor_excerpt
             value = chapter_cursor_excerpt(value, chapter)
-        val = _format_value(value, 480)
+        val = _nonempty(value) if k in (
+            'knowledge_boundary', 'disclosure_order', 'causal_order_note', 'secondary_pov_beats',
+            'person_mix_beats', 'protagonist_inner_shift', 'characters', 'cast_notes',
+        ) else _format_value(value, 480)
         if val:
             lines.append(f'- {lbl}：{val}')
     if isinstance(moods := director.get('character_initial_moods'), dict) and moods:
@@ -3301,10 +3752,12 @@ def normalize_chapter_card(data: dict[str, Any]) -> dict[str, Any]:
         if not _nonempty(out.get('consequence')) and ht.get('next_beat_premise'):
             out['consequence'] = _flatten_rich_value(ht.get('next_beat_premise'), 320)
     if isinstance(plg := out.get('power_level_and_gain'), dict):
-        if not _nonempty(out.get('reader_gains')):
-            out['reader_gains'] = _flatten_rich_value(plg, 360)
+        if not _nonempty(out.get('reader_gains')) and plg.get('reader_gains'):
+            out['reader_gains'] = _flatten_rich_value(plg['reader_gains'], None)
         if not _nonempty(out.get('chapter_payoff')):
-            out['chapter_payoff'] = _flatten_rich_value(plg, 360)
+            gains = {key: value for key, value in plg.items() if key != 'reader_gains'}
+            if gains:
+                out['chapter_payoff'] = _flatten_rich_value(gains, None)
     if isinstance(cc := out.get('cost_and_compensation'), dict) and not _nonempty(out.get('key_choice_and_cost')):
         out['key_choice_and_cost'] = _flatten_rich_value(cc, 380)
     if isinstance(cg := out.get('conflict_and_gameplay'), dict):
@@ -3410,6 +3863,8 @@ def normalize_chapter_card(data: dict[str, Any]) -> dict[str, Any]:
                     if fk == 'scene_pov_mode' and row_sc.get(fk):
                         from nw.director_lens import normalize_scene_pov_mode
                         row_sc[fk] = normalize_scene_pov_mode(row_sc[fk])
+            if action := chapter_planning.sequence(sc):
+                row_sc['action_and_natural_turn'] = action
             if len(row_sc) > 1:
                 clean_script.append(row_sc)
         from nw.first_principles_compiler import compile_step4c_script_list
@@ -3450,7 +3905,15 @@ def merge_chapter_card_substeps(sub4a: dict[str, Any], sub4b: dict[str, Any]) ->
             if k == 'title' and re.fullmatch(r'第\d+章', str(v).strip()) and _nonempty(merged.get('title')):
                 continue
             merged[k] = v
-    # Preserve 4A's authoritative director boundaries if 4B omitted them
+    # The scene planner can elaborate the story but cannot change who knows what.
+    for key in ('pov', 'narrative_person', 'knowledge_boundary', 'disclosure_order', 'secondary_pov_beats',
+                'person_mix_beats', 'leverage_note', 'world_cursor_in'):
+        if norm_4a.get(key):
+            merged[key] = norm_4a[key]
+        elif key in ('secondary_pov_beats', 'person_mix_beats') and (key in sub4a or sub4a.get('pov') or sub4a.get('cast_events')):
+            # The replacement script cannot grant itself a new viewpoint during repair.
+            merged.pop(key, None)
+    # Preserve other 4A decisions if 4B omitted them.
     for keep_k in (
         'pov', 'secondary_pov_beats', 'person_mix_beats', 'narrative_person', 'arc_id', 'arc_beat_role', 'payoff_type', 'leverage_note',
         'chapter_rhythm_type', 'tension_level', 'rhythm_gear_plan', 'chosen_craft', 'camera_plan',
@@ -3471,6 +3934,11 @@ def merge_chapter_card_substeps(sub4a: dict[str, Any], sub4b: dict[str, Any]) ->
     # Keep 4A's scene_splits decision (default empty single scene) unless 4B explicitly provided >1 splits
     if 'scene_splits' not in sub4b and 'scene_splits' in sub4a:
         merged['scene_splits'] = sub4a['scene_splits']
+    if sub4a.get('cast_events'):
+        merged['cast_events'] = sub4a['cast_events']
+    for k in ('time_id', 'main_event_ids'):
+        if k in sub4a:
+            merged[k] = sub4a[k]
     return normalize_chapter_card(merged)
 
 
@@ -3479,38 +3947,15 @@ def merge_chapter_card_substeps(sub4a: dict[str, Any], sub4b: dict[str, Any]) ->
 # ══════════════════════════════════════════════════════════════════════════════
 
 SUB5A_TRANSLATE_PROMPT = (
-    '你是小说事件节奏与转场统筹导演，正在执行【第5步·子步骤5A：事件推进步幅、自然留白与人物交锋梳理（仅在旧章节卡未提供 `chapter_script` 时启用）】。\n'
-    '你的任务是把本场章节卡的剧情与出场人物（含各自身份地位与生活前置），结合距离控制、动作审美、场景结构、对话技术与设计转译原则，'
-    '梳理成一份精炼、重活人画面与真实冲突、省去多余废动作的【事件节奏与转场调度单】（避免写成三维房间坐标表或字数配额表）。\n'
-    '核心原则（软性适配所有题材）：\n'
-    '1. 【自然画面感与干净推进】\n'
-    '   - 景物与地点自然服务于人物当下的感官和氛围，不反复堆砌无用地形修饰，也不给每句对白硬配机械微动作；\n'
-    '   - 紧盯人物在真实处境中的推进、遇人、试探、交锋与结果；允许长事件按剧情呼吸自然展开，无关赶路与重复琐事干净留白略过。\n'
-    '2. 【活在人物里面去经历，写出活人语流与温度】贴着主角感官、念头与当下目的推进，自然交替「他/她」与承前省主语，避免句句复读主角全名；把对手/配角的独特人性、生活前置与城府手段演进有来有往的台面拉扯里。\n'
-    '3. 【动作直白有力（法 18）】按「状态条件 → 意图判断 → 直接出手 → 干脆结果」推进，只挑一两个主角注意到并真正影响动作或判断的局部细节（省去反复摸物、生硬微秒计时与注水慢动作）；守住主角戏内的 POV 知情边界与题材纯洁度。\n'
-    '4. 高度凝练（总字数约 320–560 字，不替 5B 写正文段落），只输出一个合法 JSON 对象：\n'
-    '{\n'
-    '  "narrative_person_and_lens": "人称、活人语流与视角切换说明（含是否安排简短他方切场）（<=85字）",\n'
-    '  "protagonist_arc_shift": "主角本场做了什么大事 → 拿到什么收获/提升 → 下一步要去做什么（<=110字）",\n'
-    '  "rhythm_gear_plan": "事件推进与张弛节奏（如：硬仗结算 → 跳时间休整盘点提升 → 切场开新事）（<=110字）",\n'
-    '  "camera_and_scene_plan": "全章核心地点精简切换路线（只写地点与事件用途，少堆墙壁地形细节）（<=110字）",\n'
-    '  "scene_focus": "一句话锁定本章最抓人的核心事件与爽感落点（<=85字）",\n'
-    '  "hard_cut_transitions": "哪些过程直接跳过/跨时间转场，哪些地方用“极简地点定场直入大事”干脆切场（<=120字）",\n'
-    '  "compression_and_bans": "省去无用布景修饰、慢动作僵持、反复查物、抠手脚微距、全名复读与旁观解说（<=105字）",\n'
-    '  "info_layer_plan": "本章高价值新信息、收获提升与后续悬念如何随事件自然落袋（<=85字）",\n'
-    '  "beat_translations": [\n'
-    '    {\n'
-    '      "beat": "本段要干完的实质事件名（<=50字）",\n'
-    '      "camera_shot": "极简地点定场（一句话点明在何处与核心对立，不堆砌环境布景）（<=70字）",\n'
-    '      "cause_and_stance": "主角此刻要办什么事 + 对方带着什么身份与生活前置入局（<=90字）",\n'
-    '      "causal_trigger_and_mind": "视角人物亲身触动、机锋盘算与果断抉择（非旁观总结）（<=90字）",\n'
-    '      "observable_craft": "硬碰硬交锋/实干动作与干脆直接结果 + 跳过哪些无用过程（<=100字）",\n'
-    '      "ending_action_and_thought": "本事件结算结果、收获提升或利落切场转机（<=95字）",\n'
-    '      "weight_and_pacing": "详略重心与时间跨度（<=40字）"\n'
-    '    }\n'
-    '  ],\n'
-    '  "chapter_close_landing": "章尾落在事件落定后的收获/下一步行动或切场新风暴（自然有力、不旁白总结）（<=85字）"\n'
-    '}'
+    NON_PROSE_BOUNDARY + '\n'
+    '设计转译原则　为缺少分场细纲的旧版章纲整理事件节奏和转场。按既定人称、经过和结果安排详略，标明前情、信息来源、'
+    '决定转折的事件和本场实际落点。机械微动作不列入事件设计。\n'
+    '交付 JSON。scene_focus 写本场最值得经历的事，narrative_person_and_lens 写人称和视角，'
+    'beat_translations 按事件分段。每项用 beat 写这一段的事，observable_craft 写本段要交代的事实和依据，'
+    'ending_action_and_thought 写处置结果和认识变化。按需补 camera_shot（地点与切入处）、cause_and_stance（各人缘由）、'
+    'causal_trigger_and_mind（触动与取舍）、weight_and_pacing（详略）。chapter_close_landing 写本次落点。\n'
+    '如有需要，保留 protagonist_arc_shift（人物的变化）、rhythm_gear_plan（节奏）、camera_and_scene_plan（场面）、'
+    'hard_cut_transitions（转场）、compression_and_bans（略写处）、info_layer_plan（读者能得知的事）。'
 )
 
 
@@ -3571,21 +4016,19 @@ def build_sub5a_translation_messages(
     conv_rules = load_block127_conversion_rules(workspace, test_mode=test_mode)
     rule_block = ''
     if conv_rules:
-        lines = ['【本子步骤专属依据 · 板块127 设计到正文转译法则】']
+        lines = ['【板块127 写作参考】供判断哪些信息应留给正文作者。这里只安排事件、详略和转场。']
         for it in conv_rules:
             lines.append(f"- 【{it.get('key', '')}】{it.get('excerpt', '')}")
         rule_block = '\n'.join(lines) + '\n\n'
-    # Trim the prose-last excerpt section (Section 6) from 5A input so 5A focuses purely on translating plot/cards/attitudes!
-    trimmed_brief = re.split(r'\n## 六、', writer_user_briefing, maxsplit=1)[0].strip()
-    # Pin the track-specific Combo Playbook block (POV / camera / scene / transition DNA) right below the camera/127
-    # craft rules so 5A ALWAYS sees this exact novel genre's staging rules even when Sections 1-3 are long!
-    pb_pin = ''
-    pb_m = re.search(r'(【本产品专属风味与看点落点[\s\S]*?)(?=\n- 本书语感基座：|\n- 本场精选|\n## |\Z)', trimmed_brief)
-    if pb_m:
-        pb_pin = pb_m.group(1).strip()[:1400] + '\n\n'
+    # Keep history (V), but leave voice samples (IV) and prose continuation (VI) to 5B.
+    trimmed_brief = re.split(r'(?m)^## 六、', writer_user_briefing, maxsplit=1)[0].strip()
+    trimmed_brief = re.sub(
+        r'(?ms)^## 四、(?:流派执笔手法与语感锚点|本书语感规范与具象软示范).*?(?=^## 五、|\Z)',
+        '', trimmed_brief,
+    ).strip()
     return [
         {'role': 'system', 'content': SUB5A_TRANSLATE_PROMPT},
-        {'role': 'user', 'content': rule_block + pb_pin + trimmed_brief[:9000]},
+        {'role': 'user', 'content': rule_block + trimmed_brief},
     ]
 
 
@@ -3604,34 +4047,34 @@ def parse_sub5a_translation_plan(raw_text: str) -> dict[str, Any] | None:
     )
     clean_beats = []
     if isinstance(beats, list):
-        for b in beats[:6]:
+        for b in beats:
             if isinstance(b, str) and b.strip():
-                clean_beats.append({'beat': b.strip()[:120]})
+                clean_beats.append({'beat': b.strip()})
                 continue
             if not isinstance(b, dict):
                 continue
             row = {
-                'beat': _flatten_rich_value(b.get('beat') or b.get('title') or b.get('name') or b.get('stage'), 90),
-                'camera_shot': _flatten_rich_value(b.get('camera_shot') or b.get('shot') or b.get('location') or b.get('setting'), 130),
-                'cause_and_stance': _flatten_rich_value(b.get('cause_and_stance') or b.get('stance') or b.get('motivation') or b.get('setup'), 140),
-                'causal_trigger_and_mind': _flatten_rich_value(b.get('causal_trigger_and_mind') or b.get('trigger') or b.get('inner_turn'), 140),
-                'observable_craft': _flatten_rich_value(b.get('observable_craft') or b.get('action') or b.get('craft') or b.get('clash'), 150),
-                'ending_action_and_thought': _flatten_rich_value(b.get('ending_action_and_thought') or b.get('ending') or b.get('outcome') or b.get('result') or b.get('transition'), 150),
-                'weight_and_pacing': _flatten_rich_value(b.get('weight_and_pacing') or b.get('pacing') or b.get('weight'), 60),
+                'beat': _flatten_rich_value(b.get('beat') or b.get('title') or b.get('name') or b.get('stage'), None),
+                'camera_shot': _flatten_rich_value(b.get('camera_shot') or b.get('shot') or b.get('location') or b.get('setting'), None),
+                'cause_and_stance': _flatten_rich_value(b.get('cause_and_stance') or b.get('stance') or b.get('motivation') or b.get('setup'), None),
+                'causal_trigger_and_mind': _flatten_rich_value(b.get('causal_trigger_and_mind') or b.get('trigger') or b.get('inner_turn'), None),
+                'observable_craft': _flatten_rich_value(b.get('observable_craft') or b.get('action') or b.get('craft') or b.get('clash'), None),
+                'ending_action_and_thought': _flatten_rich_value(b.get('ending_action_and_thought') or b.get('ending') or b.get('outcome') or b.get('result') or b.get('transition'), None),
+                'weight_and_pacing': _flatten_rich_value(b.get('weight_and_pacing') or b.get('pacing') or b.get('weight'), None),
             }
             if any(row.values()):
                 clean_beats.append(row)
     top = {
-        'narrative_person_and_lens': _flatten_rich_value(parsed.get('narrative_person_and_lens') or parsed.get('lens'), 140),
-        'protagonist_arc_shift': _flatten_rich_value(parsed.get('protagonist_arc_shift') or parsed.get('arc_shift'), 180),
-        'rhythm_gear_plan': _flatten_rich_value(parsed.get('rhythm_gear_plan') or parsed.get('rhythm'), 180),
-        'camera_and_scene_plan': _flatten_rich_value(parsed.get('camera_and_scene_plan') or parsed.get('camera_plan'), 200),
-        'scene_focus': _flatten_rich_value(parsed.get('scene_focus') or parsed.get('focus'), 120),
-        'hard_cut_transitions': _flatten_rich_value(parsed.get('hard_cut_transitions') or parsed.get('transitions'), 170),
-        'compression_and_bans': _flatten_rich_value(parsed.get('compression_and_bans') or parsed.get('pruning'), 160),
-        'info_layer_plan': _flatten_rich_value(parsed.get('info_layer_plan') or parsed.get('info_plan'), 150),
+        'narrative_person_and_lens': _flatten_rich_value(parsed.get('narrative_person_and_lens') or parsed.get('lens'), None),
+        'protagonist_arc_shift': _flatten_rich_value(parsed.get('protagonist_arc_shift') or parsed.get('arc_shift'), None),
+        'rhythm_gear_plan': _flatten_rich_value(parsed.get('rhythm_gear_plan') or parsed.get('rhythm'), None),
+        'camera_and_scene_plan': _flatten_rich_value(parsed.get('camera_and_scene_plan') or parsed.get('camera_plan'), None),
+        'scene_focus': _flatten_rich_value(parsed.get('scene_focus') or parsed.get('focus'), None),
+        'hard_cut_transitions': _flatten_rich_value(parsed.get('hard_cut_transitions') or parsed.get('transitions'), None),
+        'compression_and_bans': _flatten_rich_value(parsed.get('compression_and_bans') or parsed.get('pruning'), None),
+        'info_layer_plan': _flatten_rich_value(parsed.get('info_layer_plan') or parsed.get('info_plan'), None),
         'beat_translations': clean_beats,
-        'chapter_close_landing': _flatten_rich_value(parsed.get('chapter_close_landing') or parsed.get('ending_hook') or parsed.get('chapter_hook'), 130),
+        'chapter_close_landing': _flatten_rich_value(parsed.get('chapter_close_landing') or parsed.get('ending_hook') or parsed.get('chapter_hook'), None),
     }
     if not clean_beats and not any(v for k, v in top.items() if k != 'beat_translations'):
         return None
@@ -3639,9 +4082,9 @@ def parse_sub5a_translation_plan(raw_text: str) -> dict[str, Any] | None:
 
 
 def format_translation_plan_for_writer(plan: dict[str, Any] | None) -> str:
-    if not isinstance(plan, dict) or (not plan.get('beat_translations') and not plan.get('scene_focus') and not plan.get('rhythm_gear_plan')):
+    if not isinstance(plan, dict) or not any(plan.values()):
         return ''
-    lines = ['## 附、子步骤 5A 事件节奏、过程精缩与转场调度单（重事件推进与收获提升，无阻力准备半句带过，地点两三笔点到即止）']
+    lines = ['## 附、子步骤 5A 事件节奏、过程精缩与转场调度单']
     if plan.get('narrative_person_and_lens'):
         lines.append(f"- 视角代入与亲历感：{plan['narrative_person_and_lens']}")
     if plan.get('protagonist_arc_shift'):
@@ -3658,20 +4101,20 @@ def format_translation_plan_for_writer(plan: dict[str, Any] | None) -> str:
         lines.append(f"- 废片裁剪提醒：{plan['compression_and_bans']}")
     if plan.get('info_layer_plan'):
         lines.append(f"- 信息与收获落袋节奏：{plan['info_layer_plan']}")
-    for idx, b in enumerate(plan['beat_translations'], 1):
+    for idx, b in enumerate(plan.get('beat_translations') or (), 1):
         lines.append(f"- 第 {idx} 场/拍｜{b.get('beat') or f'事件拍{idx}'}")
         if b.get('camera_shot'):
             lines.append(f"  · 地点定场与事件切口（一两笔即可）：{b['camera_shot']}")
         if b.get('cause_and_stance'):
-            lines.append(f"  · 主角当下目的与对手生活前置：{b['cause_and_stance']}")
+            lines.append(f"  · 人物当时的处境：{b['cause_and_stance']}")
         if b.get('causal_trigger_and_mind'):
             lines.append(f"  · 人物亲历触动与抉择：{b['causal_trigger_and_mind']}")
         if b.get('observable_craft'):
-            lines.append(f"  · 核心交锋与直白动作结果：{b['observable_craft']}")
+            lines.append(f"  · 当事人的做法：{b['observable_craft']}")
         if b.get('ending_action_and_thought'):
-            lines.append(f"  · 本拍结算、收获或切场转机：{b['ending_action_and_thought']}")
+            lines.append(f"  · 本段收场：{b['ending_action_and_thought']}")
         if b.get('weight_and_pacing'):
             lines.append(f"  · 详略与时间跨度：{b['weight_and_pacing']}")
     if plan.get('chapter_close_landing'):
-        lines.append(f"- 章尾落点与钩子：{plan['chapter_close_landing']}")
+        lines.append(f"- 本次写到：{plan['chapter_close_landing']}")
     return '\n'.join(lines)

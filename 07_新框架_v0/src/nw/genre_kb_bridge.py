@@ -356,8 +356,10 @@ def resolve_precise_genre_ids(
                 _add(s)
 
     if not out and brief_text:
+        from nw.narrative_paradigms import _has_positive_kw
         bt = str(brief_text)
         kw_map = (
+            ('GENRE_DUSHI', ('都市高武', '现代高武')),
             ('GENRE_XIANXIA', ('仙侠', '修仙', '修真', '筑基', '灵根', '炼气', '宗门')),
             ('GENRE_XUANHUAN', ('玄幻', '高武', '气血', '武道', '斗气', '神通', '灵力')),
             ('GENRE_WUXIA', ('武侠', '江湖', '内力', '剑客', '门派', '镖局')),
@@ -373,10 +375,16 @@ def resolve_precise_genre_ids(
             ('GENRE_YANQING', ('言情', '甜宠', '先婚后爱', '恋爱')),
         )
         for gid, kws in kw_map:
-            if any(k in bt for k in kws):
+            if gid == 'GENRE_XUANHUAN' and 'GENRE_DUSHI' in out and not _has_positive_kw(bt, '玄幻'):
+                continue
+            if any(_has_positive_kw(bt, k) for k in kws):
                 _add(gid)
                 if len(out) >= 2:
                     break
+    if combo_profile:
+        from nw.studio.plot_materials import modern_martial
+        if modern_martial(combo_profile):
+            return [g for g in out if g not in ('GENRE_XIANXIA', 'GENRE_XUANHUAN')] or ['GENRE_DUSHI']
     return out
 
 
@@ -1167,7 +1175,7 @@ def build_step_genre_kb_packet(
 
     from nw.studio.world_materials import world_profile_for_types
     from nw.studio.character_materials import character_profile_for_types
-    from nw.studio.plot_materials import plot_profile_for_types
+    from nw.studio.plot_materials import combination_plot_method, modern_martial, plot_profile_for_types
     from nw.studio.execution_materials import execution_profile_for_types
 
     wprof = world_profile_for_types(resolved)
@@ -1193,7 +1201,20 @@ def build_step_genre_kb_packet(
     lines: list[str] = [f'【精准流派知识库路由 · {glabel}】']
     mode = (substep or step_id).strip()
 
-    if mode in ('book_outline', '1A'):
+    if combination_plot_method(combo_profile, mode):
+        # The selected combo supplies the volume/chapter method. Keep only
+        # the matching book's additional, non-duplicated source if available.
+        lines.extend(kb_lines[:1])
+    elif modern_martial(combo_profile) and mode in ('1B', '2A', '2B', '2C', 'story_cards'):
+        lines.extend(kb_lines[:1])
+    elif mode == '1A':
+        lines.extend(kb_lines[:1])
+        if resources := rp.get('preferred_resources'):
+            lines.append('- 这个世界里人物可争取的东西　' + '、'.join(str(x) for x in resources[:6]))
+        lines.append(f"- 人物可能在乎什么　{human_nature['value_ladder']}")
+        if cp.get('antagonist_pattern'):
+            lines.append(f"- 阻力可能来自　{_strip_depressing_prime(cp['antagonist_pattern'])}")
+    elif mode == 'book_outline':
         lines.extend(kb_lines[:2])
         if pp.get('arc_pattern'):
             lines.append(f"- 本流派核心成长阶梯：{_strip_depressing_prime(pp['arc_pattern'])}")
@@ -1252,12 +1273,9 @@ def build_step_genre_kb_packet(
             lines.append(f"- 本流派势力暗线与伏笔联动：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
 
     elif mode == '1B':
+        lines.extend(kb_lines[:1])
         if pp.get('arc_pattern'):
-            lines.append(f"- 本流派跨卷成长与格局阶梯：{_strip_depressing_prime(pp['arc_pattern'])}")
-        if pp.get('hook_foreshadow_pattern'):
-            lines.append(f"- 本流派长线伏笔与钩子脉络：{_strip_depressing_prime(pp['hook_foreshadow_pattern'])}")
-        if wprof.get('out_of_scope_categories'):
-            lines.append('- 本流派跨界防串味边界：' + '、'.join(str(x) for x in wprof['out_of_scope_categories'][:4]))
+            lines.append(f"- 可供主角走出的道路　{_strip_depressing_prime(pp['arc_pattern'])}")
 
     elif mode in ('volume_outline', '3A', '3B', '3C'):
         if mode in ('volume_outline', '3A'):

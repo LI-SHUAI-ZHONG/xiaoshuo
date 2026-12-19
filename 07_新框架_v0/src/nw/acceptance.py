@@ -74,12 +74,8 @@ def _checked_deltas(store: Store, requests: list[AcceptanceRequest], expected_he
         targets = {k: v for k, v in asdict(request).items() if k != 'decision_id'}
         _require_decision(store, request.decision_id, 'accept', targets)
         _require_reviewed_delta(store, delta)
-        checks = []
-        from nw.materials.cast_appearances import ONSTAGE, PREFIX
-        for check in checks:
-            if check['id'].startswith(PREFIX):
-                cast_index[request.scene_id] = {'complete': True, 'onstage': sorted(
-                    p['actor'] for p in check['people'] if p['mode'] in ONSTAGE)}
+        from nw.materials.cast_appearances import reviewed_scene
+        cast_index[request.scene_id] = reviewed_scene(store, draft, delta)
         deltas[request.scene_id] = delta
     check_scope_acceptance(store, list(deltas.values()), expected_head)
     return deltas
@@ -154,13 +150,13 @@ def _accept_in_transaction(store: Store, requests: list[AcceptanceRequest], head
                            commit_id: str, digest: str) -> tuple[StateHead, list[str]]:
     cast_index = {}
     deltas = _checked_deltas(store, requests, head, cast_index)
+    from nw.materials.cast_appearances import presence_index
     before = revision_state(store, head)
     snapshot = {**before, 'slots': before['slots'].copy()}
     for scene_id, delta in deltas.items():
         _check_settings_for_delta(store, snapshot, delta)
         snapshot['slots'][scene_id] = {'draft_id': delta.draft_id, 'delta_id': delta.id}
-        if scene_id in cast_index:
-            snapshot['slots'][scene_id]['reviewed_cast'] = cast_index[scene_id]
+        snapshot['slots'][scene_id]['reviewed_cast'] = presence_index(cast_index[scene_id])
     from nw.length_plan import approved_length_budgets, chapter_progress, draft_feedback
     budgets = approved_length_budgets(store, snapshot)
     for scene_id, delta in deltas.items():
@@ -188,7 +184,7 @@ def _accept_in_transaction(store: Store, requests: list[AcceptanceRequest], head
                     raise ValueError('Downstream dependency review must freeze the replacement delta')
     replay(baseline_for(store, head.branch_id), selected_operations(store, snapshot))
     from nw.card_updater import apply_post_acceptance_card_updates
-    card_updates = apply_post_acceptance_card_updates(store, snapshot, deltas)
+    card_updates = apply_post_acceptance_card_updates(store, snapshot, deltas, reviews=cast_index)
     if card_updates:
         snapshot['last_card_updates'] = card_updates
     # Auto-record zero-token long-range momentum, payoff rotation, golden-finger stage & cast attitude shifts

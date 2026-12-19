@@ -67,22 +67,16 @@ def _is_knowledge_op(predicate: str, claim: str) -> bool:
     return any(k in low for k in _KNOWLEDGE_KEYS)
 
 
-_DEATH_HINT_RE = re.compile(r'(?:身死|死亡|毙命|气绝|殒落|伏诛|斩杀|格杀|被杀|断气|丧命|dead|killed)', re.IGNORECASE)
-_RETIRED_HINT_RE = re.compile(r'(?:离去|远遁|隐退|退场|离开本域|调离|流放|retired|departed)', re.IGNORECASE)
 _LOCATION_PRED_RE = re.compile(r'(?:location|地点|位置|身处|前往|抵达|落脚)', re.IGNORECASE)
 
 
 def _infer_lifecycle_update(predicate: str, new_val: str) -> str | None:
-    low_p = (predicate or '').casefold()
-    blob = f'{predicate} {new_val}'
-    if any(k in low_p for k in ('lifecycle', 'life_status', 'death', '生死', '存活')):
-        if _DEATH_HINT_RE.search(blob):
-            return 'dead'
-        if _RETIRED_HINT_RE.search(blob):
-            return 'retired'
-    if _DEATH_HINT_RE.search(new_val) and any(k in low_p for k in ('physical', 'status', 'state', 'fate', '结局', '状态')):
-        return 'dead'
-    return None
+    """Only an explicit, unambiguous lifecycle fact can permanently remove a character."""
+    if predicate.casefold() not in {'lifecycle_status', 'life_status', 'death', '生死'}:
+        return None
+    return {'dead': 'dead', '死亡': 'dead', '身亡': 'dead', 'retired': 'retired',
+            '永久退场': 'retired'}.get(new_val.strip().casefold())
+
 
 
 def _is_mood_op(predicate: str) -> bool:
@@ -145,6 +139,8 @@ def apply_post_acceptance_card_updates(
     store: Store,
     snapshot: dict[str, Any],
     deltas: dict[str, StateDelta],
+    *,
+    reviews: dict[str, dict] | None = None,
 ) -> list[dict[str, Any]]:
     """Update active character & world cards in-transaction from accepted deltas.
 
@@ -179,6 +175,40 @@ def apply_post_acceptance_card_updates(
         scene = store.get('scene', scene_id)
         chapter = store.get('chapter', scene.chapter_id)
         ch_idx = chapter.index
+        # Presence is observed in the accepted prose. A changed location or a
+        # milestone named by the outline is not evidence that the actor appeared.
+        for person in (reviews or {}).get(scene_id, {}).get('people', ()):
+            cid = person['actor']
+            if cid not in char_ids or person['presence'] != 'onstage':
+                continue
+            original = dirty[cid][0] if cid in dirty else active_by_id[cid]['body']
+            if original.get('lifecycle_status') == 'unintroduced':
+                body = get_mut_body(cid, ch_idx)
+                body['lifecycle_status'] = 'active'
+                body['updated_at_chapter'] = ch_idx
+            stage = person.get('completed_stage')
+            if not stage:
+                continue
+            arcs = [dict(a) for a in (original.get('arc_milestones') or ()) if isinstance(a, dict)]
+            pos = next((i for i, a in enumerate(arcs) if a.get('status') == 'active'), None)
+            if pos is None or arcs[pos].get('stage') != stage:
+                continue
+            note = person['quote'][:180]
+            arcs[pos].update(status='done', chapter=ch_idx)
+            # A planning note and the published evidence may describe very different things.
+            if arcs[pos].get('note'):
+                arcs[pos]['completion_quote'] = person['quote']
+            else:
+                arcs[pos]['note'] = person['quote']
+            if pos + 1 < len(arcs) and arcs[pos + 1].get('status') == 'planned':
+                arcs[pos + 1]['status'] = 'active'
+            body = get_mut_body(cid, ch_idx)
+            body['updated_at_chapter'] = ch_idx
+            body['arc_milestones'] = arcs
+            history = list(body.get('state_history') or ())
+            history.append({'chapter': ch_idx, 'summary': f'第{ch_idx}章达成弧光里程碑「{stage}」：{note}',
+                            'change': f'arc_milestone={stage}'})
+            body['state_history'] = history[-30:]
 
         # 0. Record concise actual_summary on the accepted chapter card for Chapter N+1 handoff.
         try:
@@ -223,100 +253,7 @@ def apply_post_acceptance_card_updates(
                 summary_parts.append('章末实写：' + tail_excerpt.replace('\n', ' '))
             ch_body = get_mut_body(ch_cid, ch_idx)
             ch_body['actual_summary'] = clip_clean_sentence('｜'.join(summary_parts), 900)
-            # 0c. Advance core character arc_milestones ONLY when this chapter genuinely hits that milestone's
-            #     stage/trigger (preventing full-book milestones from all being marked done by Chapter 4!).
-            arc_beat_txt = str(ch_body.get('arc_beat') or '').strip()
-            if arc_beat_txt:
-                _arc_stop = frozenset({
-                    '主角', '开始', '完成', '阶段', '变化', '成长', '选择', '决定', '通过', '进入', '获得',
-                    '成为', '面对', '解决', '发现', '必须', '能够', '自己', '他人', '对手', '局面', '处境',
-                    '之后', '以后', '随后', '彻底', '最终', '逐步', '真正', '重新',
-                })
-                # Match strictly against chapter arc_beat + actual completed outcomes (exclude speculative chapter_payoff).
-                evidence_blob = ' '.join(
-                    x for x in (
-                        arc_beat_txt,
-                        str(ch_body.get('protagonist_arc_shift') or ''),
-                        str(ch_body.get('consequence') or ''),
-                        ' '.join(op_notes),
-                    ) if x
-                )
 
-                def _milestone_reached(ms: dict[str, Any]) -> bool:
-                    ms_txt = f"{ms.get('stage', '')} {ms.get('trigger', '')}".strip()
-                    if not ms_txt or not evidence_blob:
-                        return False
-                    raw_words = re.findall(r'[\u4e00-\u9fff]{2,6}', ms_txt)
-                    bigrams: set[str] = set()
-                    for w in raw_words:
-                        if w in _arc_stop:
-                            continue
-                        if len(w) <= 3:
-                            bigrams.add(w)
-                        else:
-                            for bi in range(len(w) - 1):
-                                tok = w[bi:bi + 2]
-                                if tok not in _arc_stop:
-                                    bigrams.add(tok)
-                    if not bigrams:
-                        return False
-                    hits = sum(1 for tok in bigrams if tok in evidence_blob)
-                    # Require at least 3 distinct domain tokens (or 2 for ultra-short milestones)
-                    need = min(3, max(2, (len(bigrams) + 2) // 3))
-                    if hits < need:
-                        return False
-                    # If the milestone names a concrete major completion verb (e.g. 夺得/反杀/筑基/败亡),
-                    # require that verb (or an explicit completion synonym) to actually occur in the chapter outcome!
-                    major_done_verbs = ('夺得', '反杀', '败亡', '筑基', '突破', '夺回', '夺魁', '复核', '清算', '撤旗', '破阵')
-                    req_verbs = [v for v in major_done_verbs if v in ms_txt]
-                    if req_verbs and not any(v in evidence_blob for v in req_verbs):
-                        return False
-                    return True
-
-                matched_arc_cids: list[str] = []
-                for cid in char_ids:
-                    c_orig = active_by_id[cid]['body']
-                    raw_arcs = c_orig.get('arc_milestones')
-                    if not isinstance(raw_arcs, list) or not raw_arcs:
-                        continue
-                    cname = char_names.get(cid, '')
-                    if cid in arc_beat_txt or (cname and cname in arc_beat_txt):
-                        matched_arc_cids.append(cid)
-                if not matched_arc_cids:
-                    pov_cid = str(ch_body.get('pov') or '').strip()
-                    if pov_cid in char_ids:
-                        pov_arcs = active_by_id[pov_cid]['body'].get('arc_milestones')
-                        if isinstance(pov_arcs, list) and pov_arcs:
-                            matched_arc_cids.append(pov_cid)
-                for cid in matched_arc_cids:
-                    c_orig = active_by_id[cid]['body']
-                    raw_arcs = c_orig.get('arc_milestones')
-                    c_body = get_mut_body(cid, ch_idx)
-                    c_body['updated_at_chapter'] = ch_idx
-                    arcs = [dict(a) for a in (c_body.get('arc_milestones') or raw_arcs) if isinstance(a, dict)]
-                    active_pos = next((i for i, a in enumerate(arcs) if a.get('status') == 'active'), None)
-                    if active_pos is None:
-                        active_pos = next((i for i, a in enumerate(arcs) if a.get('status') != 'done'), None)
-                    hist = list(c_body.get('state_history') or [])
-                    if active_pos is not None and _milestone_reached(arcs[active_pos]):
-                        arcs[active_pos]['status'] = 'done'
-                        arcs[active_pos]['chapter'] = ch_idx
-                        arcs[active_pos]['note'] = arc_beat_txt[:180]
-                        if active_pos + 1 < len(arcs) and arcs[active_pos + 1].get('status') != 'done':
-                            arcs[active_pos + 1]['status'] = 'active'
-                        c_body['arc_milestones'] = arcs
-                        hist.append({
-                            'chapter': ch_idx,
-                            'summary': f"第{ch_idx}章达成弧光里程碑「{arcs[active_pos].get('stage', '')}」：{arc_beat_txt[:140]}",
-                            'change': f"arc_milestone={arcs[active_pos].get('stage', '')}",
-                        })
-                    else:
-                        hist.append({
-                            'chapter': ch_idx,
-                            'summary': f"第{ch_idx}章弧光进展：{arc_beat_txt[:140]}",
-                            'change': 'arc_progress',
-                        })
-                    c_body['state_history'] = hist[-30:]
             # Auto-record accepted chapter timeline anchor into fact_ledger inside the same transaction.
             time_span = str(ch_body.get('time_and_span') or '').strip()
             if time_span:
@@ -431,6 +368,10 @@ def apply_post_acceptance_card_updates(
                     if 'tier' in low_pred or '位阶' in low_pred:
                         existing_rel['perceived_tier'] = new_val
                     elif 'surface' in low_pred or '表面' in low_pred:
+                        # canonical_relations mirrors a missing legacy attitude from the surface.
+                        # Keep that mirror current without changing an independent judgment.
+                        if existing_rel.get('attitude') and existing_rel['attitude'] == existing_rel.get('surface_attitude'):
+                            existing_rel['attitude'] = new_val
                         existing_rel['surface_attitude'] = new_val
                     elif 'true' in low_pred or '背地' in low_pred or '真实' in low_pred:
                         existing_rel['true_attitude'] = new_val
@@ -512,11 +453,9 @@ def apply_post_acceptance_card_updates(
                     body['current_state'] = _append_note(body.get('current_state'), note)
                 if _LOCATION_PRED_RE.search(predicate):
                     body['last_known_location'] = new_val[:160]
-                lc = _infer_lifecycle_update(predicate, new_val)
+                lc = _infer_lifecycle_update(predicate, new_val) if claim == 'fact' and holder == 'WORLD' else None
                 if lc:
                     body['lifecycle_status'] = lc
-                elif body.get('lifecycle_status') == 'unintroduced':
-                    body['lifecycle_status'] = 'active'
                 hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
 
@@ -527,6 +466,8 @@ def apply_post_acceptance_card_updates(
                 hist = list(body.get('state_history') or [])
                 note = f'第{ch_idx}章（{predicate}）：{new_val}'
                 body['current_state'] = _append_note(body.get('current_state'), note, max_len=500)
+                if body.get('world_autonomous_events') is not None:
+                    body['world_autonomous_events'] = _append_note(body.get('world_autonomous_events'), note, max_len=1600)
                 hist.append({'chapter': ch_idx, 'summary': note, 'change': f'{predicate}={new_val}'})
                 body['state_history'] = hist[-30:]
 

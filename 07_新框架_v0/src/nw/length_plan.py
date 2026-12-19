@@ -247,7 +247,7 @@ def validate_direction(body: dict, context: dict) -> None:
         book_word_range(book['target_words'])
         tier = context['policy'].get('target_words') or context['parent_plan'].get('target_words')
         if tier and tier != book['target_words']:
-            raise ValueError('书纲所选档位须与本项目当前档位一致')
+            raise ValueError('大纲所选档位须与本项目当前档位一致')
         return
     for key in ('target_words', 'chapter_count'):
         given = context['policy'].get(key) or context['parent_plan'].get(key)

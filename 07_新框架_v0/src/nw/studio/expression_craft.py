@@ -804,7 +804,19 @@ def _detect_scene_persona_and_slots(scene_body: dict[str, Any], char_cards: list
             'emotional_arc', 'entering_state', 'function',
         )
     ) + ' ' + beats_txt
+    # The director's materialized scene is closer to the task than a genre
+    # label or a character's biography. Do not guess an action scene on a miss.
+    script = [row for row in scene_body.get('chapter_script') or () if isinstance(row, dict)]
+    if script:
+        scene_blob = ' '.join(str(row.get(k) or '') for row in script for k in (
+            'scene_header', 'action_and_natural_turn', 'action_and_drama_flow', 'focus_and_omission',
+            'protagonist_inner_shift', 'solo_thinking_and_prep', 'dialogue_filter_result',
+        ))
     slots: set[str] = set()
+    if any(row.get('solo_thinking_and_prep') for row in script) or scene_body.get('protagonist_solo_space'):
+        slots.add('solo_research')
+    if any(row.get('dialogue_filter_result') for row in script):
+        slots.add('dialogue')
     if any(k in scene_blob for k in ('对峙', '对质', '试探', '交锋', '施压', '谈判', '质问')):
         slots.add('confrontation')
         slots.add('dialogue')
@@ -829,8 +841,8 @@ def _detect_scene_persona_and_slots(scene_body: dict[str, Any], char_cards: list
         slots.add('emotional_shock')
     if any(k in scene_blob for k in ('转场', '承接', '次日', '入夜', '开篇', '首场')):
         slots.add('transition')
-    if not slots:
-        slots.update(('action_reveal', 'confrontation', 'scene_rendering'))
+    if not slots and not script:
+        slots.add('scene_rendering')
     return personas, slots
 
 
@@ -904,6 +916,8 @@ def select_expression_craft_for_scene(
     for card in candidates:
         card_slots = set(card.get('scene_slots') or ())
         card_cat = str(card.get('category') or '')
+        if scene_body and scene_body.get('chapter_script') and not (slots & card_slots):
+            continue
         if has_scene_context and not is_action_scene:
             card_blob = ' '.join(str(card.get(k) or '') for k in ('title', 'before_ai', 'after_craft', 'why_better'))
             if card_slots == {'action_reveal'} or any(tok in card_blob for tok in combat_tokens):

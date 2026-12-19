@@ -4,6 +4,7 @@ and Plan A (11-substep material-driven production pipeline across Steps 1-5).
 from __future__ import annotations
 
 import json
+import pytest
 from pathlib import Path
 
 from nw.cards import read_card
@@ -133,30 +134,46 @@ def test_should_use_substeps_auto_vs_explicit() -> None:
     assert should_use_substeps('openai_compat', _Cfg(substeps_mode='off'), store=_Store(False)) is False
 
 
-def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tmp_path: Path) -> None:
-    # 11 sub-step replies + Step 0 direction + Step 6 review/extract/fact_review:
-    # 0: Direction
-    # 1: 1A Contract | 2: 1B Book Outline
-    # 3: 2A World | 4: 2B Cast | 5: 2C Relations
-    # 6: 3A Volume Story | 7: 3B Volume Pacing
-    # 8: 4A Chapter Director | 9: 4B Chapter Synopsis
-    # 10: 5A Scene Translation Plan (板块127) | 11: 5B Prose Draft
-    # 12: 6 Review | 13: 6 Extract | 14: 6 Fact Review
+@pytest.mark.parametrize('legacy', [False, True])
+def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tmp_path: Path, monkeypatch, legacy) -> None:
+    # Older books still use the separate 5A translation pass. Current scripts go straight to prose.
     sub1a_contract = {
         'title': '青灰灵根求生录',
         'core_selling_point': '四灵根底层杂役靠水路账本与稳健布局反杀盘剥执事',
         'reader_promise': '每一步生路与境界突破都靠真实眼力与硬代价换来',
+        'combo_design_blueprint': '凡人修仙的修行门槛与种田经营的积累相辅相成。',
         'core_mystery_and_symbol': '旧溢水槽与铜盆落秤',
         'protagonist_want': '保住种药的手并攒够筑基资粮',
+        'protagonist_daily_life_base': '在下坡药园当杂役', 'protagonist_payoff_dna': '懂根痕却没有分水权',
+        'story_drive_mode': '由欠药受制到争得尾泉租契，积攒独立修行所需资粮。',
         'core_conflict_direction': '下坡药园被压回潮导致连年欠产，执事借欠账逼人去洗脉沟顶差',
+        'no_easy_exit': '陈默的租契抵在执事手里，不核清欠账就得去洗脉沟顶差。',
         'contract_summary': '陈默以四灵根守青岚宗下坡药园，面对罗槐克扣欠账，借根痕验水打开生路。',
     }
     sub1b_outline = {
         'title': '青灰灵根求生录',
         'opening_hook': '收药过秤，罗槐刮掉一斤七两余数改报两斤欠账，限次日午前交齐。',
+        'key_turns': '溢水槽反水暴露改阵痕迹。', 'choice': '陈默争取独立的尾泉租契。',
         'conflict': '上坡改分水阵把回潮压进下坡，陈默必须查清水路保住药畦与性命。',
         'consequence': '陈默守住尾泉租契并靠稳健筹谋筑基。',
         'world_and_cast_needs': '世界：青岚宗药园收药与分水规则；主要人物：陈默、罗槐。',
+        'protagonist_name': '陈默',
+        'core_cast': [
+            {'id': 'char_1', 'name': '陈默', 'role': '药园杂役', 'appear_stage': '开篇', 'story_function': '要求复核收药余数'},
+            {'id': 'char_2', 'name': '罗槐', 'role': '执事', 'appear_stage': '开篇', 'story_function': '改报欠账'},
+        ],
+        'story_segments': [
+            {'title': '从欠药到自立', 'volume_indices': [1],
+             'story': '陈默舍不得拔幼苗，发现同畦两道水痕。他查明废渠返水，免去欠药，靠试种废畦进了外门。'},
+            {'title': '争水', 'volume_indices': [2],
+             'story': '进外门才有资格上山查阵。陈默找到改阵的人，争得尾泉长租，靠种药积攒的资粮筑基。'},
+        ],
+        'volume_roadmap': [
+            {'volume_index': 1, 'title': '下坡药园', 'story': '罗槐改秤逼赔，陈默查出返水，接下废畦考入外门。', 'opening_deadlock': '罗槐改报欠账。',
+             'protagonist_journey': '陈默借根痕查水路。', 'core_conflict': '罗槐拒绝复称。', 'volume_climax': '发现溢水槽返水。'},
+            {'volume_index': 2, 'title': '尾泉租契', 'story': '陈默进山查阵，向执事争得水源，靠种药筑基。', 'opening_deadlock': '返水的源头还在上坡。',
+             'protagonist_journey': '陈默找出改动的分水阵。', 'core_conflict': '执事阻挠。', 'volume_climax': '陈默换得尾泉租契。'},
+        ],
         'text': '陈默在青岚宗药园做了三年杂役。罗槐刮掉他的收药木牌，陈默没有硬顶，而是查出旧溢水槽返水真相，一步步换取外门名牌与尾泉长租。',
         'single_volume': False,
     }
@@ -235,6 +252,15 @@ def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tm
     }
     sub3a_vol_story = {
         'title': '第一卷·欠收的人',
+        'volume_stages': [
+            {'chapter_range': '1-3', 'title':'验水', 'protagonist_journey':'陈默查出三畦同夜返水，免赔。'},
+            {'chapter_range': '4-30', 'title':'试种', 'protagonist_journey':'陈默改种废畦，凭两季成药考入外门。'},
+        ],
+        'chapter_splits': [
+            {'chapter_index': 1, 'mission':'罗槐改账，陈默要拔幼苗补账，却发现草根的双白痕。'},
+            {'chapter_index': 2, 'mission':'陈默联合下游两畦留根待验。'},
+            {'chapter_index': 3, 'mission':'陈默验明返水，免赔。'},
+        ],
         'opening_situation': '收药日罗槐刮掉陈默一斤七两余数改报两斤。',
         'goal': '免除欠账与洗脉沟顶差，凭废畦种药攒够外门入门试成药。',
         'turn': '陈默验实三畦同夜返水翻掉欠账，拒绝罗槐换渠荐书，改以成药自考外门。',
@@ -243,6 +269,18 @@ def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tm
     }
     sub3b_vol_pacing = {
         'chapter_outline_summary': '第1-3章验水翻账；第4-20章废畦养药；第21-30章以药换试入外门。',
+        'detailed_chapters': [
+            {'chapter_index': 1, 'title': '两道白痕', 'locations': ['收药棚', '药畦'],
+             'present_cast_ids': ['char_1', 'char_2'], 'story_time_and_span': '收药日傍晚',
+             'event_progression': '收药棚里罗槐改账。陈默回畦要用幼苗填账，却在草根看见两道白痕。',
+             'chapter_gain_or_shift': '他决定先验水。'},
+            {'chapter_index': 2, 'title': '留根', 'locations': ['下游药畦'], 'story_time_and_span': '当夜',
+             'event_progression': '陈默到下游比对草根，与两畦杂役商定一同留根待验。',
+             'chapter_gain_or_shift': '三畦都留下了证据。'},
+            {'chapter_index': 3, 'title': '验水', 'locations': ['旧槽'], 'story_time_and_span': '次日',
+             'event_progression': '陈默拿出最后一枚灵石请人验水，查明三畦同夜返水，领回扣钱。',
+             'chapter_gain_or_shift': '免赔。'},
+        ],
         'chapter_roadmap': [
             '第1章：罗槐刮牌报两斤欠账，陈默回畦欲拔幼苗却发现旧槽旁草根有两道白痕。',
             '第2章：陈默试水并联合下游两畦留根待验。',
@@ -272,6 +310,10 @@ def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tm
     }
     sub4b_synopsis = {
         'title': '第一章 两道白痕',
+        'chapter_script': [
+            {'scene_header':'收药棚', 'action_and_natural_turn':'罗槐改报欠收，陈默无法复称，只能回去补药。'},
+            {'scene_header':'药畦', 'action_and_natural_turn':'陈默发现双白痕和浇水记录不符，暂缓拔苗准备验水。'},
+        ],
         'core_event': '罗槐刮掉木牌欠数改报两斤，陈默准备舍幼苗保手时在旧槽旁发现草根双白痕。',
         'chapter_synopsis': (
             '收药过秤时陈默的木牌原记欠一斤七两青露草，罗槐当面用指甲刮去改报整两斤，限次日午前补齐否则去洗脉沟顶三夜差。'
@@ -315,15 +357,55 @@ def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tm
         '回畦本欲起苗保手，指尖却停在塌泥露出的两道齐平白痕上——浇水牌明明只刻了一道，他捻回松土，决定先查旧槽。'
     )
 
-    replies = [
-        DIRECTION,
-        sub1a_contract, sub1b_outline,
-        sub2a_world, sub2b_cast, sub2c_relations,
-        sub3a_vol_story, sub3b_vol_pacing,
-        sub4a_director, sub4b_synopsis,
-        sub5a_plan, ch1_prose,
-        REVIEW, {'operations': []}, {'findings': []},
-    ]
+    if legacy:
+        # A stored pre-migration 1A selects this route, covered separately by freeze_legacy_design.
+        monkeypatch.setattr('nw.story_order.starts_with_world', lambda journal: False)
+        sub4b_synopsis.pop('chapter_script')
+        replies = [DIRECTION, sub1a_contract, sub1b_outline, sub2a_world, sub2b_cast, sub2c_relations,
+                   sub3a_vol_story, sub3b_vol_pacing, sub4a_director, sub4b_synopsis,
+                   sub5a_plan, ch1_prose, REVIEW, {'operations': []}, {'findings': []}]
+    else:
+        from cast_design_fixture import enrich_cast, split_cast
+        sub2a_world.update(world_outline='青岚药园按畦收药，水路共用导致各畦互相影响。', world_secrets=[])
+        sub2a_world['world_cards'][0]['text'] = '欠收要先分清灌水责任。'
+        sub1b_outline['protagonist_events'] = [dict(
+            event_id='M-001', time_id='T-01', stage='欠收', goal='保住双手', action='要求复核收药余数',
+            effect='免赔', encounter_ids=['X-01'])]
+        actors = []
+        for index, actor in enumerate(sub2b_cast['character_cards']):
+            sub1b_outline['core_cast'][index]['encounter_ids'] = ['X-01']
+            turn = sub1b_outline['core_cast'][index]['story_function']
+            experience = dict(objective=actor['want'], story=turn, outlook='留在青岚药园', personal_events=[],
+                              encounters=[dict(event_id='X-01', stage='欠收', basis='药园收药', action=turn,
+                                               effect='复核欠收')])
+            actors.append(enrich_cast(dict(actor, character_tier='core' if index else 'protagonist',
+                                          story_function=turn, character_outline=experience)))
+        crossing = dict(event_id='X-01', title='验水免赔', participants=[
+            dict(cast_id='char_1', mode='在场', action='复查水痕'),
+            dict(cast_id='char_2', mode='在场', action='改报欠数', basis='负责药园收药')])
+        solo = dict(event_id='P-char_1-01', title='试种废畦', participants=[
+            dict(cast_id='char_1', mode='在场', action='改种废畦')])
+        actors[0]['character_outline']['personal_events'].append(
+            dict(event_id='P-char_1-01', stage='试种', action='改种废畦', effect='考入外门'))
+        for stage, event in zip(sub3a_vol_story['volume_stages'], [crossing, solo]):
+            stage['cast_events'] = [event]
+        for i, (split, chapter) in enumerate(zip(sub3a_vol_story['chapter_splits'],sub3b_vol_pacing['detailed_chapters'])):
+            split['event_ids'] = ['X-01']
+            chapter['cast_events'] = [crossing if i == 0 else dict(crossing, participants=crossing['participants'][:1])]
+        for row in sub2c_relations['character_relations']:
+            row['asymmetric_relations'][0]['initial_status'] = '药园管事与辖下杂役'
+        initial, ties, changes = split_cast(actors, sub2c_relations['character_relations'])
+        for row in changes['character_outline_updates']:
+            if len(row['arc_milestones']) == 1:
+                row['arc_milestones'].append(dict(stage='考入外门', trigger='药田试种', status='planned'))
+        replies = [
+            DIRECTION,
+            sub1a_contract, sub2a_world, initial, ties, sub1b_outline, changes,
+            sub3a_vol_story, sub3b_vol_pacing,
+            sub4a_director, sub4b_synopsis,
+            ch1_prose,
+            REVIEW, {'operations': []}, {'findings': []},
+        ]
     model = RecordingModel(replies)
     book = DesktopBook(tmp_path / 'substeps_e2e', model)
 
@@ -338,40 +420,61 @@ def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tm
     assert res['status'] == 'WAITING' and res['job']['step'] == FINAL_GATE, res
     assert not model.replies, f'Unused replies remaining: {len(model.replies)}'
     assert len(model.calls) == 15
-
-    # Verify sub-step handoffs in prompts:
-    call_1b = model.calls[2][-1]['content']
-    call_2b = model.calls[4][-1]['content']
-    call_2c = model.calls[5][-1]['content']
-    call_3b = model.calls[7][-1]['content']
-    call_4b = model.calls[9][-1]['content']
-    call_5a_sys = model.calls[10][0]['content']
+    from nw.materials.phase_routes import NON_PROSE_BOUNDARY, NON_PROSE_ONLY
+    for index, request in enumerate(model.calls):
+        instructions = request[0]['content']
+        assert instructions.count(NON_PROSE_ONLY) == (0 if index == 11 else 1), index
+        if index < (2 if legacy else 5):
+            assert NON_PROSE_BOUNDARY not in instructions and '事情实际如何发生' not in instructions
+        elif index < 11:
+            assert NON_PROSE_BOUNDARY in instructions
+    offset = 0 if legacy else 1
+    assert '事情实际如何发生' in model.calls[7+offset][0]['content']
+    assert '从哪个动作或发现进入' not in model.calls[9+offset][0]['content']
+    call_1b = model.calls[2 if legacy else 5][-1]['content']
+    call_2b = model.calls[4-offset][-1]['content']
+    call_2c = model.calls[5-offset][-1]['content']
+    call_3b = model.calls[7+offset][-1]['content']
+    call_4b = model.calls[9+offset][-1]['content']
     call_5b_sys = model.calls[11][0]['content']
     call_5b_usr = model.calls[11][-1]['content']
 
-    assert '子步骤 1A 已锁定' in call_1b and '铜盆落秤' in call_1b
-    assert '子步骤 2A 已定稿世界规则卡' in call_2b and '青岚收药与验水规矩' in call_2b
-    assert '子步骤 2A/2B 已定稿世界规则与人物名单' in call_2c and '陈默' in call_2c and '罗槐' in call_2c
+    assert all(sub1a_contract[key] in call_1b for key in ('contract_summary', 'core_mystery_and_symbol', 'core_selling_point'))
+    assert sub1b_outline['volume_roadmap'][0]['story'] in model.calls[6+offset][-1]['content']
+    assert sub1b_outline['volume_roadmap'][1]['story'] not in model.calls[6+offset][-1]['content']
+    assert sub3a_vol_story['chapter_splits'][0]['mission'] in call_3b
+    assert sub3b_vol_pacing['detailed_chapters'][0]['event_progression'] in call_4b
+    assert '青岚收药与验水规矩' in call_2b and '陈默' in call_2c and '罗槐' in call_2c
+    if legacy:
+        assert '子步骤 2A 已定稿世界规则卡' in call_2b and '子步骤 2A/2B 已定稿世界规则与人物名单' in call_2c
+    else:
+        assert '已定世界卡' in call_2b and '已定人物卡' in call_2c
+        assert '青岚收药与验水规矩' in call_1b and '三年来见惯其顺手抹零' in call_1b
+        assert 'M-001' in model.calls[6][-1]['content']
     assert '子步骤 3A 已定稿' in call_3b and '第一卷·欠收的人' in call_3b
     assert '4B 依据已确认的本章详纲确定事件结果与人物关系' in call_4b
     assert '先亮秤盘改账压力' in call_4b
-    assert '设计转译原则' in call_5a_sys
-
-    # CRITICAL GUARANTEE: 5B receives BOTH the 5A director cue AND 100% intact soft writing craft principles!
-    assert '子步骤 5A 事件节奏、过程精缩与转场调度单' in call_5b_usr
-    assert '指腹停在塌泥草根' in call_5b_usr
-    assert '本章故事梗概' in call_5b_usr
-    assert '陈默权衡拖延换草的代价' in call_5b_usr  # Full chapter_synopsis preserved without 240-char clipping!
+    if legacy:
+        assert '设计转译原则' in model.calls[10][0]['content']
+        assert '子步骤 5A 事件节奏、过程精缩与转场调度单' in call_5b_usr
+        assert '指腹停在塌泥草根' in call_5b_usr
+        assert '本章故事梗概' in call_5b_usr and '陈默权衡拖延换草的代价' in call_5b_usr
+    else:
+        assert '陈默发现双白痕和浇水记录不符' in call_5b_usr
+        assert 'opening_design' not in call_5b_usr
     for rule_anchor in (
         '小说叙事软性心法',
         '活在人物里面去经历',
         '真实画面感与生活前置',
         '多镜头配合',
-        '详略呼吸',
-        '舒展呼吸',
+        '让详略跟着人物此刻在意的事走',
+        '普通过场可以直接从新地点写起',
     ):
         assert rule_anchor in PRE_WRITE_CRAFT_GUIDE
-        assert rule_anchor in call_5b_sys
+        if legacy:
+            assert rule_anchor in call_5b_sys
+    if not legacy:
+        assert '把这次交来的分场写成小说' in call_5b_sys and '独自试错' in call_5b_sys
 
     # Verify merged cards & durable journal checkpoints in SQLite!
     with book.open() as store:
@@ -397,13 +500,15 @@ def test_full_11_substep_pipeline_preserves_all_writing_rules_and_checkpoints(tm
         }
         for expected_cp in (
             'sixstep:book_outline:sub1_contract',
-            'sixstep:story_cards:sub1_world',
-            'sixstep:story_cards:sub2_cast',
+            *(('sixstep:story_cards:sub1_world', 'sixstep:story_cards:sub2_cast') if legacy else
+              ('sixstep:book_outline:opening_world', 'sixstep:book_outline:opening_cast',
+               'sixstep:book_outline:opening_relations', 'sixstep:story_cards:development')),
+            'sixstep:book_outline',
             'sixstep:volume_outline:1:sub1_story',
             'sixstep:chapter_card:1:sub1_director',
         ):
             assert expected_cp in done_steps, f'Missing checkpoint {expected_cp} in {sorted(done_steps)}'
-        assert any(s.endswith(':translate_plan') for s in done_steps), sorted(done_steps)
+        assert any(s.endswith(':translate_plan') for s in done_steps) == legacy, sorted(done_steps)
 
 
 def test_compact_delta_context_prevents_window_overflow_and_strips_spoilers() -> None:
@@ -520,16 +625,15 @@ def test_hard_writing_rules_pov_camera_compression_and_gate_fixes() -> None:
 
     # 1. Soft writing principles present in PRE_WRITE_CRAFT_GUIDE & ANTI_AI_REVIEW_GUIDE
     for must_have in (
-        '活在人物里面去经历，不站在旁边做解说',
-        '真实画面感与生活前置',
-        '多镜头配合',
-        '详略呼吸',
-        '舒展呼吸',
+        '活在人物里面去经历', '读者已从行动领会他的意思，便接下件事',
+        '真实画面感与生活前置', '多镜头配合', '让详略跟着人物此刻在意的事走',
+        '人物的行动和回应可以写在同一段', '更换说话人时另起一段',
     ):
         assert must_have in PRE_WRITE_CRAFT_GUIDE
-    assert '亲身经历 vs 旁观解说' in ANTI_AI_REVIEW_GUIDE
-    assert '镜头主次' in ANTI_AI_REVIEW_GUIDE
-    assert '废物片段清理' in ANTI_AI_REVIEW_GUIDE
+    assert '视角人物合法感知范围内呈现信息' in ANTI_AI_REVIEW_GUIDE
+    assert '核心对手立得住、过场角色利落不抢戏' in ANTI_AI_REVIEW_GUIDE
+    assert '相邻几段是否原地重复' in ANTI_AI_REVIEW_GUIDE
+    assert '硬戏压成了走马灯梗概' in ANTI_AI_REVIEW_GUIDE
 
     # 2. narrative_person normalization + chapter/scene card schema + briefing rendering
     assert _resolve_narrative_person({'narrative_person': '第一人称'}, {}) == 'first'
@@ -553,12 +657,13 @@ def test_hard_writing_rules_pov_camera_compression_and_gate_fixes() -> None:
             }, ensure_ascii=False)},
         ],
     })
-    assert '第一人称「我」零距离亲历' in briefing
-    assert '本章推进脉络' in briefing
+    assert '第一人称「我」亲历' in briefing and '不切入他人内心' in briefing
+    assert '周焕摔死芝栽赃' in briefing and '我借搓霜当众揭穿' in briefing and '反咬拿证' in briefing
 
-    # 3. tiered target_words_hint unified default (L4) & 4B hint override
-    assert '2,200–3,500' in _target_words_hint({'length_mode': 'tiered'})
-    assert _target_words_hint({'length_mode': 'tiered'}, parsed_hint='约 2400 字') == '约 2400 字'
+    # 3. The tier's manuscript limits apply even if 4B supplied a different estimate.
+    assert '2,000–2,500' in _target_words_hint({'length_mode': 'tiered'})
+    assert '2,000–2,500' in _target_words_hint({'length_mode': 'tiered'}, parsed_hint='约 3500 字')
+    assert _target_words_hint({}, parsed_hint='约 2400 字') == '约 2400 字'
 
     # 4. pre_review_gate fixes: no longer tells writer to add 因为/所以/省得/免得; catches explanation clutter & transit bloat
     expl_bloat = (
@@ -652,14 +757,17 @@ def test_event_closures_sub_arcs_and_noise_pruning_plumbing() -> None:
 
     # 1. Core soft craft & review prompts enforce lived-in experience, scene presence, grounded cast & waste trimming
     for tok in (
-        '活在人物里面去经历', '不站在旁边做解说', '真实画面感与生活前置', '两三笔点活',
-        '拉扯博弈', '多镜头配合', '详略呼吸', '精准动词', '舒展呼吸',
+        '活在人物里面去经历', '读者已从行动领会他的意思，便接下件事', '真实画面感与生活前置', '两三笔点活',
+        '对话带立场与礼数', '多镜头配合', '让详略跟着人物此刻在意的事走', '环境与关键物件顺着人物动作', '更换说话人时另起一段',
     ):
         assert tok in PRE_WRITE_CRAFT_GUIDE
-    assert '废物片段清理' in ANTI_AI_REVIEW_GUIDE
-    assert '主角光彩、主角推进线、性格绑定爽感与亲身经历感' in REVIEW_PROMPT
+    assert '相邻几段是否原地重复' in ANTI_AI_REVIEW_GUIDE and '保留原段承担的剧情作用' in ANTI_AI_REVIEW_GUIDE
+    assert '主角推进线和亲身经历感' in REVIEW_PROMPT and '旁人替主角完成了原定属于他的判断' in REVIEW_PROMPT and 'chapter_payoff' in REVIEW_PROMPT
+
     scale_30w = compute_scale_profile(300_000)
-    assert '主线 + 高价值支线双轨推进' in scale_30w['stage_escalation_rule']
+    assert '同一章交会' in scale_30w['stage_escalation_rule']
+    assert '双轨推进' not in scale_30w['stage_escalation_rule']
+    assert '2–4 条' not in compute_scale_profile(500_000)['stage_escalation_rule']
 
     # 1b. Machine gate catches excessive non-plot micro-actions, intensifier stacking, and bloated dialogue lead-ins
     from nw.pre_review_gate import run_pre_review_gate
@@ -783,7 +891,7 @@ def test_event_closures_sub_arcs_and_noise_pruning_plumbing() -> None:
     })
     assert plot_card['sub_arcs'][0]['title'] == '赵老瘸旧药方与暗沟眼线线'
     rendered_outline = '\n'.join(_render_book_outline_prose(plot_card, focus='volume'))
-    assert '全书核心支线群' in rendered_outline and '撬动利益:' in rendered_outline
+    assert all(sub_arcs[0][k] in rendered_outline for k in ('id', 'title', 'trigger_and_person', 'protagonist_benefit', 'main_line_return'))
 
     vol_card = _body('volume', {
         'title': '第一卷·烂芝账',
@@ -798,7 +906,7 @@ def test_event_closures_sub_arcs_and_noise_pruning_plumbing() -> None:
         'character_cards': [],
         'world_cards': [],
     })
-    assert '本卷活跃支线' in ch_plan_brief and '回归主线:' in ch_plan_brief
+    assert all(sub_arcs[0][k] in ch_plan_brief for k in ('id', 'title', 'trigger_and_person', 'protagonist_benefit', 'main_line_return')), ch_plan_brief
 
     # 3. Chapter & Scene cards validate & render event_closures + track_focus + pruned_non_essentials into 5B
     closures = [{
@@ -855,8 +963,9 @@ def test_event_closures_sub_arcs_and_noise_pruning_plumbing() -> None:
     }, ensure_ascii=False))
     assert plan_5a is not None
     rendered_5a = format_translation_plan_for_writer(plan_5a)
-    assert '主角当下目的与对手生活前置' in rendered_5a
-    assert '本拍结算、收获或切场转机' in rendered_5a
+    assert '人物当时的处境：周焕缺回扣扣锅，我保灵石反击' in rendered_5a
+    assert '本段收场：甩回认赔状收口，内心算准周焕今夜必灭口毁证作钩子' in rendered_5a
+
 
 
 def test_layered_retrieval_role_bound_attitudes_4b_promotion_and_genre_dna() -> None:
@@ -990,13 +1099,13 @@ def test_discovery_first_concrete_actions_and_third_person_default_gates() -> No
 
     # 1. Default third-person named protagonist, soft in-character experience & zero-Xianxia-bleed laws present in guides
     assert '贴身第三人称' in PRE_WRITE_CRAFT_GUIDE
-    assert '避免连续多句复读全名' in PRE_WRITE_CRAFT_GUIDE
+    assert '自然交替「他/她」与省主语' in PRE_WRITE_CRAFT_GUIDE
     assert '活在人物里面去经历' in PRE_WRITE_CRAFT_GUIDE
-    assert '拉扯博弈' in PRE_WRITE_CRAFT_GUIDE
+    assert '对话带立场与礼数' in PRE_WRITE_CRAFT_GUIDE and '情绪借实事、动作与话里分寸自然透出' in PRE_WRITE_CRAFT_GUIDE
     assert '炼气三层' not in PRE_WRITE_CRAFT_GUIDE
     assert '一道法诀' not in PRE_WRITE_CRAFT_GUIDE
     assert '追踪禁制' not in PRE_WRITE_CRAFT_GUIDE
-    assert '默认 `"third_limited"`' in SUB4A_DIRECTOR_PROMPT
+    assert '默认贴身第三人称' in PRE_WRITE_CRAFT_GUIDE and '沿用本书人称' in SUB4A_DIRECTOR_PROMPT and '"narrative_person":"third_limited' in SUB4A_DIRECTOR_PROMPT
 
     # 2. Bad V9-style bare narrator commentary & compressed summary actions MUST trigger
     bad_commentary = (
@@ -1328,8 +1437,9 @@ def test_dialogue_proportionality_scene_progression_and_split_word_scaling() -> 
     ) is True
 
     # 5. Implicit narrator explanation detector & Step 6 anti-explanation + waste-trimming guardrails
-    assert '审稿保护红线' in REVIEW_PROMPT and 'surface_mystery' in REVIEW_PROMPT
-    assert '旁观解说' in PRE_WRITE_CRAFT_GUIDE and '旁观解说' in REVIEW_PROMPT
+    assert 'PASS_UNTOUCHED' in REVIEW_PROMPT and '保护已获准的 `surface_mystery`' in REVIEW_PROMPT and '健康段落一字不动' in REVIEW_PROMPT
+    assert '读者已从行动领会他的意思，便接下件事' in PRE_WRITE_CRAFT_GUIDE and '若后文重复解说，引用读者早已读懂的前文和可删并的后文' in REVIEW_PROMPT
+
     impl_prose = (
         '半月工钱，原够他在大比前换一小包养气散。残本只够他把四路灵息养到三层末，最弱那一路原就差一线才能过关。'
         '换了地方，雾再薄也得重试。隔着这段坡，他认得封条的式样，看不清上头的小字。要赶到正口，得先穿过这片雾。'
@@ -1348,8 +1458,16 @@ def test_dialogue_proportionality_scene_progression_and_split_word_scaling() -> 
     # 6. Cross-step coherent rules: protagonist shine, payoff DNA, living world map, cast lifecycle & script discipline
     from nw.cast_specs import CAST_BASE_MAP
     from nw.substep_pipeline import SUB1A_CONTRACT_PROMPT, SUB1B_OUTLINE_ADDENDUM, SUB2A_WORLD_PROMPT, SUB2B_CAST_PROMPT
-    assert 'protagonist_payoff_dna' in SUB1A_CONTRACT_PROMPT and 'protagonist_payoff_dna' in SUB1B_OUTLINE_ADDENDUM
-    assert 'world_cursor_in' in SUB4A_DIRECTOR_PROMPT and 'dialogue_subtext_anchors' in SUB4B_SYNOPSIS_ADDENDUM
+    from nw.substep_pipeline import merge_book_outline_with_contract, normalize_chapter_card
+    assert 'protagonist_payoff_dna' in SUB1A_CONTRACT_PROMPT
+    outline = merge_book_outline_with_contract({'protagonist_payoff_dna': '自主选校'}, {'text': '申请。'})
+    assert outline['protagonist_payoff_dna'] == '自主选校'
+    assert 'world_cursor_in' in SUB4A_DIRECTOR_PROMPT and 'chapter_script' in SUB4B_SYNOPSIS_ADDENDUM
+    chapter = normalize_chapter_card({'chapter_script': [
+        {'action_and_natural_turn': '退礼。', 'dialogue_subtext_anchors': '记得旧日恩情'},
+    ]})
+    assert chapter['chapter_script'][0]['dialogue_register_and_subtext'] == '记得旧日恩情'
+
     assert 'travel_and_connections' in SUB2A_WORLD_PROMPT and 'scene_visuals' in SUB2A_WORLD_PROMPT
     assert 'life_background' in SUB2B_CAST_PROMPT and 'character_depth' in SUB2B_CAST_PROMPT and 'lifecycle_status' in SUB2B_CAST_PROMPT
 

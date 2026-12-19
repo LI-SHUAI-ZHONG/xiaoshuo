@@ -4,7 +4,7 @@ import {lengthSummary} from './LengthPlan.js';
 import {slotName} from './WizardStep.js';
 
 const stageNames = {
-  book_outline:'定方向、写书纲', story_cards:'建世界卡和人物卡',
+  book_outline:'开篇设定与大纲', story_cards:'人物大纲与世界发展',
   volume_outline:'写卷纲', chapter_card:'写章节卡', draft_chapter:'写正文', review_and_update:'审稿、更新',
 };
 const scopeNames = {book:'全书', volume:'卷纲', chapter:'章场', scene:'场景'};

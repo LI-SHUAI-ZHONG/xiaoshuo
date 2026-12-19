@@ -230,6 +230,11 @@ def resolve_genre_skills(
     sub_ats = {str(x).strip().upper() for x in (cp.get('sub_types') or ()) if str(x).strip()}
     tropes = {str(x).strip().upper() for x in (cp.get('tropes') or ()) if str(x).strip()}
     gset = {str(g).strip().upper() for g in (genre_ids or ()) if str(g).strip()}
+    # The fine-grained catalog and the original skills use different aliases.
+    if 'GENRE_XIANDAI_YANQING' in gset or 'AT_XIANDAI_YQ' in {main_at, *sub_ats}:
+        gset.add('GENRE_YANQING')
+    if 'GENRE_DIANJING' in gset:
+        gset.add('GENRE_YOUXI')
     pid = str(paradigm_id or '').strip().upper()
     btxt = str(brief_text or '').strip()
 
@@ -258,7 +263,8 @@ def resolve_genre_skills(
         if pid and pid in m_pids:
             sc += 3.0
         if btxt:
-            kw_hits = sum(1 for kw in m_kws if kw in btxt)
+            from nw.narrative_paradigms import _has_positive_kw
+            kw_hits = sum(1 for kw in m_kws if _has_positive_kw(btxt, kw))
             sc += min(6.0, kw_hits * 2.2)
 
         # Channel disambiguation (female ancient -> ancient_intrigue; female urban -> modern_romance)
@@ -279,6 +285,13 @@ def resolve_genre_skills(
     if not scores:
         return (None, ())
     scores.sort(key=lambda x: (-x[0], x[1]))
+    if 'AT_GAOWU' in {main_at, *sub_ats} and main_at in ('AT_DUSHI', 'AT_GAOWU'):
+        # The business skill shares the 都市 parent, but an urban martial story
+        # does not acquire a business plot by default.
+        ranked = [(sc, gid) for sc, gid in scores if gid == 'urban_superpower']
+        if ranked:
+            scores = ranked + [(sc, gid) for sc, gid in scores if gid not in ('urban_superpower', 'fantasy_progression')
+                               and (gid != 'urban_business' or 'TR_SHANGZHAN' in tropes)]
     primary_score, primary_gid = scores[0]
     secondary: list[str] = []
     for sc, gid in scores[1:]:

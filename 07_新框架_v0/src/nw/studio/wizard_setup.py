@@ -24,7 +24,7 @@ AUTO_ENFORCED_CAPABILITIES: tuple[dict[str, Any], ...] = (
     {
         'id': 'auto_plot_foreshadow', 'title': '读者承诺和伏笔',
         'stages': ['book_outline', 'volume_outline', 'chapter_card'], 'stage_label': '第 1、3、4 步',
-        'summary': '由书纲到卷章安排关键抉择、读者新知和伏笔回收。',
+        'summary': '由大纲到卷章安排关键抉择、读者新知和伏笔回收。',
     },
     {
         'id': 'auto_pov_anchors_review', 'title': '视角边界与按需使用写法',

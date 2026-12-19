@@ -1,6 +1,8 @@
 import json
 from dataclasses import asdict
 
+import pytest
+
 from nw.cards import decide_card
 from nw.context.briefing_compiler import compile_writer_briefing
 from nw.context.story import StoryScope, build_story_context
@@ -14,7 +16,8 @@ from test_selection import add_card
 from test_stage_a_adaptive_and_guards import _make_memory_atlas_conn
 
 
-def test_performing_cast_drives_both_material_selectors_and_keeps_background(tmp_path, monkeypatch):
+@pytest.mark.parametrize('request_attitude', [False, True])
+def test_performing_cast_drives_both_material_selectors_and_keeps_background(tmp_path, monkeypatch, request_attitude):
     seen = {}
 
     def capture(source):
@@ -30,6 +33,8 @@ def test_performing_cast_drives_both_material_selectors_and_keeps_background(tmp
                   'story_time': '1', 'visibility': 'public',
                   'cast_stakes_and_cognition': [{'char_id': 'p1'}, {'name': '老江'}],
                   'character_initial_moods': {'p1': '急切', 'p2': '疲惫', 'p3': '期待'}}
+    if request_attitude:
+        scene_body['scene_attitude_plan'] = [{'actor': 'p2', 'target': 'p1', 'attitude': '熟客来访'}]
     with Store(tmp_path, create=True, test_mode=True) as store:
         [scene] = seed_book(store, 1)
         store.add_brief('寻找旧街的证人', '保持时序')
@@ -44,7 +49,8 @@ def test_performing_cast_drives_both_material_selectors_and_keeps_background(tmp
         adopt_story(store, baseline(card_refs=approvals), {})
         scope = StoryScope('main', 0, 1, {'card_id': 'sc', 'version': 1})
         work = build_story_context(store, scene.id, scope, 120000, library_conn=object())
-    assert seen == {name: (['p1', 'p2'], {'p1': '急切', 'p2': '疲惫'}) for name in ('expression', 'attitude')}
+    sources = ('expression', 'attitude') if request_attitude else ('expression',)
+    assert seen == {name: (['p1', 'p2'], {'p1': '急切', 'p2': '疲惫'}) for name in sources}
     scene_item = next(item for item in work.package['items'] if item['source'].startswith('scene:'))
     assert json.loads(scene_item['text'])['character_initial_moods']['p3'] == '期待'
     assert 'card:p3' in [item['source'] for item in work.package['items']]

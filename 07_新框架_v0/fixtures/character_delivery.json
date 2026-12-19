@@ -1,0 +1,411 @@
+{
+  "scope": "手写验收样本，节选星港篇。2B 人物卡和人物大纲合并演示，2C 关系与场外行动另交。人物经历与章号均为试拟。",
+  "2B": {
+    "character_cards": [
+      {
+        "id": "char_linchuan",
+        "name": "林川",
+        "role": "母星公立中学武科生，在旧武馆做晚班清洁",
+        "character_tier": "protagonist",
+        "appear_stage": "卷一开篇",
+        "first_appear_stage": "卷一开篇",
+        "first_appear_chapter": 1,
+        "lifecycle_status": "active",
+        "last_known_location": "母星，校内天赋评定厅",
+        "identity_and_appearance": "十七岁，武科外套的袖子接长了一截，腕口还留着原先的校徽边。",
+        "public_persona": "校友眼中家境困难、再肯练也只评到 F 级的同班生。",
+        "initial_distance_to_protagonist": "",
+        "interaction_etiquette_and_tactics": "受人好处先问自己能还什么。对比自己懂行的人，会拿出练不通的地方当面请教。",
+        "life_background": "母亲靠替武馆洗练功服养家。前世他为换一次进修机会，把以后参加什么比赛的决定权也签了出去。",
+        "daily_life_and_routine": "放学后替旧武馆清场，换闭馆后独用空场的时间。最费钱的是恢复训练要用的伙食。",
+        "personal_key_events": "前世错过最后一次能回母星的船期，武馆替他接了一场外地表演赛。他直到故乡沦陷都没能回去。",
+        "obsession_or_distortion": "凡是替他安排好前途的人，他容易先想到对方想从他手里拿走什么。",
+        "character_depth": "最想有替自己作主的实力，心里又惦记同样穷的孩子。自己扛惯了，起初连相互帮忙都容易看成欠债。",
+        "attitudes_by_tier": "敬重能让他学到东西的老师，面对掌握名额的人会追问条件；对同样用不起场馆的学生愿意让场。",
+        "appellations": "在校按职务称呼老师，旧武馆的师傅一直喊他小川。",
+        "want": "评成 F 级后仍要争到不受校队名额限制的练武机会。",
+        "fear_and_bottom_line": "怕再一次被别人决定去留。愿意出力还钱，不肯转让参赛和回乡的决定权。",
+        "values_and_worldview_scale": "选择权比短期最好的待遇重要，欠过的人情要还。",
+        "high_value_pursuit": "自己能选去哪里练武，也能在母星需要他时回来。",
+        "disdained_and_despised": "厌恶把学生未来多年的收入和去向当成一次资助的附赠品。",
+        "world_cognition": "熟悉母星按评级分配训练资源的惯例，以为外面也一样，尚不了解星港如何选人。",
+        "advancement_cognition": "知道提高负荷要有恢复期，熟练掌握本地基础功。尚未发现自己能把不同星球的修炼成果并用。",
+        "resource_cognition": "会算一顿恢复餐和一小时场租分别值多少工钱，识得旧训练器的有效档位，对跨星资格的价值一无所知。",
+        "goal_cognition": "想先找到不被武馆控制的练功机会，把对方主动提供的资助多半理解为提前挑人签约。",
+        "identity_expertise": "做过清场和器材维护，分得出仪器未启动和完成检测却没有固定类型读数。无法据此诊断天赋。",
+        "cognitive_ceiling": "知道前世母星何时失联，不知道灾难的全貌、星外势力的意图或魔神的弱点。",
+        "public_knowledge_scope": "同班生看过 F 级结果和分手现场。重生和特殊天赋均未公开。",
+        "ongoing_affairs": "得在晚班前确定失去校队场地后还能在哪里完成基础训练。",
+        "operating_code": "面对好处，先查自己要放弃什么；一旦答应，会尽力把事情办到底。",
+        "bound_atlas_id": "",
+        "bound_attitudes": [],
+        "personality": "好胜、耐得住独自练习，肯承认技不如人，不肯由别人替他划定上限。",
+        "emotional_traits": "被嘲笑时反倒能静下心来，被真心帮过的人误会时很难沉住气。",
+        "decision_and_bias": "习惯看交易里谁有最终决定权，常因此高估别人的算计，低估真正的好意。",
+        "moral_stance": "肯利用前世经验替自己争机会，不把同伴的前途许给别人换自己的资格。",
+        "physical_state": "连续上晚班，体力储备只够常规基础训练。",
+        "world_binding": "校队免费训练时段按固定天赋评级分配，F 级只能自费或另找场地。",
+        "story_function": "从被错误定级的学生走到能自己选择出身归属的强者，最终为母星争取生存与发展。",
+        "situation": "天赋检测为最低 F 级。女友刚在现场提出分手，转向家境富裕的同学。",
+        "current_mood": "在人前受辱，最先担心的是连最后一块免费场地也留不住。",
+        "knowledge_scope": "已知本次检测完成且结果为 F 级，记得前世失陷。怀疑检测指标有盲区，尚不知自己的天赋名称与作用。",
+        "ability_limits": "开篇只会母星基础功，没有练过星外武道，身体不能跳过适应期。",
+        "golden_finger": "唯一神级隐藏天赋“万星同修”。固定属性检测无法识别。可兼容不同星球的武道，仍须亲自修炼，实际负荷受恢复能力限制。开篇本人尚未识别。",
+        "speech_and_habits": "问待遇会先问承诺有效多久。谈练功则肯承认自己在哪儿练不通，越说越仔细。",
+        "memory_anchor": "报得出城里几家武馆每小时的场租，却把自己辛苦换来的空场分给没钱练的孩子。",
+        "ooc_redline": "不会为了在同学面前争口气就交出选路权。公开身份须等自己真正有实力决定去向。",
+        "arc_type": "positive",
+        "arc_start": "相信只有凡事自己扛，才不会再次失去自由。",
+        "arc_direction": "逐渐学会在保有选择权的同时接受真心帮助，并为母星争取更多人的选择权。",
+        "arc_milestones": [
+          {
+            "stage": "寻找独立修炼的出路",
+            "trigger": "F 级评级令他失去免费校队场地",
+            "status": "active"
+          },
+          {
+            "stage": "愿意信任并承担与他人合作的代价",
+            "trigger": "一位朋友替他争到资助，双方故乡的利益却不相容",
+            "status": "planned"
+          },
+          {
+            "stage": "以本名替母星争取机会",
+            "trigger": "获得足以自主决定去向的实力和资格",
+            "status": "planned"
+          }
+        ],
+        "text": "靠晚班换练功时间的穷学生，重活一世，想把自己和故乡的前途握在手里。",
+        "personal_secret": "保留前世母星沦陷前的记忆。",
+        "character_outline": {
+          "story": "林川想赢下一份不需要卖掉未来的入学资格。朋友给他保住了输的退路，他却发现只有赢才能让家乡的孩子也有下一年。",
+          "objective": "靠本事自己选学校，不再用效力年限抵学费。",
+          "outlook": "为母星拿到入场资格，再找出普通队员也能用的练法。",
+          "personal_events": [
+            {
+              "event_id": "P-LC-01",
+              "volume_index": 2,
+              "stage": "晋级",
+              "action": "以赛名打进决赛，追查同校前辈的去向。",
+              "effect": "发现母星成绩连续十七年空白。",
+              "main_event_ids": [
+                "M-021"
+              ],
+              "time_id": "T-15"
+            },
+            {
+              "event_id": "P-LC-02",
+              "volume_index": 2,
+              "stage": "赛前独练",
+              "action": "在重星沉劲里试出轻星腾跃。",
+              "effect": "有了对抗祝遥的胜法。",
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            },
+            {
+              "event_id": "P-LC-04",
+              "volume_index": 3,
+              "stage": "分区赛前",
+              "action": "让最后一个学生按自己拆解的方式过考。",
+              "effect": "全队取得分区赛资格。",
+              "main_event_ids": [
+                "M-024"
+              ],
+              "time_id": "T-18"
+            }
+          ],
+          "encounters": [
+            {
+              "event_id": "X-01",
+              "volume_index": 2,
+              "stage": "赛前",
+              "action": "追问赛绩归属。",
+              "effect": "意识到自己非赢不可。",
+              "basis": "搭档替他争到资助，他得决定自己的进修去向。",
+              "personal_event_ids": [
+                "P-LC-01"
+              ],
+              "main_event_ids": [
+                "M-021"
+              ],
+              "time_id": "T-15"
+            },
+            {
+              "event_id": "X-02",
+              "volume_index": 2,
+              "stage": "决赛到双方分别",
+              "action": "拿下冠军后主动公开身份，放弃直送。",
+              "effect": "保住故乡的成绩，失去资助。",
+              "basis": "两人都取得决赛席位。",
+              "personal_event_ids": [
+                "P-LC-01",
+                "P-LC-02"
+              ],
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            },
+            {
+              "event_id": "X-03",
+              "volume_index": 3,
+              "stage": "领队重逢",
+              "action": "放手让学生选搭档。",
+              "effect": "打法由队员自己决定。",
+              "basis": "两队都取得资格且同组。",
+              "personal_event_ids": [
+                "P-LC-04"
+              ],
+              "main_event_ids": [
+                "M-024"
+              ],
+              "time_id": "T-18"
+            }
+          ]
+        }
+      },
+      {
+        "id": "char_zhuyao",
+        "name": "祝遥",
+        "role": "外星小城训练队的队长兼参赛选手",
+        "character_tier": "core",
+        "appear_stage": "星港篇初段",
+        "first_appear_stage": "星港篇初段",
+        "first_appear_chapter": null,
+        "lifecycle_status": "unintroduced",
+        "last_known_location": "故乡训练队",
+        "identity_and_appearance": "同龄选手，队服上同时缝着队长和选手两枚布章。",
+        "public_persona": "带队的人都以为她很有门路，队员相信有她就有下赛季。",
+        "initial_distance_to_protagonist": "开书时互不相识，未来在星港以赛名相交。",
+        "interaction_etiquette_and_tactics": "替小队员争机会先问对方肯接什么水平的人，再谈自己可以交换的条件。",
+        "life_background": "少年队因没有进修成绩失去过整届的公费席位，她是当年唯一靠亲友凑钱出去参赛的人。",
+        "daily_life_and_routine": "白天带低龄队训练，晚上借最后一段重力场时段练自己的项目，月底还得找下一季的旅费。",
+        "personal_key_events": "教练离职时她拿到个人邀请，若立刻离队，几名低龄队员便无人带训。她错过一次赛季，换来学校继续给队伍开放场地。",
+        "obsession_or_distortion": "总觉得只要她能把名额弄到手，队员就不会再走她的弯路。",
+        "character_depth": "想给年轻队员留出机会，又把个人冠军看得很重。常在替别人争取好条件时忘了先问对方究竟要什么。",
+        "attitudes_by_tier": "对学员讲明门槛，不拿身份吓唬人；对评审会当面问清哪些条款可以商量。",
+        "appellations": "有队员在场时接受别人叫她祝队，私下和同龄选手互称赛名。",
+        "want": "让下一届队员有资格报名星港赛。",
+        "fear_and_bottom_line": "最怕孩子们练了多年却连参赛的门都进不了。不能私下许诺自己无权支配的成绩。",
+        "values_and_worldview_scale": "凡是她替人争来的东西，都希望真能落在需要的人手上。",
+        "high_value_pursuit": "让故乡训练队不再靠每一届最好的选手牺牲个人前途才勉强维持。",
+        "disdained_and_despised": "厌烦对孩子大谈前途却不肯说明资格条件的招募者。",
+        "world_cognition": "知道星港按代表星球结算成绩，认为天才背后通常都有长年的星球投入。",
+        "advancement_cognition": "熟悉从低龄队到星港正式赛的晋级办法和冠军的择校权。",
+        "resource_cognition": "能估算一份直送资助能省多少训练费、为哪颗星球换来多少席位。",
+        "goal_cognition": "把资助看成多数选手梦寐以求的机会，容易把别人的拒绝理解成担心自己无法履约。",
+        "identity_expertise": "能从报名表看出代表资格是否排他，擅长判断重力变化对选手换步的影响。",
+        "cognitive_ceiling": "凭竞技动作能辨识训练体系，无法直接辨认选手的故乡或天赋来源。",
+        "public_knowledge_scope": "队员知道她四处争取名额，不知道她当年为留队放弃过个人邀请。",
+        "ongoing_affairs": "准备新赛季队伍报备，同时争取恢复故乡的公费席位。",
+        "operating_code": "答应给队员的事要拿到能兑现的条件才公布。",
+        "bound_atlas_id": "",
+        "bound_attitudes": [],
+        "personality": "热心、有主见，肯替人跑断腿，也习惯替别人把路选好。",
+        "emotional_traits": "越担心名额落空，越不愿提前报喜。自己的好意被拒绝时先去查还有哪一条条件没谈妥。",
+        "decision_and_bias": "把能解决自己旧困境的机会当成所有人的最佳选择。",
+        "moral_stance": "会用人情争资格，但要把交换条件给当事人看，拒绝后也会遵从结果。",
+        "physical_state": "常年在高重力训练场执教，耐力出色，缺乏连续腾跃的爆发力。",
+        "world_binding": "家乡能获得的进修席位受本星代表的实绩影响，队长无权替选手选定代表星。",
+        "story_function": "作为朋友兼强劲对手，让公开身份同时触及个人去留和两个故乡的利益。",
+        "situation": "队伍的公费进修席位尚未恢复。",
+        "current_mood": "担心下一届的报名要再度落空。",
+        "knowledge_scope": "开书时不知道林川。星港相识后可依共同训练了解他的习惯，故乡和本名仍需另有知情依据。",
+        "ability_limits": "擅长高重力下的耐力对抗，只能修习本星武道。只能争取资助，无权代签。",
+        "golden_finger": "",
+        "speech_and_habits": "谈机会习惯先说最坏结果也能拿到什么。替人高兴时会把受益的孩子一个个数给对方听。",
+        "memory_anchor": "别人按名额算得失，她记得每个名额后面的孩子。",
+        "ooc_redline": "即便当面被拒绝，也不会拿假签名替对方报名。",
+        "arc_type": "positive",
+        "arc_start": "确信替别人争到最好的条件就是尽了责任。",
+        "arc_direction": "接受同伴会选择不同的路，转而为自己的队伍争取独立资格。",
+        "arc_milestones": [
+          {
+            "stage": "独力维持训练队",
+            "trigger": "故乡失去公费席位",
+            "status": "active"
+          },
+          {
+            "stage": "不得不正视朋友和自己利益相悖",
+            "trigger": "她争取的资助要求成绩归属本星",
+            "status": "planned"
+          },
+          {
+            "stage": "带自己的队伍争取资格",
+            "trigger": "朋友做出不同选择",
+            "status": "planned"
+          }
+        ],
+        "text": "兼任选手的年轻队长，最会替人争机会，也最容易低估别人自己选路的决心。",
+        "personal_secret": "曾为队员放弃个人参赛的机会。",
+        "character_outline": {
+          "story": "祝遥想给队员找一条付得起学费的路。她押中冠军人选，却没料到好友也有一队人要带。后来她凭自己队员的成绩回到赛场，把排阵的决定交给了他们。",
+          "objective": "让出不起学费的队员也能去星外进修。",
+          "outlook": "从替别人决定前途，走到愿意把最后的选择权交给队员。",
+          "personal_events": [
+            {
+              "event_id": "P-ZY-01",
+              "volume_index": 2,
+              "stage": "另一半区",
+              "action": "打入决赛，为家乡争取以资助外援换进修名额。",
+              "effect": "评审会同意，即使外援输掉决赛也能入学。",
+              "time_id": "T-14"
+            },
+            {
+              "event_id": "P-ZY-02",
+              "volume_index": 3,
+              "stage": "分别后",
+              "action": "筹旅费，带自己的队伍打过预选。",
+              "effect": "两队在分区赛抽到同一组。",
+              "time_id": "T-18"
+            }
+          ],
+          "encounters": [
+            {
+              "event_id": "X-01",
+              "volume_index": 2,
+              "stage": "赛前",
+              "action": "带来直送协议。",
+              "effect": "林川听出两人故乡的利益冲突。",
+              "basis": "直送获批，两人都已晋级。",
+              "personal_event_ids": [
+                "P-ZY-01"
+              ],
+              "main_event_ids": [
+                "M-021"
+              ],
+              "time_id": "T-15"
+            },
+            {
+              "event_id": "X-02",
+              "volume_index": 2,
+              "stage": "决赛到双方分别",
+              "action": "全力争胜。知道林川的本名后，拒绝他的带队邀请。",
+              "effect": "收回协议，回乡带自己的队。",
+              "basis": "她也在为家乡争同一批席位。",
+              "personal_event_ids": [
+                "P-ZY-01"
+              ],
+              "departure": "暂离",
+              "destination": "回故乡筹旅费",
+              "return_if": "预选出线且两队同组",
+              "main_event_ids": [
+                "M-022"
+              ],
+              "time_id": "T-16"
+            },
+            {
+              "event_id": "X-03",
+              "volume_index": 3,
+              "stage": "领队重逢",
+              "action": "让队员自行排阵。",
+              "effect": "曾经替别人做决定的人学会了放手。",
+              "basis": "自己带出的队伍出线，两队实际同组。",
+              "personal_event_ids": [
+                "P-ZY-02"
+              ],
+              "main_event_ids": [
+                "M-024"
+              ],
+              "time_id": "T-18"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "2C": {
+    "character_relations": [
+      {
+        "character_id": "char_linchuan",
+        "character_name": "林川",
+        "asymmetric_relations": [
+          {
+            "target_id": "char_zhuyao",
+            "target_name": "祝遥",
+            "counterparty_camp": "正派",
+            "initial_status": "strangers_at_ch1",
+            "shared_history": "开篇无。",
+            "connection_event": "计划在星港因合租训练时段相识，随后分担食宿。",
+            "perceived_tier": "相识后视她为比自己更懂赛制的同龄强手。",
+            "surface_attitude": "讨论报名时服她的经验，训练场上寸步不让。",
+            "true_attitude": "感激她肯费力替自己找出路，仍怕资助条款使自己受制于人。",
+            "trust": "信任她的人品，条款仍要自己读。",
+            "knows_about_target": "初识只知她带队。她说起孩子的进修席位后，才明白她对这份协议另有期待。",
+            "evolution_path": "相识后由合租搭档成为朋友。若他拒签，两人要各自面对代表资格的冲突。",
+            "knowledge_source": "合租期间亲眼见过她带队，协议上的队名由她指出。",
+            "attitude_evolution_stages": [
+              {
+                "event_id": "X-01",
+                "time_id": "T-15",
+                "trigger": "第一次谈到直送的代价",
+                "before": "相信她的好意",
+                "after": "愿意听完条件，仍要自己决定"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "character_id": "char_zhuyao",
+        "character_name": "祝遥",
+        "asymmetric_relations": [
+          {
+            "target_id": "char_linchuan",
+            "target_name": "林川",
+            "counterparty_camp": "正派",
+            "initial_status": "strangers_at_ch1",
+            "shared_history": "开篇无。",
+            "connection_event": "计划在星港因合租训练时段相识。",
+            "perceived_tier": "见过他用不同星球的技巧，误以为是高等星球培养的同辈精英。",
+            "surface_attitude": "常替他介绍资格和机会，比赛时把他当作必须击败的对手。",
+            "true_attitude": "以为他和家里闹翻，想给他一条不必回家求人的路。",
+            "trust": "愿用自己积累的人情为他争取进修资助。",
+            "knows_about_target": "相识后认得脸和赛名。知道他缺旅费，尚不知本名、出身、重生与天赋，名录公开后只证实本名和故乡。",
+            "evolution_path": "从惜才到信任。知道他的选择后，才理解自己替他安排的好处会让他的故乡付出什么。",
+            "knowledge_source": "亲眼见他拿工钱付场租，交手时认出他用过不同星球的练法。",
+            "attitude_evolution_stages": [
+              {
+                "event_id": "X-01",
+                "time_id": "T-15",
+                "trigger": "第一次谈到直送的代价",
+                "before": "以为他只愁学费",
+                "after": "开始怀疑他另有顾虑"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "villain_schemes": [],
+    "npc_autonomous_events": [
+      {
+        "id": "npc_zhou_team",
+        "title": "祝遥替训练队争进修席位",
+        "actors": [
+          "char_zhuyao"
+        ],
+        "faction_stance": "正派",
+        "trigger_window": "星港赛季，二人结识以后",
+        "offscreen_actions": "祝遥争取让出资星接纳有实力却没有资助的选手，让其中一人的赛绩为队员增加机会。",
+        "world_impact": "直送名额附带代表资格，赛绩只归一个星球。",
+        "convergence_impact": "祝遥把机会送给林川，他才发现接受资助会影响母星的成绩归属。"
+      }
+    ],
+    "independent_subplot_arcs": [],
+    "character_outline_updates": [
+      {
+        "character_id": "char_zhuyao",
+        "character_outline": {
+          "encounters": [
+            {
+              "event_id": "X-01",
+              "thread": "npc_zhou_team"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

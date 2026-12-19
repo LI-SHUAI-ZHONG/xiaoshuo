@@ -12,7 +12,7 @@ from nw.call_control import check_test_provider, execution_lock, model_settings,
 from nw.config import Config
 from nw.llm.base import LLMProvider
 from nw.store import Store, now
-from nw.task_models import (BOOK_DIRECTION_TEXT_VERSION, TASK_KINDS, InputManifest, TaskRequest, TaskResult, _sha256, canonical,
+from nw.task_models import (BOOK_DIRECTION_TEXT_VERSION, BOOK_PROPOSAL_TEXT_VERSION, TASK_KINDS, InputManifest, TaskRequest, TaskResult, _sha256, canonical,
                             content_sha256, response_json, validate_task_output)
 
 __all__ = [
@@ -232,6 +232,8 @@ def _start_task(store: Store, request: TaskRequest, request_json: str, root: str
             if request.kind == 'book_directions':
                 if str(exc).startswith('BOOK_DIRECTION:'):
                     reason = str(exc)
+                elif prompt_version == BOOK_PROPOSAL_TEXT_VERSION:
+                    reason = 'BOOK_DIRECTION: 模型未返回可读的小说立项书'
                 elif prompt_version == BOOK_DIRECTION_TEXT_VERSION:
                     reason = 'BOOK_DIRECTION: 模型未返回可读的方向短案'
                 else:

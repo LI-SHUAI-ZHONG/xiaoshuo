@@ -554,7 +554,7 @@ _WRITER_LIVE_HINTS: dict[str, str] = {
     'SIT_RELATIONSHIP_SHIFT': '关系拉扯：用称呼、距离和一次具体取舍显出亲疏变化。',
     'SIT_SUPPORTING_COLLISION': '配角撞入：主角手头有正事；配角携实事结果带态度旧事撞入，定后续去向即离场。',
     'SIT_STORY_NPC_INQUIRY': 'NPC四步询问：主角见异生好奇→问提前铺垫或寻到之人→NPC凭认知判主角身份→结合亲历直答。',
-    'SIT_LENS_DECISION_TURN': '权衡与眼光转场：动身前想清筹码；转折改「看着」为「看向」并紧接实质回应与后续伏笔。',
+    'SIT_LENS_DECISION_TURN': '权衡与转折承接：动身前想清眼前筹码；遇关键转折立刻落到人物的实质回应与后续动向上。',
 }
 
 

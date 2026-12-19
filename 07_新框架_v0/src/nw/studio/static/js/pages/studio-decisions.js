@@ -7,10 +7,12 @@ function candidateCard(candidate, index, scope) {
   const body = candidate.root?.body || {};
   const label = scopeName(scope) || `方案 ${index + 1}`;
   const members = candidate.members || [];
+  const preview = body.opening_design
+    ? planArtifacts({members:[{kind:'plot', body}]}, {authorReview:true}) : readable(body);
   const cards = members.length ? `<details class="details" ${scope && scope !== 'book' ? 'open' : ''}>
     <summary>查看相关设计卡</summary><div>${planArtifacts({members})}</div></details>` : '';
   return `<div class="design-card"><div class="row"><span class="tag blue">${label}</span>
-    <h3>${esc(body.title||body.name||'候选方案')}</h3></div>${readable(body)}${cards}</div>`;
+    <h3>${esc(body.title||body.name||'候选方案')}</h3></div>${preview}${cards}</div>`;
 }
 
 function formatDeltaVal(value) {
@@ -76,11 +78,14 @@ export function showGate(gate,{novelId,project,onSaved}){
     ? `<div class="design-card"><h3>第 ${esc(target.chapter_index || '')} 章 · 章节卡</h3>${readable(target.chapter_card || {})}</div>`
     : (isChapterOutline ? chapterOutline(target.chapter, target.event_nodes, target.direction) : '');
   const batchSummary = isBatchConfirm ? batchAcceptanceSummary(target, project) : '';
-  const summaries = outline || batchSummary || (candidates.length
+  const plan = target.kind === 'book_outline_approval' ? target.book_outline
+    : target.kind === 'volume_outline_approval' ? target.volume_outline : null;
+  const design = planArtifacts(plan ? {members:[plan]} : gate.artifacts, {authorReview:true, cards:project?.cards});
+  const summaries = design || outline || batchSummary || (candidates.length
     ? candidates.map((candidate,index)=>candidateCard(candidate,index,isScenePlan?'scene':target.scope)).join('')
     : readable(Object.fromEntries(Object.entries(target).filter(([key])=>!['token','actions','job_id','step'].includes(key)))));
-  const actions = {approve:isChapterOutline?'批准章节卡并写正文':isScenePlan?'批准设计':'批准所选方案',
-    reject:isChapterOutline?'退回章节卡':isBatchConfirm?'退回重写（不更新卡片）':'退回',
+  const actions = {approve:gate.design?'确认'+gate.design:isChapterOutline?'批准章节卡并写正文':isScenePlan?'批准设计':'批准所选方案',
+    reject:gate.design?'退回'+gate.design:isChapterOutline?'退回章节卡':isBatchConfirm?'退回重写（不更新卡片）':'退回',
     accept:isBatchConfirm?'定稿并更新人物/世界卡':'定稿并更新卡片', keep:'保留当前草稿', confirm:'确认', continue:'继续'};
   drawer(gate.summary,`<div class="notice">核对当前方案并填写决定理由。确认结果会保存在制作档案中。</div><div class="divider"></div>${approvedBookDirection(target.approved_direction)}${approvedParent(parent)}${approvedChapter(target.approved_chapter)}${summaries}${candidates.length?`<label class="field"><span>要批准的方案</span><select id="gateCandidate">${candidates.map((c,i)=>`<option value="${esc(c.root.card_id)}">方案 ${i+1} · ${esc(c.root.body?.title||c.root.body?.name||c.root.kind||'候选')}</option>`).join('')}</select></label>`:''}${String(gate.step).includes('batch')?`<label class="field" style="margin-top:16px"><span>退回时选择场景</span><select id="gateScene"><option value="">请选择需要退回的场景</option>${project.scenes.filter(s=>!sceneIds.length||sceneIds.some(i=>(typeof i==='string'?i:i.scene_id||i.id)===s.id)).map(s=>`<option value="${esc(s.id)}">第${s.chapter_index}章 · 场${s.index} ${esc(s.card?.title||'')}</option>`).join('')}</select></label>`:''}<label class="field" style="margin-top:16px"><span>决定理由（必填）</span><textarea id="gateReason" rows="3" required placeholder="记录你选择、接受或退回的原因"></textarea></label><div class="row wrap" style="margin-top:20px">${(gate.actions||[]).map(a=>`<button class="${a==='reject'?'ghost':'secondary'}" data-gate-action="${esc(a)}">${esc(actions[a]||a)}</button>`).join('')}</div><details class="details"><summary>高级 · 节点原始记录</summary><pre class="raw-data">${esc(JSON.stringify(gate,null,2))}</pre></details>`);
   $$('[data-gate-action]').forEach(b=>b.onclick=()=>busy(b,async()=>{const reason=$('#gateReason').value.trim();if(!reason)throw new Error('请填写本次决定的理由');const action=b.dataset.gateAction;const body={action,token:gate.token,reason};if($('#gateCandidate'))body.root=$('#gateCandidate').value;if(action==='reject'&&$('#gateScene')?.value)body.scene_id=$('#gateScene').value;const r=await api.post(`/novels/${enc(novelId)}/gates/${enc(gate.id)}`,body);$('#drawer').close();toast(r.reason||'作者决定已留档');await onSaved();}));

@@ -2,6 +2,7 @@
 import json
 import re
 
+from nw.materials.phase_routes import NON_PROSE_BOUNDARY
 from nw.spot_fix import segment_prose
 
 
@@ -10,7 +11,8 @@ def reading_messages(text: str, previous: list[dict]) -> list[dict]:
     body = (f'【已定前文】\n{prior}\n\n' if prior else '') + '【本章】\n' + '\n\n'.join(
         f"[P{p['index']}] {p['text']}" for p in segment_prose(text))
     return [{'role': 'system', 'content':
-             '你是本章首读的小说编辑。按书里的先后读，留意人物实际说了什么、做了什么，读者在什么时候已经明白。'
+             '你是本章首读的小说编辑。' + NON_PROSE_BOUNDARY + '\n'
+             '按书里的先后读，留意人物实际说了什么、做了什么，读者在什么时候已经明白。'
              '重讲可能是一句解释，也可能是把人物已经办成的事又用一串动作收一遍尾。'
              '读后一次有没有使局面、理解、选择、感受或声音发生变化，再判断它在这段里的分量。'
              '每条意见逐字引用待改原句 excerpt_anchor、另一处已表达同一意思的小说原句 reader_evidence，'

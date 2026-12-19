@@ -182,10 +182,11 @@ def test_l3_rolling_batch_3c_briefing_and_validation() -> None:
 def test_l4_unified_chapter_word_budget() -> None:
     """L4: Single source of truth for chapter word budgets across Step 0/4/5/6."""
     b_default = resolve_chapter_word_budget({'length_mode': 'tiered'})
-    assert b_default['target_min'] == 2200
-    assert b_default['target_max'] == 3500
-    assert b_default['max_words'] == 4000
-    assert '2,200–3,500' in _target_words_hint({'length_mode': 'tiered'})
+    assert b_default['target_min'] == 2000
+    assert b_default['target_max'] == 2500
+    assert b_default['max_words'] == 2500
+    assert '2,000–2,500' in _target_words_hint({'length_mode': 'tiered'})
+    assert '2,200–3,500' in resolve_chapter_word_budget({})['label']
 
     b_custom = resolve_chapter_word_budget({'target_words': 300_000, 'target_chapters': 100})
     assert b_custom['avg_words'] == 3000
@@ -331,7 +332,9 @@ def test_l9_l10_l11_static_material_purification_explicit_use_for_and_lean_step5
     rendered_ref = '\n'.join(_render_reference_block({
         'step_materials': [{'key': '124.2_按篇幅划分', 'use_for': '据此规划分卷数量与经历跨度', 'excerpt': '按字数定卷数。'}],
     }))
-    assert '本步用途：据此规划分卷数量与经历跨度' in rendered_ref
+    # Keep the supplied use with its source and avoid repeating the raw instruction.
+    assert '124.2_按篇幅划分' in rendered_ref and rendered_ref.count('据此规划分卷数量与经历跨度') == 1
+    assert '按字数定卷数。' not in rendered_ref
 
     # Step 4 briefing renders current_detailed_chapter & lookahead_chapters cleanly
     b4 = compile_plan_briefing('chapter_card', {
@@ -347,7 +350,8 @@ def test_l9_l10_l11_static_material_purification_explicit_use_for_and_lean_step5
         'dead_or_retired_guard': ['孙虎（char_2，已故）'],
         'recent_chapter_patterns': ['第1章《山道遇险》｜档位:中章｜事件:山道反制'],
     })
-    assert '渡口借宿' in b4 and '雾江截船' in b4 and '严禁提前抢演' in b4
+    assert '渡口借宿' in b4 and '雾江截船' in b4 and '不提前抢演下章剧情' in b4
+    assert b4.index('渡口借宿') < b4.index('邻章前瞻') < b4.index('雾江截船')
     assert '老渡口客栈' in b4 and '孙虎（char_2，已故）' in b4
 
     # Step 5B with `chapter_script`: full script rendered untruncated, absent cast excluded, attitude_matrix & static_craft suppressed!
@@ -382,7 +386,8 @@ def test_l9_l10_l11_static_material_purification_explicit_use_for_and_lean_step5
             {'source': 'verified-excerpts', 'text': json.dumps({'excerpts': [{'scene_function': 'travel', 'text': '江雾涌上渡口木桩，油灯在风里晃了晃。'}]}, ensure_ascii=False)},
         ],
     })
-    assert '单章分场剧本' in b5
+    assert '本章《视角亲历剧本》' in b5 and '场 1｜老渡口客栈大堂' in b5
+    assert '雾江截船' not in b5
     assert '林渊点了一碗阳春面' in b5
     assert '幕后真凶真名' in b5
     assert '周掌柜' in b5

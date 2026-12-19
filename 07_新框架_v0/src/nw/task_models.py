@@ -7,6 +7,7 @@ from typing import Any
 TASK_KINDS = frozenset({'plan', 'rule_extract', 'select', 'state_extract', 'fact_review', 'material_work',
                         'book_directions'})
 BOOK_DIRECTION_TEXT_VERSION = 'book-direction-text-v1'
+BOOK_PROPOSAL_TEXT_VERSION = 'book-proposal-text-v1'
 CARD_KINDS = frozenset({'world', 'character', 'style', 'taboo', 'plot', 'scene', 'promise',
                         'rule', 'brief', 'volume', 'chapter'})
 
@@ -228,10 +229,17 @@ def _parse_task_json(text: str) -> Any:
 
 def validate_task_output(kind: str, text: str, *, prompt_version: str | None = None) -> dict:
     """Check the transport envelope. Source and story checks belong to its consumers."""
-    if kind == 'book_directions' and prompt_version == BOOK_DIRECTION_TEXT_VERSION:
+    if kind == 'book_directions' and prompt_version in (BOOK_DIRECTION_TEXT_VERSION, BOOK_PROPOSAL_TEXT_VERSION):
         if not _text(text):
             raise ValueError('BOOK_DIRECTION: 模型未返回方向制作内容')
         text.encode('utf-8')
+        if prompt_version == BOOK_PROPOSAL_TEXT_VERSION:
+            from nw.book_proposal import proposal_parts, validate_proposal
+            for index, part in enumerate(proposal_parts(text), 1):
+                try:
+                    validate_proposal(part)
+                except ValueError as exc:
+                    raise ValueError(f'BOOK_DIRECTION: 第{index}份{exc}') from exc
         return {'text': text}
     fields = {'plan': {'scope', 'candidate_cards'}, 'book_directions': {'candidates'}, 'rule_extract': {'rules'},
               'select': {'selected_refs'}, 'state_extract': {'operations'}, 'fact_review': {'findings'},
@@ -270,6 +278,9 @@ def validate_task_output(kind: str, text: str, *, prompt_version: str | None = N
             item['op'] = op_alias.get(raw_op, raw_op)
             coerced.append(item)
         data = {'operations': coerced}
+    if kind == 'fact_review' and isinstance(data, dict) and 'cast_presence' in data:
+        _records(data['cast_presence'], 'cast_presence')
+        fields[kind].add('cast_presence')
     if not isinstance(data, dict) or set(data) != fields[kind]:
         raise ValueError(f'Unexpected fields for {kind}')
     if kind == 'plan':

@@ -4,27 +4,37 @@ from dataclasses import replace
 import pytest
 
 from nw.acceptance import accept_batch
-from nw.call_budget import raise_context_limits, read_budget
+from nw.call_budget import message_size, raise_context_limits, read_budget
 from nw.context.story import build_story_context, scene_scope
 from nw.llm.base import GenResult
 from nw.novel_flow import JobRequest, resume_job, start_job
+from nw.models import Draft
 from nw.novel_store import Journal
+from nw.scene_messages import draft_messages
+from nw.materials.steps.review import MATERIAL as REVIEW_MATERIAL
 from nw.store import Store
 from nw.story_state import current_head
-from nw.task_models import Budget, canonical
+from nw.task_models import Budget
 from story_fixture import draft_for, proposal
 from test_novel_flow import Model, config, setup_story
 
 
-@pytest.mark.parametrize('revisions,margin,stage', [(0, 300, '审稿'), (1, 2600, '修订')])
+def _review_chars(full, scene, output_limit):
+    # Budget against the actual review envelope. Its instructions differ from the writer's.
+    from nw.store import now
+    draft = Draft('0' * 32, scene, 1, '', 'complete', '0' * 32, now())
+    messages, _ = draft_messages(full.package, 'review', draft, None, None, REVIEW_MATERIAL, full.writing_source_keys)
+    return message_size(messages)[0] + output_limit
+
+
+@pytest.mark.parametrize('revisions,margin,stage', [(0, -100, '审稿'), (1, 100, '修订')])
 def test_downstream_overflow_pauses_before_writing(tmp_path, revisions, margin, stage):
     with Store(tmp_path, create=True, test_mode=True) as store:
         scene, = setup_story(store, count=1)
         store.add_brief('长篇背景' * 15000, '保留本场硬约束')
         scope = scene_scope(store, scene)
         full = build_story_context(store, scene, scope, 160000)
-        write_chars = len(full.prompt) + len(canonical(full.package))
-        budget = Budget(10, write_chars + margin, 1600, revisions)
+        budget = Budget(10, _review_chars(full, scene, 4000) + margin, 4000, revisions)
         ident = start_job(store, JobRequest('write', 'main', [scene], None, budget)).id
         model = Model()
         result = resume_job(store, ident, model, config(store))
@@ -43,8 +53,7 @@ def test_optional_tail_dropped_for_review_keeps_scene_and_brief_and_logs_why(tmp
         accept_batch(store, [delta], head, 'prior')
         full = build_story_context(store, second, scene_scope(store, second), 64000)
         assert any(i['source'].startswith('previous:') for i in full.package['items'])
-        write_chars = len(full.prompt) + len(canonical(full.package))
-        budget = Budget(10, write_chars + 300, 600, 0)
+        budget = Budget(10, _review_chars(full, second, 600) - 100, 600, 0)
         ident = start_job(store, JobRequest('write', 'main', [second], None, budget)).id
         model = Model()
         resume_job(store, ident, model, config(store))
@@ -64,6 +73,17 @@ def test_review_models_own_window_can_be_raised_on_same_job_without_changing_rou
     class OfflineTransport(Model):
         # Exercise the production stage resolver with local responses in a test Store.
         name = 'openai_compat'
+
+        def generate(self, messages, **params):
+            from nw.first_principles_compiler import STEP5B_BLIND_SUBTRACTION_SYSTEM_PROMPT
+            from nw.prose_reading import reading_messages
+            if messages[0]['content'].startswith(STEP5B_BLIND_SUBTRACTION_SYSTEM_PROMPT):
+                self.calls.append(messages)
+                return GenResult('PASS_UNTOUCHED', 'complete', {}, 'test', {})
+            if messages[0] == reading_messages('', [])[0]:
+                self.calls.append(messages)
+                return GenResult('{"issues":[]}', 'complete', {}, 'test', {})
+            return super().generate(messages, **params)
 
     with Store(tmp_path, create=True, test_mode=True) as store:
         _, scene = setup_story(store, count=2)

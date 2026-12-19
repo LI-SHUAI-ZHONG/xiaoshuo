@@ -549,7 +549,7 @@ READER_STRESS_TEST_PROMPT = (
     '5. `growth_substance`（实效推进与画面质感）：本章是否按本流派与篇幅节奏完成了实打实的剧情位移、关系演进或线索/筹码推进？避开整章原地僵持打转或堆砌空洞废话凑字数；同时尊重跨多章大历练的从容呼吸与真实环境氛围，不强求每章都仓促打完大架结算，只要有清晰画面、活人交锋与真实前进一步即合格。\n'
     '判定边界（严格但公正，不吹毛求疵）：\n'
     '- 若 5 项均 ≥ 4 分（或允许中后期过渡章有 1 项为 3 分但 `protagonist_shine` ≥ 4 且 `hook_and_leverage` ≥ 4），判 `"pass"`；\n'
-    '- 若任意核心项 ≤ 3（尤其出现原地僵持注水、单人空走无戏可演、主角像小喽喽、反派缩成客套 NPC、金手指抠门鸡肋或剧情脱离详纲），果断判 `"rework_plot"`，并在 `surgical_upgrade` 给出 2–4 条具体、不违背书纲/卷纲事实的剧情升级方案！\n'
+    '- 若任意核心项 ≤ 3（尤其出现原地僵持注水、单人空走无戏可演、主角像小喽喽、反派缩成客套 NPC、金手指抠门鸡肋或剧情脱离详纲），果断判 `"rework_plot"`，并在 `surgical_upgrade` 给出 2–4 条具体、不违背大纲/卷纲事实的剧情升级方案！\n'
     '只输出一个合法 JSON 对象：\n'
     '{"verdict": "pass|rework_plot", '
     '"scores": {"protagonist_shine": 4, "payoff_fit": 4, "cast_depth": 4, "hook_and_leverage": 4, "growth_substance": 4}, '
@@ -622,11 +622,16 @@ def chapter_review_source_evidence(candidate: dict, detail: dict, world_cards: l
     # Author-only lookahead and lists of locked terms must not retrieve those very secrets.
     target = grams(json.dumps([
         {k: candidate[k] for k in ('chapter_script', 'core_event', 'chapter_synopsis', 'character_goals') if k in candidate},
-        {k: detail[k] for k in ('event_progression', 'character_dynamics', 'chapter_gain_or_shift') if k in detail},
+        {k: detail[k] for k in ('event_progression', 'character_dynamics', 'chapter_gain_or_shift',
+                                'event_conditions', 'cast_events') if k in detail},
     ], ensure_ascii=False))
-    regular, _ = _split_world_and_clock_cards(world_cards)
+    from nw.chapter_planning import _CONDITIONS
+    from nw.world_handoff import public_worlds
+    regular, _ = _split_world_and_clock_cards(public_worlds(world_cards or []))
     rules = []
     seen_rule_sigs: set[tuple[str, str]] = set()
+    refs = {(ref.get('world_card'), ref.get('field')) for ref in detail.get('world_refs') or ()
+            if isinstance(ref, dict) and isinstance(ref.get('world_card'), str) and isinstance(ref.get('field'), str)}
     for world in regular:
         w_cid = str(world.get('id') or world.get('card_id') or '')
         has_structured_w = any(
@@ -638,7 +643,8 @@ def chapter_review_source_evidence(candidate: dict, detail: dict, world_cards: l
             if has_structured_w
             else ('text',)
         )
-        for key in scan_keys:
+        requested = [k for k in _CONDITIONS if (w_cid, k) in refs or (world.get('title'), k) in refs]
+        for key in dict.fromkeys([*requested, *scan_keys]):
             raw = world.get(key)
             if not isinstance(raw, str):
                 continue
@@ -647,9 +653,12 @@ def chapter_review_source_evidence(candidate: dict, detail: dict, world_cards: l
                 sig = (w_cid, re.sub(r'^[^：:]{1,8}[：:]', '', sent_clean))
                 if not sent_clean or sig in seen_rule_sigs:
                     continue
-                if overlap := len(target & grams(sent_clean)):
+                directed = (w_cid, key) in refs or (str(world.get('title') or ''), key) in refs
+                overlap = len(target & grams(sent_clean))
+                if directed or overlap:
                     seen_rule_sigs.add(sig)
-                    rules.append((overlap, {'card': world.get('id') or world.get('card_id'), 'field': key, 'source': sent_clean}))
+                    rules.append((overlap + (len(target) + 1 if directed else 0),
+                                  {'card': world.get('id') or world.get('card_id'), 'field': key, 'source': sent_clean}))
     matched_facts = []
     for fact in facts:
         if fact.get('predicate') == 'world_cursor':
@@ -704,6 +713,10 @@ def _chapter_review_basis(payload: dict[str, Any]) -> str:
                           json.dumps(inventory,ensure_ascii=False)])
     if sources := payload.get('review_source_evidence'):
         lines.extend(['## 已批准的世界规则与在场人物原卡、前文事实（保留持有人和断言类别）、上章定稿尾段', json.dumps(sources, ensure_ascii=False)])
+    if payload.get('active_promises'):
+        from nw.director_handoff import chapter_promise_scope, promise_brief
+        if promises := promise_brief(chapter_promise_scope(payload)):
+            lines.append(promises)
     if lines:
         lines.append('按本章详纲审事件、选择及其后果。若候选凭空指定了无关用物的来源，可以略去那处附会；'
                      '无需另编获取过程来兑现本已批准的行动。物件被使用本身不证明戏里发生过资源争夺或不可得。'
@@ -737,31 +750,6 @@ def compile_reader_stress_test_briefing(payload: dict[str, Any]) -> str:
     card = payload.get('candidate_chapter_card') if isinstance(payload.get('candidate_chapter_card'), dict) else {}
     book = payload.get('book_outline') if isinstance(payload.get('book_outline'), dict) else {}
     lines = [f'## 一、待体检的第 {ch_idx} 章分场剧本与剧情蓝图']
-    if basis := _chapter_review_basis(payload):
-        lines.append(basis)
-    lines.append('对照分场与本章详纲，分清实际行动、听说和打算。读到最后一个有分量的变化时，'
-                 '核对分场此后排的事有没有自己的后果。若只是再演已成立的状态并冲淡了这一章的落点，'
-                 '指出结果先在哪里成立、哪一段可以留给后台承接；若这次处置使局面或人物感受转变，保留这段经过。')
-    if p_name := str(payload.get('paradigm_name') or '').strip():
-        se_lbl = str(payload.get('stage_engine_label') or '').strip()
-        lines.append(f'- 所属流派范式：{p_name}' + (f'｜当前阶段引擎：{se_lbl}' if se_lbl else ''))
-    for k, lbl in (
-        ('title', '章名'),
-        ('arc_beat_role', '本弧/阶段戏位'),
-        ('payoff_type', '预期爽感/情绪落点类型'),
-        ('leverage_note', '核心杠杆/奇物动向'),
-        ('chapter_synopsis', '章节故事梗概'),
-        ('chapter_payoff', '本章核心看点兑现'),
-        ('protagonist_arc_shift', '主角本章真实位移'),
-        ('chapter_hook', '章尾钩子'),
-        ('cast_notes', '出场人物与拉扯'),
-        ('forbidden_spoiler_terms', '本章绝对避开提前泄露的剧透词'),
-    ):
-        raw_v = card.get(k)
-        if isinstance(raw_v, list) and raw_v:
-            lines.append(f'- {lbl}：' + '、'.join(str(x) for x in raw_v[:10]))
-        elif v := str(raw_v or '').strip():
-            lines.append(f'- {lbl}：{v[:620 if k == "chapter_synopsis" else 220]}')
     if isinstance(cs := card.get('chapter_script'), list) and cs:
         lines.append('- 分场导演剧本（`chapter_script`）：')
         for idx, sc in enumerate(cs, 1):
@@ -773,13 +761,44 @@ def compile_reader_stress_test_briefing(payload: dict[str, Any]) -> str:
         for idx, ec in enumerate(ecs, 1):
             if isinstance(ec, dict):
                 lines.append(f"  · 场{idx}\n" + json.dumps(ec, ensure_ascii=False))
-    for k in ('character_goals', 'knowledge_boundary', 'disclosure_order', 'state_delta_summary', 'world_cursor_out'):
+    if p_name := str(payload.get('paradigm_name') or '').strip():
+        se_lbl = str(payload.get('stage_engine_label') or '').strip()
+        lines.append(f'- 所属流派范式：{p_name}' + (f'｜当前阶段引擎：{se_lbl}' if se_lbl else ''))
+    for k, lbl in (
+        ('title', '章名'),
+        ('arc_beat_role', '本弧/阶段戏位'),
+        ('payoff_type', '预期爽感/情绪落点类型'),
+        ('leverage_note', '核心杠杆/奇物动向'),
+        ('chapter_synopsis', '章节故事梗概'),
+        ('chapter_payoff', '本章核心看点兑现'),
+        ('protagonist_arc_shift', '主角本章真实位移'),
+        ('protagonist_inner_shift', '主角为何改念'),
+        ('solo_thinking_and_prep', '独处时想清或试出的事'),
+        ('causal_order_note', '经历与判断的先后'),
+        ('event_closure_and_aftermath', '事后的影响'),
+        ('chapter_hook', '分场选取的章尾落点'),
+        ('consequence', '候选章卡写下的结果'),
+        ('planned_result', '候选章卡预设的结果'),
+        ('cast_notes', '出场人物与拉扯'),
+        ('forbidden_spoiler_terms', '本章绝对避开提前泄露的剧透词'),
+    ):
+        raw_v = card.get(k)
+        if isinstance(raw_v, list) and raw_v:
+            lines.append(f'- {lbl}：' + '、'.join(str(x) for x in raw_v[:10]))
+        elif v := str(raw_v or '').strip():
+            lines.append(f'- {lbl}：{v[:620 if k == "chapter_synopsis" else 220]}')
+    for k in ('cast_events', 'character_goals', 'knowledge_boundary', 'disclosure_order', 'state_delta_summary', 'world_cursor_out'):
         if card.get(k):
             value = chapter_cursor_excerpt(card[k], payload.get('current_detailed_chapter')) if k == 'world_cursor_out' else card[k]
             label = {'knowledge_boundary':'人物知道或仍不能确定的事', 'disclosure_order':'本章读者获知的顺序',
                      'world_cursor_out':'章末实际局势（作者记录，不给人物自动授权）'}.get(k,k)
             lines.append(f'- {label}：' + json.dumps(value, ensure_ascii=False))
 
+    if basis := _chapter_review_basis(payload):
+        lines.append(basis)
+    lines.append('分场里的选择和结果与详纲一致吗？若乐趣在独自摸索，读者能跟着他发现问题，还是只听说他练成了？'
+                 '熟人一句话能说清的事，他们有理由隐瞒吗？事情落定后，保留有分量的余味，'
+                 '指出重复收尾或另起无关枝节造成的偏离。')
     lines.append('\n## 二、全书核心基因与读者承诺（对照检查是否跑歪或强塞违和套路）')
     for k, lbl in (
         ('core_selling_point', '全书核心卖点'),
@@ -813,5 +832,5 @@ def format_stress_test_upgrade_note(report: dict[str, Any], *, stage_engine_labe
         f'- 上一版剧本评分：{score_txt or "存在关键短板"}\n'
         + (f'- 体检揪出的问题：{weak_txt}\n' if weak_txt else '')
         + (f'- 定向修订建议：{upg}\n' if upg else '')
-        + '- 请在严格守住书纲/卷纲硬事实、当前阶段引擎定位与防剧透边界的前提下，直接重写修订本章分场剧本（重点修补活人真实度、自然转折与时间/场景带过、详略呼吸或连续性缺口），不强塞违和套路！'
+        + '- 请在严格守住大纲/卷纲硬事实、当前阶段引擎定位与防剧透边界的前提下，直接重写修订本章分场剧本（重点修补活人真实度、自然转折与时间/场景带过、详略呼吸或连续性缺口），不强塞违和套路！'
     )

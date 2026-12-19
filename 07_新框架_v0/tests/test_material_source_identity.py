@@ -93,6 +93,24 @@ def test_purified_search_returns_specific_source_and_skips_machine_rule(material
     assert END_MARKER not in excerpts
 
 
+def test_archived_definitions_are_for_exact_source_lookups_only(material_workspace):
+    archived = {'板块60 镜头类型#特写镜头', '板块91 场景结构检查#场景内部因果'}
+    for key in archived:
+        hits = reader.retrieve_step_materials(material_workspace, 'draft_chapter', key, limit=1)
+        assert hits[0]['key'] == key
+        author = reader.retrieve_step_materials(material_workspace, 'draft_chapter', key, limit=16, for_author=True)
+        assert not archived.intersection(item['key'] for item in author)
+        assert not reader.retrieve_explicit_materials(material_workspace, 'draft_chapter', [(key, '')], for_author=True)
+    for query in ('镜头类型 场景内部因果', '特写镜头', ''):
+        related = reader.retrieve_step_materials(material_workspace, 'draft_chapter', query,
+                                                 functional_hint='本步', limit=30)
+        assert not archived.intersection(item['key'] for item in related)
+    poisoned = '板块91 场景结构检查#场景内部因果'
+    write_rows(material_workspace / 'materials_by_step' / '当前步骤' / '本步.jsonl',
+               [(poisoned, '每章是否恰好4个场景。')])
+    assert explicit(material_workspace, poisoned) == {}
+
+
 def test_named_query_prioritizes_eligible_exact_key_in_step_or_general_pool(material_workspace, monkeypatch):
     root = material_workspace / 'materials_by_step'
     named = '板块91 场景结构检查#场景内部因果'

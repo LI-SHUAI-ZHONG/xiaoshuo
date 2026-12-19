@@ -5,6 +5,10 @@ from nw.task_models import content_sha256
 
 POLICY = 'readable-six-step-v1'
 STAGED_POLICIES = {POLICY}
+NON_PROSE_ONLY = '【非正文交付】只有小说正文可以写现场。本步严禁写现场、逐个动作、逐句对白、即时内心独白或现场解说。'
+NON_PROSE_BOUNDARY = NON_PROSE_ONLY + (
+    '涉及剧情时写明事情实际如何发生，保留改变结果的做法、条件和后果。人物愿望、事后简介都不能代替事件经过。'
+)
 REFERENCE_READING = (
     '【本步必读资料】先读本书项目卡、已确认的上游产物、前文及随请求提供的本步资料说明。'
     '上游事实和作者明确的硬约束需遵守。其他资料按本步内容选择合适的写法。'

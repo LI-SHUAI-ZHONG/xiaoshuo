@@ -145,18 +145,24 @@ def test_each_direction_of_relationship_keeps_its_own_source(tmp_path, forward, 
     assert result['excerpt'] == statement
 
 
-def test_retrieved_dynamic_rules_do_not_become_approved_world_facts(tmp_path):
+@pytest.mark.parametrize('applicable', [True, False])
+def test_retrieved_dynamic_rules_do_not_become_approved_world_facts(tmp_path, applicable):
     from nw.story_state import current_head, state_at
     from six_step_fixture import (
         FINAL_GATE, DesktopBook, RecordingModel, book_replies, chapter_replies, seed_materials,
     )
 
     text = '剧情完成度与状态更新参考：天赋档位只约束纯度折算上限。'
-    model = RecordingModel(book_replies() + chapter_replies())
+    # The specialist reference is relevant to power calculations, not a ferry signature.
+    chapter = chapter_replies(text='[FAKE] 北港潜工的天赋档位决定战力核算中的灵力纯度折算上限。') if applicable else chapter_replies()
+    model = RecordingModel(book_replies() + chapter)
     book = DesktopBook(tmp_path, model)
     seed_materials(book.studio.workspace, dynamic_example('C00045', text))
     book.start(chapter_count=1)
-    assert text in model.calls[6][0]['content']
+    if applicable:
+        assert text in model.calls[6][0]['content']
+    else:
+        assert text not in model.calls[6][0]['content']
     book.decide(FINAL_GATE, 'accept')
     assert '天赋档位' not in book.cards()['ferry']['body']['text']
     with book.open() as store:

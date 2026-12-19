@@ -95,9 +95,9 @@ export function renderColdReadInspectorSection(coldRead, hasScene) {
 }
 
 const DOMAIN_TABS = [
-  {id:'plot_pacing', label:'剧情节奏与钩子', stages:'书纲、卷纲与章节卡 · 正文与审稿参考', contrastTitle:'脱剧情大纲/节奏正反微对照', badLabel:'❌ 注水/套路大纲', goodLabel:'✅ 强因果节奏大纲'},
-  {id:'world', label:'世界规则底座', stages:'第 2 步世界卡 · 第 4 步章节代价门槛 · 第 6 步审稿', contrastTitle:'脱剧情世界卡正反微对照', badLabel:'❌ 空壳设定/说明书', goodLabel:'✅ 可运行硬边界卡'},
-  {id:'cast', label:'人物群像力学', stages:'第 2 步人物卡 · 第 6 步审稿', contrastTitle:'脱剧情人物关系正反微对照', badLabel:'❌ 工具人/扁平卡', goodLabel:'✅ 带盲点与利害活人卡'},
+  {id:'plot_pacing', label:'剧情节奏与钩子', stages:'大纲、卷纲与章节卡 · 正文与审稿参考', contrastTitle:'脱剧情大纲/节奏正反微对照', badLabel:'❌ 注水/套路大纲', goodLabel:'✅ 强因果节奏大纲'},
+  {id:'world', label:'世界规则底座', stages:'大纲前的世界设定与大纲后的世界发展 · 第 4 步章节代价门槛 · 第 6 步审稿', contrastTitle:'脱剧情世界卡正反微对照', badLabel:'❌ 空壳设定/说明书', goodLabel:'✅ 可运行硬边界卡'},
+  {id:'cast', label:'人物群像力学', stages:'大纲前的人物与关系设计、大纲后的人物大纲 · 第 6 步审稿', contrastTitle:'脱剧情人物关系正反微对照', badLabel:'❌ 工具人/扁平卡', goodLabel:'✅ 带盲点与利害活人卡'},
   {id:'voice', label:'语感规范与参照', stages:'第 5 步正文 · 第 6 步审稿', contrastTitle:'脱剧情 50 字正反微对照', badLabel:'❌ 僵硬 AI 腔', goodLabel:'✅ 目标语感'},
 ];
 

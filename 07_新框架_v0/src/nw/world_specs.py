@@ -11,7 +11,6 @@ from copy import deepcopy
 from typing import Any
 
 from nw.craft_specs_base import (
-    PRIORITY_ARBITRATION_NOTE,
     finalize_spec_payload,
     is_fingerprint_compatible,
     knob_option_map,
@@ -200,8 +199,8 @@ WORLD_BASES: tuple[dict[str, Any], ...] = (
         'dimensions': {
             'premise_law': '超凡力量遵循明确来源、媒介承载与能量三态转化边界；等阶差距体现在质变与手段上限，而非空洞数值翻倍。',
             'scarcity_cost': '丹药/灵脉/秘法/兵刃皆有产出上限、炼制损耗与服用抗性或反噬，高阶资源被上层势力结构性垄断。',
-            'institution_gate': '宗门戒律、世家血统、朝廷律令、因果誓约或天劫压制构成硬门槛，强者之间亦有彼此忌惮的秩序成本。',
-            'background_clock': '灵潮枯荣、宗门大比、秘境周期、兽潮/边患与旧债清算按独立时间表运转，不等主角准备好才发生。',
+            'institution_gate': '若实力和资格并不相等，看谁有权决定准入，以及这个决定怎样影响人物。',
+            'background_clock': '若已有不由主角决定的期限或外部变故，交代它在什么时候影响人物的选择。',
             'exposition_policy': '只提前确立当前卷用得到的 2–3 个阶层与核心禁忌，高阶秘辛列为 unknowns，随境界提升逐步掀开。',
             'genre_firewall': '保持古风/东方超凡物质肌理与修士寿元常识，严禁混入现代网游术语或现代凡人算账习惯。',
         },
@@ -598,6 +597,43 @@ def save_world_spec(store: Store, spec: dict[str, Any]) -> dict[str, Any]:
     return save_spec_file(store, WORLD_SPEC_FILENAME, spec)
 
 
+_WORLD_DESIGN_CHOICES = {
+    'hard_conserved': '哪些条件可以反复验证，缺了哪一项就做不到？',
+    'soft_atmospheric': '保留未知来历，分清亲历过的现象和人们对它的猜测。',
+    'discovery_unfolding': '哪些现象人人可见，得有怎样的经历才会看懂背后的规律？',
+    'light_cost': '能方便使用的本领，在哪些条件下仍然不管用？',
+    'medium_tradeoff': '得到这种机会靠什么，谁要因此承担风险或放弃别的机会？',
+    'high_irreversible': '越过禁区可能永远失去什么？谁知道这个风险？',
+    'action_only': '人物从别人的做法或办事习惯里就能看出什么？',
+    'micro_fragments': '哪些常识会改变眼前的判断，哪些事情仍须亲自摸索？',
+    'anchored_brief': '初到这里的人靠什么认路、辨身份、看懂规矩？',
+}
+
+
+def _world_design_dimensions(spec: dict[str, Any], base: dict) -> dict:
+    """Map stock options to 2A design questions. Preserve the author's own wording."""
+    dims = dict(spec.get('dimensions') or {})
+    for field, knob in (('premise_law', 'rule_hardness'), ('scarcity_cost', 'cost_severity'),
+                        ('exposition_policy', 'exposition_pace')):
+        for option in _WORLD_KNOB_MAP[knob].values():
+            if dims.get(field) == f"【{option['label']}】{option['directive']}":
+                dims[field] = _WORLD_DESIGN_CHOICES.get(option['id'], dims[field])
+                break
+    defaults = base.get('dimensions', {})
+    # A single base is shared by modern martial arts and historical fantasy.
+    # Its genre-specific examples cannot dictate this book's setting.
+    if dims.get('genre_firewall') == defaults.get('genre_firewall'):
+        dims.pop('genre_firewall', None)
+    if spec.get('base_id') == 'WORLD_TRANSCENDENT_COST':
+        for key, previous in (
+            ('institution_gate', '宗门戒律、世家血统、朝廷律令、因果誓约或天劫压制构成硬门槛，强者之间亦有彼此忌惮的秩序成本。'),
+            ('background_clock', '灵潮枯荣、宗门大比、秘境周期、兽潮/边患与旧债清算按独立时间表运转，不等主角准备好才发生。'),
+        ):
+            if dims.get(key) == previous:
+                dims[key] = defaults[key]
+    return dims
+
+
 def build_world_stage_packet(
     spec: dict[str, Any] | None,
     *,
@@ -607,31 +643,34 @@ def build_world_stage_packet(
     """Bounded craft packet for 03 `world_design` (<=900 chars)."""
     if not isinstance(spec, dict) or not spec.get('enabled', True):
         return None
+    base = WORLD_BASE_MAP.get(spec.get('base_id'), {})
+    dims = _world_design_dimensions(spec, base)
     preferred = ('rule_limit', 'opening_reveal') if scope == 'book' else ('rule_limit', 'resource_cost')
     contrasts = sorted(
-        list(spec.get('micro_contrasts') or ()),
+        [r for r in spec.get('micro_contrasts') or () if r not in base.get('micro_contrasts', ())],
         key=lambda r: (0 if r.get('target_function') in preferred else 1),
     )[:2]
-    lines = [f"【世界规则基座：{spec.get('base_name', '')}】{PRIORITY_ARBITRATION_NOTE}"]
+    lines = [f"【世界设计参考 · {spec.get('base_name', '')}】沿用本书已定的时代、人物和能力边界。"]
+    if spec.get('custom_notes'):
+        lines.append(f"- 作者补充：{spec['custom_notes']}")
     for dk, zh in (
-        ('premise_law', '底层铁律'),
-        ('scarcity_cost', '稀缺代价'),
+        ('premise_law', '运行条件'),
+        ('scarcity_cost', '资源与代价'),
         ('institution_gate', '制度制约'),
-        ('background_clock', '后台时钟'),
-        ('exposition_policy', '渗入纪律'),
-        ('genre_firewall', '防污染墙'),
+        ('background_clock', '外部变化'),
+        ('exposition_policy', '如何被人察觉'),
+        ('genre_firewall', '题材特点'),
     ):
-        if val := (spec.get('dimensions') or {}).get(dk):
+        if val := dims.get(dk):
             lines.append(f"- {zh}：{val}")
     for h in (spec.get('legacy_hints') or ())[:2]:
         lines.append(f"- 特殊机制：{h}")
     for fp in (spec.get('fingerprints') or ())[:2]:
         for t in (fp.get('techniques') or ())[:2]:
             lines.append(f"- 参考世界手法（{fp.get('title', '')}）：{t}")
-    if spec.get('custom_notes'):
-        lines.append(f"- 作者补充：{spec['custom_notes'][:140]}")
     for rl in (spec.get('anti_drift_redlines') or ())[:3]:
-        lines.append(f"- 红线：{rl}")
+        if rl not in base.get('anti_drift_redlines', ()):
+            lines.append(f"- 作者补充：{rl}")
     for mc in contrasts:
         lines.append(f"- 微对照[{mc.get('label', '')}] ❌{mc.get('bad_ai', '')[:65]} → ✅{mc.get('target_craft', '')[:85]}")
     return {

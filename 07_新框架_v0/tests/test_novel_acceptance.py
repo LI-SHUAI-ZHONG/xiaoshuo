@@ -70,16 +70,30 @@ def test_full_upgrade_then_continue_and_export(tmp_path, server):
     cli('story', 'adopt', '--baseline', str(adoption))
     request = tmp_path / 'job.json'
     request.write_text(json.dumps({'mode': 'continue', 'budget': {
-        'max_calls': 4, 'context_char_limit': 45000, 'output_limit': 2000}}), encoding='utf-8')
+        'max_calls': 5, 'context_char_limit': 45000, 'output_limit': 2000}}), encoding='utf-8')
     ident = cli('novel', 'start', '--request', str(request))['id']
     model = Model()
+    readings = []
 
     def respond(body):
-        result = model.generate(body['messages'])
-        return {'done': True, 'done_reason': 'stop', 'message': {'content': result.text}}
+        messages = body['messages']
+        prompt, text = messages[0]['content'], messages[-1]['content']
+        if '专职盲读减法' in prompt:
+            readings.append(text)
+            reply = 'PASS_UNTOUCHED'
+        elif '本章首读的小说编辑' in prompt:
+            readings.append(text)
+            reply = '{"issues":[]}'
+        else:
+            reply = model.generate(messages).text
+        return {'done': True, 'done_reason': 'stop', 'message': {'content': reply}}
 
     state['respond'] = respond
     waiting = cli('novel', 'resume', '--job', ident)
+    assert waiting['status'] == 'WAITING' and waiting['step'] == 'batch:confirm'
+    assert len(model.calls) == 4 and len(readings) == 2
+    assert '【待做减法削赘的初稿正文】' in readings[0] and '【本章】' in readings[1]
+    assert all('[FAKE] 沈砚取得小钥匙。' in text for text in readings)
     assert waiting['outputs']['scope']['scene_ids'] == [scene]
     decision = tmp_path / 'accept.json'
     decision.write_text(json.dumps({'step': waiting['step'], 'token': waiting['outputs']['gate']['token'],

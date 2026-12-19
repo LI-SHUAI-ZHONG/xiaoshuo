@@ -68,8 +68,8 @@ def test_p2_2_sequential_section_numbers_chinese_4a_labels_and_2a_dimension_filt
         'craft_world_spec': '世界基座正文',
         'step_materials': [{'key': '规则1', 'excerpt': '测试规则摘要'}],
     })
-    assert '## 一、书纲摘要' in b2a
-    assert '## 二、世界规则创作基座' in b2a
+    assert '## 一、大纲摘要' in b2a
+    assert '## 二、本书的世界设计' in b2a and '世界基座正文' in b2a
     assert '## 三、本子步骤专属参考资料' in b2a
     assert '## 四、' not in b2a and '## 五、' not in b2a
 
@@ -100,7 +100,7 @@ def test_p2_2_sequential_section_numbers_chinese_4a_labels_and_2a_dimension_filt
     for eng in ('locations：', 'protagonist_active_task：', 'character_dynamics：', 'chapter_gain_or_shift：', 'previous_prose_tail：'):
         assert eng not in b4a
     assert '本章地点：演武大坪' in b4a
-    assert '上章定稿尾段：子夜将至。' in b4a
+    assert '## 上章定稿尾段\n子夜将至。' in b4a
 
 
 def test_p2_3_workspace_library_db_active_rows_cleaned() -> None:

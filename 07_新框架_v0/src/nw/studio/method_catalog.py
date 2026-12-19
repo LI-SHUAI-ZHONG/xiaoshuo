@@ -35,7 +35,7 @@ INPUTS = {'brief': '立项需求', 'parent_outline': '已批准的上层大纲',
           'accepted_state': '已接受正文及状态', **STAGES}
 CONSUMERS = {**STAGES, 'acceptance': '定稿确认'}
 ARTIFACTS = {'stage_product': '步骤产物', 'world': '世界卡', 'character': '人物卡',
-    'plot': '剧情卡', 'promise': '伏笔/承诺卡', 'volume': '卷纲', 'chapter': '章节卡', 'scene': '场景卡'}
+    'plot': '大纲', 'promise': '伏笔/承诺卡', 'volume': '卷纲', 'chapter': '章节卡', 'scene': '场景卡'}
 OUTPUT_LABELS = {'world_cards': '世界卡', 'character_cards': '人物卡', 'asymmetric_relations': '人物卡中的非对称关系',
     'pacing_table': '卷节奏安排', 'chapter_synopsis': '本章概要', 'plot_beats': '剧情推进',
     'cast_notes': '本章出场', 'knowledge_boundary': '视角与知情范围', 'prose': '正文',

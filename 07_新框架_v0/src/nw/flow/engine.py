@@ -4,6 +4,7 @@ from typing import Callable
 from uuid import NAMESPACE_URL, uuid5
 
 from nw.call_control import execution_lock
+from nw.materials.phase_routes import NON_PROSE_ONLY
 from nw.context.registry import build_context, get_provider
 from nw.flow.nodes import NODE_IDS, NodeStore
 from nw.generation import call_model, encode, recover_run
@@ -119,7 +120,7 @@ class FlowEngine:
                 output['run_id'] = run.id
                 return self.block(state, 'N5', output, 'Writing call incomplete/failed; retained without automatic retry')
             review_id = self.call_id(state, 'review', output, retry_failed)
-            review_messages = [{'role': 'system', 'content': '审查场景与作者需求、设定、视角和场景目标的一致性，列出具体修订意见；不要输出替代正文。'},
+            review_messages = [{'role': 'system', 'content': '审查场景与作者需求、设定、视角和场景目标的一致性，列出具体修订意见。不要输出替代正文。\n' + NON_PROSE_ONLY},
                                {'role': 'user', 'content': encode({'context': context, 'draft': asdict(draft)})}]
             review, _ = call_model(self.store, state.scene_id, self.provider, self.model, self.params,
                                    'review', review_messages, context, review_id)

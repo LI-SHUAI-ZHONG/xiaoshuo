@@ -7,6 +7,7 @@ from nw.call_control import model_settings
 from nw.materials.binding import verify_materials
 from nw.materials.evidence import _span, scene_checks, scene_materials
 from nw.materials.layer_workflow import PROMPT as LAYER_PROMPT, validate_layer_check
+from nw.materials.phase_routes import NON_PROSE_BOUNDARY
 from nw.materials.stage_effects import enrich_scope, metric_failure
 from nw.materials.stage_input import check_source_keys, step_material_prompt
 from nw.materials.steps.review_scope import MATERIAL as SCOPE_MATERIAL
@@ -18,7 +19,7 @@ from nw.task_models import InputManifest, _object, _text, canonical, content_sha
 from nw.tasks import read_input_manifest
 
 KEY = 'batch:material-scope-review'
-_SELECTED_PROMPT_VERSION = 'material-scope-review-v2'
+_SELECTED_PROMPT_VERSION = 'material-scope-review-v3'
 PROMPT = (
     '按 material_scope_review 中的完整稿件范围独立审查原始资料合同。只输出 JSON '
     '{"recommendation":"pass或revise","notes":"具体结论","material_checks":[]}。'
@@ -30,6 +31,17 @@ PROMPT = (
     '完整阅读所有场景后再判断整章数量、因果、语体、节奏或全书要求。不能用单场表现替代整章或全书。'
     '不修改小说事实，不生成替代正文；不足时返回unverified或failed。'
 ) + LAYER_PROMPT
+
+
+def _scope_prompt(version: str, material: str, checks: list[dict]) -> str:
+    """Rebuild the exact prompt for the scope review being verified."""
+    if version == _SELECTED_PROMPT_VERSION:
+        base = PROMPT + '\n' + NON_PROSE_BOUNDARY + '\n可按证据要求摘引已写原文。'
+    elif version == 'material-scope-review-v2':
+        base = PROMPT
+    else:
+        return PROMPT + '\n\n' + material if material else PROMPT
+    return step_material_prompt(base, material, check_source_keys(checks))
 
 
 def _pov_previous(active: dict, scenes: set) -> set:
@@ -225,7 +237,7 @@ def review_scope(calls, deltas: list[StateDelta]) -> dict | None:
     def prepare() -> dict:
         verify()
         body = canonical(package)
-        prompt = step_material_prompt(PROMPT, SCOPE_MATERIAL, check_source_keys(contract['checks']))
+        prompt = _scope_prompt(_SELECTED_PROMPT_VERSION, SCOPE_MATERIAL, contract['checks'])
         messages = [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': body}]
         original, _ = read_input_manifest(j.store, deltas[-1].manifest_id)
         params, _ = prepare_call(j.store, j.id, calls.provider.name, calls.config.params, messages)
@@ -265,10 +277,7 @@ def check_scope_acceptance(store: Store, deltas: list[StateDelta], head: StateHe
     refs = [row['ref'] for row in contract['drafts']]
     frozen = json.loads(step['input_json'])
     material = frozen.get('scope_material', '')
-    if manifest['settings']['prompt_version'] == _SELECTED_PROMPT_VERSION:
-        prompt = step_material_prompt(PROMPT, material, check_source_keys(contract['checks']))
-    else:
-        prompt = PROMPT + '\n\n' + material if material else PROMPT
+    prompt = _scope_prompt(manifest['settings']['prompt_version'], material, contract['checks'])
     messages = [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': canonical(expected)}]
     if (run.kind != 'review' or run.finish_reason != 'complete' or not run.ended_at
             or run.id in {store.get('draft', delta.draft_id).run_id for delta in deltas}

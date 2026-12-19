@@ -2155,7 +2155,7 @@ def _scan_stage_a_quality_guards(
             flagged_realms.add(tok)
             issues.append(_issue(
                 'PRE_UNDEFINED_REALM', 'fact_consistency', 'warning',
-                f'正文出现未在书纲/世界卡境界体系中声明的境界词「{tok}」（已声明体系：{sorted(eff_realms)[:6]}）。',
+                f'正文出现未在大纲/世界卡境界体系中声明的境界词「{tok}」（已声明体系：{sorted(eff_realms)[:6]}）。',
                 quote=_snippet(stripped, m.start(), m.end()),
                 location=_paragraph_index_at(stripped, m.start()),
                 fix_hint='替换为本书已锁定境界体系中的对应阶位名称，保持全书战力标尺统一。',
@@ -2173,7 +2173,7 @@ def _scan_stage_a_quality_guards(
                 flagged_realms.add(tok)
                 issues.append(_issue(
                     'PRE_UNDEFINED_REALM', 'fact_consistency', 'warning',
-                    f'正文出现未在书纲/世界卡境界体系中声明的境界词「{tok}」（已声明体系：{sorted(eff_realms)[:6]}）。',
+                    f'正文出现未在大纲/世界卡境界体系中声明的境界词「{tok}」（已声明体系：{sorted(eff_realms)[:6]}）。',
                     quote=_snippet(stripped, m.start(), m.end()),
                     location=_paragraph_index_at(stripped, m.start()),
                     fix_hint='替换为本书已锁定境界体系中的对应阶位名称，保持全书战力标尺统一。',

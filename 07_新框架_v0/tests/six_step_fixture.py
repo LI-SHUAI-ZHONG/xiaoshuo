@@ -23,7 +23,22 @@ from nw.story_models import CardRef
 from nw.story_state import current_head, revision_state
 from nw.task_models import Budget, content_sha256
 
-DIRECTION = '[FAKE] 从关闭码头的告示切入，沿账簿上的签名追问谁有权放行。'
+PROPOSAL_HEADINGS = ('【作品定位】', '【核心构想】', '【流派分工】', '【人物与矛盾】', '【长线与篇幅】')
+
+
+def proposal(positioning: str, concept: str, genres: str, tension: str, scope: str) -> str:
+    """Keep the model's plain-text layout independent of the production parser."""
+    sections = ('[FAKE] ' + positioning, concept, genres, tension, scope)
+    return '\n\n'.join(f'{heading}\n{body}' for heading, body in zip(PROPOSAL_HEADINGS, sections, strict=True))
+
+
+DIRECTION = proposal(
+    '沿江小城的都市群像，写给喜欢市井生活与职业悬疑的读者。',
+    '码头既是全城货运的咽喉，也是船户共同的家，夜航的自由和安全始终难以两全。',
+    '行业常识提供推理的乐趣，邻里关系决定每一种判断的分量。',
+    '年轻的值夜员在意公平，老船户更看重一家人的生计。',
+    '以沿江各镇不同的通航利益和两代船户的分歧支撑中篇。',
+)
 BOOK_OUTLINE = {'title': '码头记事', 'text': '小任追查账簿异动，最后由当事人决定怎样重新开放码头。'}
 STORY_CARDS = {
     'world_cards': [{'id': 'ferry', 'title': '码头权限', 'text': '夜航必须由当班船户签字。'}],

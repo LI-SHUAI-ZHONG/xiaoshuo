@@ -2,10 +2,11 @@
 from collections.abc import Iterable
 from dataclasses import asdict
 
+from nw.context.chapter_handoff import directed_scene
 from nw.materials.evidence import PROMPT as MATERIAL_REVIEW_PROMPT
 from nw.materials.network_layers import POLICY as NETWORK_LAYER_POLICY, REVIEW_INSTRUCTION as NETWORK_LAYER_REVIEW
 from nw.materials import narration_review
-from nw.materials.phase_routes import REFERENCE_READING
+from nw.materials.phase_routes import NON_PROSE_BOUNDARY, REFERENCE_READING
 from nw.materials.stage_input import check_source_keys, step_material_prompt
 from nw.models import Draft
 from nw.task_models import canonical
@@ -16,9 +17,9 @@ ACTION_REVIEW_PROMPT = ''
 
 
 REVIEW_PROMPT = (
-    '你是小说终审主编。先通读前文节选和本章，再用批准的因果主线、人物卡、章节卡与世界游标核对。'
-    '区分事情在故事里发生过与文本需要让读者目睹：若批准的叙事另有明示，或正文写出相反事实，或省去这一因果让后续行动无法成立，'
-    '指出具体依据再要求补写；可由前后文读出的日常过程允许略过。动作或对白已经能让人明白的取舍，无需再补内心自证。健康段落一字不动。\n'
+    '你是小说终审主编。先按读者能看到的文字连读前文和现稿。哪里读不懂、提前说破、只剩结论或事情没有结果？'
+    '再对照分场、章纲和已定事实，查清问题出在设计、交接还是落笔。'
+    '【审稿保护红线】只有缺失的过程使后续行动无法成立时才建议补写。避免为交代已知事实增加对白，或用重复点头、抬手等木偶微动作填满谈话。健康段落一字不动。\n'
     + REFERENCE_READING + '\n'
     '一句直叙也能把事写清。再出现的动作或话若改变了人物感受、关系或读者对这一刻的理解，应保留其作用。'
     '文风看整篇叙述；评对白时看眼前这个人的性格、关系和处境。机检的词句只提供位置，能指出正文中实际失去什么、前后哪里相冲，再建议动笔。\n'
@@ -27,16 +28,48 @@ REVIEW_PROMPT = (
     '限知场（`first`/`third_limited`）避免上帝视角宣布视角外结果或切入对手脑内；全知/弹性场（`third_omniscient`）尊重获准的核心对手/配角心理与群像局面，不误判为越界；'
     '独立 `***` 分隔的授权副视角（`secondary_pov_cut`）或显式混用人称节点（`first_insert`/`second_insert`）只核查是否清晰分隔、迅速完成定位重置、未在同一自然段内乱漂人称。'
     '场内行动本来可见时无需另写一次“看见”。\n'
-    '3. `hierarchy_or_protagonist_drift` & `low_iq_action_or_dialogue`（角色常识智商 × 主角光彩、主角推进线与亲身经历感）：重点核查降智“边说边做”与逻辑失真（如搏杀时喊战术解说台词、当着外人面处理伤势或藏重宝时闲聊、每句台词机械硬绑微动作）；核对出场角色是否贴合各自身份、生活前置与利益自然行事，避免无故凑人排班对话或配角抢走主角核心戏份：对照配角资料（121.1/121.10/121.15）双向定位——①亲友无推进的细碎小动作占据大段篇幅、无关路人硬插台词；②挂靠核心人物/势力的手下、跟班本可推动局面却只当背景板。\n'
-    '4. `flat_cognition_or_ai_tone` & `missing_lens_or_pov_shift`：按星月法 01/02/08/09/12/20 双向定位真病灶：①没有新信息、新阻碍、新选择或有效情绪蓄压的无用慢段及零阻力准备/善后流程，或机械物理动作打卡；②另起段落背百科/念简历、旁白替读者翻译局势与反派算盘、或提前剧透尚未解锁远期设定的解说句；③反方向过简干瘪——一章赶场压扁核心事件导致现场画面残缺、开篇或新舞台前提未随行动自然补足、配角沦为念完台词即退的工具人、或真正触及人物痛点/大转折时毫无合理反应（平时客观办事段不强求情绪，均按法 20 定位具体句段给出最小改法）。保护主角独处时面对真实未知与抉择的自主思考（`protagonist_inner_shift`）。人物沉默或省去内心说明也能成戏；按 `chapter_payoff`、`chapter_hook` 与 `ooc_redline` 判断实际选择和后果。\n'
-    '顺着事件读：前文或本章已演清的过程，后一次演到哪里才有新的阻碍、代价、决定或关系变化？核对相邻段、来回对白和章末最后几段。若删掉后一次讲述，读者仍知道同一件事、人物仍作同一选择，指出最早已写清的原句和后文可合并之处。角色试探、隐瞒、改口、付代价、用新信息推翻旧打算，或因关系不同而需要向另一个人说起，均可能值得再写；内心判断带来的取舍要保留。不要因名词复现或安静收尾判错。章节卡规定的事写到了，也要看它在正文中怎样发生。\n'
-    '   **【审稿保护原则 · PASS_UNTOUCHED】**尊重不同戏型的自然对白比重与句式呼吸；整章无实质问题才同时返回 `recommendation:"pass"`、`verdict:"PASS_UNTOUCHED"`、空 issues，不逼写手补“因为/所以”自证解释。确有问题则返回 revise，逐条给出所在段原文与诊断。\n'
+    '3. `hierarchy_or_protagonist_drift` 与 `low_iq_action_or_dialogue`。对照主角推进线和亲身经历感，看人物凭什么在这里、当时知情多少，'
+    '这句话是说给谁听的。若旁人替主角完成了原定属于他的判断，或交谈只重复双方已经知道的事，指出原句及实际损失。\n'
+    '4. `flat_cognition_or_ai_tone` 与 `missing_lens_or_pov_shift`。按人物此刻所求通读。'
+    '主角独处时的一次尝试或转念（`protagonist_inner_shift`）也可能正是本章最值得看的经历。'
+    '对照 `chapter_payoff`、`chapter_hook` 与 `ooc_redline`，看关键经历是否被几句结论跳过，实际结果和各人的去留是否清楚。'
+    '事已了结或安静收尾都可成立。若后文重复解说，引用读者早已读懂的前文和可删并的后文，保留后来才有的感受、分歧和决定。\n'
+    '   **【主编保护红线 · PASS_UNTOUCHED】**尊重不同情节的自然对白比重和原稿语气。整章无实质问题才同时返回 `recommendation:"pass"`、`verdict:"PASS_UNTOUCHED"`、空 issues。读者能从经过看懂的因果，无需补写解释。确有问题则返回 revise，逐条给出所在段原文与诊断。\n'
     + format_xingyue_step_guide('review_and_update', '6') + '\n'
+)
+REVIEW_OUTPUT = (
     '只输出单个合法 JSON：{"recommendation":"pass或revise","verdict":"PASS_UNTOUCHED或NEEDS_SURGICAL_FIX","notes":"编辑结论","core_changes":[],"repair_scope":"local|structural|chapter_card","target_paragraphs":[0基段落号],"issues":[{"flaw_type":"","excerpt_anchor":"待改正文原句","reader_evidence":"判重复时引用另一处正文，可省略","diagnosis":""}]}。'
-    '若下游场景卡偏离已批准的逐章详纲，引用两级原文，指出正文应恢复的事实及其在后文的影响。'
+    '若场景卡和章纲的关键事实相冲，引用两级原文，指出对后文的影响，repair_scope 选 chapter_card。'
     '若只改局部会令其余段落仍沿错误前提发展，将 repair_scope 设为 structural。'
     '只有影响核心人物目标、世界规则、重要生死、视角形式或终局承诺的变化才填入 core_changes。'
 )
+REVIEW_PROMPT += REVIEW_OUTPUT
+
+
+def _scene_review_prompt(scene: dict) -> str:
+    """Review this delivery under the POV that actually applies to it."""
+    modes = {sc.get('scene_pov_mode') or scene.get('narrative_person') for sc in scene['chapter_script']}
+    if (scene.get('secondary_pov_beats') or scene.get('person_mix_beats') or len(modes) > 1
+            or modes.intersection(('secondary_pov_cut', 'first_insert', 'second_insert'))):
+        viewpoint = '逐场对照已授权的视角和人称，换场后能否认清在跟谁经历、各人知道多少？'
+    elif 'third_omniscient' in modes:
+        viewpoint = '叙述者可以写不同人的心思。核对各人据以行动的消息是否确实传到了他那里。'
+    else:
+        viewpoint = '对照视角人物亲见、听说和猜测的事，查有没有把对方私下的想法写成他已经知道的事实。'
+    return (
+        '你是小说终审编辑。先接着前文读这次的正文，再对照本场分工、知情和结果。'
+        '人物为什么这样做，这句话在对谁说，哪一步改变了处境或想法？'
+        '看关键经历有没有被一句结论跳过，写到本场该停的地方了吗？已了结的事可以安静收住。'
+        + viewpoint + '\n'
+        '核对人名、时地、物件和因果。台账缺一项不足以判错，知情也不等于同意或行动。'
+        '分场省略的过程，只有缺了它会使后续行动无法成立时才建议补写。'
+        '读者从言行已能体会的意思，不必补解释。重复的话若改变了情感、关系或选择，保留这次变化。'
+        '从原文查清问题出在设计、交接还是落笔，机检只供定位。\n'
+        '无实质问题返回 pass、PASS_UNTOUCHED 和空 issues。确有问题才返回 revise，引用原句，说明损失和最小改法。'
+        + REVIEW_OUTPUT
+    )
+
+
 REVISE_PROMPT = (
     '根据冻结的工作包、旧稿和审稿意见修订本场。保持作者已确认的设定、披露边界和原稿的叙述口吻。\n'
     '【星月法 20 · 最小可行局部修订】严格对照审稿定位的具体句段与最小改法动笔，保留原段承担的剧情功能，健康段落一字不动；'
@@ -54,6 +87,9 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
                    pre_review_note: str = '',
                    revision_diff_note: str = '',
                    use_natural_briefing: bool = False) -> tuple[list[dict], str]:
+    if purpose == 'revise' and not use_natural_briefing:
+        from nw.context.chapter_handoff import revision_package
+        package = revision_package(package)
     data = {'context': package, 'draft': asdict(draft)}
     if review is not None:
         checks = review.get('material_checks', ())
@@ -85,8 +121,12 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
     if length_feedback:
         data['length_feedback'] = length_feedback
     prompt, version = (REVIEW_PROMPT, 'novel-review-v1') if purpose == 'review' else (REVISE_PROMPT, 'novel-revise-v1')
+    scene = directed_scene(package)
+    if scene and purpose == 'review':
+        prompt = _scene_review_prompt(scene)
     appended = ''
     if purpose == 'review':
+        prompt += '\n' + NON_PROSE_BOUNDARY + '\n审稿可按需短引原稿作证，只交诊断和修改意见。'
         try:
             import json as _json_sm
             from nw.platform_channels import DEFAULT_PLATFORM_CHANNEL, format_platform_step_guidance, normalize_platform_channel
@@ -102,7 +142,11 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
                             if isinstance(_pc_body, dict) and _pc_body.get('platform_channel'):
                                 _rev_plat = normalize_platform_channel(_pc_body.get('platform_channel'))
                                 break
-            if _rev_plat_txt := format_platform_step_guidance(_rev_plat, 'review'):
+            if scene:
+                _rev_plat_txt = format_platform_step_guidance(_rev_plat, 'draft_prose', compact=True)
+            else:
+                _rev_plat_txt = format_platform_step_guidance(_rev_plat, 'review')
+            if _rev_plat_txt:
                 appended += '\n' + _rev_plat_txt
         except Exception:
             pass
@@ -154,7 +198,7 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
         )
         for it in (package.get('items') or ())
     )
-    if genre_ids and not has_explicit_combo_playbook and not (purpose in ('write', 'revise') and has_precise_combo_profile):
+    if not scene and genre_ids and not has_explicit_combo_playbook and not (purpose in ('write', 'revise') and has_precise_combo_profile):
         from nw.studio.craft_materials import review_genre_guidance, writing_genre_guidance
         note = review_genre_guidance(genre_ids) if purpose == 'review' else writing_genre_guidance(genre_ids)
         if note:
@@ -163,13 +207,13 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
     from nw.writing_craft import ANTI_AI_REVIEW_GUIDE, ANTI_AI_REVISE_GUIDE, package_uses_craft_layers
     # In natural-briefing review mode, REVIEW_PROMPT already unifies all surgical review checks cleanly;
     # avoid stacking duplicate ANTI_AI_REVIEW_GUIDE walls (preserve for legacy raw-JSON review tests & revise mode).
-    if (contract is not None or bool(genre_ids) or package_uses_craft_layers(package)) and not (purpose == 'review' and use_natural_briefing):
+    if not scene and (contract is not None or bool(genre_ids) or package_uses_craft_layers(package)) and not (purpose == 'review' and use_natural_briefing):
         appended += ' ' + (ANTI_AI_REVIEW_GUIDE if purpose == 'review' else ANTI_AI_REVISE_GUIDE)
-    if craft_guard := build_review_craft_guards(package, specs=craft_specs, max_chars=240 if (purpose == 'review' and use_natural_briefing) else 450):
+    if not scene and (craft_guard := build_review_craft_guards(package, specs=craft_specs, max_chars=240 if (purpose == 'review' and use_natural_briefing) else 450)):
         appended += ' ' + craft_guard
     if purpose == 'review' and pre_review_note:
-        appended += ' ' + pre_review_note + ' 只依据正文证据、机检线索与已确认规范核验，且必须优先保住小说直接演出的现场感——严禁为了证明合规逼写手往正文塞规则科普、动机解释或“看不清/不知情”自证句。'
-    if purpose == 'review':
+        appended += '\n' + pre_review_note
+    if purpose == 'review' and not scene:
         appended += ' 核查剧本标明「实时场景/减速延展」的关键戏份是否当场演活（scene），同时尊重剧本标明「概要带过/时间省略」的利落裁剪，不逼写手把过渡段水成长篇流水账。'
         from nw.operational_cards import render_operational_cards_block
         _cp6 = None
@@ -188,7 +232,8 @@ def draft_messages(package: dict, purpose: str, draft: Draft, review: dict | Non
         appended += '\n' + revision_diff_note + ' 对照旧问题核实本次改动，再连读改动前后的正文，检查修补是否带来新的解释、复述、因果或身份错位。'
     keys = check_source_keys(contract['checks']) if contract else writing_keys
     from nw.context.stage_briefings import EDITOR_FACT_RELEVANCE
-    appended += '\n' + EDITOR_FACT_RELEVANCE
+    if not scene or purpose != 'review':
+        appended += '\n' + EDITOR_FACT_RELEVANCE
     if use_natural_briefing:
         from nw.context.stage_briefings import compile_review_or_revise_briefing
         body = compile_review_or_revise_briefing(

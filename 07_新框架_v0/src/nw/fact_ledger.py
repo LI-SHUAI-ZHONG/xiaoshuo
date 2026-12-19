@@ -191,9 +191,13 @@ def build_writer_fact_ledger_packet(
         prc_v = entry.get('planned_reveal_chapter')
         if fc_v > chapter_index:
             return True
-        if prc_v is not None and int(prc_v) > chapter_index:
-            return True
         rk_v = str(entry.get('reader_known') or '')
+        if prc_v is not None and int(prc_v) > chapter_index:
+            # The first public appearance and the later explanation are distinct.
+            # With no public description even the name can give away a future event.
+            truth = str(entry.get('full_truth') or '').strip()
+            if not rk_v.strip() or (truth and truth in rk_v):
+                return True
         if any(tok in rk_v for tok in ('当前完全未知', '暂未出场', '完全不出场', '未解锁', '才偶得')):
             m_ch = re.search(r'第\s*(\d{1,3})\s*(?:[-–—至到]\s*\d{1,3}\s*)?章', rk_v)
             if not m_ch or int(m_ch.group(1)) > chapter_index:
@@ -232,7 +236,7 @@ def build_writer_fact_ledger_packet(
                 if _entry_relevant_to_scene(e):
                     known_terms.append(f'「{e["name"]}」（本书设定备查，涉及时须保持口径一致）：{rk}')
             elif fc == chapter_index:
-                first_terms.append(f'【本章首现】「{e["name"]}」→ 读者应知：{rk}（首现须带类别与可感特征/角色反应/对话点透三选一，禁空抛黑话）')
+                first_terms.append(f'【本章首现】「{e["name"]}」→ 读者应知：{rk}（用到时让读者能从当下情境看懂）')
             elif fc < chapter_index:
                 # A chapter-bound planning note has no scene that witnessed its outcome.
                 # Its opening state cannot override the subsequent accepted scene.

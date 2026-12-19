@@ -271,7 +271,8 @@ def build_cold_read_payload(
     if total_target > TARGET_PROSE_CHAR_LIMIT:
         raise ValueError(f'本次冷读正文共 {total_target} 字，超过单次冷读上限 {TARGET_PROSE_CHAR_LIMIT} 字，请缩小章节范围')
 
-    system_prompt = COLD_READ_ARC_PROMPT if scope == 'range' else COLD_READ_SCENE_PROMPT
+    from nw.materials.phase_routes import NON_PROSE_ONLY
+    system_prompt = (COLD_READ_ARC_PROMPT if scope == 'range' else COLD_READ_SCENE_PROMPT) + '\n' + NON_PROSE_ONLY
     focus_text = str(custom_focus or '').strip()[:240]
     if focus_text:
         system_prompt += f'\n作者补充关注点（仅作为阅读聚焦方向，不预设问题存在）：{focus_text}'

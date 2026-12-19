@@ -11,7 +11,6 @@ from copy import deepcopy
 from typing import Any
 
 from nw.craft_specs_base import (
-    PRIORITY_ARBITRATION_NOTE,
     finalize_spec_payload,
     is_fingerprint_compatible,
     knob_option_map,
@@ -39,18 +38,18 @@ CAST_KNOBS: dict[str, dict[str, Any]] = {
         'options': [
             {
                 'id': 'tight_core',
-                'label': '精简核心（3–5 人深度刻画）',
-                'directive': '严格控制常驻核心人数，反复复用已出场人物承担多重功能，避免新面孔走马灯稀释笔墨。',
+                'label': '精简核心（集中刻画）',
+                'directive': '把笔墨留给反复影响彼此选择的人。旧人重逢时，先看上次分别后各自经历了什么。',
             },
             {
                 'id': 'layered_standard',
-                'label': '标准分层（6–10 人主次分明）',
-                'directive': '按主角团/核心对手/关键中间人/功能配角四层管理，新人只在已有角色无法承接职责时才新建。',
+                'label': '标准分层（主次分明）',
+                'directive': '从主角的生活和各方利害找出真正有分量的人。只短暂出现的熟人，留下一点能看出交情的细节就够了。',
             },
             {
                 'id': 'broad_ensemble',
                 'label': '宏阔群像（分批登场、多阵营并行）',
-                'directive': '按卷分批亮出不同阵营代表人物，每阵营立住 1–2 个高辨识核心声线，避免一次塞入十张脸。',
+                'directive': '随着故事走进各方的生活，让不同处境的人先后出场。同一阵营里，谁会为自己的前途另作打算？',
             },
         ],
     },
@@ -71,7 +70,7 @@ CAST_KNOBS: dict[str, dict[str, Any]] = {
             {
                 'id': 'tiered_factions',
                 'label': '阶段递进的多方势力对手',
-                'directive': '每卷换档亮出更高阶层的理性对手，旧对手败而不一定全死，可能转为暗处搅局者或被迫临时盟友。',
+                'directive': '随着利益格局变化，原先的对手也可能暂时合作，或换一种办法争取自己的利益。',
             },
         ],
     },
@@ -86,8 +85,8 @@ CAST_KNOBS: dict[str, dict[str, Any]] = {
             },
             {
                 'id': 'active_subplots',
-                'label': '独立支线占 30%+（自主引发转折）',
-                'directive': '全书至少保留 2 条不经主角的配角间互动关系，30%–40% 的关键剧情转折由配角自主选择触发。',
+                'label': '配角有自己的故事',
+                'directive': '想想主角离开以后，这个人还得为谁、为什么作决定。值得追下去的经历可以独立发展，影响传到别处时再写谁因此改了主意。',
             },
             {
                 'id': 'multi_thread_autonomy',
@@ -147,10 +146,10 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'dimensions': {
             'protagonist_drive': '主角核心欲望具体切身（活命/挣脱底层命运/争稀缺晋升机缘/护住牵挂），同时自带可验证的行为盲点或信任缺口，靠代价修正判断。',
             'antagonist_logic': '每个阶层的强敌与上位者都维护自身资源盘、寿元出路与暗中私利，出手狠辣且讲成本收益，绝不降智给主角当经验包。',
-            'supporting_roster': '按 121.1/121.4/121.13 形成鲜活生态：除主要对手外，早期必须有同辈镜像/消息灵通的同行者或情感生计锚点，各有独立求生算盘，既是世界信息源也能自主触发变数，绝不写成清一色办手续的行政小吏！',
+            'supporting_roster': '从谋生、求学或同业往来中找出主角熟悉的人。他们各自认识怎样的世界，又会因为什么事情作出不同选择？',
             'relation_asymmetry': '突出强弱权力差、人情债与信息不对称：主角初期处弱势但能借旁人见闻、派系缝隙与手中硬筹码撬动局势。',
-            'independent_side_ties': '宗门/江湖派系之间、同辈之间与对手上下级之间保持至少 2 条不经主角的利益摩擦线，为主角提供真实借势缝隙与情报来源。',
-            'arc_conversion': '主角从被动求生到主动控局的弧光必须落在一次次狠心取舍、真刀真枪的破局与真实伤疤上，不靠口号宣言。',
+            'independent_side_ties': '同辈和不同派系之间自有往来，有人因此得到机会，也有人失去庇护。',
+            'arc_conversion': '主角想自己作主，最难迈出的是哪一步？吃过的亏会怎样改变他下一次的选择？',
         },
         'anti_drift_redlines': [
             '严禁主角孤狼化写成毫无情绪波动的面瘫杀神，或把全书配角清一色写成“管事/书吏/执事/签验吏”行政审批查账流水线。',
@@ -251,7 +250,7 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
         'dimensions': {
             'protagonist_drive': '主角在团队中有不可替代的核心职能（决策/破题/兜底）与明显短板，必须依赖队友补位才能闯过难关。',
             'antagonist_logic': '敌方队伍或环境危机同样具备完整配合与针对性战术，专门盯准主角小队的配合缝隙与资源短板下手。',
-            'supporting_roster': '3–5 名核心队友分工互不重叠（如信息/执行/后勤/交涉），每人带着不同加入动机、脾气与声线。',
+            'supporting_roster': '队友因不同的理由走到一起，遇事时从各自拿手的本领和在意的东西出发。',
             'relation_asymmetry': '团队内部存在理念冲突（保守求稳 vs 冒险搏命）、分配分歧与过往心结，绝非一团和气喊口号。',
             'independent_side_ties': '队友之间有各自专属的默契、旧账或互相看不顺眼的互动关系（不经过主角调停）。',
             'arc_conversion': '从临时利益搭伙到真正把后背交给彼此，靠危机里扛住一次次失误与救场实打实攒出信任。',
@@ -453,7 +452,7 @@ CAST_BASES: tuple[dict[str, Any], ...] = (
             'antagonist_logic': '主要对手有自洽动机与合理手段，会根据主角的行动调整策略，绝不降智送经验。',
             'supporting_roster': '复用已有角色优先，新出场重要配角必须有独特目标、标志性说话习惯与不可替代功能。',
             'relation_asymmetry': '围绕利益、信任、信息差或情感债务建立非对称连接，避免人物间只有平淡好坏标签。',
-            'independent_side_ties': '全书至少维持 2 条不经过主角的配角间独立互动线，让世界在主角视野外也在运转。',
+            'independent_side_ties': '主角看不见的地方，其他人也有自己的交情、旧账与打算。',
             'arc_conversion': '所有人物成长与关系变化必须通过具体事件代价落地，并在后续场景中可见行为改变。',
         },
         'anti_drift_redlines': [
@@ -600,6 +599,39 @@ def save_cast_spec(store: Store, spec: dict[str, Any]) -> dict[str, Any]:
     return save_spec_file(store, CAST_SPEC_FILENAME, spec)
 
 
+_OLD_CAST_DEFAULTS = {
+    'supporting_roster': {
+        '【精简核心（3–5 人深度刻画）】严格控制常驻核心人数，反复复用已出场人物承担多重功能，避免新面孔走马灯稀释笔墨。': 'tight_core',
+        '【标准分层（6–10 人主次分明）】按主角团/核心对手/关键中间人/功能配角四层管理，新人只在已有角色无法承接职责时才新建。': 'layered_standard',
+        '【宏阔群像（分批登场、多阵营并行）】按卷分批亮出不同阵营代表人物，每阵营立住 1–2 个高辨识核心声线，避免一次塞入十张脸。': 'broad_ensemble',
+    },
+    'independent_side_ties': {
+        '【独立支线占 30%+（自主引发转折）】全书至少保留 2 条不经主角的配角间互动关系，30%–40% 的关键剧情转折由配角自主选择触发。': 'active_subplots',
+    },
+    'antagonist_logic': {
+        '【阶段递进的多方势力对手】每卷换档亮出更高阶层的理性对手，旧对手败而不一定全死，可能转为暗处搅局者或被迫临时盟友。': 'tiered_factions',
+    },
+}
+
+
+def _prompt_dimensions(spec: dict[str, Any]) -> dict:
+    """Refresh only verbatim generated defaults. Preserve edited text and the stored spec."""
+    dims = dict(spec.get('dimensions') or {})
+    for key, knob in (('supporting_roster', 'cast_density'), ('antagonist_logic', 'antagonist_style'),
+                      ('independent_side_ties', 'side_cast_autonomy')):
+        if option := _OLD_CAST_DEFAULTS[key].get(str(dims.get(key))):
+            current = _CAST_KNOB_MAP[knob][option]
+            dims[key] = f"【{current['label']}】{current['directive']}"
+    return dims
+
+
+def _custom_examples(spec: dict[str, Any]) -> list[dict]:
+    """2B has its own genre-specific example. Keep separately authored examples."""
+    base = CAST_BASE_MAP.get(spec.get('base_id'), {})
+    return [row for row in spec.get('micro_contrasts') or () if isinstance(row, dict)
+            and row not in base.get('micro_contrasts', ())]
+
+
 def build_character_stage_packet(
     spec: dict[str, Any] | None,
     *,
@@ -611,29 +643,32 @@ def build_character_stage_packet(
         return None
     preferred = ('protagonist_arc', 'antagonist_logic') if scope == 'book' else ('antagonist_logic', 'supporting_relation')
     contrasts = sorted(
-        list(spec.get('micro_contrasts') or ()),
+        _custom_examples(spec),
         key=lambda r: (0 if r.get('target_function') in preferred else 1),
     )[:2]
-    lines = [f"【人物群像力学基座：{spec.get('base_name', '')}】{PRIORITY_ARBITRATION_NOTE}"]
+    lines = [f"【人物写法参考 · {spec.get('base_name', '')}】以作者和本书已定人物为准。"]
+    if spec.get('custom_notes'):
+        lines.append(f"- 作者补充：{spec['custom_notes']}")
+    dims = _prompt_dimensions(spec)
     for dk, zh in (
         ('protagonist_drive', '主角驱动'),
         ('antagonist_logic', '反派逻辑'),
         ('supporting_roster', '配角复用'),
-        ('relation_asymmetry', '关系不对称'),
         ('independent_side_ties', '配角独立线'),
         ('arc_conversion', '弧光代价'),
     ):
-        if val := (spec.get('dimensions') or {}).get(dk):
+        if val := dims.get(dk):
             lines.append(f"- {zh}：{val}")
     for h in (spec.get('legacy_hints') or ())[:2]:
         lines.append(f"- 特殊机制：{h}")
     for fp in (spec.get('fingerprints') or ())[:2]:
         for t in (fp.get('techniques') or ())[:2]:
             lines.append(f"- 参考人物手法（{fp.get('title', '')}）：{t}")
-    if spec.get('custom_notes'):
-        lines.append(f"- 作者补充：{spec['custom_notes'][:140]}")
+    # Stock review checks stay available to the review stage.
+    base = CAST_BASE_MAP.get(spec.get('base_id'), {})
     for rl in (spec.get('anti_drift_redlines') or ())[:3]:
-        lines.append(f"- 红线：{rl}")
+        if rl not in base.get('anti_drift_redlines', ()):
+            lines.append(f"- 作者补充：{rl}")
     for mc in contrasts:
         lines.append(f"- 微对照[{mc.get('label', '')}] ❌{mc.get('bad_ai', '')[:65]} → ✅{mc.get('target_craft', '')[:85]}")
     return {
@@ -653,13 +688,15 @@ def build_relations_stage_packet(
     """Compact relation asymmetry & side-cast autonomy slice for 05 `static_relations` (<=400 chars)."""
     if not isinstance(spec, dict) or not spec.get('enabled', True):
         return None
-    dims = spec.get('dimensions') or {}
+    dims = _prompt_dimensions(spec)
     lines = [
         f"【关系张力标尺：{spec.get('base_name', '')}】",
         f"- 不对称布局：{dims.get('relation_asymmetry', '')}",
         f"- 配角独立线：{dims.get('independent_side_ties', '')}",
     ]
-    for mc in (spec.get('micro_contrasts') or ()):
+    if spec.get('custom_notes'):
+        lines.insert(1, f"- 作者补充：{spec['custom_notes']}")
+    for mc in _custom_examples(spec):
         if mc.get('target_function') == 'supporting_relation':
             lines.append(f"- 微对照 ❌{mc.get('bad_ai', '')[:55]} → ✅{mc.get('target_craft', '')[:85]}")
             break

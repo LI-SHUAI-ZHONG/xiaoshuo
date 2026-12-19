@@ -58,7 +58,7 @@ TARGETED_TRACKS: dict[str, dict[str, Any]] = {
         'corpus_domain': 'hook',
         'target_steps': ['book_outline', 'volume_outline', 'chapter_card'],
         'allowed_tasks': ['hook', 'main_plot', 'volume_outline', 'chapter_outline', 'foreshadow', 'information'],
-        'output_hint': '生成书纲/卷纲副本闭环、预期管理与情绪曲线、因果网推进、章尾真钩子与长线伏笔回收方案',
+        'output_hint': '生成大纲/卷纲副本闭环、预期管理与情绪曲线、因果网推进、章尾真钩子与长线伏笔回收方案',
     },
     'scene_prose_craft': {
         'id': 'scene_prose_craft',
@@ -1312,21 +1312,21 @@ def _task_contract_wiring(task: str, track_id: str, extent_status: str) -> dict[
 
     routes = {
         'world_rules': (
-            ('book_outline', '书纲', '从本书冲突判断需要哪些世界规则'),
+            ('book_outline', '大纲', '从本书冲突判断需要哪些世界规则'),
             ('story_cards', 'world_cards', 'world'), ('chapter_card', 'draft_chapter'), ['book'],
         ) if complete else (
             ('parent_outline', '上层大纲', '结合本章已有规则和人物处境'),
             ('chapter_card', 'key_choice_and_cost', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
         ),
         'character_arc': (
-            ('book_outline', '书纲', '结合人物处境和推动剧情的选择'),
+            ('book_outline', '大纲', '结合人物处境和推动剧情的选择'),
             ('story_cards', 'character_cards', 'character'), ('chapter_card', 'draft_chapter'), ['book'],
         ) if complete else (
             ('parent_outline', '上层大纲', '围绕当前事件决定人物的立场与出场方式'),
             ('chapter_card', 'cast_notes', 'chapter'), ('draft_chapter', 'review_and_update'), ['chapter'],
         ),
         'relationships': (
-            ('book_outline', '书纲', '根据故事里的利害和知情差安排关系'),
+            ('book_outline', '大纲', '根据故事里的利害和知情差安排关系'),
             ('story_cards', 'asymmetric_relations', 'character'), ('chapter_card', 'draft_chapter'), ['book'],
         ) if complete else (
             ('accepted_state', '前文定稿及事实', '依据本章实际发生的互动更新人物卡'),
@@ -1341,7 +1341,7 @@ def _task_contract_wiring(task: str, track_id: str, extent_status: str) -> dict[
             ('book_outline', 'key_turns', 'plot'), ('volume_outline', 'chapter_card'), ['book'],
         ),
         'volume_outline': (
-            ('book_outline', '全书书纲', '将全书承诺拆成阶段小兑现、新代价与张弛节奏表'),
+            ('book_outline', '大纲', '将全书承诺拆成阶段小兑现、新代价与张弛节奏表'),
             ('volume_outline', 'pacing_table', 'volume'), ('chapter_card', 'draft_chapter'), ['volume'],
         ),
         'chapter_outline': (
@@ -2182,7 +2182,6 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
         conn.execute('BEGIN IMMEDIATE')
         current = conn.execute('SELECT status,control FROM corpus_jobs WHERE id=?', (job['id'],)).fetchone()
         if current['status'] != 'running' or current['control']:
-            from nw.studio.corpus_calls import PipelineStop
             raise PipelineStop('任务已停止，未发布新结果')
         version = service._store_corpus(conn, job['book_id'], normalized, job['base_version'], coverage, job_id=job['id'])
         state['published_version'] = version
@@ -2476,14 +2475,6 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                 state['backfilled_topics_count'] = len(decon.get('backfilled_topics') or ())
             except Exception:
                 pass
-            conn.execute(
-                "UPDATE corpus_jobs SET status='completed',phase='publish',state_json=?,error='',updated_at=? WHERE id=?",
-                (encode(state), now, job['id']),
-            )
-            conn.execute(
-                "UPDATE staging_books SET status='archived',progress=1,error='',updated_at=? WHERE id=? AND status!='rejected'",
-                (now, job['book_id']),
-            )
             # Hierarchical Multi-Genre Audit + Dual-Tier Scope Routing + Precision Concept Partitioning (0 extra LLM calls!)
             from nw.studio.genre_router import classify_craft_scope, detect_book_genres, partition_concepts_by_genre, route_item_to_genres
             routed_breakdown: dict[str, dict[str, int]] = {}
@@ -2707,10 +2698,23 @@ def run_targeted_job(service: object, job: dict[str, Any], state: dict[str, Any]
                 synced_types = service.sync_corpus_to_type_kb(main_sync_types)
                 if synced_types:
                     state['synced_type_kb'] = synced_types
-                    with service.connect() as conn2:
-                        conn2.execute(
-                            'UPDATE corpus_jobs SET state_json=?,updated_at=? WHERE id=?',
-                            (encode(state), timestamp(), job['id']),
-                        )
             except Exception:
                 pass
+        # Schema helpers can commit the connection mid-harvest. Publish the terminal
+        # status only after the cards are visible and the separate KB sync has returned.
+        with service.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            current = conn.execute('SELECT status,control FROM corpus_jobs WHERE id=?', (job['id'],)).fetchone()
+            if current['status'] != 'running':
+                return
+            if current['control']:
+                raise PipelineStop('任务已停止，已入库资料保留')
+            finished = timestamp()
+            conn.execute(
+                "UPDATE corpus_jobs SET status='completed',phase='publish',state_json=?,error='',updated_at=? WHERE id=?",
+                (encode(state), finished, job['id']),
+            )
+            conn.execute(
+                "UPDATE staging_books SET status='archived',progress=1,error='',updated_at=? WHERE id=? AND status!='rejected'",
+                (finished, job['book_id']),
+            )

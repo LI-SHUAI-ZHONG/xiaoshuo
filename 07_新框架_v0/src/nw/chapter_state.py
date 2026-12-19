@@ -70,7 +70,7 @@ def _chapter_state(store: Store, head: StateHead, snapshot: dict, chapter: Chapt
         card = read_card(store, ref)
         if card['kind'] == 'character':
             affected_characters.append({'card_ref': asdict(ref), 'name': card['body']['name'],
-                                        'role': card['body']['role']})
+                                        'role': card['body'].get('role', '')})
     scope_complete = bool(approved_ids) and not pending
     return {'head': asdict(head), 'chapter': asdict(chapter), 'scope_complete': scope_complete,
             'change_projection': CHANGE_PROJECTION,

@@ -21,7 +21,7 @@
       "step_id": "book_outline",
       "step_order": 1,
       "dir_name": "01_定方向写书纲",
-      "title": "1. 定方向、写书纲",
+      "title": "1. 大纲",
       "execution": {
         "depends_on": [],
         "next_step": "story_cards",
@@ -33,13 +33,15 @@
           "可选方向短案"
         ],
         "deliverables": [
-          "一份可直接阅读的《书纲》（主角欲望、主要冲突、关键转折、代价、结局回应）"
+          "全书设计、世界总纲和专项卡、核心人物卡及初始关系。按需另存世界隐情和人物知情记录",
+          "一份按阶段写成、标有所属卷次的《大纲》及主角事件索引"
         ]
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
         "结合本书项目卡和作者已选方向，按题材阅读类型承诺与开篇资料。确有多题材交织时再看类型组合与冲突。",
-        "用书纲讲清人物目标、主要冲突、因果转折、关键选择和结尾回应。开篇可从读者容易理解的具体困境切入。",
+        "按本书类型、流派和全书设计展开时代背景、运转体系与当前局势。人物起点读取公开设定和按身份划分的消息来源，双方已有的认识用于初始关系。",
+        "从人物起点和世界条件出发，围绕重大事件把主角成长、重要人物和世界变化写进同一份大纲，按节奏分段，写到结局。",
         "本书涉及特殊能力时，根据剧情交代它的使用条件、限制或代价。"
       ],
       "functional_files": [
@@ -106,10 +108,14 @@
       "craft_specs_binding": {
         "domains": [
           "plot_pacing",
+          "world",
+          "cast",
+          "relationships",
           "four_pillar_summary"
         ],
         "functions": [
           "build_stage_craft_spec_packet(plot_design, book)",
+          "build_stage_craft_spec_packet(story_cards, book)",
           "build_direction_specs_summary"
         ],
         "purpose": "定下全书篇幅档位、节奏速度、钩子形态、爽点配比与四维基座兼容性。"
@@ -137,6 +143,10 @@
           "consequence",
           "ending_direction",
           "ending_echo",
+          "opening_design",
+          "story_segments",
+          "protagonist_events",
+          "core_cast",
           "world_and_cast_needs",
           "single_volume",
           "golden_finger"
@@ -153,7 +163,7 @@
       "step_id": "story_cards",
       "step_order": 2,
       "dir_name": "02_建世界卡和人物卡",
-      "title": "2. 建世界卡和人物卡",
+      "title": "2. 人物大纲与世界发展",
       "execution": {
         "depends_on": [
           "book_outline"
@@ -162,18 +172,19 @@
         "auto_advance_after_confirm": true,
         "inputs": [
           "本书项目卡（必读参考）",
-          "《书纲》",
+          "《大纲》、主角事件与人物交集",
+          "开篇的世界、人物和初始关系原稿",
           "作者构想与偏好",
           "已有设定卡（增量补卡时）"
         ],
         "deliverables": [
-          "世界卡（规则/地点/资源/权限）",
-          "人物卡（欲望/处境/非对称关系/知情范围/能力限制/习惯/弧光起点）"
+          "世界卡（实际运转、地点、资源、权限、当前局势与另存的后续发展）",
+          "人物卡与人物大纲（起点、认知、个人事件、交集、进退场、成长与关系变化）"
         ]
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
-        "沿书纲建立会影响故事的世界规则，以及要在剧情中作出选择、提供信息或产生变化的人物。",
+        "承接已有世界、人物与关系，用大纲中的重大事件发展人物经历和世界变化，按需补齐新人物与设定。",
         "人物可以用连贯短文写动机、处境、口吻、习惯、关系、知情范围、能力边界和变化的条件。重要性决定详略。",
         "把双方态度和各自知道的事写在对应人物卡上。保留不对称和误信，按剧情需要增补。",
         "若力量、制度或资源会限制人物选择，在对应世界卡或人物卡上写清具体边界。"
@@ -265,7 +276,7 @@
       },
       "card_binding": {
         "reads": [
-          "book_outline(含 world_and_cast_needs)",
+          "book_outline(含 opening_design、story_segments、core_cast、protagonist_events、world_and_cast_needs)",
           "已有世界卡与人物卡(增量补卡时)"
         ],
         "writes": [
@@ -274,16 +285,28 @@
         ],
         "world_fields": [
           "title",
+          "text",
+          "time_and_terminology",
+          "history",
           "rule",
           "limits",
           "locations",
           "resources",
           "permissions",
           "factions_and_hierarchy",
-          "time_and_terminology",
+          "travel_and_connections",
+          "professions_and_classes",
+          "physics_and_power_engine",
+          "advancement_paths",
+          "scene_visuals",
+          "opening_and_scene_world_anchors",
+          "exploration_hooks",
           "structural_tension",
           "cost",
-          "history"
+          "current_state",
+          "public_crisis",
+          "world_autonomous_events",
+          "world_development"
         ],
         "character_fields": [
           "name",
@@ -315,7 +338,7 @@
       "timing_and_scope_gates": [
         "严格白名单：世界规则文件仅收 world；人物动机文件仅收 character/character_editor；人物关系文件收人物/势力/信任类 static_relation、static_binding，以及资料库中人物关系/势力/权力/对立/博弈板块（板块5/22/33/86/121.11/147/150/153）。",
         "严禁 黄金三章(123.4_)、终章(112.5~112.10)、type_combination 与纯结构完读率 static_relation 进入本步。",
-        "支持最多 2 轮模型自主 kb_query 按需补查。"
+        "开篇与发展分次取用这里的资料。开篇交付现状，大纲后补个人事件、关系演变和世界发展。"
       ]
     },
     {
@@ -329,11 +352,11 @@
           "story_cards"
         ],
         "next_step": "chapter_card",
-        "skip_condition": "单卷短篇且《书纲》已交代完整（single_volume=true）时，0 调用直接沿用书纲作为第一卷。",
+        "skip_condition": "旧单卷短稿没有分卷安排且无需另作阶段设计时可沿用原稿。",
         "auto_advance_after_confirm": true,
         "inputs": [
           "本书项目卡（必读参考）",
-          "《书纲》",
+          "《大纲》",
           "世界卡与人物卡",
           "篇幅目标"
         ],
@@ -343,9 +366,9 @@
       },
       "usage_policy": "targeted_reference",
       "usage_rules": [
-        "承接书纲、相关世界卡与人物卡，交代本卷如何开局、怎样因关键选择而转折，以及卷末局面。",
+        "承接大纲、相关世界卡与人物卡，交代本卷如何开局、怎样因关键选择而转折，以及卷末局面。",
         "每章用经过说明主角在哪里、做了什么、局面怎样变化。对话记所谈的事和结果。台词与临场动作留给正文写手。",
-        "书纲已覆盖单卷且模型标记可以沿用时，客户端直接沿用。"
+        "单卷有大纲分段时，同样交给卷纲展开。"
       ],
       "functional_files": [
         {
@@ -387,6 +410,8 @@
         "reads": [
           "book_outline",
           "world_cards",
+          "卷纲读取世界总纲、按本卷事件选定的隐情及各人最初所知，分章按发生时间分配消息",
+          "章纲依据本批事件取用世界设定栏目、人物所知与本章新获线索",
           "character_cards"
         ],
         "writes": [
@@ -403,12 +428,15 @@
           "volume_promises",
           "chapter_outline_summary",
           "chapter_roadmap",
+          "volume_stages",
+          "chapter_splits",
+          "detailed_chapters",
           "pacing_table",
           "reused_from_book"
         ]
       },
       "timing_and_scope_gates": [
-        "单卷短篇且 single_volume=true 时 0 LLM 调用直接沿用书纲并生成 3 段默认 pacing_table。",
+        "已划分阶段的大纲按本卷所接段落创作卷纲。",
         "仅第 1 卷（volume_index == 1）检索词附带 黄金三章 开篇；第 2 卷起自动屏蔽黄金三章与开篇首句条目。",
         "支持最多 2 轮模型自主 kb_query 按需补查。"
       ]
@@ -428,7 +456,7 @@
         "auto_advance_after_confirm": true,
         "inputs": [
           "本书项目卡（必读参考）",
-          "《书纲》",
+          "《大纲》",
           "当前《卷纲》",
           "最新版世界卡/人物卡",
           "待回收伏笔卡",
@@ -535,6 +563,7 @@
           "book_outline",
           "volume_outline(按章切片为 volume_pacing_window)",
           "world_cards",
+          "world_knowledge（本章在场者各自所知及仅读者获悉的内容）",
           "character_cards",
           "cast_appearance_recency(自动统计人物上次出场章号)",
           "active_promises",

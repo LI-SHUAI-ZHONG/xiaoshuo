@@ -146,6 +146,7 @@ def step_method_references(
     *,
     combo_id: str | None = None,
     limit: int = 6,
+    output_field: str | None = None,
 ) -> list[dict]:
     """Offer verified methods directly to the step that uses them.
 
@@ -161,6 +162,8 @@ def step_method_references(
 
     strict_combo = str(combo_id or '').strip()
     result = []
+    representatives = []
+    covered: set[str] = set()
     seen_titles: set[str] = set()
     try:
         if strict_combo:
@@ -187,7 +190,8 @@ def step_method_references(
             if any(out['stage'] not in ORDER or out['field'] not in FIELDS[out['stage']]
                    or out['artifact_kind'] not in output_artifacts(out['stage'], out['field']) for out in outputs):
                 continue
-            if not any(out['stage'] == stage for out in outputs):
+            fields = sorted({out['field'] for out in outputs if out['stage'] == stage})
+            if not fields or (output_field and output_field not in fields):
                 continue
             if not any(stage in method_scope_stages(scope) for scope in body['scopes']):
                 continue
@@ -209,12 +213,21 @@ def step_method_references(
                     'scope': 'combo_exact' if strict_combo else ('universal' if is_univ else 'genre_specific')}
             if _is_purified_noise(item, genre_ids=types):
                 continue
-            result.append(item)
-            if len(result) >= limit:
+            if stage == 'story_cards':
+                item['output_fields'] = fields
+            # For a combined card request, reserve one slot per kind of card before
+            # filling spare slots by source rank.
+            if stage == 'story_cards' and not output_field and not covered.issuperset(fields):
+                representatives.append(item)
+                covered.update(fields)
+            elif len(result) < limit:
+                result.append(item)
+            if len(representatives) >= limit or (len(result) + len(representatives) >= limit
+                    and (stage != 'story_cards' or output_field or covered == FIELDS[stage])):
                 break
     except (OSError, sqlite3.Error, ValueError):
         return []
-    return result
+    return (representatives + result)[:limit]
 
 
 _STEP_PREFER_SLOTS: dict[str, tuple[str, ...]] = {

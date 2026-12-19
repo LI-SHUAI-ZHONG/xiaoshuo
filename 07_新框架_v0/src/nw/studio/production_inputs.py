@@ -47,7 +47,8 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
     }
     for _ak in ('narrative_person', 'story_drive_mode', 'ending_tone', 'golden_finger_hint'):
         if isinstance(raw.get(_ak), str) and raw[_ak].strip():
-            wizard[_ak] = raw[_ak].strip()[:260]
+            value = raw[_ak].strip()
+            wizard[_ak] = value if _ak == 'golden_finger_hint' else value[:260]
     if not six_step and (method_policy_mode is not None or creative_default):
         wizard['method_policy_mode'] = effective_method_mode
     for key, label in (('direction_review', '全书方向确认'), ('planning_hierarchy', '分级设计'),
@@ -115,18 +116,18 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
         wizard['auto_recommendations'] = True
         wizard['title'] = title or f"未命名·{primary['name']}"
         if not idea:
-            wizard['idea'] = ('根据所选类型及当前步骤获准的参考小说制作方法，提出原创小说的人物、处境、'
-                              '目标、冲突和全书方向。将方法落实为本书具体设计。')
+            wizard['idea'] = '请依据所选题材、篇幅与获准的创作方法，自主构思一部原创小说。'
             wizard['idea_origin'] = 'auto_brief'
     elif auto_builtin_mode:
         from nw.studio.wizard_setup import auto_select_genre_preferences
 
         wizard['auto_recommendations'] = bool(auto_recommendations)
+        if not title:
+            wizard['title_origin'] = 'auto_title'
         wizard['title'] = title or f"未命名·{(wizard.get('combo_profile') or {}).get('label') or primary['name']}"
         if not idea:
-            _combo_lbl = str((wizard.get('combo_profile') or {}).get('label') or primary['name']).strip()
-            wizard['idea'] = (f"围绕「{_combo_lbl}」核心读者承诺、高概念反差与不可逃避的核心死结，结合内置星月写作规则"
-                              f"与同组合可用参考方法，原创构思主角处境、核心矛盾、代价抉择与全书推进方向。")
+            label = (wizard.get('combo_profile') or {}).get('label') or primary['name']
+            wizard['idea'] = f'请按「{label}」和项目卡篇幅，自主构思一部原创小说。'
             wizard['idea_origin'] = 'auto_brief'
         # Fill differentiating genre/combo defaults when author left slots blank in AI Auto mode.
         defaults = auto_select_genre_preferences(
@@ -134,9 +135,11 @@ def freeze_wizard(body: dict, library: Any, *, six_step: bool = False) -> dict:
             target_words=raw.get('target_words') if isinstance(raw.get('target_words'), int) else None,
             combo_id=wizard.get('combo_id') or None,
         )
-        for field_name in ('structure_ids', 'mechanism_ids', 'tone_ids', 'style_ids'):
+        for slot in ('structure', 'hook', 'tone', 'style'):
+            field_name = SLOTS[slot]
             if not wizard.get(field_name) and defaults.get(field_name):
                 wizard[field_name] = defaults[field_name]
+                wizard.setdefault('auto_preference_slots', []).append(slot)
         if not raw.get('voice_profile') and defaults.get('voice_profile'):
             wizard['_auto_voice_profile'] = defaults['voice_profile']
         if not raw.get('craft_profiles') and defaults.get('craft_profiles'):
